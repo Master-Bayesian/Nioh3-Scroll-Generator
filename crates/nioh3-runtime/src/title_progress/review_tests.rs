@@ -31,6 +31,18 @@ impl InventoryMemory for Paired {
         self.titles.read(at, n).or_else(|_| self.points.read(at, n))
     }
 }
+fn guards_match(m: &SparseMemory, checks: &[Guard]) -> bool {
+    checks.iter().all(|&check| {
+        let (at, bytes) = match check {
+            Guard::Byte(at, v) => (at, vec![v]),
+            Guard::Word(at, v) => (at, v.to_le_bytes().to_vec()),
+            Guard::Dword(at, v) => (at, v.to_le_bytes().to_vec()),
+            Guard::Qword(at, v) => (at, v.to_le_bytes().to_vec()),
+        };
+        m.read(at, bytes.len()).is_ok_and(|actual| actual == bytes)
+    })
+}
+
 fn hash_rows(m: &mut SparseMemory, handle: u64, arena: u64, entries: Vec<(u32, u32)>) {
     let mut cells = vec![[u32::MAX; 2]; 1024];
     for (key, index) in entries {
@@ -125,6 +137,8 @@ fn title_progress_enhanced_pair_and_native_order() {
     m.write_u64(eval, head);
     m.write(head + 25, &[1]);
     m.write_u64(head + 8, head + 256);
+    m.write_u64(head + 256, head);
+    m.write_u64(head + 256 + 16, head);
     m.write(head + 256 + 25, &[0]);
     m.write(head + 256 + 32, &805u16.to_le_bytes());
     m.write_u64(head + 256 + 40, head + 512);
@@ -282,16 +296,55 @@ fn selector_mode_table_allows_shura_8915_and_absent_entries_and_blocks_bit2() {
     assert_eq!(shura.evidence[2], 8915);
     assert_eq!(shura.evidence[3], json!([mode_store, 0, 0x04c31002u32]));
 
+    assert!(guards_match(&m, &shura.checks));
+    // A different permitted scene still invalidates this exact review.
+    let scene = g + 0x30000;
+    m.write(scene + 16, &2u16.to_le_bytes());
+    assert!(eligibility::decode(&m, PlayerBuild::Pc30002).is_ok());
+    assert!(!guards_match(&m, &shura.checks));
+    m.write(scene + 16, &0u16.to_le_bytes());
+    m.write_u64(g + 0x20000, 0);
+    assert!(!guards_match(&m, &shura.checks));
+    assert!(eligibility::decode(&m, PlayerBuild::Pc30002).is_err());
+    m.write_u64(g + 0x20000, scene);
+    m.write_u64(mode_handle, 1);
+    assert!(!guards_match(&m, &shura.checks));
+    assert!(eligibility::decode(&m, PlayerBuild::Pc30002).is_err());
+    m.write_u64(mode_handle, mode_store);
+    m.write(state + 0x2f1, &[0, 255]);
+    assert!(!guards_match(&m, &shura.checks));
+    assert!(matches!(eligibility::decode(&m, PlayerBuild::Pc30002),
+        Err(RuntimeError::NativeDispatch { detail }) if detail == "Title progression flag is disabled"));
+    m.write(state + 0x2f1, &[1, 255]);
+    m.write_u32(mode_store + 8 + 0x40, 0x04c31006);
+    assert!(!guards_match(&m, &shura.checks));
+    assert!(eligibility::decode(&m, PlayerBuild::Pc30002).is_err());
+    m.write_u32(mode_store + 8 + 0x40, 0x04c31002);
+    assert!(guards_match(&m, &shura.checks));
+
     // 2. Absent mode-table entry (selector = 99999) -> ALLOWED (native NULL branch).
     m.write_u32(state + 0x28, 99999);
     let absent = eligibility::decode(&m, PlayerBuild::Pc30002).unwrap();
     assert!(absent.allowed.contains(&59714));
+    assert!(!guards_match(&m, &shura.checks));
+    assert!(guards_match(&m, &absent.checks));
     assert_eq!(absent.evidence[2], 99999);
     assert_eq!(absent.evidence[3], json!([mode_store, null, null]));
 
     // 3. Blocked mode-table entry (selector = 7655, bit 2 = 1) -> BLOCKED.
     m.write_u32(state + 0x28, 7655);
+    assert!(!guards_match(&m, &shura.checks));
+    assert!(!guards_match(&m, &absent.checks));
     assert!(eligibility::decode(&m, PlayerBuild::Pc30002).is_err());
+
+    // A matching reserved marker is ambiguous, even for a valid row index.
+    m.write_u32(g + 0xf0000 + 4, 7655);
+    for idx in [1u32, 2, u32::MAX] {
+        m.write_u64(g + 0xf0000 + 16, g + 0xf0000 + 256 + 8);
+        m.write_u64(g + 0xf0000 + 256, (u64::from(idx) << 32) | 7655);
+        assert!(matches!(eligibility::decode(&m, PlayerBuild::Pc30002),
+            Err(RuntimeError::NativeDispatch { detail }) if detail == "Ambiguous mode selector"));
+    }
 
     // 4. Event row (kind == 1) RB-tree order lookup at eval_owner + 0x10 (u16 key).
     let eval = m.base + EXPECTED_EVAL_OWNER_RVA;
@@ -300,6 +353,8 @@ fn selector_mode_table_allows_shura_8915_and_absent_entries_and_blocks_bit2() {
     m.write_u64(eval + 0x10, event_head);
     m.write(event_head + 25, &[1]);
     m.write_u64(event_head + 8, event_head + 256);
+    m.write_u64(event_head + 256, event_head);
+    m.write_u64(event_head + 256 + 16, event_head);
     m.write(event_head + 256 + 25, &[0]);
     m.write(event_head + 256 + 32, &(event_def.key as u16).to_le_bytes());
     m.write_u64(event_head + 256 + 40, event_head + 512);
@@ -318,4 +373,211 @@ fn selector_mode_table_allows_shura_8915_and_absent_entries_and_blocks_bit2() {
     };
     let ordered = eligibility::order(&m, &[&event_row], PlayerBuild::Pc30002).unwrap();
     assert_eq!(ordered, vec![event_def.id]);
+}
+
+#[test]
+fn claim_insertions_check_empty_sentinel_vector_capacity_and_load() {
+    let (mut m, _) = build_valid_fixture();
+    let at = 0x200000000 + CLAIM_MAP_OFFSET;
+    let buckets = 0x200600000;
+    let head = 0x20060f000;
+    let reset = |m: &mut SparseMemory| write_hash_map(m, at, buckets, head, 7, &[]);
+    reset(&mut m);
+    let plan = json!({"siblings":[{"id":27265,"before":"absent","after":"acquired"}]});
+    let proof = |m: &SparseMemory| projection::ClaimReview::read(m, at).ok()?.witness(m, &plan);
+    let valid = proof(&m).unwrap();
+    assert_eq!(valid.insertions, vec![27265]);
+    assert!(guards_match(&m, &valid.checks));
+    for (slot, stale) in [
+        (head, 0),
+        (head + 8, 0),
+        (head + 8, head + 0x40),
+        (at + 0x20, buckets + 16 * 7),
+        (at + 0x20, buckets + 16 * 9),
+        (at + 0x28, buckets + 16 * 7),
+        (at + 0x28, buckets + 16 * (MAX_MAP_BUCKETS + 1)),
+        (at + 0x38, 0),
+        (at + 0x38, 16),
+    ] {
+        m.write_u64(slot, stale);
+        assert!(!guards_match(&m, &valid.checks));
+        assert!(proof(&m).is_none(), "invalid vector or link at {slot:#x}");
+        reset(&mut m);
+    }
+    for load in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::MIN_POSITIVE] {
+        m.write_u32(at, load.to_bits());
+        assert!(proof(&m).is_none());
+        reset(&mut m);
+    }
+    // No award requires neither a claim lookup nor allocation.
+    m.write_u64(head + 8, 0);
+    let no_award = json!({"siblings":[{"id":27265,"before":"absent","after":"absent"}]});
+    let claims = projection::ClaimReview::read(&m, at).unwrap();
+    assert!(claims.witness(&m, &no_award).unwrap().insertions.is_empty());
+}
+
+#[test]
+fn claim_existing_update_and_new_award_have_distinct_rehash_requirements() {
+    let (mut m, _) = build_valid_fixture();
+    let at = 0x200000000 + CLAIM_MAP_OFFSET;
+    let buckets = 0x200600000;
+    let head = 0x20060f000;
+    let node = 0x200610000;
+    let existing = json!({"siblings":[{"id":27265,"before":"unacquired","after":"acquired"}]});
+    let new_claim = json!({"siblings":[{"id":19133,"before":"absent","after":"acquired"}]});
+    for count in [1u32, 8] {
+        let entries = (0..count)
+            .map(|i| (27265 + i, node + u64::from(i) * 64, &[0u8][..]))
+            .collect::<Vec<_>>();
+        write_hash_map(&mut m, at, buckets, head, 7, &entries);
+        let claims = projection::ClaimReview::read(&m, at).unwrap();
+        let update = claims.witness(&m, &existing).unwrap();
+        let insert = claims.witness(&m, &new_claim).unwrap();
+        assert!(update.insertions.is_empty());
+        assert_eq!(insert.insertions, vec![19133]);
+        assert!(guards_match(&m, &update.checks));
+        assert!(guards_match(&m, &insert.checks));
+        // Count eight forces growth at load 1. Both paths depend on reachability,
+        // but only insertion can use the global forward link and vector capacity.
+        m.write_u64(node, 0);
+        assert!(!guards_match(&m, &insert.checks));
+        let broken = projection::ClaimReview::read(&m, at).unwrap();
+        assert!(broken.witness(&m, &new_claim).is_none());
+        assert!(broken.witness(&m, &existing).is_some());
+        write_hash_map(&mut m, at, buckets, head, 7, &entries);
+        m.write_u64(node + 8, 0);
+        assert!(projection::ClaimReview::read(&m, at)
+            .unwrap()
+            .witness(&m, &new_claim)
+            .is_none());
+        write_hash_map(&mut m, at, buckets, head, 7, &entries);
+        m.write_u64(at + 0x38, 64);
+        let broken = projection::ClaimReview::read(&m, at).unwrap();
+        assert!(broken.witness(&m, &new_claim).is_none());
+        assert!(broken.witness(&m, &existing).is_some());
+    }
+}
+
+#[test]
+fn defeat_witness_rejects_same_header_replacement_erasure_rehash_and_chain_changes() {
+    let (mut m, _) = build_valid_fixture();
+    let at = 0x200300000 + DEFEAT_MAP_OFFSET;
+    let buckets = 0x200500000;
+    let head = 0x20050f000;
+    let node = 0x200510000;
+    let key = 38347;
+    let other = 57764;
+    let read = |m: &SparseMemory| TitleMap::read(m, at, DEFEAT_MAP_MAX).unwrap();
+    write_hash_map(&mut m, at, buckets, head, 7, &[(key, node, &[0; 8])]);
+    let map = read(&m);
+    let witness = map.defeat_witness(&m, at, key).unwrap();
+    assert_eq!(witness.bucket, 5);
+    assert_eq!(witness.node, node);
+    assert!(guards_match(&m, &witness.checks));
+    write_hash_map(&mut m, at, buckets, head, 7, &[(other, node + 64, &[0; 8])]);
+    assert_eq!(read(&m), map);
+    assert_eq!(read_word(&m, node + 16).unwrap(), key);
+    assert_eq!(read_word(&m, node + 24).unwrap(), 0);
+    assert!(!guards_match(&m, &witness.checks));
+    assert!(read(&m).defeat_witness(&m, at, key).is_err());
+    write_hash_map(&mut m, at, buckets, head, 7, &[]);
+    assert!(!guards_match(&m, &witness.checks));
+    write_hash_map(&mut m, at, buckets, head, 15, &[(key, node, &[0; 8])]);
+    assert!(!guards_match(&m, &witness.checks));
+
+    let collision = (1..key)
+        .find(|&k| map_bucket(k, 7) == witness.bucket)
+        .unwrap();
+    let tail = node + 128;
+    write_hash_map(
+        &mut m,
+        at,
+        buckets,
+        head,
+        7,
+        &[(key, node, &[0; 8]), (collision, tail, &[0; 8])],
+    );
+    let chained = read(&m).defeat_witness(&m, at, key).unwrap();
+    assert!(guards_match(&m, &chained.checks));
+    m.write_u64(tail + 8, head);
+    assert!(!guards_match(&m, &chained.checks));
+    m.write_u64(tail + 8, node);
+    m.write_u32(tail + 16, key);
+    assert!(!guards_match(&m, &chained.checks));
+}
+
+#[test]
+fn evaluator_lower_bound_checks_the_suffix_after_equality_for_every_kind() {
+    let (mut m, profile) = build_valid_fixture();
+    let eval = m.base + EXPECTED_EVAL_OWNER_RVA;
+    for (kind, key) in [(0, 805), (1, 101), (2, 38347)] {
+        let rows = profile
+            .titles
+            .iter()
+            .filter(|d| (d.kind, d.key) == (kind, key))
+            .map(|d| Title {
+                id: d.id,
+                category_id: d.category_id,
+                kind,
+                key,
+                count: Some(0),
+                availability: Availability::Present,
+                threshold: d.threshold,
+                fame: d.fame,
+                acquisition: Acquisition::Absent,
+            })
+            .collect::<Vec<_>>();
+        assert!(!rows.is_empty());
+        let refs = rows.iter().collect::<Vec<_>>();
+        let ids = rows.iter().map(|s| s.id).collect::<Vec<_>>();
+        let head = 0x600000000 + u64::from(kind) * 0x10000;
+        let root = head + 256;
+        let left = root + 256;
+        let start = left + 256;
+        m.write_u64(eval + u64::from(kind) * 16, head);
+        m.write(head + 25, &[1]);
+        m.write_u64(head + 8, root);
+        for (node, value) in [(root, key), (left, key - 1)] {
+            m.write_u64(node, head);
+            m.write_u64(node + 16, head);
+            m.write(node + 25, &[0]);
+            m.write_u32(node + 32, value);
+        }
+        m.write_u64(root + 40, start);
+        m.write_u64(root + 48, start + 4 * ids.len() as u64);
+        for (i, id) in ids.iter().enumerate() {
+            m.write_u32(start + i as u64 * 4, *id);
+        }
+        let order = |mem: &SparseMemory| eligibility::order(mem, &refs, PlayerBuild::Pc30002);
+        assert_eq!(order(&m).unwrap(), ids);
+        m.write_u64(root, left);
+        assert_eq!(order(&m).unwrap(), ids);
+        for child in [0, root, left + 1, left + 0x6000] {
+            m.write_u64(root, child);
+            assert!(order(&m).is_err());
+        }
+        m.write_u64(root, left);
+        m.write(left + 25, &[1]);
+        assert!(order(&m).is_err());
+        m.write(left + 25, &[0]);
+        m.write_u32(left + 32, key);
+        assert!(order(&m).is_err());
+        m.write_u32(left + 32, key - 1);
+        m.write_u64(left + 16, left);
+        assert!(order(&m).is_err());
+        m.write_u64(left + 16, head);
+        assert_eq!(order(&m).unwrap(), ids);
+        // A 65-node suffix chain is strictly ordered and acyclic, but too deep.
+        let mut parent = root;
+        for n in 0..64u32 {
+            let child = head + 0x1000 + u64::from(n) * 64;
+            m.write_u64(parent + if n == 0 { 0 } else { 16 }, child);
+            m.write_u64(child, head);
+            m.write_u64(child + 16, head);
+            m.write(child + 25, &[0]);
+            m.write_u32(child + 32, key - 64 + n);
+            parent = child;
+        }
+        assert!(order(&m).is_err());
+    }
 }

@@ -13,8 +13,8 @@ use nioh3_domain::loadout::{
 };
 use nioh3_save::loadout::{
     empty_preset_slots, prepare_loadout_equip, prepare_loadout_preset, tag_ranges,
-    LoadoutEquipWritePlan, LoadoutPresetWritePlan, LocalBank, ResolvedLocalRef,
-    EQUIP_POSITIONS_COUNT,
+    validate_equip_layout, validate_hell_destinations, LoadoutEquipWritePlan,
+    LoadoutPresetWritePlan, LocalBank, ResolvedLocalRef, EQUIP_POSITIONS_COUNT,
 };
 use nioh3_save::transform::SaveTransformHost;
 use std::collections::{BTreeMap, BTreeSet};
@@ -138,6 +138,14 @@ struct Target<'a> {
     data: &'a Path,
     installed: &'a mut pc30001::Installed,
     build: &'static str,
+}
+
+fn initial_equip_blockers(plain: &[u8], coverage: Coverage) -> BTreeSet<EquipBlocker> {
+    let mut blockers = BTreeSet::new();
+    if coverage != Coverage::Complete || validate_equip_layout(plain).is_err() {
+        blockers.insert(EquipBlocker::CoverageIncomplete);
+    }
+    blockers
 }
 
 fn candidates(
@@ -678,10 +686,9 @@ impl Target<'_> {
         let scroll_start = bank_start(0xd73a7c7f, 400 * 232);
 
         let mut blockers: BTreeSet<PresetBlocker> = BTreeSet::new();
-        let mut equip_blockers: BTreeSet<EquipBlocker> = BTreeSet::new();
+        let mut equip_blockers = initial_equip_blockers(plain, self.view.coverage);
         if self.view.coverage != Coverage::Complete {
             blockers.insert(PresetBlocker::CoverageIncomplete);
-            equip_blockers.insert(EquipBlocker::CoverageIncomplete);
         }
         if empty_slots.is_empty() {
             blockers.insert(PresetBlocker::NoEmptyPresetSlot);
@@ -807,7 +814,9 @@ impl Target<'_> {
                                 let hell_sk = local.payload.hell_skill();
                                 if hell_sk != 0
                                     && !learned_skills.contains(&hell_sk)
-                                    && !hell_bindings.contains_key(&hell_sk)
+                                    && hell_bindings.get(&hell_sk).is_none_or(|indices| {
+                                        validate_hell_destinations(indices).is_err()
+                                    })
                                 {
                                     equip_blockers.insert(EquipBlocker::EquipIncompatible);
                                 }
@@ -1169,10 +1178,12 @@ impl SaveApplication {
                     {
                         if local.payload.is_hell() {
                             let sk = local.payload.hell_skill();
-                            if sk != 0 {
-                                if let Some(indices) = all_hell_bindings.get(&sk) {
-                                    hell_skill_bindings.insert(sk, indices.clone());
-                                }
+                            if sk != 0 && !view.active.config.skills.iter().any(|row| row[0] == sk)
+                            {
+                                let indices = all_hell_bindings
+                                    .get(&sk)
+                                    .ok_or_else(|| write_error(WriteError::EquipIncompatible))?;
+                                hell_skill_bindings.insert(sk, indices.clone());
                             }
                         }
                     }

@@ -975,6 +975,54 @@ pub fn prepare_loadout_preset(
 
 pub const EQUIP_POSITIONS_COUNT: usize = 22;
 const EQUIPMENT_NOT_WORN: u32 = 0x11;
+const HELL_BINDING_COUNT: usize = 0x1700;
+
+struct EquipLayout {
+    selectors: [Range<usize>; 2],
+    hell_bindings: Range<usize>,
+}
+
+fn equip_layout(plain: &[u8], ranges: &BTreeMap<u32, Range<usize>>) -> WriteResult<EquipLayout> {
+    let selector = |tag| {
+        ranges
+            .get(&tag)
+            .filter(|range| range.len() == 4 && matches!(u(plain, range.start), 0 | 1))
+            .cloned()
+            .ok_or(WriteError::Layout)
+    };
+    Ok(EquipLayout {
+        selectors: [selector(0xde252889)?, selector(0x74a03954)?],
+        hell_bindings: group_range(ranges, plain, 0xbad30588, HELL_BINDING_COUNT, 2)?,
+    })
+}
+
+/// Read-only readiness gate for the extra tables required by direct equip.
+/// Inspection and Shrine presets do not depend on these tables.
+pub fn validate_equip_layout(plain: &[u8]) -> WriteResult<()> {
+    equip_layout(plain, &tag_ranges(plain)?).map(|_| ())
+}
+
+/// Ordinals 351 and 1329 provide one nonzero command and its ordered subset
+/// of the four stances. Validate every destination, including unused entries.
+pub fn validate_hell_destinations(indices: &[u16]) -> WriteResult<()> {
+    let Some(&first) = indices.first() else {
+        return Err(WriteError::EquipIncompatible);
+    };
+    if indices
+        .iter()
+        .any(|&index| usize::from(index) >= HELL_BINDING_COUNT)
+    {
+        return Err(WriteError::Layout);
+    }
+    let command = first / 4;
+    if command & 0x3f == 0
+        || indices.iter().any(|&index| index / 4 != command)
+        || indices.windows(2).any(|pair| pair[0] >= pair[1])
+    {
+        return Err(WriteError::EquipIncompatible);
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoadoutEquipWritePlan {
@@ -985,6 +1033,27 @@ pub struct LoadoutEquipWritePlan {
     #[serde(default)]
     pub hell_skill_bindings: BTreeMap<u16, Vec<u16>>,
     pub expected_output_plaintext_sha256: String,
+}
+
+impl LoadoutEquipWritePlan {
+    fn validate_bindings(&self) -> WriteResult<()> {
+        for (&skill, indices) in &self.hell_skill_bindings {
+            if skill == 0 {
+                return Err(WriteError::EquipIncompatible);
+            }
+            validate_hell_destinations(indices)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_frozen(&self) -> WriteResult<()> {
+        if !crate::transaction::is_sha256(&self.expected_output_plaintext_sha256)
+            || !crate::transaction::is_sha256(&self.expected_plaintext_sha256)
+        {
+            return Err(WriteError::Stale);
+        }
+        self.validate_bindings()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1035,6 +1104,22 @@ pub fn apply_loadout_equip(
     plain: &[u8],
     plan: &LoadoutEquipWritePlan,
 ) -> WriteResult<EquipWriteOutcome> {
+    plan.validate_frozen()?;
+    let outcome = build_equip_output(plain, plan)?;
+    if !outcome
+        .plaintext_sha256
+        .eq_ignore_ascii_case(&plan.expected_output_plaintext_sha256)
+    {
+        return Err(WriteError::Stale);
+    }
+    Ok(outcome)
+}
+
+// Only preparation may consume this result without comparing a frozen digest.
+fn build_equip_output(
+    plain: &[u8],
+    plan: &LoadoutEquipWritePlan,
+) -> WriteResult<EquipWriteOutcome> {
     if plain.len() != USER_SAVE_BYTES {
         return Err(WriteError::Layout);
     }
@@ -1063,17 +1148,10 @@ pub fn apply_loadout_equip(
     }
     let held_range = group_range(&ranges, plain, 0x938a61dd, 2500 * 240, 1)?;
     let scroll_range = group_range(&ranges, plain, 0xd73a7c7f, 400 * 232, 1)?;
-    let hell_bind_range = group_range(&ranges, plain, 0xbad30588, 0x1700, 2)?;
-    let samurai_melee_range = ranges
-        .get(&0xde252889)
-        .filter(|r| r.len() == 4)
-        .cloned()
-        .ok_or(WriteError::Layout)?;
-    let ninja_melee_range = ranges
-        .get(&0x74a03954)
-        .filter(|r| r.len() == 4)
-        .cloned()
-        .ok_or(WriteError::Layout)?;
+    let EquipLayout {
+        selectors,
+        hell_bindings: hell_bind_range,
+    } = equip_layout(plain, &ranges)?;
     let learned_range = group_range(&ranges, plain, 0x9bb231a2, 2000, 64)?;
     let mut learned_skills: BTreeSet<u16> = BTreeSet::new();
     for row in plain[learned_range].as_chunks::<64>().0 {
@@ -1219,11 +1297,8 @@ pub fn apply_loadout_equip(
 
     // 3. Auto-clamp active melee slot tags (0xDE252889 Samurai, 0x74A03954 Ninja).
     let mut active_melee_clamped = false;
-    for (style, melee_range) in [(0usize, samurai_melee_range), (1usize, ninja_melee_range)] {
-        let current_active = u(&edited, melee_range.start);
-        if current_active > 1 {
-            return Err(WriteError::Layout);
-        }
+    for (style, melee_range) in selectors.into_iter().enumerate() {
+        let current_active = u(plain, melee_range.start);
         let m0 = new_equipment[style][0] != EMPTY;
         let m1 = new_equipment[style][1] != EMPTY;
         let clamped = match current_active {
@@ -1247,7 +1322,7 @@ pub fn apply_loadout_equip(
                 if let Some(old_sk) =
                     unmastered_hell_skill(plain, &held_range, old_idx, &learned_skills)?
                 {
-                    for i in 0..0x1700usize {
+                    for i in 0..HELL_BINDING_COUNT {
                         let off = hell_bind_range.start + i * 2;
                         if s(&edited, off) == old_sk {
                             edited[off..off + 2].copy_from_slice(&0u16.to_le_bytes());
@@ -1259,23 +1334,21 @@ pub fn apply_loadout_equip(
             }
         }
     }
+    let mut target_skills = BTreeSet::new();
     for (old_row, new_row) in before.equipment.iter().zip(new_equipment.iter()) {
         for code in [0usize, 1usize] {
             let new_idx = new_row[code];
             if let Some(new_sk) =
                 unmastered_hell_skill(plain, &held_range, new_idx, &learned_skills)?
             {
+                target_skills.insert(new_sk);
                 if new_idx != old_row[code] || unbound_skills.contains(&new_sk) {
                     let indices = plan
                         .hell_skill_bindings
                         .get(&new_sk)
                         .ok_or(WriteError::EquipIncompatible)?;
                     for &idx in indices {
-                        let slot = usize::from(idx);
-                        if slot >= 0x1700 {
-                            return Err(WriteError::Layout);
-                        }
-                        let off = hell_bind_range.start + slot * 2;
+                        let off = hell_bind_range.start + usize::from(idx) * 2;
                         edited[off..off + 2].copy_from_slice(&new_sk.to_le_bytes());
                         allowed_hell_offsets.extend(off..off + 2);
                     }
@@ -1283,7 +1356,14 @@ pub fn apply_loadout_equip(
             }
         }
     }
-    let hell_bindings_updated = (0..0x1700usize)
+    if plan
+        .hell_skill_bindings
+        .keys()
+        .any(|skill| !target_skills.contains(skill))
+    {
+        return Err(WriteError::EquipIncompatible);
+    }
+    let hell_bindings_updated = (0..HELL_BINDING_COUNT)
         .filter(|&i| {
             let off = hell_bind_range.start + i * 2;
             s(plain, off) != s(&edited, off)
@@ -1311,11 +1391,6 @@ pub fn apply_loadout_equip(
     }
 
     let plaintext_sha256 = crate::sha256_hex(&edited);
-    if !plan.expected_output_plaintext_sha256.is_empty()
-        && !plaintext_sha256.eq_ignore_ascii_case(&plan.expected_output_plaintext_sha256)
-    {
-        return Err(WriteError::Stale);
-    }
 
     // 6. Post-write inspect() round-trip verification.
     let after = inspect(&edited, SourceSelection::Active)?;
@@ -1358,8 +1433,8 @@ pub fn prepare_loadout_equip(
     plain: &[u8],
     mut plan: LoadoutEquipWritePlan,
 ) -> WriteResult<(LoadoutEquipWritePlan, EquipWritePreview)> {
-    plan.expected_output_plaintext_sha256.clear();
-    let outcome = apply_loadout_equip(plain, &plan)?;
+    plan.validate_bindings()?;
+    let outcome = build_equip_output(plain, &plan)?;
     plan.expected_output_plaintext_sha256 = outcome.plaintext_sha256;
     Ok((plan, outcome.preview))
 }
@@ -2255,6 +2330,97 @@ mod tests {
     }
 
     #[test]
+    fn equip_replay_requires_a_frozen_digest_and_complete_hell_destinations(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let mut plain = synthetic_save_with_fb0387e4()?;
+        let held = UserLayout::Pc30001.equipment(0).ok_or("held")?;
+        let skill = 0x99afu16;
+        plain[held + 0x10..held + 0x12].copy_from_slice(&skill.to_le_bytes());
+        u32_at(&mut plain, held + 0x18, HELL_WEAPON_FLAG | 0x80);
+        patch_user_checksum(&mut plain)?;
+        let mut positions = std::array::from_fn(|_| None);
+        positions[0] = Some(make_ref(&plain, LocalBank::Held, 0)?);
+        let draft = LoadoutEquipWritePlan {
+            expected_plaintext_sha256: crate::sha256_hex(&plain),
+            equipment_positions: positions,
+            hell_skill_bindings: BTreeMap::from([(skill, vec![0x16fe, 0x16ff])]),
+            expected_output_plaintext_sha256: String::new(),
+        };
+        assert_eq!(apply_loadout_equip(&plain, &draft), Err(WriteError::Stale));
+        let (frozen, preview) = prepare_loadout_equip(&plain, draft)?;
+        assert_eq!(preview.hell_bindings_updated, 2);
+        let output = apply_loadout_equip(&plain, &frozen)?;
+        let layout = equip_layout(&plain, &tag_ranges(&plain)?)?;
+        assert_eq!(s(&output.plaintext, layout.hell_bindings.end - 2), skill);
+        for (indices, error) in [
+            (vec![], WriteError::EquipIncompatible),
+            (vec![0x1700], WriteError::Layout),
+            (vec![12, 12], WriteError::EquipIncompatible),
+            (vec![12, 16], WriteError::EquipIncompatible),
+        ] {
+            let mut changed = frozen.clone();
+            changed.hell_skill_bindings.insert(skill, indices);
+            assert_eq!(apply_loadout_equip(&plain, &changed), Err(error));
+            assert_eq!(prepare_loadout_equip(&plain, changed), Err(error));
+        }
+        let mut missing = frozen.clone();
+        missing.hell_skill_bindings.clear();
+        assert_eq!(
+            apply_loadout_equip(&plain, &missing),
+            Err(WriteError::EquipIncompatible)
+        );
+        let mut extra = frozen.clone();
+        extra.hell_skill_bindings.insert(100, vec![12]);
+        assert_eq!(
+            apply_loadout_equip(&plain, &extra),
+            Err(WriteError::EquipIncompatible)
+        );
+        let mut partial = frozen;
+        partial.hell_skill_bindings.insert(skill, vec![0x16fe]);
+        assert_eq!(
+            apply_loadout_equip(&plain, &partial),
+            Err(WriteError::Stale)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn equip_layout_rejects_invalid_selectors_and_hell_table_at_apply(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let plain = synthetic_save_with_fb0387e4()?;
+        let ranges = tag_ranges(&plain)?;
+        let mut positions = std::array::from_fn(|_| None);
+        positions[10] = Some(make_ref(&plain, LocalBank::ScrollMain, 2)?);
+        let (frozen, _) = prepare_loadout_equip(
+            &plain,
+            LoadoutEquipWritePlan {
+                expected_plaintext_sha256: crate::sha256_hex(&plain),
+                equipment_positions: positions,
+                hell_skill_bindings: BTreeMap::new(),
+                expected_output_plaintext_sha256: String::new(),
+            },
+        )?;
+        for (offset, value) in [
+            (ranges[&0xde252889].start, 2),
+            (ranges[&0x74a03954].start, u32::MAX),
+            (ranges[&0xbad30588].start, 0x16ff),
+            (ranges[&0xbad30588].start - 8, 0x1234_5678),
+        ] {
+            let mut damaged = plain.clone();
+            u32_at(&mut damaged, offset, value);
+            patch_user_checksum(&mut damaged)?;
+            let mut replay = frozen.clone();
+            replay.expected_plaintext_sha256 = crate::sha256_hex(&damaged);
+            assert_eq!(validate_equip_layout(&damaged), Err(WriteError::Layout));
+            assert_eq!(
+                apply_loadout_equip(&damaged, &replay),
+                Err(WriteError::Layout)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn loadout_equip_commits_atomically_via_save_transaction_host(
     ) -> std::result::Result<(), Box<dyn std::error::Error>> {
         let plain = synthetic_save_with_fb0387e4()?;
@@ -2288,7 +2454,27 @@ mod tests {
             &root.join("state"),
             crate::transaction::TransactionFaults::default(),
         );
+        let mut draft = plan_data.clone();
+        draft.expected_output_plaintext_sha256.clear();
+        let transform = crate::SaveTransformHost::register(&save_path)?;
+        assert!(matches!(
+            transform.apply_loadout_equip(&draft),
+            Err(crate::SaveReadError::LoadoutWrite(WriteError::Stale))
+        ));
+        assert!(matches!(
+            host.plan_loadout_equip(&save_path, &source_sha, draft.clone()),
+            Err(crate::SaveReadError::LoadoutWrite(WriteError::Stale))
+        ));
         let plan = host.plan_loadout_equip(&save_path, &source_sha, plan_data)?;
+        let mut unfrozen = plan.clone();
+        unfrozen.product = Some(crate::ProductPlanData::LoadoutActiveEquip { plan: draft });
+        assert!(matches!(
+            host.commit(&unfrozen),
+            Err(crate::SaveReadError::LoadoutWrite(WriteError::Stale))
+        ));
+        assert!(host.store_plan(&plan).is_err());
+        assert!(serde_json::from_slice::<crate::SavePlan>(&serde_json::to_vec(&plan)?).is_err());
+        assert!(!host.backup_root().exists());
         assert_eq!(plan.kind, crate::PlanKind::Edit);
         assert_eq!(std::fs::read(&save_path)?, before_enc);
         let receipt = host.commit(&plan)?;

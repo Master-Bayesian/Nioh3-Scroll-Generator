@@ -14,7 +14,8 @@ use super::win_session::{
     DebugEvent, DebugSession, RuntimeOwnerSession, ThreadContext, ThreadRestoreAccounting,
     WindowsDebugSession, EXCEPTION_BREAKPOINT, EXCEPTION_SINGLE_STEP,
 };
-use crate::{pc30001, player_build::PlayerBuild, title_progress::Review, RuntimeError};
+use crate::title_progress::{DefeatWitness, Guard, Review, MAX_DISPATCH_GUARDS};
+use crate::{pc30001, player_build::PlayerBuild, RuntimeError};
 use std::time::{Duration, Instant};
 
 /// Minimum committed, writable, non-guard stack headroom required below RSP
@@ -83,12 +84,13 @@ enum TitleCall {
     Event { key: u16 },
     ExistingDefeat { key: u32, delta: u32 },
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Input {
     build: PlayerBuild,
     base: u64,
     roots: [u64; 4],
-    map: Option<[u64; 5]>,
+    map: Option<DefeatWitness>,
+    checks: Vec<Guard>,
     call: TitleCall,
     current: u64,
     nonce: u64,
@@ -112,13 +114,28 @@ impl Input {
         {
             return None;
         }
+        let world = r.world.as_ref()?;
+        let claims = r.claims.as_ref()?;
+        let insertions = p["siblings"]
+            .as_array()?
+            .iter()
+            .filter(|s| s["before"] == "absent" && s["after"] == "acquired")
+            .map(|s| u32::try_from(s["id"].as_u64()?).ok())
+            .collect::<Option<Vec<_>>>()?;
+        if world.checks.is_empty() || claims.checks.is_empty() || insertions != claims.insertions {
+            return None;
+        }
+        let mut checks = world.checks.clone();
+        checks.extend_from_slice(&claims.checks);
         let call = match p["kind"].as_u64()? {
             0 if key < 900 && target <= 50_000_000 => TitleCall::Ordinary { key, target },
             1 if key < 0x200 && current == 0 && target == 1 => TitleCall::Event { key: key as u16 },
             2 if current <= 999_999_998
                 && target <= 999_999_999
                 && target - current <= 3
-                && r.defeat.is_some() =>
+                && r.defeat
+                    .as_ref()
+                    .is_some_and(|d| d.key == key && !d.checks.is_empty()) =>
             {
                 TitleCall::ExistingDefeat {
                     key,
@@ -127,20 +144,23 @@ impl Input {
             }
             _ => return None,
         };
-        if targets_for(r.build).is_err() {
+        if targets_for(r.build).is_err()
+            || checks.len() + r.defeat.as_ref().map_or(0, |d| d.checks.len()) > MAX_DISPATCH_GUARDS
+        {
             return None;
         }
         Some(Self {
             build: r.build,
             base: r.base,
             roots: r.roots,
-            map: r.defeat,
+            map: r.defeat.clone(),
+            checks,
             call,
             current,
             nonce,
         })
     }
-    fn increments(self) -> u32 {
+    fn increments(&self) -> u32 {
         match self.call {
             TitleCall::Ordinary { .. } | TitleCall::Event { .. } => 0,
             TitleCall::ExistingDefeat { delta, .. } => delta,
@@ -170,33 +190,84 @@ fn receiver(c: &mut CodeBuilder, r: u64, key: u32) {
     c.code.push(0xba);
     c.code.extend(key.to_le_bytes());
 }
-fn image(input: Input) -> Result<Vec<u8>, RuntimeError> {
+// A local, read-only comparison routine is shared by every call site. RET
+// preserves ZF from the first mismatch or the final successful comparison.
+// The marker remains at +0x800 regardless of the verified path lengths.
+fn require_review(c: &mut CodeBuilder, failure: &'static str) {
+    c.jump32("E8", "review");
+    c.jump32("0F 85", failure);
+}
+
+fn review_checks(input: &Input, t: TitleDispatchTargets) -> Result<Vec<Guard>, RuntimeError> {
+    let [owner, wrapper, record, body] = input.roots;
+    let base = input.base;
+    let mut checks = vec![
+        Guard::Qword(base + t.player_rva, owner),
+        Guard::Qword(base + t.wrapper_rva, wrapper),
+        Guard::Qword(wrapper, owner),
+        Guard::Qword(base + t.stat_global_rva, record),
+        Guard::Qword(record, body),
+        Guard::Qword(
+            base + t.eval_owner_ptr_rva,
+            base + t.expected_eval_owner_rva,
+        ),
+        Guard::Qword(base + t.manager_ptr_rva, base + t.expected_manager_rva),
+    ];
+    checks.extend_from_slice(&input.checks);
+    if let TitleCall::ExistingDefeat { key, .. } = input.call {
+        let witness = input
+            .map
+            .as_ref()
+            .filter(|d| d.key == key && !d.checks.is_empty())
+            .ok_or_else(error)?;
+        checks.extend_from_slice(&witness.checks);
+    }
+    if checks.len() > MAX_DISPATCH_GUARDS + 7 {
+        return Err(error());
+    }
+    Ok(checks)
+}
+
+fn emit_review(c: &mut CodeBuilder, checks: &[Guard]) {
+    c.mark("review");
+    for &check in checks {
+        match check {
+            Guard::Qword(at, value) => check64(c, at, value, "checked"),
+            Guard::Dword(at, value) => check32(c, at, value, "checked"),
+            Guard::Word(at, value) => {
+                c.emit_imm64(0x49, 0xba, at);
+                c.emit_hex("66 41 81 3A");
+                c.code.extend(value.to_le_bytes());
+                c.jump32("0F 85", "checked");
+            }
+            Guard::Byte(at, value) => check8(c, at, value, "checked"),
+        }
+    }
+    c.mark("checked");
+    c.emit_hex("C3");
+}
+
+fn image(input: &Input) -> Result<Vec<u8>, RuntimeError> {
     let t = targets_for(input.build)?;
-    let [o, w, r, b] = input.roots;
+    let [_, _, r, b] = input.roots;
+    let checks = review_checks(input, t)?;
     let m = input.base;
     let e = m + t.expected_eval_owner_rva;
     let mut c = CodeBuilder::default();
     c.emit_hex("9C 50 51 52 41 50 41 51 41 52 41 53 48 81 EC 88 00 00 00");
     save_xmm(&mut c.code, 0x7f, 32);
     c.emit_hex("0F AE 9C 24 80 00 00 00");
+    // Disarming other threads does not lock the game world. Bind the exact
+    // stopped review before the gate dereferences it and again at each use.
+    require_review(&mut c, "stale");
     c.emit_call(m + t.gate_fn_rva);
     c.emit_hex("84 C0");
     c.jump32("0F 84", "blocked");
     marker(&mut c.code, 0x810, 1);
-    for (p, v) in [
-        (m + t.player_rva, o),
-        (m + t.wrapper_rva, w),
-        (w, o),
-        (m + t.stat_global_rva, r),
-        (r, b),
-        (m + t.eval_owner_ptr_rva, e),
-        (m + t.manager_ptr_rva, m + t.expected_manager_rva),
-    ] {
-        check64(&mut c, p, v, "stale");
-    }
     match input.call {
         TitleCall::Ordinary { key, target } => {
             let cell = b + 16 + 8 * u64::from(key);
+            require_review(&mut c, "stale");
             check64(&mut c, cell, input.current, "stale");
             receiver(&mut c, r, key);
             c.emit_imm64(0x49, 0xb8, target);
@@ -205,6 +276,7 @@ fn image(input: Input) -> Result<Vec<u8>, RuntimeError> {
         }
         TitleCall::Event { key } => {
             let cell = b + 0x1c30 + u64::from(key);
+            require_review(&mut c, "stale");
             check8(&mut c, cell, 0, "stale");
             receiver(&mut c, r, u32::from(key));
             c.emit_hex("41 B0 01");
@@ -212,26 +284,21 @@ fn image(input: Input) -> Result<Vec<u8>, RuntimeError> {
             check8(&mut c, cell, 1, "mixed");
         }
         TitleCall::ExistingDefeat { key, delta } => {
-            let [head, len, buckets, mask, node] = input.map.ok_or_else(error)?;
+            let node = input.map.as_ref().ok_or_else(error)?.node;
             let count = u32::try_from(input.current).map_err(|_| error())?;
             for i in 0..delta {
                 let failure = if i == 0 { "stale" } else { "mixed" };
-                for (off, value) in [
-                    (0x1e38, head),
-                    (0x1e40, len),
-                    (0x1e48, buckets),
-                    (0x1e60, mask),
-                ] {
-                    check64(&mut c, b + off, value, failure);
-                }
-                check32(&mut c, node + 16, key, failure);
+                require_review(&mut c, failure);
                 check32(&mut c, node + 24, count + i, failure);
                 receiver(&mut c, r, key);
                 c.emit_call(m + t.defeat_fn_rva);
+                require_review(&mut c, "mixed");
                 check32(&mut c, node + 24, count + i + 1, "mixed");
                 marker(&mut c.code, 0x808, i + 1);
             }
-            check64(&mut c, m + t.eval_owner_ptr_rva, e, "mixed");
+            // Evaluation performs another inserting lookup, even at delta one.
+            require_review(&mut c, "mixed");
+            check32(&mut c, node + 24, count + delta, "mixed");
             receiver(&mut c, e, key);
             c.emit_call(m + t.eval_fn_rva);
         }
@@ -256,11 +323,13 @@ fn image(input: Input) -> Result<Vec<u8>, RuntimeError> {
     c.code.extend(t.layout.dispatch_signature);
     c.emit_hex("FF 25 00 00 00 00");
     c.code.extend((m + t.layout.dispatch_rva + 7).to_le_bytes());
-    let mut bytes = c.finish()?;
-    if bytes.len() >= 0x800 {
+    if c.code.len() >= 0x800 {
         return Err(error());
     }
-    bytes.resize(4096, 0);
+    c.code.resize(0x820, 0);
+    emit_review(&mut c, &checks);
+    let mut bytes = c.finish()?;
+    bytes.resize(bytes.len().next_multiple_of(4096), 0);
     Ok(bytes)
 }
 
@@ -269,6 +338,7 @@ pub enum Completion {
     IdleTimeout,
     Cancelled,
     Refused,
+    NotInstalled,
     Blocked,
     Stale,
     Returned,
@@ -313,7 +383,7 @@ pub struct Report {
     pub thread_accounting: ThreadRestoreAccounting,
     pub diagnostics: DispatchDiagnosticSummary,
 }
-fn decode(bytes: &[u8], input: Input) -> Option<Completion> {
+fn decode(bytes: &[u8], input: &Input) -> Option<Completion> {
     let raw: [u8; 32] = bytes.try_into().ok()?;
     if u64::from_le_bytes(raw[24..].try_into().ok()?) != input.nonce {
         return None;
@@ -324,7 +394,7 @@ fn decode(bytes: &[u8], input: Input) -> Option<Completion> {
     }
     match words {
         [1, 1, 0, 0, 0, 0] => Some(Completion::Blocked),
-        [1, 2, 0, 0, 1, 0] => Some(Completion::Stale),
+        [1, 2, 0, 0, 0 | 1, 0] => Some(Completion::Stale),
         [1, 3, n, 1, 1, 0] if n == input.increments() => Some(Completion::Returned),
         [1, 4, n, 0, 1, 0] if n <= input.increments() => Some(Completion::Mixed),
         _ => None,
@@ -376,6 +446,8 @@ fn idle(
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HeldEvent {
+    // No continuation disposition exists until this exact stop is classified.
+    UnclassifiedStep(DebugEvent),
     LoopEvent(DebugEvent, bool),
     CleanupBarrier(DebugEvent),
 }
@@ -388,11 +460,40 @@ enum ReleasePhase {
     Detached,
 }
 
+#[derive(Clone, Copy)]
+enum Redirect {
+    Ready,
+    Intent(Attempt, ThreadContext),
+    NotInstalled,
+    Ambiguous(Attempt, ThreadContext),
+    Installed(Attempt, ThreadContext),
+}
+impl Redirect {
+    fn pending(self) -> Option<(Attempt, ThreadContext)> {
+        match self {
+            Self::Installed(a, c) | Self::Ambiguous(a, c) => Some((a, c)),
+            Self::Ready | Self::Intent(..) | Self::NotInstalled => None,
+        }
+    }
+    fn ready(self) -> bool {
+        matches!(self, Self::Ready)
+    }
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct ContextFaults {
+    read_failures: usize,
+    install_failure: Option<&'static str>,
+}
+
 struct Flight {
     input: Input,
     allocation: Option<u64>,
     held: Option<HeldEvent>,
-    entry: Option<(Attempt, ThreadContext)>,
+    redirect: Redirect,
+    #[cfg(test)]
+    context_faults: ContextFaults,
     marker: Option<[u8; 32]>,
     acknowledged: bool,
     completion: Completion,
@@ -407,7 +508,9 @@ impl Flight {
             input,
             allocation: None,
             held: None,
-            entry: None,
+            redirect: Redirect::Ready,
+            #[cfg(test)]
+            context_faults: ContextFaults::default(),
             marker: None,
             acknowledged: false,
             completion: Completion::Refused,
@@ -441,8 +544,12 @@ impl Flight {
         self.thread_accounting = ThreadRestoreAccounting::from_snapshot(&snapshot);
     }
     fn resume(&mut self, s: &mut impl DebugSession) -> Result<(), RuntimeError> {
+        if matches!(self.redirect, Redirect::Intent(..)) {
+            return Err(error());
+        }
         if let Some(held) = self.held {
             let (e, handled) = match held {
+                HeldEvent::UnclassifiedStep(_) => return Err(error()),
                 HeldEvent::LoopEvent(e, handled) => (e, handled),
                 HeldEvent::CleanupBarrier(e) => (e, true),
             };
@@ -452,7 +559,7 @@ impl Flight {
         Ok(())
     }
     fn prepare(&mut self, s: &mut impl RuntimeOwnerSession) -> Result<(), RuntimeError> {
-        let bytes = image(self.input)?;
+        let bytes = image(&self.input)?;
         let addr = s.allocate(bytes.len())?;
         self.allocation = Some(addr);
         if !ptr(addr) || addr.abs_diff(self.input.base) < 0x5000000 {
@@ -462,9 +569,84 @@ impl Flight {
         if s.read(addr, bytes.len())? != bytes {
             return Err(error());
         }
-        s.flush_instruction_cache(addr, 0x800)?;
+        s.flush_instruction_cache(addr, bytes.len())?;
         s.attach()
     }
+    fn stopped_context(
+        &mut self,
+        s: &mut impl DebugSession,
+        tid: u32,
+    ) -> Result<ThreadContext, RuntimeError> {
+        #[cfg(test)]
+        if self.context_faults.read_failures != 0 {
+            self.context_faults.read_failures -= 1;
+            return Err(RuntimeError::ProcessQuery {
+                pid: 0,
+                code: 5,
+                detail: "GetThreadContext",
+            });
+        }
+        s.context(tid)
+    }
+
+    fn install(
+        &mut self,
+        s: &mut impl RuntimeOwnerSession,
+        attempt: Attempt,
+        original: ThreadContext,
+        mut redirect: ThreadContext,
+    ) -> Result<(), RuntimeError> {
+        self.redirect = Redirect::Intent(attempt, original);
+        self.completion = Completion::Unknown;
+        redirect.rip = attempt.allocation;
+        let mut set = || s.set_context(attempt.tid, &redirect);
+        #[cfg(test)]
+        let result = match self.context_faults.install_failure.take() {
+            Some(detail) => Err(RuntimeError::ProcessQuery {
+                pid: 0,
+                code: 5,
+                detail,
+            }),
+            None => set(),
+        };
+        #[cfg(not(test))]
+        let result = set();
+        match result {
+            Ok(()) => {
+                self.redirect = Redirect::Installed(attempt, original);
+                self.resume(s)
+            }
+            // The Windows binding returns this precise API tag only before
+            // calling the setter. Keep DR0 stopped for proof during release.
+            Err(
+                err @ RuntimeError::ProcessQuery {
+                    detail: "GetThreadContext",
+                    ..
+                },
+            ) => Err(err),
+            Err(err) => {
+                self.redirect = Redirect::Ambiguous(attempt, original);
+                Err(err)
+            }
+        }
+    }
+
+    fn prove_uninstalled(&mut self, s: &mut impl RuntimeOwnerSession) -> Result<(), RuntimeError> {
+        if let Redirect::Intent(attempt, original) = self.redirect {
+            if !matches!(self.held, Some(HeldEvent::LoopEvent(e, true))
+                if e.tid == attempt.tid && e.exception_code == Some(EXCEPTION_SINGLE_STEP))
+                || s.stopped_instance(attempt.tid) != Some(attempt.instance)
+                || s.context(attempt.tid)? != original
+                || !s.is_owned_single_step(attempt.tid, &original)
+            {
+                return Err(error());
+            }
+            self.redirect = Redirect::NotInstalled;
+            self.completion = Completion::NotInstalled;
+        }
+        Ok(())
+    }
+
     fn step(
         &mut self,
         s: &mut impl RuntimeOwnerSession,
@@ -476,13 +658,22 @@ impl Flight {
         let b = self.input.base;
         let entry = b + t.layout.dispatch_rva;
         let tid = event.tid;
-        self.held = Some(HeldEvent::LoopEvent(event, !event.is_exception()));
+        let retry = match self.held {
+            None => false,
+            Some(HeldEvent::UnclassifiedStep(held)) if held == event => true,
+            Some(_) => return Err(error()),
+        };
+        self.held = Some(if event.exception_code == Some(EXCEPTION_SINGLE_STEP) {
+            HeldEvent::UnclassifiedStep(event)
+        } else {
+            HeldEvent::LoopEvent(event, !event.is_exception())
+        });
         if event.pid != 0 && event.pid != s.pid() {
             return Err(error());
         }
         if event.is_create_process() || event.is_create_thread() {
-            if self.entry.is_some() {
-                // Once `entry` is latched and non-dispatch threads have been
+            if !self.redirect.ready() {
+                // Once intent is latched and non-dispatch threads have been
                 // disarmed, adopt newly created threads without arming them.
                 let handle = event.thread_handle.ok_or_else(error)?;
                 s.adopt_thread(event.tid, handle)?;
@@ -503,7 +694,8 @@ impl Flight {
                 self.held = Some(HeldEvent::LoopEvent(event, false));
             }
         } else if event.exception_code == Some(EXCEPTION_SINGLE_STEP) {
-            let mut c = s.context(tid)?;
+            let original = self.stopped_context(s, tid)?;
+            let mut c = original;
             let which = c.dr6 & 0xe00f;
             if !s.is_owned_single_step(tid, &c) {
                 if let Some(instance) = s.resurrected_or_owned_single_step_instance(tid, &c) {
@@ -513,24 +705,25 @@ impl Flight {
                     c.eflags |= 0x10000;
                     s.set_context(tid, &c)?;
                     s.clear_thread_debug_registers_now(tid)?;
+                } else {
+                    self.held = Some(HeldEvent::LoopEvent(event, false));
                 }
                 return self.resume(s);
             }
-            let Some(instance) = s.stopped_instance(tid) else {
-                return self.resume(s);
-            };
+            let instance = s.stopped_instance(tid).ok_or_else(error)?;
             self.held = Some(HeldEvent::LoopEvent(event, true));
             c.dr6 &= !which;
             c.eflags |= 0x10000;
-            if which == 1 && self.entry.is_none() && idle(s, b, c, t)? {
+            if which == 1 && !retry && self.redirect.ready() && idle(s, b, c, t)? {
                 let allocation = self.allocation.ok_or_else(error)?;
                 // Disarm every non-dispatch thread BEFORE `hooks.recheck()` (~1 s
                 // freeze) and `ContinueDebugEvent(DR0)` so alertable-wait threads
                 // cannot wake into `KiInitializeUserApc` while still armed.
                 s.disarm_other_threads(tid)?;
+                let expected = image(&self.input)?;
                 if s.module_base()? != b
                     || !h.recheck()
-                    || s.read(allocation, 4096)? != image(self.input)?
+                    || s.read(allocation, expected.len())? != expected
                 {
                     self.completion = Completion::Stale;
                     return Err(error());
@@ -559,11 +752,9 @@ impl Flight {
                 if !h.persist(a) {
                     return Err(error());
                 }
-                self.entry = Some((a, c));
-                self.completion = Completion::Unknown;
-                c.rip = allocation;
+                return self.install(s, a, original, c);
             } else if which == 2 {
-                if let Some((a, original)) = self.entry {
+                if let Some((a, original)) = self.redirect.pending() {
                     if a.tid == tid
                         && a.instance == instance
                         && c.rsp == a.stack - 0x48
@@ -573,7 +764,7 @@ impl Flight {
                         && s.read(entry, 7)? == t.layout.dispatch_signature
                     {
                         let marker = s.read(a.allocation + 0x800, 32)?;
-                        if let Some(done) = decode(&marker, self.input) {
+                        if let Some(done) = decode(&marker, &self.input) {
                             let base_matches = s.module_base()? == b;
                             s.set_context(tid, &c)?;
                             self.marker = marker.try_into().ok();
@@ -604,11 +795,11 @@ impl Flight {
             .next(
                 DispatchWindow::PRODUCT,
                 start.elapsed(),
-                self.entry.is_some(),
+                self.redirect.pending().is_some(),
             )
             .is_ok()
         {
-            if self.entry.is_none() && cancel.load(std::sync::atomic::Ordering::Acquire) {
+            if self.redirect.ready() && cancel.load(std::sync::atomic::Ordering::Acquire) {
                 self.completion = Completion::Cancelled;
                 return Err(error());
             }
@@ -619,13 +810,34 @@ impl Flight {
                 }
             }
         }
-        if self.entry.is_none() {
+        if self.redirect.ready() {
             self.completion = Completion::IdleTimeout
         }
         Err(error())
     }
+    fn retry_retained(
+        &mut self,
+        s: &mut impl RuntimeOwnerSession,
+        hooks: &mut impl Evidence,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), RuntimeError> {
+        if let Some(HeldEvent::UnclassifiedStep(event)) = self.held {
+            // Re-enter only the classifier for this stop. A repeated DR0
+            // classification can clear the event but cannot authorize an edit.
+            self.step(s, hooks, event, cancel)?;
+        }
+        if self.redirect.pending().is_some() && !self.acknowledged {
+            self.resume(s)?;
+            self.pump(s, hooks, cancel)?;
+        }
+        self.release(s)
+    }
+
     fn release(&mut self, s: &mut impl RuntimeOwnerSession) -> Result<(), RuntimeError> {
-        if self.entry.is_some() && !self.acknowledged {
+        self.prove_uninstalled(s)?;
+        if matches!(self.held, Some(HeldEvent::UnclassifiedStep(_)))
+            || self.redirect.pending().is_some() && !self.acknowledged
+        {
             let err = error();
             self.record_cleanup_error(&err.message());
             return Err(err);
@@ -679,6 +891,7 @@ impl Flight {
             if s.attached() {
                 let barrier = match self.held.take() {
                     Some(HeldEvent::CleanupBarrier(barrier)) => barrier,
+                    Some(HeldEvent::UnclassifiedStep(_)) => return Err(error()),
                     Some(HeldEvent::LoopEvent(..)) | None => match cleanup_barrier(s, &mut diag) {
                         Ok(barrier) => barrier,
                         Err(err) => {
@@ -763,7 +976,7 @@ impl Flight {
             cancelled: cancel.load(std::sync::atomic::Ordering::SeqCst),
             completion: self.completion,
             released,
-            attempted: self.entry.is_some(),
+            attempted: self.redirect.pending().is_some(),
             marker: self.marker,
             acknowledged: self.acknowledged,
             thread_accounting: self.thread_accounting.clone(),
@@ -787,23 +1000,35 @@ impl Owner {
         }
     }
 }
+/// Only failures that prove no owner thread was created may cross this boundary.
+/// Losing the reply after spawn always retains the owner and an unknown report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotStarted {
+    InvalidReview,
+    SpawnFailed,
+}
+
 pub fn dispatch(
     review: &Review,
     mut hooks: impl Evidence,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> Result<(Report, Option<Owner>), RuntimeError> {
+) -> Result<(Report, Option<Owner>), NotStarted> {
     use std::hash::BuildHasher;
     use std::sync::{mpsc, Arc};
     let identity = &review.response["title_progress_review"];
-    let pid =
-        u32::try_from(identity["process_id"].as_u64().ok_or_else(error)?).map_err(|_| error())?;
+    let pid = identity["process_id"]
+        .as_u64()
+        .and_then(|id| u32::try_from(id).ok())
+        .filter(|&id| id != 0)
+        .ok_or(NotStarted::InvalidReview)?;
     let birth = identity["process_birth"]
         .as_str()
         .and_then(|v| v.parse::<u64>().ok())
-        .ok_or_else(error)?;
+        .filter(|&birth| birth != 0)
+        .ok_or(NotStarted::InvalidReview)?;
     let nonce =
         std::collections::hash_map::RandomState::new().hash_one((pid, birth, Instant::now()));
-    let input = Input::reviewed(review, nonce).ok_or_else(error)?;
+    let input = Input::reviewed(review, nonce).ok_or(NotStarted::InvalidReview)?;
     let (tx, rx) = mpsc::channel();
     let cancelled = cancel.clone();
     let clean = Arc::new(std::sync::OnceLock::new());
@@ -811,6 +1036,7 @@ pub fn dispatch(
     let thread = std::thread::Builder::new()
         .name("title-owner".into())
         .spawn(move || {
+            let expected_base = input.base;
             let mut flight = Flight::new(input);
             let mut s = match WindowsDebugSession::open(pid, crate::GAME_MODULE_NAME) {
                 Ok(session) => session,
@@ -824,10 +1050,10 @@ pub fn dispatch(
             };
             let check_same = |s: &mut WindowsDebugSession| -> Result<(), String> {
                 let actual_base = s.module_base().map_err(|err| err.message())?;
-                if actual_base != input.base {
+                if actual_base != expected_base {
                     return Err(format!(
                         "module base mismatch: expected {:#x}, actual {:#x}",
-                        input.base, actual_base
+                        expected_base, actual_base
                     ));
                 }
                 let actual_birth = s.creation_time().map_err(|err| err.message())?;
@@ -868,27 +1094,35 @@ pub fn dispatch(
                 if crate::process_creation_filetime(pid).is_ok_and(|now| now != Some(birth)) {
                     break;
                 }
-                if flight.entry.is_some() && !flight.acknowledged && flight.resume(&mut s).is_ok() {
-                    let _ = flight.pump(&mut s, &mut hooks, &cancelled);
-                }
-                if flight.release(&mut s).is_ok() {
+                if flight
+                    .retry_retained(&mut s, &mut hooks, &cancelled)
+                    .is_ok()
+                {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(250));
             }
             let _ = proof.set(flight.report(true, &cancelled));
         })
-        .map_err(|_| error())?;
+        .map_err(|_| NotStarted::SpawnFailed)?;
     let owner = Owner {
         thread,
         proof: clean,
     };
-    match rx.recv() {
-        Ok(report) => {
+    Ok(worker_reply(rx.recv().ok(), owner, &cancel))
+}
+
+fn worker_reply(
+    reply: Option<Report>,
+    owner: Owner,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> (Report, Option<Owner>) {
+    match reply {
+        Some(report) => {
             let retained = (!report.released).then_some(owner);
-            Ok((report, retained))
+            (report, retained)
         }
-        Err(_) => Ok((
+        None => (
             Report {
                 cancelled: cancel.load(std::sync::atomic::Ordering::SeqCst),
                 completion: Completion::Unknown,
@@ -900,6 +1134,6 @@ pub fn dispatch(
                 diagnostics: DispatchDiagnosticSummary::default(),
             },
             Some(owner),
-        )),
+        ),
     }
 }

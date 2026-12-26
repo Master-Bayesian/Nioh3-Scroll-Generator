@@ -67,79 +67,216 @@ fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
     false
 }
 
-fn read_file(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(io(error)),
+fn changed() -> String {
+    invalid("VISUAL_FILES_CHANGED")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct FileId(String);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct Revision {
+    id: FileId,
+    len: u64,
+    modified: std::time::SystemTime,
+    sha256: String,
+}
+
+#[cfg(windows)]
+fn file_id(file: &File) -> Result<FileId, String> {
+    use std::os::windows::fs::MetadataExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO,
     };
-    #[cfg(windows)]
+    if file.metadata().map_err(io)?.file_attributes() & 0x400 != 0 {
+        return Err(invalid("VISUAL_FILE_INVALID"));
+    }
+    let mut info = FILE_ID_INFO::default();
+    if unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            std::ptr::from_mut(&mut info).cast(),
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    } == 0
     {
-        use std::os::windows::fs::MetadataExt;
-        if metadata.file_attributes() & 0x400 != 0 {
+        return Err(io(std::io::Error::last_os_error()));
+    }
+    Ok(FileId(format!(
+        "{:016x}{:032x}",
+        info.VolumeSerialNumber,
+        u128::from_le_bytes(info.FileId.Identifier)
+    )))
+}
+
+#[cfg(unix)]
+fn file_id(file: &File) -> Result<FileId, String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata().map_err(io)?;
+    Ok(FileId(format!("{:024x}{:024x}", meta.dev(), meta.ino())))
+}
+
+fn reject_links(path: &Path) -> Result<(), String> {
+    for part in path.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        let meta = match fs::symlink_metadata(part) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(io(err)),
+        };
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err(invalid("VISUAL_FILE_INVALID"));
+            }
+        }
+        if meta.file_type().is_symlink() {
             return Err(invalid("VISUAL_FILE_INVALID"));
         }
     }
-    if !metadata.is_file() || metadata.len() > limit {
+    Ok(())
+}
+
+fn hold_directory(path: &Path) -> Result<File, String> {
+    reject_links(path)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ, FILE_SHARE_WRITE,
+        };
+        options
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+    }
+    let file = options.open(path).map_err(io)?;
+    if !file.metadata().map_err(io)?.is_dir() {
         return Err(invalid("VISUAL_FILE_INVALID"));
     }
+    Ok(file)
+}
+
+fn open_read(path: &Path) -> Result<Option<File>, String> {
+    reject_links(path)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        };
+        // Keep the inspected object open and deny concurrent writers through verification.
+        options
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
+    }
+    match options.open(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(io(error)),
+    }
+}
+
+fn stream_file(file: &mut File, limit: u64, out: &mut impl Write) -> Result<Revision, String> {
+    let meta = file.metadata().map_err(io)?;
+    if !meta.is_file() || meta.len() > limit {
+        return Err(invalid("VISUAL_FILE_INVALID"));
+    }
+    let id = file_id(file)?;
+    let modified = meta.modified().map_err(io)?;
+    let mut sha = Sha256::new();
+    let mut buf = [0u8; 32 * 1024];
+    let mut len = 0;
+    loop {
+        let n = file.read(&mut buf).map_err(io)?;
+        if n == 0 {
+            break;
+        }
+        len += n as u64;
+        if len > limit {
+            return Err(invalid("VISUAL_FILE_INVALID"));
+        }
+        sha.update(&buf[..n]);
+        out.write_all(&buf[..n]).map_err(io)?;
+    }
+    if len != meta.len() || file.metadata().and_then(|m| m.modified()).map_err(io)? != modified {
+        return Err(changed());
+    }
+    Ok(Revision {
+        id,
+        len,
+        modified,
+        sha256: format!("{:x}", sha.finalize()),
+    })
+}
+
+fn revision(path: &Path, limit: u64) -> Result<Option<Revision>, String> {
+    open_read(path)?
+        .map(|mut file| stream_file(&mut file, limit, &mut std::io::sink()))
+        .transpose()
+}
+
+fn read_versioned(path: &Path, limit: u64) -> Result<Option<(Revision, Vec<u8>)>, String> {
+    let Some(mut file) = open_read(path)? else {
+        return Ok(None);
+    };
     let mut bytes = Vec::new();
-    File::open(path)
-        .map_err(io)?
-        .take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(io)?;
-    if bytes.len() as u64 > limit {
-        return Err(invalid("VISUAL_FILE_INVALID"));
-    }
-    Ok(Some(bytes))
+    let rev = stream_file(&mut file, limit, &mut bytes)?;
+    Ok(Some((rev, bytes)))
 }
 
+fn read_file(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
+    Ok(read_versioned(path, limit)?.map(|(_, bytes)| bytes))
+}
+
+// Replacement is reserved for Studio's locked internal metadata. Game files
+// always move without replacement, including rollback and explicit resets.
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    atomic_write_checked(path, bytes, || Ok(()))
-}
-
-fn atomic_write_checked(
-    path: &Path,
-    bytes: &[u8],
-    before_rename: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
+    let replace = revision(path, FILE_LIMIT)?.is_some();
     let temp = path.with_file_name(format!(".nioh3-{}.tmp", uuid::Uuid::new_v4()));
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&temp)
-        .map_err(io)?;
+    let mut file = File::create_new(&temp).map_err(io)?;
+    let identity = file_id(&file)?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
     let result = written.map_err(io).and_then(|()| {
-        if read_file(&temp, FILE_LIMIT)?.as_deref().map(digest) != Some(digest(bytes)) {
+        if !revision(&temp, FILE_LIMIT)?
+            .is_some_and(|rev| rev.id == identity && rev.sha256 == digest(bytes))
+        {
             return Err(invalid("VISUAL_HASH_MISMATCH"));
         }
-        before_rename()?;
-        durable_rename(&temp, path).map_err(io)
+        durable_rename(&temp, path, replace).map_err(io)
     });
     if result.is_err() {
-        let _ = fs::remove_file(temp);
+        if let Ok(Some(rev)) = revision(&temp, FILE_LIMIT) {
+            if rev.id == identity {
+                let _ = discard_verified(&temp, &rev);
+            }
+        }
     }
     result
 }
 
 #[cfg(windows)]
-fn durable_rename(old: &Path, new: &Path) -> std::io::Result<()> {
+fn durable_rename(old: &Path, new: &Path, replace: bool) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
     };
     let old: Vec<_> = old.as_os_str().encode_wide().chain([0]).collect();
     let new: Vec<_> = new.as_os_str().encode_wide().chain([0]).collect();
-    let ok = unsafe {
-        MoveFileExW(
-            old.as_ptr(),
-            new.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
+    let flags = if replace {
+        MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING
+    } else {
+        MOVEFILE_WRITE_THROUGH
     };
+    let ok = unsafe { MoveFileExW(old.as_ptr(), new.as_ptr(), flags) };
     if ok == 0 {
         Err(std::io::Error::last_os_error())
     } else {
@@ -148,8 +285,78 @@ fn durable_rename(old: &Path, new: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn durable_rename(old: &Path, new: &Path) -> std::io::Result<()> {
-    fs::rename(old, new)
+fn durable_rename(old: &Path, new: &Path, replace: bool) -> std::io::Result<()> {
+    if replace {
+        return fs::rename(old, new);
+    }
+    fs::hard_link(old, new)?;
+    fs::remove_file(old)
+}
+
+fn move_verified(old: &Path, new: &Path, expected: &Revision) -> Result<(), String> {
+    let mut held = open_read(old)?.ok_or_else(changed)?;
+    if &stream_file(&mut held, FILE_LIMIT, &mut std::io::sink())? != expected {
+        return Err(changed());
+    }
+    durable_rename(old, new, false).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::AlreadyExists {
+            changed()
+        } else {
+            io(err)
+        }
+    })?;
+    if !matches!(revision(new, FILE_LIMIT), Ok(Some(ref actual)) if actual == expected) {
+        // Restore the exact displaced object only into an empty slot. If
+        // another writer already filled it, retain both objects for recovery.
+        let _ = durable_rename(new, old, false);
+        return Err(changed());
+    }
+    Ok(())
+}
+
+// Cleanup must never delete a replacement that arrived after inspection.
+fn discard_verified(path: &Path, expected: &Revision) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+        use windows_sys::Win32::{
+            Foundation::GENERIC_READ,
+            Storage::FileSystem::{
+                FileDispositionInfo, SetFileInformationByHandle, DELETE, FILE_DISPOSITION_INFO,
+                FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+            },
+        };
+        let mut file = OpenOptions::new()
+            .read(true)
+            .access_mode(GENERIC_READ | DELETE)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)
+            .map_err(io)?;
+        if &stream_file(&mut file, FILE_LIMIT, &mut std::io::sink())? != expected {
+            return Err(changed());
+        }
+        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        if unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                std::ptr::from_ref(&info).cast(),
+                std::mem::size_of_val(&info) as u32,
+            )
+        } == 0
+        {
+            return Err(io(std::io::Error::last_os_error()));
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        if revision(path, FILE_LIMIT)?.as_ref() != Some(expected) {
+            return Err(changed());
+        }
+        fs::remove_file(path).map_err(io)
+    }
 }
 
 fn u16_le(bytes: &[u8], at: usize) -> Option<u16> {
@@ -160,121 +367,222 @@ fn u32_le(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
 }
 
-fn pe_export(bytes: &[u8], expected: &[u8], text: Option<&[u8]>) -> bool {
-    let u32_at = |at: usize| u32_le(bytes, at).map(|v| v as usize);
-    let read = || {
-        (bytes.get(..2)? == b"MZ").then_some(())?;
-        let pe = u32_at(0x3c)?;
-        (bytes.get(pe..pe + 4)? == b"PE\0\0").then_some(())?;
-        (u16_le(bytes, pe + 4)? == 0x8664).then_some(())?;
-        (u16_le(bytes, pe + 22)? & 0x2000 != 0).then_some(())?;
-        let count = u16_le(bytes, pe + 6)? as usize;
-        let optional = pe + 24;
-        let optional_size = u16_le(bytes, pe + 20)? as usize;
-        (optional_size >= 120 && u16_le(bytes, optional)? == 0x20b).then_some(())?;
-        let sections = optional + optional_size;
-        let offset = |rva: usize| {
-            (0..count).find_map(|index| {
-                let section = sections + index * 40;
-                let start = u32_at(section + 12)?;
-                let delta = rva.checked_sub(start)?;
-                (delta < u32_at(section + 16)?).then_some(u32_at(section + 20)? + delta)
-            })
-        };
-        let matches_string = |at: usize, expected: &[u8]| {
-            bytes.get(at..at + expected.len()) == Some(expected)
-                && bytes.get(at + expected.len()) == Some(&0)
-        };
-        let export_rva = u32_at(optional + 112)?;
-        let exports = offset(export_rva)?;
-        let names = u32_at(exports + 32)?;
-        let names_count = u32_at(exports + 24)?.min(bytes.len() / 4);
-        let index = (0..names_count).find(|index| {
-            offset(names + index * 4)
-                .and_then(u32_at)
-                .and_then(offset)
-                .is_some_and(|name| matches_string(name, expected))
-        })?;
-        let Some(text) = text else { return Some(true) };
-
-        // These data exports hold pointers. The on-disk pointers are preferred-base
-        // virtual addresses, so resolve them through the file's section table.
-        let ordinals = u32_at(exports + 36)?;
-        let ordinal = usize::from(u16_le(bytes, offset(ordinals + index * 2)?)?);
-        (ordinal < u32_at(exports + 20)?).then_some(())?;
-        let functions = u32_at(exports + 28)?;
-        let pointer_rva = u32_at(offset(functions + ordinal * 4)?)?;
-        let export_size = u32_at(optional + 116)?;
-        (pointer_rva != 0 && !((export_rva..export_rva + export_size).contains(&pointer_rva)))
-            .then_some(())?;
-        let u64_at = |at: usize| Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?));
-        let pointer = u64_at(offset(pointer_rva)?)?;
-        let base = u64_at(optional + 24)?;
-        let text_rva = u32::try_from(pointer.checked_sub(base)?).ok()?;
-        Some(matches_string(offset(text_rva as usize)?, text))
-    };
-    read().unwrap_or(false)
+struct Section<'a> {
+    rva: usize,
+    end: usize,
+    raw: std::ops::Range<usize>,
+    data: &'a [u8],
+    executable: bool,
 }
 
-/// Extract the `VS_FIXEDFILEINFO` `FileVersion` (`"a.b.c.d"`) strictly from the
-/// PE `.rsrc` section without loading the DLL or scanning executable code.
-fn pe_file_version(bytes: &[u8]) -> Option<String> {
-    (bytes.get(..2)? == b"MZ").then_some(())?;
-    let pe = u32_le(bytes, 0x3c)? as usize;
-    (bytes.get(pe..pe + 4)? == b"PE\0\0").then_some(())?;
-    (u16_le(bytes, pe + 4)? == 0x8664).then_some(())?;
-    let count = u16_le(bytes, pe + 6)? as usize;
-    let optional = pe + 24;
-    let optional_size = u16_le(bytes, pe + 20)? as usize;
-    (optional_size >= 120 && u16_le(bytes, optional)? == 0x20b).then_some(())?;
-    let sections = optional + optional_size;
-    let rsrc = (0..count).find_map(|index| {
-        let section = sections.checked_add(index.checked_mul(40)?)?;
-        let name = bytes.get(section..section + 8)?;
-        if name != b".rsrc\0\0\0" {
+struct Pe<'a> {
+    sections: Vec<Section<'a>>,
+    directories: &'a [u8],
+    base: u64,
+}
+
+impl<'a> Pe<'a> {
+    fn parse(bytes: &'a [u8]) -> Option<Self> {
+        (bytes.starts_with(b"MZ") && bytes.len() as u64 <= FILE_LIMIT).then_some(())?;
+        let pe = u32_le(bytes, 0x3c)? as usize;
+        (pe >= 64 && bytes.get(pe..pe + 4)? == b"PE\0\0").then_some(())?;
+        (u16_le(bytes, pe + 4)? == 0x8664 && u16_le(bytes, pe + 22)? & 0x2000 != 0).then_some(())?;
+        let count = usize::from(u16_le(bytes, pe + 6)?);
+        (1..=96).contains(&count).then_some(())?;
+        let opt = pe + 24;
+        let table = opt + usize::from(u16_le(bytes, pe + 20)?);
+        let optional = bytes.get(opt..table)?;
+        (u16_le(optional, 0)? == 0x20b).then_some(())?;
+        let dirs = u32_le(optional, 108)? as usize;
+        (1..=16).contains(&dirs).then_some(())?;
+        let directories = optional.get(112..112 + dirs * 8)?;
+        let image_size = u32_le(optional, 56)? as usize;
+        let headers = u32_le(optional, 60)? as usize;
+        (headers >= table + count * 40 && headers <= bytes.len() && headers <= image_size)
+            .then_some(())?;
+        let base = u64::from_le_bytes(optional.get(24..32)?.try_into().ok()?);
+        let mut sections = Vec::with_capacity(count);
+        for header in bytes.get(table..table + count * 40)?.as_chunks::<40>().0 {
+            let size = u32_le(header, 8)? as usize;
+            let rva = u32_le(header, 12)? as usize;
+            let len = u32_le(header, 16)? as usize;
+            let offset = u32_le(header, 20)? as usize;
+            let end = rva.checked_add(size.max(len))?;
+            if rva < headers || size == 0 || end > image_size || (len != 0 && offset < headers) {
+                return None;
+            }
+            let raw = offset..offset.checked_add(len)?;
+            let data = bytes.get(raw.clone())?.get(..size.min(len))?;
+            sections.push(Section {
+                rva,
+                end,
+                raw,
+                data,
+                executable: u32_le(header, 36)? & 0x2000_0000 != 0,
+            });
+        }
+        sections.sort_unstable_by_key(|s| s.raw.start);
+        let mut last = 0;
+        for section in sections.iter().filter(|s| !s.raw.is_empty()) {
+            if section.raw.start < last {
+                return None;
+            }
+            last = section.raw.end;
+        }
+        sections.sort_unstable_by_key(|s| s.rva);
+        if sections.windows(2).any(|s| s[0].end > s[1].rva) {
             return None;
         }
-        let raw_size = u32_le(bytes, section + 16)? as usize;
-        let raw_ptr = u32_le(bytes, section + 20)? as usize;
-        bytes.get(raw_ptr..raw_ptr.checked_add(raw_size)?)
-    })?;
-    const FIXED_INFO_MAGIC: [u8; 4] = 0xFEEF_04BD_u32.to_le_bytes();
-    const FIXED_INFO_STRUC_VERSION: u32 = 0x0001_0000;
-    let mut pos = 0usize;
-    while pos + 52 <= rsrc.len() {
-        let Some(rel) = rsrc[pos..rsrc.len() - 48]
-            .windows(4)
-            .position(|window| window == FIXED_INFO_MAGIC)
-        else {
-            break;
-        };
-        let at = pos + rel;
-        if u32_le(rsrc, at + 4) == Some(FIXED_INFO_STRUC_VERSION) {
-            let ms = u32_le(rsrc, at + 8)?;
-            let ls = u32_le(rsrc, at + 12)?;
-            return Some(format!(
-                "{}.{}.{}.{}",
-                ms >> 16,
-                ms & 0xffff,
-                ls >> 16,
-                ls & 0xffff
-            ));
-        }
-        pos = at + 4;
+        Some(Self {
+            sections,
+            directories,
+            base,
+        })
     }
-    None
+
+    fn section(&self, rva: usize) -> Option<&Section<'a>> {
+        let index = self.sections.partition_point(|s| s.rva <= rva);
+        self.sections.get(index.checked_sub(1)?)
+    }
+
+    fn mapped(&self, rva: usize) -> Option<&'a [u8]> {
+        let section = self.section(rva)?;
+        section.data.get(rva - section.rva..)
+    }
+
+    fn directory(&self, index: usize) -> Option<(usize, &'a [u8])> {
+        let rva = u32_le(self.directories, index * 8)? as usize;
+        let size = u32_le(self.directories, index * 8 + 4)? as usize;
+        Some((rva, self.mapped(rva)?.get(..size)?))
+    }
+
+    fn export(&self, expected: &[u8], data_export: Option<&[u8]>) -> Option<()> {
+        const MAX_EXPORTS: usize = 8192;
+        let (start, dir) = self.directory(0)?;
+        let functions = u32_le(dir, 20)? as usize;
+        let names = u32_le(dir, 24)? as usize;
+        if !(1..=MAX_EXPORTS).contains(&functions) || !(1..=MAX_EXPORTS).contains(&names) {
+            return None;
+        }
+        let table = |field, len| self.mapped(u32_le(dir, field)? as usize)?.get(..len);
+        let addresses = table(28, functions * 4)?;
+        let strings = table(32, names * 4)?;
+        let ordinals = table(36, names * 2)?;
+        let mut found = None;
+        for index in 0..names {
+            let string = self.mapped(u32_le(strings, index * 4)? as usize)?;
+            let length = string.iter().take(1024).position(|&v| v == 0)?;
+            let ordinal = usize::from(u16_le(ordinals, index * 2)?);
+            let rva = u32_le(addresses, ordinal * 4)? as usize;
+            if &string[..length] != expected {
+                continue;
+            }
+            // Forwarders, null slots, duplicates and non-file-backed targets
+            // are not evidence of a callable entry point or a data pointer.
+            if found.is_some() || rva == 0 || (start..start + dir.len()).contains(&rva) {
+                return None;
+            }
+            let target = self.mapped(rva)?;
+            if let Some(text) = data_export {
+                let address = u64::from_le_bytes(target.get(..8)?.try_into().ok()?);
+                let text_rva = u32::try_from(address.checked_sub(self.base)?).ok()?;
+                let text_bytes = self.mapped(text_rva as usize)?;
+                if !text_bytes.starts_with(text) || text_bytes.get(text.len()) != Some(&0) {
+                    return None;
+                }
+            } else if !self.section(rva)?.executable || target.is_empty() {
+                return None;
+            }
+            found = Some(());
+        }
+        found
+    }
+
+    fn marker_count(&self, markers: &[&[u8]]) -> usize {
+        markers
+            .iter()
+            .filter(|marker| {
+                self.sections
+                    .iter()
+                    .any(|section| contains_subslice(section.data, marker))
+            })
+            .count()
+    }
+
+    // Walk RT_VERSION -> one ID -> one language. An ambiguous or malformed
+    // resource suppresses the optional badge, never authorizes a replacement.
+    fn file_version(&self) -> Option<String> {
+        let (root, resource) = self.directory(2)?;
+        let child = |at: usize, expected: Option<u32>, directory: bool| {
+            let count =
+                usize::from(u16_le(resource, at + 12)?) + usize::from(u16_le(resource, at + 14)?);
+            if count > 256 || (expected.is_none() && count != 1) {
+                return None;
+            }
+            let mut result = None;
+            for entry in resource
+                .get(at + 16..at + 16 + count * 8)?
+                .as_chunks::<8>()
+                .0
+            {
+                if expected.is_some_and(|id| u32_le(entry, 0) != Some(id)) {
+                    continue;
+                }
+                let offset = u32_le(entry, 4)?;
+                if result.is_some() || (offset >> 31 == 1) != directory {
+                    return None;
+                }
+                result = Some((offset & 0x7fff_ffff) as usize);
+            }
+            result
+        };
+        let ty = child(0, Some(16), true)?;
+        let id = child(ty, None, true)?;
+        let data = child(id, None, false)?;
+        let offset = (u32_le(resource, data)? as usize).checked_sub(root)?;
+        let size = u32_le(resource, data + 4)? as usize;
+        resource.get(data..data + 16)?;
+        let info = resource.get(offset..offset.checked_add(size)?)?;
+        let info = info.get(..usize::from(u16_le(info, 0)?))?;
+        if u16_le(info, 2)? != 52 || u16_le(info, 4)? != 0 {
+            return None;
+        }
+        for (i, unit) in "VS_VERSION_INFO\0".encode_utf16().enumerate() {
+            if u16_le(info, 6 + 2 * i)? != unit {
+                return None;
+            }
+        }
+        let fixed = info.get(40..92)?;
+        if u32_le(fixed, 0)? != 0xFEEF_04BD || u32_le(fixed, 4)? != 0x0001_0000 {
+            return None;
+        }
+        let ms = u32_le(fixed, 8)?;
+        let ls = u32_le(fixed, 12)?;
+        Some(format!(
+            "{}.{}.{}.{}",
+            ms >> 16,
+            ms & 0xffff,
+            ls >> 16,
+            ls & 0xffff
+        ))
+    }
 }
 
+#[cfg(test)]
 fn reshade(bytes: &[u8]) -> bool {
-    pe_export(bytes, b"ReShadeRegisterAddon", None)
+    Pe::parse(bytes)
+        .and_then(|pe| pe.export(b"ReShadeRegisterAddon", None))
+        .is_some()
 }
+
 fn addon(bytes: &[u8]) -> bool {
-    pe_export(bytes, b"NAME", Some(b"RenoDX for Nioh 3 SDR"))
-        && pe_export(
-            bytes,
-            b"DESCRIPTION",
-            Some(b"Nioh 3 Studio native SDR controls"),
-        )
+    let Some(pe) = Pe::parse(bytes) else {
+        return false;
+    };
+    pe.export(b"NAME", Some(b"RenoDX for Nioh 3 SDR")).is_some()
+        && pe
+            .export(b"DESCRIPTION", Some(b"Nioh 3 Studio native SDR controls"))
+            .is_some()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -303,24 +611,21 @@ impl DxgiStatus {
             return Self::Missing;
         };
         let sha256 = digest(bytes);
-        if !reshade(bytes) {
+        let Some(pe) = Pe::parse(bytes) else {
+            return Self::UnknownNonReshade { sha256 };
+        };
+        if pe.export(b"ReShadeRegisterAddon", None).is_none() {
             return Self::UnknownNonReshade { sha256 };
         }
-        let version = pe_file_version(bytes);
-        if RESHADE_LIMITED_MARKERS
-            .iter()
-            .any(|marker| contains_subslice(bytes, marker))
-        {
-            return Self::ReshadeStandard { sha256, version };
+        let version = pe.file_version();
+        match (
+            pe.marker_count(&RESHADE_LIMITED_MARKERS),
+            pe.marker_count(&RESHADE_FULL_ADDON_MARKERS),
+        ) {
+            (2, 0) => Self::ReshadeStandard { sha256, version },
+            (0, 2) => Self::ReshadeAddon { sha256, version },
+            _ => Self::ReshadeUnknownFlavor { sha256, version },
         }
-        if RESHADE_FULL_ADDON_MARKERS
-            .iter()
-            .any(|marker| contains_subslice(bytes, marker))
-            || sha256.eq_ignore_ascii_case(install_source::RESHADE_MANIFEST.dll_sha256)
-        {
-            return Self::ReshadeAddon { sha256, version };
-        }
-        Self::ReshadeUnknownFlavor { sha256, version }
     }
 }
 
@@ -353,30 +658,272 @@ struct OtherAddon {
     sha256: String,
 }
 
-fn other_addons(game: &Path) -> Result<Vec<OtherAddon>, String> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum LoaderConflict {
+    CustomPath,
+    Disabled,
+    InvalidConfig,
+}
+
+#[derive(Default, Debug, Serialize)]
+struct Loader {
+    conflict: Option<LoaderConflict>,
+    addon_path: Option<String>,
+    revision: Option<Revision>,
+}
+
+fn normalize_dir_for_compare(raw: &str) -> String {
+    let trimmed = raw
+        .trim()
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(raw.trim());
+    let stripped = trimmed
+        .strip_prefix(r"\\?\")
+        .or_else(|| trimmed.strip_prefix("//?/"))
+        .unwrap_or(trimmed);
+    let normalized = stripped.replace('/', "\\");
+    let trimmed_end = normalized.trim_end_matches('\\');
+    if trimmed_end.is_empty() && !normalized.is_empty() {
+        "\\".into()
+    } else if cfg!(windows) {
+        trimmed_end.to_ascii_lowercase()
+    } else {
+        trimmed_end.to_owned()
+    }
+}
+
+fn is_same_game_dir(value: &str, game: &Path) -> bool {
+    let candidate = normalize_dir_for_compare(value);
+    if candidate.is_empty() {
+        return false;
+    }
+    let matches_path = |path: &Path| {
+        path.to_str()
+            .is_some_and(|text| normalize_dir_for_compare(text) == candidate)
+    };
+    matches_path(game) || game.canonicalize().is_ok_and(|canon| matches_path(&canon))
+}
+
+fn parse_ini(bytes: &[u8], game: &Path) -> Result<Loader, LoaderConflict> {
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    if bytes.contains(&0) {
+        return Err(LoaderConflict::InvalidConfig);
+    }
+    let mut loader = Loader::default();
+    let mut in_addon = false;
+    let mut disabled = false;
+    for raw_line in bytes.split(|&b| b == b'\n') {
+        let line = raw_line
+            .strip_suffix(b"\r")
+            .unwrap_or(raw_line)
+            .trim_ascii();
+        if line.is_empty() || matches!(line[0], b';' | b'#') {
+            continue;
+        }
+        if let Some(section) = line.strip_prefix(b"[") {
+            let pos = section
+                .iter()
+                .position(|&b| b == b']')
+                .ok_or(LoaderConflict::InvalidConfig)?;
+            let trailing = section[pos + 1..].trim_ascii();
+            if !trailing.is_empty() && !matches!(trailing[0], b';' | b'#') {
+                return Err(LoaderConflict::InvalidConfig);
+            }
+            in_addon = section[..pos].trim_ascii().eq_ignore_ascii_case(b"ADDON");
+            continue;
+        }
+        if !in_addon {
+            continue;
+        }
+        let text = std::str::from_utf8(line).map_err(|_| LoaderConflict::InvalidConfig)?;
+        let (key, raw) = text.split_once('=').ok_or(LoaderConflict::InvalidConfig)?;
+        let value = raw.trim();
+        if key.trim().eq_ignore_ascii_case("AddonPath") {
+            if loader.addon_path.is_some() {
+                return Err(LoaderConflict::InvalidConfig);
+            }
+            loader.addon_path = Some(value.into());
+            // Any custom search root needs review. Do not enumerate or move
+            // files outside the game directory, or rewrite the user's INI.
+            if !matches!(value, "" | "." | ".\\" | "./") && !is_same_game_dir(value, game) {
+                loader.conflict = Some(LoaderConflict::CustomPath);
+            }
+        } else if key.trim().eq_ignore_ascii_case("DisabledAddons") {
+            if disabled {
+                return Err(LoaderConflict::InvalidConfig);
+            }
+            disabled = true;
+            if value.split([',', ';', '@']).map(str::trim).any(|part| {
+                let part = part.trim_matches('"');
+                part.eq_ignore_ascii_case(ADDON)
+                    || part.eq_ignore_ascii_case("RenoDX for Nioh 3 SDR")
+            }) {
+                loader.conflict = Some(LoaderConflict::Disabled);
+            }
+        }
+    }
+    Ok(loader)
+}
+
+fn loader_config(game: &Path) -> Loader {
+    match read_versioned(&game.join("ReShade.ini"), 1024 * 1024) {
+        Ok(None) => Loader::default(),
+        Ok(Some((rev, bytes))) => {
+            let mut loader = parse_ini(&bytes, game).unwrap_or_else(|conflict| Loader {
+                conflict: Some(conflict),
+                ..Default::default()
+            });
+            loader.revision = Some(rev);
+            loader
+        }
+        Err(_) => Loader {
+            conflict: Some(LoaderConflict::InvalidConfig),
+            ..Default::default()
+        },
+    }
+}
+
+fn addon_inventory(game: &Path) -> Result<Vec<(String, Revision)>, String> {
     let mut found = Vec::new();
+    let mut total = 0;
+    let mut names = std::collections::BTreeSet::new();
     for entry in fs::read_dir(game).map_err(io)? {
         let entry = entry.map_err(io)?;
-        let name = entry.file_name().into_string().map_err(io_name)?;
-        if !name.to_ascii_lowercase().ends_with(".addon64") || name.eq_ignore_ascii_case(ADDON) {
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| invalid("VISUAL_FILE_INVALID"))?;
+        let lower = name.to_lowercase();
+        if !(lower.ends_with(".addon") || lower.ends_with(".addon64")) || lower == ADDON {
             continue;
         }
         transaction::checked_name(&name)?;
-        let bytes =
-            read_file(&entry.path(), FILE_LIMIT)?.ok_or_else(|| invalid("VISUAL_FILES_CHANGED"))?;
-        found.push(OtherAddon {
-            name,
-            sha256: digest(&bytes),
-        });
+        if found.len() >= transaction::MAX_FILES - 2 || !names.insert(lower) {
+            return Err(invalid("VISUAL_FILE_INVALID"));
+        }
+        let rev = revision(
+            &entry.path(),
+            FILE_LIMIT.min(transaction::MAX_TOTAL - total),
+        )?
+        .ok_or_else(changed)?;
+        total += rev.len;
+        found.push((name, rev));
     }
-    found.sort_by(|a, b| a.name.cmp(&b.name));
+    found.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(found)
 }
 
-fn io_name(_: std::ffi::OsString) -> String {
-    invalid("VISUAL_FILE_INVALID")
+fn public_addons(others: &[(String, Revision)]) -> Vec<OtherAddon> {
+    others
+        .iter()
+        .map(|(name, rev)| OtherAddon {
+            name: name.clone(),
+            sha256: rev.sha256.clone(),
+        })
+        .collect()
 }
 
+#[cfg(test)]
+fn other_addons(game: &Path) -> Result<Vec<OtherAddon>, String> {
+    Ok(public_addons(&addon_inventory(game)?))
+}
+
+#[derive(Serialize)]
+struct Inventory {
+    dxgi: Option<Revision>,
+    addon: Option<Revision>,
+    others: Vec<(String, Revision)>,
+    loader: Loader,
+    settings: settings::Inspection,
+}
+
+impl Inventory {
+    fn read(game: &Path) -> Result<Self, String> {
+        let dxgi = revision(&game.join(DXGI), FILE_LIMIT)?;
+        let addon = revision(&game.join(ADDON), FILE_LIMIT)?;
+        let others = addon_inventory(game)?;
+        let total = dxgi
+            .iter()
+            .chain(&addon)
+            .chain(others.iter().map(|(_, rev)| rev))
+            .map(|rev| rev.len)
+            .sum::<u64>();
+        if total > transaction::MAX_TOTAL {
+            return Err(invalid("VISUAL_FILE_INVALID"));
+        }
+        Ok(Self {
+            dxgi,
+            addon,
+            others,
+            loader: loader_config(game),
+            settings: settings::inspect(game),
+        })
+    }
+
+    fn classify(
+        &self,
+        game: &Path,
+        managed_hash: Option<&str>,
+    ) -> Result<(DxgiStatus, AddonStatus), String> {
+        let bytes = |name: &str, expected: &Option<Revision>| {
+            let read = read_versioned(&game.join(name), FILE_LIMIT)?;
+            if read.as_ref().map(|(rev, _)| rev) != expected.as_ref() {
+                return Err(changed());
+            }
+            Ok(read.map(|(_, bytes)| bytes))
+        };
+        let dxgi = DxgiStatus::new(bytes(DXGI, &self.dxgi)?.as_deref());
+        let addon = AddonStatus::new(bytes(ADDON, &self.addon)?.as_deref(), managed_hash);
+        Ok((dxgi, addon))
+    }
+
+    fn consent(&self, options: &InstallOptions) -> Result<(), String> {
+        if self.loader.conflict.is_some() {
+            return Err(invalid("VISUAL_LOADER_CONFLICT"));
+        }
+        verify_other_addons_consent(&public_addons(&self.others), &options.move_other_addons)
+    }
+
+    fn guard(
+        &self,
+        game: &Path,
+        after_removals: bool,
+        write_dxgi: bool,
+        write_addon: bool,
+    ) -> Result<(), String> {
+        let loader = loader_config(game);
+        if loader.conflict.is_some() || loader.revision != self.loader.revision {
+            return Err(changed());
+        }
+        let others = addon_inventory(game)?;
+        if (after_removals && !others.is_empty()) || (!after_removals && others != self.others) {
+            return Err(changed());
+        }
+        if (!after_removals || !write_dxgi) && revision(&game.join(DXGI), FILE_LIMIT)? != self.dxgi
+        {
+            return Err(changed());
+        }
+        if (!after_removals || !write_addon)
+            && revision(&game.join(ADDON), FILE_LIMIT)? != self.addon
+        {
+            return Err(changed());
+        }
+        let current = settings::inspect(game);
+        if current.status != self.settings.status || current.revision != self.settings.revision {
+            return Err(changed());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn pids() -> Result<Vec<u32>, String> {
+    live::process_ids()
+}
+
+#[cfg(not(windows))]
 fn pids() -> Result<Vec<u32>, String> {
     nioh3_runtime::discover_process_ids(nioh3_runtime::GAME_IMAGE_NAME)
         .map_err(|_| invalid("VISUAL_GAME_STATE_UNKNOWN"))
@@ -442,101 +989,368 @@ impl QuickInstallOptions {
 struct QuickInstallPreflight {
     need_reshade: bool,
     need_addon: bool,
-    addon_was_missing: bool,
 }
 
 fn verify_other_addons_consent(
     others: &[OtherAddon],
     consented: &[OtherAddon],
 ) -> Result<(), String> {
-    if others.len() != consented.len()
-        || others.iter().any(|other| {
-            !consented
-                .iter()
-                .any(|consent| consent.name == other.name && consent.sha256 == other.sha256)
-        })
+    if others.len() != consented.len() || consented.len() > transaction::MAX_FILES {
+        return Err(invalid("VISUAL_OTHER_ADDONS_CONSENT"));
+    }
+    let index: HashMap<_, _> = consented
+        .iter()
+        .map(|row| (row.name.as_str(), row.sha256.as_str()))
+        .collect();
+    if index.len() != consented.len()
+        || others
+            .iter()
+            .any(|row| index.get(row.name.as_str()).copied() != Some(row.sha256.as_str()))
     {
         return Err(invalid("VISUAL_OTHER_ADDONS_CONSENT"));
     }
     Ok(())
 }
 
-fn preflight_quick_install(
-    game: &Path,
-    options: &QuickInstallOptions,
-    reshade_manifest: &install_source::ReshadeManifest,
-    renodx_manifest: &install_source::RenodxManifest,
-) -> Result<QuickInstallPreflight, String> {
-    let current_dxgi = read_file(&game.join(DXGI), FILE_LIMIT)?;
-    let dxgi_status = DxgiStatus::new(current_dxgi.as_deref());
-    if let DxgiStatus::UnknownNonReshade { sha256 } = &dxgi_status {
-        if options.confirm_replace_unknown_dxgi.as_ref() != Some(sha256) {
+fn require_dxgi_consent(status: &DxgiStatus, consent: Option<&String>) -> Result<(), String> {
+    if let DxgiStatus::UnknownNonReshade { sha256 }
+    | DxgiStatus::ReshadeUnknownFlavor { sha256, .. } = status
+    {
+        if consent != Some(sha256) {
             return Err(invalid("VISUAL_CONFIRM_DXGI"));
         }
     }
+    Ok(())
+}
 
-    let current_addon = read_file(&game.join(ADDON), FILE_LIMIT)?;
-    let addon_status = AddonStatus::new(current_addon.as_deref(), None);
-    if let AddonStatus::Unrecognized { sha256 } = &addon_status {
-        if options.confirm_replace_unknown_addon.as_ref() != Some(sha256) {
-            return Err(invalid("VISUAL_CONFIRM_ADDON"));
+fn require_addon_consent(
+    status: &AddonStatus,
+    consent: Option<&String>,
+    incoming: &str,
+) -> Result<(), String> {
+    let review = match status {
+        AddonStatus::Unrecognized { sha256 } => Some(sha256),
+        AddonStatus::Installed {
+            sha256,
+            managed: false,
+        } if !sha256.eq_ignore_ascii_case(incoming)
+            && !sha256.eq_ignore_ascii_case(install_source::RENODX_MANIFEST.sha256) =>
+        {
+            Some(sha256)
         }
+        AddonStatus::Missing | AddonStatus::Installed { .. } => None,
+    };
+    if review.is_some() && review != consent {
+        return Err(invalid("VISUAL_CONFIRM_ADDON"));
     }
+    Ok(())
+}
 
-    let others = other_addons(game)?;
-    verify_other_addons_consent(&others, &options.move_other_addons)?;
-
-    let need_reshade = match &dxgi_status {
+fn quick_plan(
+    files: &Inventory,
+    dxgi: &DxgiStatus,
+    addon: &AddonStatus,
+    options: &QuickInstallOptions,
+    reshade: &install_source::ReshadeManifest,
+    renodx: &install_source::RenodxManifest,
+) -> Result<QuickInstallPreflight, String> {
+    require_dxgi_consent(dxgi, options.confirm_replace_unknown_dxgi.as_ref())?;
+    require_addon_consent(
+        addon,
+        options.confirm_replace_unknown_addon.as_ref(),
+        renodx.sha256,
+    )?;
+    files.consent(&options.as_install_options())?;
+    let need_reshade = match dxgi {
         DxgiStatus::ReshadeAddon { sha256, .. } => {
-            options.force_update_reshade
-                && !sha256.eq_ignore_ascii_case(reshade_manifest.dll_sha256)
+            options.force_update_reshade && !sha256.eq_ignore_ascii_case(reshade.dll_sha256)
         }
         DxgiStatus::Missing
         | DxgiStatus::ReshadeStandard { .. }
         | DxgiStatus::ReshadeUnknownFlavor { .. }
         | DxgiStatus::UnknownNonReshade { .. } => true,
     };
-
-    let need_addon = match &addon_status {
+    let need_addon = match addon {
         AddonStatus::Installed { sha256, .. } => {
-            options.force_update_addon
-                || (install_source::is_valid_sha256_hex(renodx_manifest.sha256)
-                    && !sha256.eq_ignore_ascii_case(renodx_manifest.sha256))
+            options.force_update_addon || !sha256.eq_ignore_ascii_case(renodx.sha256)
         }
         AddonStatus::Missing | AddonStatus::Unrecognized { .. } => true,
     };
-
     Ok(QuickInstallPreflight {
         need_reshade,
         need_addon,
-        addon_was_missing: matches!(addon_status, AddonStatus::Missing),
     })
 }
 
-fn apply_quick_install_commit(
-    store: &Store,
-    options: &QuickInstallOptions,
+fn install_plans(
+    files: &Inventory,
+    current: &(DxgiStatus, AddonStatus),
+    options: &InstallOptions,
     dxgi: Option<Vec<u8>>,
     sdr: Option<Vec<u8>>,
-    addon_was_missing: bool,
+) -> Result<Vec<Plan>, String> {
+    if dxgi.is_some() {
+        require_dxgi_consent(&current.0, options.confirm_replace_unknown_dxgi.as_ref())?;
+    } else if !matches!(current.0, DxgiStatus::ReshadeAddon { .. }) {
+        return Err(invalid("VISUAL_RESHADE_REQUIRED"));
+    }
+    if let Some(bytes) = &sdr {
+        require_addon_consent(
+            &current.1,
+            options.confirm_replace_unknown_addon.as_ref(),
+            &digest(bytes),
+        )?;
+    } else if !matches!(current.1, AddonStatus::Installed { .. }) {
+        return Err(invalid("VISUAL_ADDON_REQUIRED"));
+    }
+    files.consent(options)?;
+    // Remove only the exact consented inventory before enabling Full.
+    let mut plans: Vec<_> = files
+        .others
+        .iter()
+        .map(|(name, rev)| Plan {
+            name: name.clone(),
+            expected: Some(rev.clone()),
+            bytes: None,
+        })
+        .collect();
+    if let Some(bytes) = sdr {
+        plans.push(Plan {
+            name: ADDON.into(),
+            expected: files.addon.clone(),
+            bytes: Some(bytes),
+        });
+    }
+    if let Some(bytes) = dxgi {
+        plans.push(Plan {
+            name: DXGI.into(),
+            expected: files.dxgi.clone(),
+            bytes: Some(bytes),
+        });
+    }
+    Ok(plans)
+}
+
+fn commit_install(
+    store: &Store,
+    files: &Inventory,
+    plans: Vec<Plan>,
+    quick: bool,
     check_stopped: &impl Fn() -> Result<(), String>,
-) -> Result<(), String> {
-    check_stopped()?;
-    store.recover(check_stopped)?;
-    let install_options = options.as_install_options();
-    let plans = plan_install(&store.game, &install_options, dxgi, sdr)?;
-    store.apply(plans, false, check_stopped)?;
-    let loaded = settings::load(&store.game);
-    let should_apply_preset_one =
-        addon_was_missing || loaded.is_err() || matches!(loaded, Ok(None));
-    if should_apply_preset_one {
-        let preset_one = settings::Settings::preset(settings::Preset::One);
-        settings::save(&store.game, &preset_one)?;
+) -> Result<transaction::Receipt, String> {
+    let changes = |name: &str| {
+        plans.iter().any(|p| {
+            p.name == name
+                && p.bytes.as_deref().map(digest) != p.expected.as_ref().map(|r| r.sha256.clone())
+        })
+    };
+    let (write_dxgi, write_addon) = (changes(DXGI), changes(ADDON));
+    let mut receipt = store.apply_checked(
+        plans,
+        false,
+        quick && files.settings.status != settings::Status::Valid,
+        check_stopped,
+        &|after| files.guard(&store.game, after, write_dxgi, write_addon),
+    )?;
+    // The durable commit already includes the outstanding initialization.
+    // A failed retry leaves active ownership and the Restore action intact.
+    if quick
+        && receipt.settings_pending
+        && settings::initialize(&store.game, &files.settings).is_ok()
+    {
+        if let Ok(done) = store.settings_done() {
+            receipt = done;
+        }
+    }
+    Ok(receipt)
+}
+
+#[derive(Clone, Deserialize)]
+struct VisualAddonRequest {
+    #[serde(default)]
+    inspection_token: Option<String>,
+    #[serde(flatten)]
+    action: Request,
+}
+
+#[derive(Serialize)]
+struct VisualAddonInspection {
+    inspection_token: String,
+    #[serde(flatten)]
+    fields: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct Target {
+    executable: PathBuf,
+    executable_id: FileId,
+    len: u64,
+    modified: std::time::SystemTime,
+    directory: FileId,
+    profile: PathBuf,
+    selection: Option<Revision>,
+    version: String,
+}
+
+impl Target {
+    fn resolve(profile: &Path) -> Result<Option<Self>, String> {
+        let selection = profile.join("game-install.json");
+        let before = revision(&selection, 16384)?;
+        let install = crate::game_install::inspect(profile)?;
+        let Some(path) = install["executable"].as_str() else {
+            return Ok(None);
+        };
+        let version = install["file_version"]
+            .as_str()
+            .filter(|_| install["identity_error"].is_null())
+            .ok_or_else(|| invalid("VISUAL_GAME_DIR_REQUIRED"))?;
+        let target = Self::capture(profile, Path::new(path), version)?;
+        if target.selection != before {
+            return Err(changed());
+        }
+        Ok(Some(target))
+    }
+
+    fn capture(profile: &Path, path: &Path, version: &str) -> Result<Self, String> {
+        reject_links(path)?;
+        let executable = path.canonicalize().map_err(io)?;
+        let game = executable.parent().ok_or_else(changed)?;
+        let file = open_read(&executable)?.ok_or_else(changed)?;
+        let meta = file.metadata().map_err(io)?;
+        if !meta.is_file()
+            || !executable.file_name().is_some_and(|name| {
+                name.to_string_lossy()
+                    .eq_ignore_ascii_case(nioh3_runtime::GAME_IMAGE_NAME)
+            })
+        {
+            return Err(invalid("VISUAL_GAME_DIR_REQUIRED"));
+        }
+        Ok(Self {
+            directory: file_id(&hold_directory(game)?)?,
+            executable,
+            executable_id: file_id(&file)?,
+            len: meta.len(),
+            modified: meta.modified().map_err(io)?,
+            version: version.into(),
+            profile: profile.canonicalize().map_err(io)?,
+            selection: revision(&profile.join("game-install.json"), 16384)?,
+        })
+    }
+
+    fn open(&self, root: &Path) -> Result<Store, String> {
+        let game = self.executable.parent().ok_or_else(changed)?;
+        let store = Store::open_profile(game.to_owned(), &self.profile, root)?;
+        if self.directory != store.directory || Self::resolve(&self.profile)?.as_ref() != Some(self)
+        {
+            return Err(changed());
+        }
+        Ok(store)
+    }
+}
+
+fn token(target: &Target, store: &Store, files: &Inventory) -> Result<String, String> {
+    Ok(digest(
+        &serde_json::to_vec(&(target, store.revision()?, files)).map_err(io)?,
+    ))
+}
+
+fn verify_token(supplied: Option<&str>, actual: &str) -> Result<(), String> {
+    if supplied.is_some_and(|requested| requested != actual) {
+        return Err(changed());
     }
     Ok(())
 }
 
-#[derive(Deserialize)]
+#[derive(Default)]
+struct Sources {
+    dxgi: Option<Vec<u8>>,
+    sdr: Option<Vec<u8>>,
+}
+
+struct Prepared {
+    token: String,
+    target: Target,
+    sources: Sources,
+    download: Option<QuickInstallPreflight>,
+}
+
+fn preflight(
+    profile: &Path,
+    root: &Path,
+    request: &VisualAddonRequest,
+) -> Result<Prepared, String> {
+    stopped()?;
+    let target = match Target::resolve(profile) {
+        Ok(Some(target)) => target,
+        _ if request.inspection_token.is_some() => return Err(changed()),
+        Ok(None) => return Err(invalid("VISUAL_GAME_DIR_REQUIRED")),
+        Err(error) => return Err(error),
+    };
+    let store = target.open(root)?;
+    if store.receipt()?.pending_recovery {
+        if let Some(supplied) = &request.inspection_token {
+            verify_token(
+                Some(supplied),
+                &token(&target, &store, &Inventory::read(&store.game)?)?,
+            )?;
+            // A token-bearing caller must explicitly recover, then inspect
+            // again. Automatic recovery would invalidate its own consent.
+            return Err(invalid("VISUAL_RECOVERY_REQUIRED"));
+        }
+        store.recover(&|| {
+            if Target::resolve(profile)?.as_ref() != Some(&target) {
+                return Err(changed());
+            }
+            stopped()
+        })?;
+    }
+    let files = Inventory::read(&store.game)?;
+    let token = token(&target, &store, &files)?;
+    verify_token(request.inspection_token.as_deref(), &token)?;
+    let active = store.active()?;
+    let drift = store.drift(active.as_ref())?;
+    if !drift.modified.is_empty() {
+        return Err(changed());
+    }
+    let mut sources = Sources::default();
+    let download = if let Request::QuickInstall { options } = &request.action {
+        let managed = active.as_ref().and_then(|m| store.managed_hash(m, ADDON));
+        let (dxgi, addon) = files.classify(&store.game, managed)?;
+        let mut plan = quick_plan(
+            &files,
+            &dxgi,
+            &addon,
+            options,
+            &install_source::RESHADE_MANIFEST,
+            &install_source::RENODX_MANIFEST,
+        )?;
+        if let Some(manifest) = &active {
+            for name in drift.missing {
+                if name.eq_ignore_ascii_case(DXGI) && !options.force_update_reshade {
+                    sources.dxgi = Some(store.repair_bytes(manifest, DXGI)?);
+                    plan.need_reshade = false;
+                } else if name.eq_ignore_ascii_case(ADDON) && !options.force_update_addon {
+                    sources.sdr = Some(store.repair_bytes(manifest, ADDON)?);
+                    plan.need_addon = false;
+                }
+            }
+        }
+        Some(plan)
+    } else {
+        let options =
+            request_options(&request.action).ok_or_else(|| invalid("VISUAL_REQUEST_INVALID"))?;
+        files.consent(options)?;
+        None
+    };
+    Ok(Prepared {
+        token,
+        target,
+        sources,
+        download,
+    })
+}
+
+#[derive(Clone, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 enum Request {
     Inspect,
@@ -569,76 +1383,87 @@ pub(crate) async fn request(
     root: &Path,
     value: Value,
 ) -> Result<Value, String> {
-    let request: Request =
+    let request: VisualAddonRequest =
         serde_json::from_value(value).map_err(|_| invalid("VISUAL_REQUEST_INVALID"))?;
-    let mut dxgi = None;
-    let mut sdr = None;
-    let mut quick_addon_was_missing = false;
+    let profile = profile.to_owned();
+    let root = root.to_owned();
+    let mut sources = Sources::default();
+    let mut captured = None;
 
-    if let Request::QuickInstall { options } = &request {
-        let profile_check = profile.to_owned();
-        let root_check = root.to_owned();
-        let options_check = options.clone();
-        let preflight = tokio::task::spawn_blocking(move || {
-            stopped()?;
-            let install = crate::game_install::inspect(&profile_check)?;
-            let executable = install["executable"]
-                .as_str()
-                .map(PathBuf::from)
-                .ok_or_else(|| invalid("VISUAL_GAME_DIR_REQUIRED"))?;
-            let executable = fs::canonicalize(executable).map_err(io)?;
-            let game = executable
-                .parent()
-                .ok_or_else(|| invalid("VISUAL_GAME_DIR_REQUIRED"))?;
-            let store = Store::open(game.to_owned(), &root_check)?;
-            store.recover(&stopped)?;
-            preflight_quick_install(
-                game,
-                &options_check,
-                &install_source::RESHADE_MANIFEST,
-                &install_source::RENODX_MANIFEST,
-            )
-        })
-        .await
-        .map_err(io)??;
-
-        quick_addon_was_missing = preflight.addon_was_missing;
-        match (preflight.need_reshade, preflight.need_addon) {
-            (true, true) => {
-                let (reshade_bytes, addon_bytes) = tokio::try_join!(
-                    install_source::download_reshade_addon(&install_source::RESHADE_MANIFEST),
-                    install_source::download_pinned_renodx(&install_source::RENODX_MANIFEST),
-                )?;
-                dxgi = Some(reshade_bytes);
-                sdr = Some(addon_bytes);
+    if matches!(
+        request.action,
+        Request::QuickInstall { .. } | Request::Install { .. } | Request::Update { .. }
+    ) {
+        let (profile_check, root_check) = (profile.clone(), root.clone());
+        let for_check = request.clone();
+        // No disk or live lock survives a network request or native file picker.
+        let prepared =
+            tokio::task::spawn_blocking(move || preflight(&profile_check, &root_check, &for_check))
+                .await
+                .map_err(io)??;
+        captured = Some((prepared.target, prepared.token));
+        sources = prepared.sources;
+        if let Some(plan) = prepared.download {
+            match (plan.need_reshade, plan.need_addon) {
+                (true, true) => {
+                    let (dxgi, sdr) = tokio::try_join!(
+                        install_source::download_reshade_addon(&install_source::RESHADE_MANIFEST),
+                        install_source::download_pinned_renodx(&install_source::RENODX_MANIFEST),
+                    )?;
+                    sources.dxgi = Some(dxgi);
+                    sources.sdr = Some(sdr);
+                }
+                (true, false) => {
+                    sources.dxgi = Some(
+                        install_source::download_reshade_addon(&install_source::RESHADE_MANIFEST)
+                            .await?,
+                    )
+                }
+                (false, true) => {
+                    sources.sdr = Some(
+                        install_source::download_pinned_renodx(&install_source::RENODX_MANIFEST)
+                            .await?,
+                    )
+                }
+                (false, false) => {}
             }
-            (true, false) => {
-                dxgi = Some(
-                    install_source::download_reshade_addon(&install_source::RESHADE_MANIFEST)
-                        .await?,
-                );
+        } else if let Some(options) = request_options(&request.action) {
+            if options.import_addon && options.download.is_some() {
+                return Err(invalid("VISUAL_REQUEST_INVALID"));
             }
-            (false, true) => {
-                sdr = Some(
-                    install_source::download_pinned_renodx(&install_source::RENODX_MANIFEST)
-                        .await?,
-                );
+            if options.import_reshade {
+                let handle = app.clone();
+                sources.dxgi = tokio::task::spawn_blocking(move || {
+                    pick(&handle, "ReShade64.dll / dxgi.dll", "dll")
+                })
+                .await
+                .map_err(io)??;
+                if sources.dxgi.is_none() {
+                    return Ok(Value::Null);
+                }
             }
-            (false, false) => {}
+            if options.import_addon {
+                let handle = app.clone();
+                sources.sdr = tokio::task::spawn_blocking(move || {
+                    pick(&handle, "RenoDX SDR add-on", "addon64")
+                })
+                .await
+                .map_err(io)??;
+                if sources.sdr.is_none() {
+                    return Ok(Value::Null);
+                }
+            } else if let Some(download) = &options.download {
+                sources.sdr = Some(download_asset(download).await?);
+            }
         }
-    } else if let Some(options) = request_options(&request) {
-        stopped()?;
-        if options.import_addon && options.download.is_some() {
-            return Err(invalid("VISUAL_REQUEST_INVALID"));
-        }
-        if options.import_reshade {
-            let Some(bytes) = pick(app, "ReShade64.dll / dxgi.dll", "dll")? else {
-                return Ok(Value::Null);
-            };
-            match DxgiStatus::new(Some(&bytes)) {
+    }
+    tokio::task::spawn_blocking(move || {
+        // Parse all local/imported payloads before taking the commit lock.
+        if let Some(bytes) = &sources.dxgi {
+            match DxgiStatus::new(Some(bytes)) {
                 DxgiStatus::ReshadeAddon { .. } => {}
                 DxgiStatus::ReshadeStandard { .. } => {
-                    return Err(invalid("VISUAL_RESHADE_STANDARD_UNSUPPORTED"));
+                    return Err(invalid("VISUAL_RESHADE_STANDARD_UNSUPPORTED"))
                 }
                 DxgiStatus::Missing
                 | DxgiStatus::ReshadeUnknownFlavor { .. }
@@ -646,24 +1471,11 @@ pub(crate) async fn request(
                     return Err(invalid("VISUAL_RESHADE_INVALID"));
                 }
             }
-            dxgi = Some(bytes);
         }
-        if options.import_addon {
-            let Some(bytes) = pick(app, "RenoDX SDR add-on", "addon64")? else {
-                return Ok(Value::Null);
-            };
-            sdr = Some(bytes);
-        } else if let Some(download) = &options.download {
-            sdr = Some(download_asset(download).await?);
-        }
-        if sdr.as_deref().is_some_and(|bytes| !addon(bytes)) {
+        if sources.sdr.as_deref().is_some_and(|bytes| !addon(bytes)) {
             return Err(invalid("VISUAL_ADDON_INVALID"));
         }
-    }
-    let profile = profile.to_owned();
-    let root = root.to_owned();
-    tokio::task::spawn_blocking(move || {
-        run(&profile, &root, request, dxgi, sdr, quick_addon_was_missing)
+        run(&profile, &root, request, sources, captured)
     })
     .await
     .map_err(io)?
@@ -792,131 +1604,189 @@ async fn download_asset(source: &Download) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn plan_install(
-    game: &Path,
-    options: &InstallOptions,
-    dxgi: Option<Vec<u8>>,
-    sdr: Option<Vec<u8>>,
-) -> Result<Vec<Plan>, String> {
-    let current = read_file(&game.join(DXGI), FILE_LIMIT)?;
-    let dxgi_status = DxgiStatus::new(current.as_deref());
-    let mut plans = Vec::new();
-    if let Some(bytes) = dxgi {
-        if let DxgiStatus::UnknownNonReshade { sha256 } = &dxgi_status {
-            if options.confirm_replace_unknown_dxgi.as_ref() != Some(sha256) {
-                return Err(invalid("VISUAL_CONFIRM_DXGI"));
-            }
-        }
-        plans.push(Plan {
-            name: DXGI.into(),
-            expected: current.as_deref().map(digest),
-            bytes: Some(bytes),
-        });
-    } else if !matches!(dxgi_status, DxgiStatus::ReshadeAddon { .. }) {
-        return Err(invalid("VISUAL_RESHADE_REQUIRED"));
-    }
-    let current = read_file(&game.join(ADDON), FILE_LIMIT)?;
-    let status = AddonStatus::new(current.as_deref(), None);
-    if let Some(bytes) = sdr {
-        if let AddonStatus::Unrecognized { sha256 } = &status {
-            if options.confirm_replace_unknown_addon.as_ref() != Some(sha256) {
-                return Err(invalid("VISUAL_CONFIRM_ADDON"));
-            }
-        }
-        plans.push(Plan {
-            name: ADDON.into(),
-            expected: current.as_deref().map(digest),
-            bytes: Some(bytes),
-        });
-    } else if !matches!(status, AddonStatus::Installed { .. }) {
-        return Err(invalid("VISUAL_ADDON_REQUIRED"));
-    }
-    let others = other_addons(game)?;
-    verify_other_addons_consent(&others, &options.move_other_addons)?;
-    plans.extend(others.into_iter().map(|file| Plan {
-        name: file.name,
-        expected: Some(file.sha256),
-        bytes: None,
-    }));
-    Ok(plans)
+// The live mutex protects only the latest IPC expectation. PE parsing, scans,
+// display queries and downloads never run in this critical section.
+fn with_latest<T>(executable: &Path, update: impl FnOnce(&mut live::LatestPublish) -> T) -> T {
+    static LIVE: OnceLock<Mutex<HashMap<PathBuf, live::LatestPublish>>> = OnceLock::new();
+    let mut tracked = LIVE
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    update(tracked.entry(executable.to_owned()).or_default())
 }
 
 fn run(
     profile: &Path,
     root: &Path,
-    request: Request,
-    dxgi: Option<Vec<u8>>,
-    sdr: Option<Vec<u8>>,
-    quick_addon_was_missing: bool,
+    request: VisualAddonRequest,
+    sources: Sources,
+    captured: Option<(Target, String)>,
 ) -> Result<Value, String> {
-    let install = crate::game_install::inspect(profile)?;
-    let executable = install["executable"].as_str().map(PathBuf::from);
-    let Some(executable) = executable else {
-        if matches!(request, Request::Inspect | Request::LiveStatus) {
+    let supplied = request.inspection_token.as_deref();
+    let resolved = Target::resolve(profile);
+    if (supplied.is_some() || captured.is_some()) && !matches!(resolved, Ok(Some(_))) {
+        return Err(changed());
+    }
+    let Some(target) = resolved? else {
+        if matches!(request.action, Request::Inspect | Request::LiveStatus) {
             return Ok(json!({
-                "game_dir": null,
+                "game_dir": null, "inspection_token": "unavailable",
                 "game_running": !pids()?.is_empty(),
                 "settings": settings::Settings::preset(settings::Preset::One),
-                "hdr": hdr::detect(),
-                "manifests": install_source::manifests_json(),
+                "hdr": hdr::detect(), "manifests": install_source::manifests_json(),
             }));
         }
         return Err(invalid("VISUAL_GAME_DIR_REQUIRED"));
     };
-    let executable = fs::canonicalize(executable).map_err(io)?;
-    let game = executable
-        .parent()
-        .ok_or_else(|| invalid("VISUAL_GAME_DIR_REQUIRED"))?;
-    // Keep disk save, publish, and status reads ordered even across concurrent IPC calls.
-    static LIVE: OnceLock<Mutex<HashMap<PathBuf, live::LatestPublish>>> = OnceLock::new();
-    let mut tracked = LIVE.get_or_init(Mutex::default).lock().map_err(io)?;
-    let latest = tracked.entry(executable.clone()).or_default();
-    if matches!(request, Request::LiveStatus) {
-        return Ok(live_status(&executable, &pids()?, latest));
+    if captured
+        .as_ref()
+        .is_some_and(|(original, _)| *original != target)
+    {
+        return Err(changed());
     }
-    let store = Store::open(game.to_owned(), root)?;
-    match request {
-        Request::Inspect | Request::LiveStatus => {}
-        Request::QuickInstall { options } => {
-            apply_quick_install_commit(
-                &store,
-                &options,
-                dxgi,
-                sdr,
-                quick_addon_was_missing,
-                &stopped,
-            )?;
+    let executable = &target.executable;
+    if matches!(request.action, Request::LiveStatus) && supplied.is_none() {
+        let ids = pids()?;
+        return Ok(with_latest(executable, |latest| {
+            live_status(executable, &ids, latest)
+        }));
+    }
+    let store = target.open(root)?;
+    let game = &store.game;
+    let confirm_target = || {
+        if Target::resolve(profile)?.as_ref() != Some(&target) {
+            return Err(changed());
         }
-        Request::Install { options } | Request::Update { options } => {
-            stopped()?;
-            store.recover(&stopped)?;
-            let plans = plan_install(game, &options, dxgi, sdr)?;
-            store.apply(plans, false, &stopped)?;
+        Ok(())
+    };
+    let check_stopped = || {
+        confirm_target()?;
+        stopped()
+    };
+    // Recovery must be able to reverse accessible rows even if an unrelated
+    // locked file prevents a complete inspection. Supplied tokens are always
+    // checked against a full scan before any entry can be touched.
+    if matches!(request.action, Request::Recover) && supplied.is_none() {
+        let receipt = store.recover(&check_stopped)?;
+        let refreshed = confirm_target()
+            .and_then(|()| Inventory::read(game))
+            .and_then(|files| inspect(&store, &target, &files));
+        return Ok(committed(receipt, refreshed));
+    }
+    let files = Inventory::read(game)?;
+    let actual = token(&target, &store, &files)?;
+    verify_token(supplied, &actual)?;
+    if let Some((_, initial)) = &captured {
+        verify_token(Some(initial), &actual)?;
+    }
+    let mut saved = None;
+    let receipt = match &request.action {
+        Request::Inspect => return inspect(&store, &target, &files),
+        Request::LiveStatus => {
+            let ids = pids()?;
+            return Ok(with_latest(executable, |latest| {
+                live_status(executable, &ids, latest)
+            }));
         }
-        Request::Uninstall => store.uninstall(&stopped)?,
-        Request::Recover => store.recover(&stopped)?,
-        Request::SaveSettings { settings } => {
-            let words = settings::save(game, &settings)?;
-            let mut result = publish_saved(&executable, latest, &words);
-            result["settings"] = json!(settings);
-            result["settings_invalid"] = json!(false);
-            return Ok(result);
-        }
-        Request::ApplyPreset { preset } => {
-            let mut settings = match preset {
-                settings::Preset::One => settings::Settings::preset(settings::Preset::One),
-                settings::Preset::Off => settings::load(game)?
-                    .unwrap_or_else(|| settings::Settings::preset(settings::Preset::One)),
+        Request::QuickInstall { .. } | Request::Install { .. } | Request::Update { .. } => {
+            if captured.is_none() {
+                return Err(changed());
+            }
+            let (options, quick) = match &request.action {
+                Request::QuickInstall { options } => (options.as_install_options(), true),
+                Request::Install { options } | Request::Update { options } => {
+                    (options.clone(), false)
+                }
+                _ => return Err(invalid("VISUAL_REQUEST_INVALID")),
             };
-            settings.apply(preset);
-            let words = settings::save(game, &settings)?;
-            let mut result = publish_saved(&executable, latest, &words);
-            result["settings"] = json!(settings);
-            result["settings_invalid"] = json!(false);
-            return Ok(result);
+            let active = store.active()?;
+            if !store.drift(active.as_ref())?.modified.is_empty() {
+                return Err(changed());
+            }
+            let managed = active.as_ref().and_then(|m| store.managed_hash(m, ADDON));
+            let current = files.classify(game, managed)?;
+            let plans = install_plans(&files, &current, &options, sources.dxgi, sources.sdr)?;
+            commit_install(&store, &files, plans, quick, &check_stopped)?
         }
-    }
-    inspect(&store, &executable, latest)
+        Request::Uninstall => store.uninstall(&check_stopped)?,
+        Request::Recover => store.recover(&check_stopped)?,
+        Request::SaveSettings { .. } | Request::ApplyPreset { .. } => {
+            let (settings, reset) = match &request.action {
+                Request::SaveSettings { settings } => (settings.clone(), false),
+                Request::ApplyPreset { preset } => {
+                    let mut settings = files.settings.displayed();
+                    settings.apply(*preset);
+                    (settings, matches!(preset, settings::Preset::One))
+                }
+                _ => return Err(invalid("VISUAL_REQUEST_INVALID")),
+            };
+            let previous = store.receipt()?;
+            confirm_target()?;
+            let words = settings::save_checked(game, &settings, &files.settings, reset)?;
+            saved = Some((
+                settings,
+                with_latest(executable, |latest| {
+                    publish_saved(executable, latest, &words)
+                }),
+            ));
+            store.settings_done().unwrap_or(previous)
+        }
+    };
+    // No fallible refresh may turn a durable commit into an ordinary error.
+    let refreshed = (|| {
+        confirm_target()?;
+        let after = Inventory::read(game)?;
+        if let Some((settings, mut status)) = saved {
+            if after.settings.value.as_ref() != Some(&settings)
+                || after.dxgi != files.dxgi
+                || after.addon != files.addon
+                || after.others != files.others
+                || after.loader.revision != files.loader.revision
+                || after.loader.conflict != files.loader.conflict
+            {
+                return Err(changed());
+            }
+            status["settings"] = json!(settings);
+            status["settings_invalid"] = json!(false);
+            status["settings_status"] = json!(after.settings.status);
+            status["inspection_token"] = json!(token(&target, &store, &after)?);
+            Ok(status)
+        } else {
+            inspect(&store, &target, &after)
+        }
+    })();
+    Ok(committed(receipt, refreshed))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Outcome {
+    Committed,
+    CommittedSettingsPending,
+    CommittedInspectionPending,
+}
+
+fn committed(receipt: transaction::Receipt, refreshed: Result<Value, String>) -> Value {
+    let inspection_pending = refreshed.is_err();
+    let mut value = refreshed.unwrap_or_else(|_| {
+        json!({
+            "inspection_token": "refresh_required",
+            "game_running": true,
+        })
+    });
+    let outcome = if inspection_pending {
+        Outcome::CommittedInspectionPending
+    } else if receipt.settings_pending {
+        Outcome::CommittedSettingsPending
+    } else {
+        Outcome::Committed
+    };
+    value["outcome"] = json!(outcome);
+    value["active_backup"] = json!(receipt.active_backup);
+    value["pending_recovery"] = json!(receipt.pending_recovery);
+    value["settings_pending"] = json!(receipt.settings_pending);
+    value["inspection_pending"] = json!(inspection_pending);
+    value
 }
 
 fn publish_saved(
@@ -943,35 +1813,43 @@ fn live_status(executable: &Path, pids: &[u32], latest: &live::LatestPublish) ->
     })
 }
 
-fn inspect(
-    store: &Store,
-    executable: &Path,
-    latest: &live::LatestPublish,
-) -> Result<Value, String> {
+fn inspect(store: &Store, target: &Target, files: &Inventory) -> Result<Value, String> {
     let game = &store.game;
     let pids = pids()?;
-    let dxgi = read_file(&game.join(DXGI), FILE_LIMIT)?;
     let active = store.active()?;
-    let current = read_file(&game.join(ADDON), FILE_LIMIT)?;
-    let managed_hash = active
+    let managed = active
         .as_ref()
         .and_then(|manifest| store.managed_hash(manifest, ADDON));
-    let sdr = AddonStatus::new(current.as_deref(), managed_hash.as_deref());
-    let loaded = settings::load(game);
-    Ok(json!({
-        "game_dir": game.to_string_lossy().trim_start_matches(r"\\?\"),
-        "game_running": !pids.is_empty(),
-        "dxgi": DxgiStatus::new(dxgi.as_deref()),
-        "addon": sdr,
-        "other_addons": other_addons(game)?,
-        "active_backup": active.map(|manifest| manifest.id),
-        "pending_recovery": store.pending()?,
-        "settings_invalid": loaded.is_err(),
-        "settings": loaded.ok().flatten().unwrap_or_else(|| settings::Settings::preset(settings::Preset::One)),
-        "live_sync": latest.status(|expected| live::acknowledged(executable, &pids, expected)),
-        "hdr": hdr::detect(),
-        "manifests": install_source::manifests_json(),
-    }))
+    let (dxgi, addon) = files.classify(game, managed)?;
+    let drift = store.drift(active.as_ref())?;
+    let receipt = store.receipt()?;
+    let live = with_latest(&target.executable, |latest| {
+        latest.status(|expected| live::acknowledged(&target.executable, &pids, expected))
+    });
+    serde_json::to_value(VisualAddonInspection {
+        inspection_token: token(target, store, files)?,
+        fields: json!({
+            "game_dir": game.to_string_lossy().trim_start_matches(r"\\?\"),
+            "game_running": !pids.is_empty(),
+            "dxgi": dxgi,
+            "addon": addon,
+            "other_addons": public_addons(&files.others),
+            "loader_conflict": files.loader.conflict,
+            "addon_path": files.loader.addon_path,
+            "active_backup": receipt.active_backup,
+            "pending_recovery": receipt.pending_recovery,
+            "managed_missing": drift.missing,
+            "managed_modified": drift.modified,
+            "settings_pending": receipt.settings_pending,
+            "settings_status": files.settings.status,
+            "settings_invalid": files.settings.invalid(),
+            "settings": files.settings.displayed(),
+            "live_sync": live,
+            "hdr": hdr::detect(),
+            "manifests": install_source::manifests_json(),
+        }),
+    })
+    .map_err(io)
 }
 
 #[cfg(test)]

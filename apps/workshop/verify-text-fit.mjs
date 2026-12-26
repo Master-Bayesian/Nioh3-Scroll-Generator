@@ -24,7 +24,13 @@ const states = [
     const en=p.locator('.enemy-list .catalog-row button'); for(let i=0;i<3;i++){await en.nth(i).click().catch(()=>{});}
     await p.locator('.search-page button',{hasText:/特殊规则|Special rules|特殊ルール/}).first().click(); await p.waitForTimeout(300);
     for (let i=0;i<4;i++){ const c=p.locator('.rule-category').nth(i); await c.click(); await p.waitForTimeout(150); await p.locator('.rule-picker button').first().click().catch(()=>{}); await c.click(); }
-    const cat=p.locator('.rule-category',{hasText:/属性伤害与异常|Elemental Damage|属性ダメージ/}); if(await cat.count()){ await cat.first().click(); await p.waitForTimeout(150); await p.locator('.rule-picker button').first().click().catch(()=>{}); }
+    // Exercise both the category value and individual variant selects in every locale.
+    const category = p.locator('.rule-tree > div').filter({
+      has: p.locator('.rule-category', {hasText: /属性伤害与异常状态累积增加|Elemental damage and status accumulation|属性ダメージ・状態異常蓄積増加/i}),
+    });
+    await category.locator('.rule-category').click();
+    await category.locator('.rule-picker select').nth(1).waitFor();
+    await category.locator('.rule-picker button').first().click();
     await p.waitForTimeout(300); await p.locator('.selected-body').first().evaluate(e=>e.scrollTop=e.scrollHeight);
   }],
   ...[0, 1, 2, 3, 4].map(i => [`editor-section-${i}`, async p => {

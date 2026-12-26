@@ -276,8 +276,7 @@ pub struct SavePlan {
     /// Character slot the plan was prepared against.
     #[serde(default)]
     pub save_slot: String,
-    /// The product operation to replay at commit time. `None` marks a raw byte
-    /// install, which only the bounded transaction self-test uses.
+    /// Required for every main write. Only a restore can omit the product.
     #[serde(default)]
     pub product: Option<ProductPlanData>,
     /// Authenticated identity of the selected restore source bundle.
@@ -324,10 +323,47 @@ pub enum ProductPlanData {
     LoadoutPresetWrite {
         plan: crate::loadout::LoadoutPresetWritePlan,
     },
-    /// Module B Scope 1 atomic direct active equip (22 equipment & scroll slots).
+    /// Only an in-memory review has the installed slot/style and skill tables.
+    /// A serialized plan cannot authorize an equip replay.
+    #[serde(skip_deserializing)]
     LoadoutActiveEquip {
         plan: crate::loadout::LoadoutEquipWritePlan,
     },
+    /// The donor comes from the native picker. Never deserialize a replacement
+    /// container from a stored plan or persist the donor in the plan directory.
+    #[serde(skip)]
+    Resign {
+        source: Vec<u8>,
+        game: crate::UserLayout,
+    },
+}
+
+impl ProductPlanData {
+    fn validate_for(&self, kind: PlanKind) -> Result<(), SaveReadError> {
+        let expected = match self {
+            Self::Delete { .. } => PlanKind::Delete,
+            Self::Install { .. } | Self::InstallMany { .. } => PlanKind::Install,
+            Self::Edit { .. }
+            | Self::EquipmentBatch { .. }
+            | Self::EquipmentUnlock { .. }
+            | Self::Character { .. }
+            | Self::ShuraJade { .. }
+            | Self::LoadoutPresetWrite { .. }
+            | Self::Resign { .. } => PlanKind::Edit,
+            Self::LoadoutActiveEquip { plan } => {
+                plan.validate_frozen()
+                    .map_err(SaveReadError::LoadoutWrite)?;
+                PlanKind::Edit
+            }
+        };
+        if kind != expected {
+            return Err(SaveReadError::TamperedRecord {
+                kind: "plan",
+                message: "the product transform does not match the plan kind".to_string(),
+            });
+        }
+        Ok(())
+    }
 }
 
 /// The product operation a plan represents.
@@ -354,7 +390,7 @@ impl PlanKind {
 /// What the commit must do to the main file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlanCommand {
-    /// Replace the main file with exactly these bytes.
+    /// Legacy wire shape. Product writes must leave this placeholder empty.
     WriteMain { bytes: Vec<u8> },
     /// Restore the main file from a recorded backup directory.
     RestoreFromBackup { backup_id: String },
@@ -549,13 +585,44 @@ pub struct OperationReceipt {
     pub message: Option<String>,
 }
 
+const SETTLED_FROM_BYTES: &str = "Settled from the bytes on disk after an interrupted process";
+const ROLLBACK_FAILURE: &str = "rollback also failed:";
+
+impl OperationReceipt {
+    /// Informational evidence, including after restart. Other messages may
+    /// describe actionable recovery faults and must remain warnings.
+    pub fn settlement_proof(&self) -> Option<&str> {
+        if !matches!(
+            self.outcome,
+            ReceiptOutcome::Committed | ReceiptOutcome::NotCommitted
+        ) {
+            return None;
+        }
+        self.message
+            .as_deref()
+            .filter(|text| text.starts_with(SETTLED_FROM_BYTES))
+    }
+}
+
+/// Keep a failed staging or rename distinct from a failed readback. A matching
+/// target digest alone cannot prove that this process installed the file.
+enum InstallFailure {
+    BeforeRename(SaveReadError),
+    AfterRename(SaveReadError),
+}
+
+struct WrittenCheckpoint {
+    id: String,
+    manifest: crate::backup::BackupManifest,
+}
+
 /// Where the target stands after a commit failed past its durable intent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum FailedCommitTarget {
     /// This commit's bytes replaced the target and the checkpoint is back.
     Restored,
-    /// This commit's bytes replaced the target and could not be taken back.
-    OwnBytesKept { rollback_error: String },
+    /// A checkpoint, ownership or readback failure prevents proof of recovery.
+    RecoveryFailed { rollback_error: String },
     /// The target still holds the pre-commit checkpoint.
     Untouched,
     /// The target is neither provably this commit's nor the checkpoint.
@@ -573,22 +640,24 @@ impl FailedCommitTarget {
                 format!("{error}; checkpoint restored"),
                 None,
             ),
-            Self::OwnBytesKept { rollback_error } => (
+            Self::RecoveryFailed { rollback_error } => (
                 ReceiptOutcome::Uncertain,
-                format!("{error}; rollback also failed: {rollback_error}"),
+                format!("{error}; {ROLLBACK_FAILURE} {rollback_error}"),
                 Some(owned_sha256.to_string()),
             ),
             Self::Untouched => (
                 ReceiptOutcome::NotCommitted,
                 format!(
-                    "{error}; no restore was performed: the target still holds its                      pre-commit checkpoint"
+                    "{error}; no restore was performed: the target still holds its \
+                     pre-commit checkpoint"
                 ),
                 None,
             ),
             Self::Unproven => (
                 ReceiptOutcome::Uncertain,
                 format!(
-                    "{error}; rollback skipped: the file on disk is not provably this                      commit's bytes, so it was left untouched and no restore was performed"
+                    "{error}; rollback skipped: the file on disk is not provably this \
+                     commit's bytes, so it was left untouched and no restore was performed"
                 ),
                 Some(owned_sha256.to_string()),
             ),
@@ -596,12 +665,17 @@ impl FailedCommitTarget {
     }
 }
 
-/// A guarded save-transaction host rooted at one state directory.
-/// The bytes one commit will install, plus the identity of the decrypted
-/// payload when the operation was a product transform.
+/// A main write always has a reviewed transform and a plaintext identity.
 struct PreparedBytes {
     container: Vec<u8>,
-    plaintext_sha256: Option<String>,
+    plaintext_sha256: String,
+}
+
+fn missing_product() -> SaveReadError {
+    SaveReadError::TamperedRecord {
+        kind: "plan",
+        message: "WriteMain requires a product transform".to_string(),
+    }
 }
 
 /// The new checkpoint holding target generation B for rollback.
@@ -626,10 +700,102 @@ struct RestoreRollbackCheckpoint {
     roles: Vec<RollbackRoleIdentity>,
 }
 
-struct StagedRestoreRole {
+/// A stage is owned only after exclusive creation. A successful rename ends
+/// ownership of the sibling name, even if a later readback fails.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StageState {
+    Staged,
+    Renamed,
+}
+
+struct SaveStage {
     role: SaveRole,
     target: PathBuf,
-    staged: PathBuf,
+    path: PathBuf,
+    size: u64,
+    sha256: String,
+    state: StageState,
+}
+
+impl SaveStage {
+    fn create(
+        role: SaveRole,
+        target: &Path,
+        operation_id: &str,
+        purpose: &'static str,
+        bytes: &[u8],
+        sha256: &str,
+    ) -> Result<Self, SaveReadError> {
+        let name = file_name(target)?;
+        let path = target.with_file_name(format!(
+            "{name}.scroll-generator-{purpose}-{operation_id}.tmp"
+        ));
+        let handle = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|error| SaveReadError::Io {
+                path: path.display().to_string(),
+                message: error.to_string(),
+            })?;
+        let stage = Self {
+            role,
+            target: target.to_path_buf(),
+            path,
+            size: bytes.len() as u64,
+            sha256: sha256.to_owned(),
+            state: StageState::Staged,
+        };
+        flush_bytes(handle, &stage.path, bytes)?;
+        Ok(stage)
+    }
+
+    fn replace_if(
+        &mut self,
+        check_owner: impl FnOnce() -> Result<(), SaveReadError>,
+    ) -> Result<(), SaveReadError> {
+        read_verified_bytes(self.role, &self.path, self.size, &self.sha256)?;
+        check_owner()?;
+        replace_durable(&self.path, &self.target)?;
+        self.state = StageState::Renamed;
+        Ok(())
+    }
+}
+
+impl Drop for SaveStage {
+    fn drop(&mut self) {
+        if self.state == StageState::Staged {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+pub(crate) fn read_verified_bytes(
+    role: SaveRole,
+    path: &Path,
+    size: u64,
+    expected_sha256: &str,
+) -> Result<Vec<u8>, SaveReadError> {
+    let metadata = fs::symlink_metadata(path).map_err(|error| SaveReadError::Io {
+        path: path.display().to_string(),
+        message: error.to_string(),
+    })?;
+    if !metadata.is_file() {
+        return Err(SaveReadError::TamperedRecord {
+            kind: "save file",
+            message: format!("{} is not a regular file", path.display()),
+        });
+    }
+    let bytes = read_save_bytes(role, path, Some(size))?;
+    let actual = sha256_hex(&bytes);
+    if !actual.eq_ignore_ascii_case(expected_sha256) {
+        return Err(SaveReadError::IntegrityMismatch {
+            path: path.display().to_string(),
+            expected: expected_sha256.to_owned(),
+            actual,
+        });
+    }
+    Ok(bytes)
 }
 
 struct RestoreJournalStatus<'a> {
@@ -653,6 +819,51 @@ enum WriteScope {
 /// The shipped host has one write lane. Keep the final fence check and the
 /// intent/target side effects in that same in-process responsibility domain.
 static COMMIT_SERIALIZER: Mutex<()> = Mutex::new(());
+
+/// Cooperating hosts may use different state roots. Lock at the save itself,
+/// without opening any game file for writing. The OS releases the handle on
+/// process death. External writers still require a final generation check.
+fn lock_save_directory(save_path: &Path) -> Result<fs::File, SaveReadError> {
+    let directory = save_path
+        .parent()
+        .ok_or_else(|| SaveReadError::SaveChanged {
+            path: save_path.display().to_string(),
+        })?;
+    let refused = |error: std::io::Error| SaveReadError::Io {
+        path: directory.display().to_string(),
+        message: format!("could not acquire the exclusive save directory lock: {error}"),
+    };
+    let lock_path = directory.join(".scroll-generator.lock");
+    if let Ok(meta) = fs::symlink_metadata(&lock_path) {
+        if !meta.is_file() {
+            return Err(SaveReadError::TamperedRecord {
+                kind: "save directory lock",
+                message: format!("{} is not a regular file", lock_path.display()),
+            });
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+            .open(&lock_path)
+            .map_err(refused)
+    }
+    #[cfg(not(windows))]
+    {
+        // Lock the directory inode itself. Unlinking a separate lock file on
+        // Unix can split contenders between the old inode and a new one.
+        let handle = fs::File::open(directory).map_err(refused)?;
+        handle.try_lock().map_err(|error| refused(error.into()))?;
+        Ok(handle)
+    }
+}
 
 /// One role of an unresolved operation, compared with the bytes on disk.
 ///
@@ -1007,6 +1218,7 @@ impl SaveTransactionHost {
             path: self.state_root.display().to_string(),
             message: "the save commit serializer is poisoned".to_string(),
         })?;
+        let _directory_lock = lock_save_directory(save_path)?;
         let Some(mut receipt) = self.receipt(operation_id)? else {
             return Ok(None);
         };
@@ -1047,7 +1259,8 @@ impl SaveTransactionHost {
                 .and_then(|role| role.checkpoint_sha256.as_deref());
             if same(receipt.installed_sha256.as_deref()) {
                 Some(ReceiptOutcome::Committed)
-            } else if same(reviewed_source_sha256) || same(checkpoint) {
+            } else if same(reviewed_source_sha256.or(checkpoint)) {
+                // A mutable manifest must not override the reviewed preimage.
                 Some(ReceiptOutcome::NotCommitted)
             } else {
                 None
@@ -1060,15 +1273,22 @@ impl SaveTransactionHost {
         );
         match proof {
             Some(outcome) => {
-                receipt.message = Some(format!(
-                    "Settled from the bytes on disk after an interrupted process: the save \
-                     holds this operation's {} generation ({evidence})",
-                    if outcome == ReceiptOutcome::Committed {
-                        "output"
-                    } else {
-                        "pre-write"
-                    }
-                ));
+                // A proven output does not repair an unusable checkpoint.
+                // Preserve the original recovery fault across settlement.
+                if receipt
+                    .message
+                    .as_deref()
+                    .is_none_or(|message| !message.contains(ROLLBACK_FAILURE))
+                {
+                    receipt.message = Some(format!(
+                        "{SETTLED_FROM_BYTES}: the save holds this operation's {} generation ({evidence})",
+                        if outcome == ReceiptOutcome::Committed {
+                            "output"
+                        } else {
+                            "pre-write"
+                        }
+                    ));
+                }
                 receipt.outcome = outcome;
             }
             None if acknowledge => {
@@ -1459,6 +1679,16 @@ impl SaveTransactionHost {
 
     /// Persist a prepared plan so a later process can commit it by id.
     pub fn store_plan(&self, plan: &SavePlan) -> Result<(), SaveReadError> {
+        self.validate_plan(plan)?;
+        if matches!(
+            &plan.product,
+            Some(ProductPlanData::LoadoutActiveEquip { .. } | ProductPlanData::Resign { .. })
+        ) {
+            return Err(SaveReadError::TamperedRecord {
+                kind: "plan",
+                message: "direct equip and re-signing require an in-memory review".to_string(),
+            });
+        }
         let directory = self.plan_dir();
         fs::create_dir_all(&directory).map_err(|error| SaveReadError::Io {
             path: directory.display().to_string(),
@@ -1474,18 +1704,12 @@ impl SaveTransactionHost {
 
     /// Load a plan previously stored with [`Self::store_plan`].
     pub fn load_plan(&self, plan_id: &str) -> Result<SavePlan, SaveReadError> {
-        let path = self.plan_dir().join(format!("{plan_id}.json"));
-        let text = fs::read_to_string(&path).map_err(|_| SaveReadError::UnknownIdentifier {
-            kind: "plan",
-            value: plan_id.to_string(),
-        })?;
-        serde_json::from_str(&text).map_err(|error| SaveReadError::Io {
-            path: path.display().to_string(),
-            message: error.to_string(),
-        })
+        self.load_plan_untrusted(plan_id)
     }
 
-    /// Prepare a write against a quiescent generation.
+    /// Prepare a restore or sample a quiescent generation for the example's
+    /// read-only timing probe. A bare WriteMain can neither be stored nor
+    /// committed. Product writers must use [`Self::plan_product`].
     ///
     /// `expected_source_sha256` is the digest the caller observed when it built
     /// the command; a mismatch means the save moved on and the plan is refused.
@@ -1572,6 +1796,7 @@ impl SaveTransactionHost {
         expected_source_sha256: &str,
         product: ProductPlanData,
     ) -> Result<SavePlan, SaveReadError> {
+        product.validate_for(kind)?;
         // A restarted process must not stack a second write on a save whose
         // earlier operation never reached a terminal outcome.
         self.require_no_unresolved_operation(save_path, WriteScope::MainOnly)?;
@@ -1752,16 +1977,14 @@ impl SaveTransactionHost {
             message: "the save commit serializer is poisoned".to_string(),
         })?;
         self.validate_plan(plan)?;
+        self.require_plan_identity(plan)?;
+        let _directory_lock = lock_save_directory(&plan.save_path)?;
         if self.receipt(&plan.plan_id)?.is_some() {
             return Err(SaveReadError::UnknownIdentifier {
                 kind: "already-committed operation",
                 value: plan.plan_id.clone(),
             });
         }
-        // The plan must still describe its own recorded identity before any
-        // filesystem gate runs, so a rewritten target names the account or slot
-        // that failed instead of surfacing as generic drift.
-        self.require_plan_identity(plan)?;
         let scope = match &plan.command {
             PlanCommand::RestoreFromBackup { .. } => WriteScope::AllRelated,
             PlanCommand::WriteMain { .. } => WriteScope::MainOnly,
@@ -1779,7 +2002,15 @@ impl SaveTransactionHost {
         self.require_generation_unchanged(&plan.save_path, &plan.baseline)?;
         timing("quiescent-baseline", stage);
         let stage = std::time::Instant::now();
-        let backup_id = self.write_backup(&plan.plan_id, plan.kind.label(), &plan.baseline)?;
+        let main = plan
+            .baseline
+            .iter()
+            .find(|entry| entry.role == SaveRole::Main)
+            .ok_or_else(|| SaveReadError::SaveChanged {
+                path: plan.save_path.display().to_string(),
+            })?;
+        let checkpoint = self.write_backup(&plan.plan_id, plan.kind.label(), &plan.baseline)?;
+        let backup_id = checkpoint.id.clone();
         timing("checkpoint", stage);
         if self.faults.should_fire(FaultPoint::AfterCheckpoint) {
             return Err(SaveReadError::InjectedFault {
@@ -1787,7 +2018,7 @@ impl SaveTransactionHost {
             });
         }
         let stage = std::time::Instant::now();
-        let prepared = self.expected_bytes_for_commit(plan, &backup_id)?;
+        let prepared = self.expected_bytes_for_commit(plan)?;
         timing("prepare-bytes", stage);
         let expected = prepared.container;
         // The digest of the bytes this commit will own once the replace lands.
@@ -1797,7 +2028,7 @@ impl SaveTransactionHost {
             operation_id: plan.plan_id.clone(),
             kind: plan.kind.label().to_string(),
             outcome: ReceiptOutcome::Pending,
-            installed_sha256: Some(sha256_hex(&expected)),
+            installed_sha256: Some(owned_sha256.clone()),
             backup_id: Some(backup_id.clone()),
             message: None,
         })?;
@@ -1808,12 +2039,18 @@ impl SaveTransactionHost {
             });
         }
         let stage = std::time::Instant::now();
-        let installed = self.install(
-            plan,
-            &expected,
-            &owned_sha256,
-            prepared.plaintext_sha256.as_deref(),
-        );
+        let installed = self
+            .install(plan, &checkpoint, main, &expected, &owned_sha256)
+            .map_err(InstallFailure::BeforeRename)
+            .and_then(|()| {
+                self.verify_installed(
+                    &plan.save_path,
+                    expected.len() as u64,
+                    &owned_sha256,
+                    &prepared.plaintext_sha256,
+                )
+                .map_err(InstallFailure::AfterRename)
+            });
         timing("install+readback", stage);
         match installed {
             Ok(installed) => {
@@ -1836,13 +2073,18 @@ impl SaveTransactionHost {
                     }
                 }
             }
-            Err(error) => {
+            Err(failure) => {
+                let error = match &failure {
+                    InstallFailure::BeforeRename(error) | InstallFailure::AfterRename(error) => {
+                        error
+                    }
+                };
                 // A fault injected after the staged write exists but before the
                 // replacement is a known, non-mutating outcome: the durable
                 // receipt stays `pending` rather than being resolved to
                 // `not_committed`, so a later reader can tell the operation was
                 // interrupted at a named stage.
-                if matches!(&error, SaveReadError::InjectedFault { stage } if stage == FaultPoint::AfterStage.label())
+                if matches!(error, SaveReadError::InjectedFault { stage } if stage == FaultPoint::AfterStage.label())
                 {
                     let receipt = OperationReceipt {
                         operation_id: plan.plan_id.clone(),
@@ -1853,33 +2095,9 @@ impl SaveTransactionHost {
                         message: Some(error.to_string()),
                     };
                     self.write_receipt(&receipt)?;
-                    return Err(error);
+                    return Err(error.clone());
                 }
-                // Unprovable outcome. Roll the checkpoint back ONLY if the bytes
-                // on disk are still the ones this commit wrote; an externally
-                // changed file is never overwritten, it is reported as uncertain
-                // with no mutation.
-                let replaced = replaced_by_this_commit(&plan.save_path, &owned_sha256);
-                let rollback = if replaced {
-                    self.rollback(&plan.save_path, &backup_id, &owned_sha256)
-                } else {
-                    Ok(())
-                };
-                // A skipped rollback is terminal only when the target is
-                // positively unchanged, and the checkpoint this commit wrote is
-                // the preimage that proves it. No path here overwrites bytes that
-                // are not provably this commit's own, and no path claims a restore
-                // it did not perform.
-                let target = match rollback {
-                    Ok(()) if replaced => FailedCommitTarget::Restored,
-                    Err(rollback_error) => FailedCommitTarget::OwnBytesKept {
-                        rollback_error: rollback_error.to_string(),
-                    },
-                    Ok(()) => match self.target_matches_checkpoint(&plan.save_path, &backup_id) {
-                        Some(true) => FailedCommitTarget::Untouched,
-                        Some(false) | None => FailedCommitTarget::Unproven,
-                    },
-                };
+                let target = self.recover_install(&failure, main, &backup_id, &owned_sha256);
                 let (outcome, message, installed_sha256) =
                     target.record(&error.to_string(), &owned_sha256);
                 // The journal must not claim a success the commit never reached,
@@ -1901,7 +2119,7 @@ impl SaveTransactionHost {
                         message: receipt.message.clone().unwrap_or_default(),
                     })
                 } else {
-                    Err(error)
+                    Err(error.clone())
                 }
             }
         }
@@ -2020,14 +2238,13 @@ impl SaveTransactionHost {
             return self.finish_restore_failure(plan, &source.identity, &checkpoint, &[], error);
         }
 
-        let staged = match self.stage_restore_roles(plan, &source) {
+        let mut staged = match self.stage_restore_roles(plan, &source) {
             Ok(staged) => staged,
             Err(error) => {
                 return self.finish_restore_failure(plan, &source.identity, &checkpoint, &[], error)
             }
         };
         if self.faults.should_fire(FaultPoint::AfterStage) {
-            cleanup_staged_restore(&staged);
             let error = SaveReadError::InjectedFault {
                 stage: FaultPoint::AfterStage.label().to_string(),
             };
@@ -2035,11 +2252,10 @@ impl SaveTransactionHost {
         }
 
         let mut committed = Vec::with_capacity(staged.len());
-        for staged_role in &staged {
+        for staged_role in &mut staged {
             if let Err(error) =
                 self.require_restore_owned_generation(plan, &source.identity, &committed)
             {
-                cleanup_staged_restore(&staged);
                 return self.finish_restore_failure(
                     plan,
                     &source.identity,
@@ -2058,7 +2274,6 @@ impl SaveTransactionHost {
                 &committed,
                 &pending,
             ) {
-                cleanup_staged_restore(&staged);
                 return self.finish_restore_failure(
                     plan,
                     &source.identity,
@@ -2071,7 +2286,6 @@ impl SaveTransactionHost {
                 // The marker is durable and the replacement is about to run, so
                 // a crash-cut here must be refused by the child harness rather
                 // than allowed an ordinary in-process rollback.
-                cleanup_staged_restore(&staged);
                 return Err(SaveReadError::InjectedFault {
                     stage: format!(
                         "{}:{}",
@@ -2086,11 +2300,13 @@ impl SaveTransactionHost {
             // generation. There is no shipped behavior here: the default hook
             // returns immediately.
             if self.crash_hook == CrashHook::Exit(RestoreCut::BeforeReplace(staged_role.role)) {
-                cleanup_staged_restore(&staged);
-                crash_now(&RestoreCut::BeforeReplace(staged_role.role));
+                let cut = RestoreCut::BeforeReplace(staged_role.role);
+                drop(staged);
+                crash_now(&cut);
             }
-            if let Err(error) = replace_durable(&staged_role.staged, &staged_role.target) {
-                cleanup_staged_restore(&staged);
+            if let Err(error) = staged_role.replace_if(|| {
+                self.require_restore_owned_generation(plan, &source.identity, &committed)
+            }) {
                 return self.finish_restore_failure(
                     plan,
                     &source.identity,
@@ -2109,7 +2325,6 @@ impl SaveTransactionHost {
             if let Err(error) =
                 self.record_restore_progress(&checkpoint, plan, &source.identity, &committed, &[])
             {
-                cleanup_staged_restore(&staged);
                 return self.finish_restore_failure(
                     plan,
                     &source.identity,
@@ -2121,7 +2336,6 @@ impl SaveTransactionHost {
             if let Err(error) =
                 self.require_restore_owned_generation(plan, &source.identity, &committed)
             {
-                cleanup_staged_restore(&staged);
                 return self.finish_restore_failure(
                     plan,
                     &source.identity,
@@ -2131,7 +2345,6 @@ impl SaveTransactionHost {
                 );
             }
         }
-        cleanup_staged_restore(&staged);
 
         if self.faults.should_fire(FaultPoint::AfterReplace) {
             let error = SaveReadError::InjectedFault {
@@ -2183,7 +2396,7 @@ impl SaveTransactionHost {
         &self,
         plan: &SavePlan,
         source: &crate::backup::AuthenticatedRestoreSource,
-    ) -> Result<Vec<StagedRestoreRole>, SaveReadError> {
+    ) -> Result<Vec<SaveStage>, SaveReadError> {
         let targets = related_save_paths(&plan.save_path);
         let mut staged = Vec::with_capacity(source.files.len());
         for role in [SaveRole::System, SaveRole::GameBackup, SaveRole::Main] {
@@ -2205,42 +2418,14 @@ impl SaveTransactionHost {
                     message: error.to_string(),
                 })?;
             }
-            let name = file_name(&target)?;
-            let staged_path = target.with_file_name(format!(
-                "{name}.scroll-generator-restore-{}.tmp",
-                plan.plan_id
-            ));
-            if staged_path.exists() {
-                let _ = fs::remove_file(&staged_path);
-            }
-            if let Err(error) = write_durable(&staged_path, &source_file.bytes) {
-                cleanup_staged_restore(&staged);
-                return Err(error);
-            }
-            let staged_bytes =
-                match read_save_bytes(role, &staged_path, Some(source_file.identity.size)) {
-                    Ok(bytes) => bytes,
-                    Err(error) => {
-                        let _ = fs::remove_file(&staged_path);
-                        cleanup_staged_restore(&staged);
-                        return Err(error);
-                    }
-                };
-            let staged_sha256 = sha256_hex(&staged_bytes);
-            if staged_sha256 != source_file.identity.sha256 {
-                let _ = fs::remove_file(&staged_path);
-                cleanup_staged_restore(&staged);
-                return Err(SaveReadError::IntegrityMismatch {
-                    path: staged_path.display().to_string(),
-                    expected: source_file.identity.sha256.clone(),
-                    actual: staged_sha256,
-                });
-            }
-            staged.push(StagedRestoreRole {
+            staged.push(SaveStage::create(
                 role,
-                target,
-                staged: staged_path,
-            });
+                &target,
+                &plan.plan_id,
+                "restore",
+                &source_file.bytes,
+                &source_file.identity.sha256,
+            )?);
         }
         Ok(staged)
     }
@@ -2281,7 +2466,7 @@ impl SaveTransactionHost {
         );
         let message = match rollback {
             Ok(()) => format!("{error}; pre-restore checkpoint restored"),
-            Err(rollback_error) => format!("{error}; rollback also failed: {rollback_error}"),
+            Err(rollback_error) => format!("{error}; {ROLLBACK_FAILURE} {rollback_error}"),
         };
         let receipt = OperationReceipt {
             operation_id: plan.plan_id.clone(),
@@ -2371,17 +2556,22 @@ impl SaveTransactionHost {
                         message: format!("checkpoint has no bytes for role {}", role.label()),
                     }
                 })?;
-                let bytes = read_save_bytes(*role, checkpoint_file, Some(saved.length))?;
-                let digest = sha256_hex(&bytes);
-                if digest != saved.sha256 {
-                    return Err(SaveReadError::IntegrityMismatch {
-                        path: checkpoint_file.display().to_string(),
-                        expected: saved.sha256.clone(),
-                        actual: digest,
-                    });
-                }
-                replace_durable_bytes(checkpoint_file, &saved.target, &bytes)?;
+                let bytes =
+                    read_verified_bytes(*role, checkpoint_file, saved.length, &saved.sha256)?;
+                let mut staged = SaveStage::create(
+                    *role,
+                    &saved.target,
+                    &plan.plan_id,
+                    "rollback",
+                    &bytes,
+                    &saved.sha256,
+                )?;
+                staged.replace_if(|| {
+                    self.require_restore_owned_generation(plan, source, &remaining)
+                })?;
+                read_verified_bytes(*role, &saved.target, saved.length, &saved.sha256)?;
             } else if saved.target.exists() {
+                self.require_restore_owned_generation(plan, source, &remaining)?;
                 fs::remove_file(&saved.target).map_err(|error| SaveReadError::Io {
                     path: saved.target.display().to_string(),
                     message: error.to_string(),
@@ -2516,6 +2706,15 @@ impl SaveTransactionHost {
                 }
             }
             PlanKind::Edit | PlanKind::Delete | PlanKind::Install => {
+                if !matches!(&plan.command, PlanCommand::WriteMain { bytes } if bytes.is_empty()) {
+                    return Err(SaveReadError::TamperedRecord {
+                        kind: "plan",
+                        message: "a product write requires an empty WriteMain placeholder"
+                            .to_string(),
+                    });
+                }
+                let product = plan.product.as_ref().ok_or_else(missing_product)?;
+                product.validate_for(plan.kind)?;
                 if plan.restore_source.is_some() || !plan.backup_id.is_empty() {
                     return Err(SaveReadError::TamperedRecord {
                         kind: "plan",
@@ -2596,146 +2795,103 @@ impl SaveTransactionHost {
     }
 
     /// The exact bytes this commit must install.
-    fn expected_bytes_for_commit(
-        &self,
-        plan: &SavePlan,
-        backup_id: &str,
-    ) -> Result<PreparedBytes, SaveReadError> {
-        match &plan.product {
-            Some(product) => {
-                let host = SaveTransformHost::register(&plan.save_path)?;
-                let planned: PlannedWrite = match product {
-                    ProductPlanData::Edit { edits } => host.edit(edits)?,
-                    ProductPlanData::Delete { slots } => host.delete(slots)?,
-                    ProductPlanData::Install { request } => host.install(request)?,
-                    ProductPlanData::InstallMany { requests } => host.install_many(requests)?,
-                    ProductPlanData::Character { edits } => host.edit_character(edits)?,
-                    ProductPlanData::EquipmentBatch { review } => host.equipment_batch(review)?,
-                    ProductPlanData::EquipmentUnlock { options } => {
-                        host.unlock_equipment(*options)?
-                    }
-                    ProductPlanData::ShuraJade { edit } => host.edit_shura_jade(*edit)?,
-                    ProductPlanData::LoadoutPresetWrite { plan } => {
-                        host.write_loadout_preset(plan)?
-                    }
-                    ProductPlanData::LoadoutActiveEquip { plan } => {
-                        host.apply_loadout_equip(plan)?
-                    }
-                };
-                let container = crate::crypto::encrypt_container(&planned.plaintext)?;
-                Ok(PreparedBytes {
-                    container,
-                    plaintext_sha256: Some(planned.plaintext_sha256),
-                })
+    fn expected_bytes_for_commit(&self, plan: &SavePlan) -> Result<PreparedBytes, SaveReadError> {
+        let product = plan.product.as_ref().ok_or_else(missing_product)?;
+        let host = SaveTransformHost::register(&plan.save_path)?;
+        let planned: PlannedWrite = match product {
+            ProductPlanData::Edit { edits } => host.edit(edits)?,
+            ProductPlanData::Delete { slots } => host.delete(slots)?,
+            ProductPlanData::Install { request } => host.install(request)?,
+            ProductPlanData::InstallMany { requests } => host.install_many(requests)?,
+            ProductPlanData::Character { edits } => host.edit_character(edits)?,
+            ProductPlanData::EquipmentBatch { review } => host.equipment_batch(review)?,
+            ProductPlanData::EquipmentUnlock { options } => host.unlock_equipment(*options)?,
+            ProductPlanData::ShuraJade { edit } => host.edit_shura_jade(*edit)?,
+            ProductPlanData::LoadoutPresetWrite { plan } => host.write_loadout_preset(plan)?,
+            ProductPlanData::LoadoutActiveEquip { plan } => host.apply_loadout_equip(plan)?,
+            ProductPlanData::Resign { source, game } => {
+                let resigned = crate::resign::resign_for_layout(source, host.account_id(), *game)?;
+                let verified = crate::DecryptedSave::from_container(&resigned.container)?;
+                return Ok(PreparedBytes {
+                    container: resigned.container,
+                    plaintext_sha256: verified.sha256(),
+                });
             }
-            None => Ok(PreparedBytes {
-                container: self.expected_bytes(plan, backup_id)?,
-                plaintext_sha256: None,
-            }),
-        }
-    }
-
-    fn expected_bytes(&self, plan: &SavePlan, backup_id: &str) -> Result<Vec<u8>, SaveReadError> {
-        match &plan.command {
-            PlanCommand::WriteMain { bytes } => {
-                validate_save_length(SaveRole::Main, &plan.save_path, bytes.len() as u64)?;
-                Ok(bytes.clone())
-            }
-            PlanCommand::RestoreFromBackup {
-                backup_id: recorded,
-            } => {
-                let _ = backup_id;
-                let source = self
-                    .backup_dir(backup_id)
-                    .join(crate::backup::role_backup_file(SaveRole::Main));
-                let _ = recorded;
-                read_save_bytes(SaveRole::Main, &source, None).map_err(|error| {
-                    if matches!(error, SaveReadError::Io { .. }) {
-                        SaveReadError::UnknownIdentifier {
-                            kind: "backup",
-                            value: backup_id.to_string(),
-                        }
-                    } else {
-                        error
-                    }
-                })
-            }
-        }
+        };
+        let container = crate::crypto::encrypt_container(&planned.plaintext)?;
+        Ok(PreparedBytes {
+            container,
+            plaintext_sha256: planned.plaintext_sha256,
+        })
     }
 
     fn install(
         &self,
         plan: &SavePlan,
+        checkpoint: &WrittenCheckpoint,
+        main: &FileFingerprint,
         expected: &[u8],
         owned_sha256: &str,
-        prepared_plaintext_sha256: Option<&str>,
-    ) -> Result<String, SaveReadError> {
-        // The write target is derived from the validated plan, never from an
-        // argument a caller could redirect.
-        let save_path = plan.save_path.as_path();
-        let staged =
-            save_path.with_file_name(format!("{}.scroll-generator.tmp", file_name(save_path)?));
-        if staged.exists() {
-            let _ = fs::remove_file(&staged);
-        }
+    ) -> Result<(), SaveReadError> {
         let stage = std::time::Instant::now();
-        write_durable(&staged, expected)?;
+        let mut staged = SaveStage::create(
+            SaveRole::Main,
+            &plan.save_path,
+            &plan.plan_id,
+            "install",
+            expected,
+            owned_sha256,
+        )?;
         timing("stage-write", stage);
         if self.faults.should_fire(FaultPoint::AfterStage) {
-            let _ = fs::remove_file(&staged);
             return Err(SaveReadError::InjectedFault {
                 stage: FaultPoint::AfterStage.label().to_string(),
             });
         }
-        // Staging and receipt I/O happen after the earlier quiescence check, so
-        // revalidate the whole generation across one more window immediately
-        // before the replacement. A save that moved while this commit was
-        // staging is refused with its bytes intact instead of being
-        // overwritten; the shipped commit rechecks at exactly this point.
+        // Re-open every persisted role, including companions, against the
+        // reviewed manifest. Neither a successful flush nor a buffer hash is
+        // evidence that a usable checkpoint exists on disk.
         let stage = std::time::Instant::now();
-        if let Err(error) = self.require_generation_unchanged(save_path, &plan.baseline) {
-            let _ = fs::remove_file(&staged);
-            return Err(error);
-        }
+        crate::backup::verify_checkpoint(&self.backup_root, &checkpoint.id, &checkpoint.manifest)?;
+        self.require_generation_unchanged(&plan.save_path, &plan.baseline)?;
         timing("revalidate", stage);
-        // One-step replacement: the old file is never removed before the new
-        // one lands, so a crash cannot leave the slot empty.
         let stage = std::time::Instant::now();
-        replace_durable(&staged, save_path)?;
+        staged.replace_if(|| {
+            // The full second sample reads companions after main. Sample main
+            // last again, after reading back the stage, at the rename boundary.
+            if fingerprint(SaveRole::Main, &plan.save_path)? != *main {
+                return Err(SaveReadError::SaveChanged {
+                    path: plan.save_path.display().to_string(),
+                });
+            }
+            Ok(())
+        })?;
         timing("replace", stage);
+        Ok(())
+    }
+
+    fn verify_installed(
+        &self,
+        save_path: &Path,
+        size: u64,
+        owned_sha256: &str,
+        prepared_plaintext_sha256: &str,
+    ) -> Result<String, SaveReadError> {
         if self.faults.should_fire(FaultPoint::AfterReplace) {
             return Err(SaveReadError::InjectedFault {
                 stage: FaultPoint::AfterReplace.label().to_string(),
             });
         }
         let stage = std::time::Instant::now();
-        let readback = read_save_bytes(SaveRole::Main, save_path, Some(expected.len() as u64))?;
-        let digest = sha256_hex(&readback);
-        // `owned_sha256` is the digest of exactly these bytes, computed once by
-        // the caller; recomputing it here would hash the same buffer again.
-        if !digest.eq_ignore_ascii_case(owned_sha256) {
+        let readback = read_verified_bytes(SaveRole::Main, save_path, size, owned_sha256)?;
+        let installed = crate::DecryptedSave::from_container(&readback)?;
+        let installed_sha256 = installed.sha256();
+        if !installed_sha256.eq_ignore_ascii_case(prepared_plaintext_sha256) {
             return Err(SaveReadError::IntegrityMismatch {
                 path: save_path.display().to_string(),
-                expected: owned_sha256.to_ascii_lowercase(),
-                actual: digest,
+                expected: prepared_plaintext_sha256.to_owned(),
+                actual: installed_sha256,
             });
-        }
-        // Readback verification of the decrypted payload: the installed
-        // container must decrypt to the exact plaintext this commit prepared,
-        // exactly as the shipped commit re-decrypts and compares. The expected
-        // identity is captured *before* the write: re-deriving it from the
-        // already-replaced file would only prove the file equals itself.
-        if let Some(prepared) = prepared_plaintext_sha256 {
-            let installed = crate::crypto::decrypt_container(&readback)?;
-            let installed_sha256 = sha256_hex(&installed);
-            if !installed_sha256.eq_ignore_ascii_case(prepared) {
-                return Err(SaveReadError::IntegrityMismatch {
-                    path: save_path.display().to_string(),
-                    expected: prepared.to_string(),
-                    actual: installed_sha256,
-                });
-            }
-            crate::save::DecryptedSave::new(installed)?;
         }
         timing("readback", stage);
         if self.faults.should_fire(FaultPoint::AfterReadback) {
@@ -2743,48 +2899,88 @@ impl SaveTransactionHost {
                 stage: FaultPoint::AfterReadback.label().to_string(),
             });
         }
-        Ok(digest)
+        Ok(owned_sha256.to_owned())
     }
 
-    /// Restore the checkpoint, but only over bytes this commit owns.
-    ///
-    /// `expected_current_sha256` is the digest of the bytes this commit wrote. If
-    /// the file on disk no longer matches it, something else changed the save, so
-    /// the rollback must not clobber that work: the caller records an uncertain
-    /// receipt and leaves the file exactly as it found it.
+    fn recover_install(
+        &self,
+        failure: &InstallFailure,
+        main: &FileFingerprint,
+        backup_id: &str,
+        owned_sha256: &str,
+    ) -> FailedCommitTarget {
+        let failed = |error: SaveReadError| FailedCommitTarget::RecoveryFailed {
+            rollback_error: format!(
+                "{error} (reviewed main: {} bytes, SHA-256 {})",
+                main.length, main.sha256
+            ),
+        };
+        if matches!(failure, InstallFailure::AfterRename(_))
+            && replaced_by_this_commit(&main.path, owned_sha256)
+        {
+            return match self.rollback(main, backup_id, owned_sha256) {
+                Ok(()) => FailedCommitTarget::Restored,
+                Err(error) => failed(error),
+            };
+        }
+        match self.target_matches_checkpoint(main, backup_id) {
+            Ok(true) => FailedCommitTarget::Untouched,
+            Ok(false) => FailedCommitTarget::Unproven,
+            Err(error) => failed(error),
+        }
+    }
+
+    fn verified_main_checkpoint(
+        &self,
+        main: &FileFingerprint,
+        backup_id: &str,
+    ) -> Result<Vec<u8>, SaveReadError> {
+        let path = self
+            .backup_dir(backup_id)
+            .join(crate::backup::role_backup_file(SaveRole::Main));
+        read_verified_bytes(SaveRole::Main, &path, main.length, &main.sha256)
+    }
+
+    /// The immutable reviewed fingerprint authenticates the checkpoint, the
+    /// rollback stage and the final installed preimage independently.
     fn rollback(
         &self,
-        save_path: &Path,
+        main: &FileFingerprint,
         backup_id: &str,
         expected_current_sha256: &str,
     ) -> Result<(), SaveReadError> {
-        let source = self
-            .backup_dir(backup_id)
-            .join(crate::backup::role_backup_file(SaveRole::Main));
-        let bytes = read_save_bytes(SaveRole::Main, &source, None)?;
-        let current = read_save_bytes(SaveRole::Main, save_path, None)?;
-        if !sha256_hex(&current).eq_ignore_ascii_case(expected_current_sha256) {
-            return Err(SaveReadError::SaveChanged {
-                path: save_path.display().to_string(),
-            });
-        }
-        replace_durable_bytes(&source, save_path, &bytes)
+        let bytes = self.verified_main_checkpoint(main, backup_id)?;
+        let mut staged = SaveStage::create(
+            SaveRole::Main,
+            &main.path,
+            backup_id,
+            "rollback",
+            &bytes,
+            &main.sha256,
+        )?;
+        staged.replace_if(|| {
+            if !replaced_by_this_commit(&main.path, expected_current_sha256) {
+                return Err(SaveReadError::SaveChanged {
+                    path: main.path.display().to_string(),
+                });
+            }
+            Ok(())
+        })?;
+        read_verified_bytes(SaveRole::Main, &main.path, main.length, &main.sha256)?;
+        Ok(())
     }
 
-    /// Whether the target still holds the checkpoint this commit wrote.
-    ///
-    /// `Some(true)` is positive proof the target is unchanged, which lets a
-    /// commit that failed before its replacement be recorded as not committed
-    /// instead of fencing the save. `Some(false)` means the file is readable but
-    /// is not the checkpoint, and `None` means the checkpoint or the target
-    /// could not be read, so neither outcome is proven.
-    fn target_matches_checkpoint(&self, save_path: &Path, backup_id: &str) -> Option<bool> {
-        let checkpoint = self
-            .backup_dir(backup_id)
-            .join(crate::backup::role_backup_file(SaveRole::Main));
-        let expected = read_save_bytes(SaveRole::Main, &checkpoint, None).ok()?;
-        let current = read_save_bytes(SaveRole::Main, save_path, None).ok()?;
-        Some(current == expected)
+    /// Equal disk files alone cannot prove an unchanged generation.
+    fn target_matches_checkpoint(
+        &self,
+        main: &FileFingerprint,
+        backup_id: &str,
+    ) -> Result<bool, SaveReadError> {
+        self.verified_main_checkpoint(main, backup_id)?;
+        let current = fingerprint(SaveRole::Main, &main.path)?;
+        Ok(current.exists
+            && current.length == main.length
+            && current.sha256.eq_ignore_ascii_case(&main.sha256))
     }
 
     fn require_quiescent(&self, save_path: &Path) -> Result<Vec<FileFingerprint>, SaveReadError> {
@@ -2833,11 +3029,9 @@ impl SaveTransactionHost {
         plan: &SavePlan,
         source: &crate::backup::RestoreSourceIdentity,
     ) -> Result<RestoreRollbackCheckpoint, SaveReadError> {
-        let checkpoint_id = RollbackCheckpointId(self.write_backup(
-            &plan.plan_id,
-            "pre-restore-checkpoint",
-            &plan.baseline,
-        )?);
+        let written = self.write_backup(&plan.plan_id, "pre-restore-checkpoint", &plan.baseline)?;
+        crate::backup::verify_checkpoint(&self.backup_root, &written.id, &written.manifest)?;
+        let checkpoint_id = RollbackCheckpointId(written.id);
         let checkpoint_directory = self.backup_dir(&checkpoint_id.0);
         let roles = plan
             .baseline
@@ -3097,10 +3291,14 @@ impl SaveTransactionHost {
         operation_id: &str,
         action: &str,
         baseline: &[FileFingerprint],
-    ) -> Result<String, SaveReadError> {
+    ) -> Result<WrittenCheckpoint, SaveReadError> {
         let backup_id = format!("{}-{}", timestamp_label(), operation_id);
         let directory = self.backup_dir(&backup_id);
-        fs::create_dir_all(&directory).map_err(|error| SaveReadError::Io {
+        fs::create_dir_all(&self.backup_root).map_err(|error| SaveReadError::Io {
+            path: self.backup_root.display().to_string(),
+            message: error.to_string(),
+        })?;
+        fs::create_dir(&directory).map_err(|error| SaveReadError::Io {
             path: directory.display().to_string(),
             message: error.to_string(),
         })?;
@@ -3155,7 +3353,10 @@ impl SaveTransactionHost {
             backup_files: copied,
         };
         crate::backup::write_backup_manifest(&directory, &manifest)?;
-        Ok(backup_id)
+        Ok(WrittenCheckpoint {
+            id: backup_id,
+            manifest,
+        })
     }
 
     fn write_receipt(&self, receipt: &OperationReceipt) -> Result<(), SaveReadError> {
@@ -3245,14 +3446,6 @@ impl SaveTransactionHost {
     }
 }
 
-fn cleanup_staged_restore(staged: &[StagedRestoreRole]) {
-    for entry in staged {
-        if entry.staged.exists() {
-            let _ = fs::remove_file(&entry.staged);
-        }
-    }
-}
-
 /// The process-level cut a deterministic crash harness asks for.
 ///
 /// The production default is [`CrashHook::None`], so an ordinary host performs
@@ -3323,18 +3516,28 @@ pub fn replace_durable_bytes(
     target: &Path,
     bytes: &[u8],
 ) -> Result<(), SaveReadError> {
-    let staged = target.with_extension("scroll-generator-rollback");
-    write_durable(&staged, bytes)?;
-    replace_durable(&staged, target)
+    SaveStage::create(
+        SaveRole::Main,
+        target,
+        &entropy_id(),
+        "rollback",
+        bytes,
+        &sha256_hex(bytes),
+    )?
+    .replace_if(|| Ok(()))
 }
 
 /// Write a file and flush it before the caller may rename it.
 pub fn write_durable(path: &Path, bytes: &[u8]) -> Result<(), SaveReadError> {
-    use std::io::Write;
-    let mut handle = fs::File::create(path).map_err(|error| SaveReadError::Io {
+    let handle = fs::File::create(path).map_err(|error| SaveReadError::Io {
         path: path.display().to_string(),
         message: error.to_string(),
     })?;
+    flush_bytes(handle, path, bytes)
+}
+
+fn flush_bytes(mut handle: fs::File, path: &Path, bytes: &[u8]) -> Result<(), SaveReadError> {
+    use std::io::Write;
     handle.write_all(bytes).map_err(|error| SaveReadError::Io {
         path: path.display().to_string(),
         message: error.to_string(),
@@ -3817,13 +4020,325 @@ mod tests {
     }
 
     #[test]
+    fn write_main_requires_a_matching_product_kind_and_command_before_checkpoint() {
+        let root = TempRoot::new("product-discriminator");
+        let save = write_generation(&root.0);
+        let before = fs::read(&save).unwrap();
+        let host = SaveTransactionHost::new(&root.0.join("state")).without_quiescence_delay();
+        let plan = host
+            .plan_edit(&save, &sha256_hex(&before), Vec::new())
+            .unwrap();
+        host.store_plan(&plan).unwrap();
+        let path = host.plan_dir().join(format!("{}.json", plan.plan_id));
+        assert_eq!(host.load_plan_untrusted(&plan.plan_id).unwrap(), plan);
+        let valid = serde_json::to_value(&plan).unwrap();
+        let mut missing = valid.clone();
+        missing.as_object_mut().unwrap().remove("product");
+        let mut wrong_kind = valid.clone();
+        wrong_kind["kind"] = serde_json::json!("Install");
+        let mut wrong_command = valid.clone();
+        wrong_command["command"] = serde_json::json!({"RestoreFromBackup":{"backup_id":"foreign"}});
+        let mut raw = valid.clone();
+        raw["command"] = serde_json::json!({"WriteMain":{"bytes":[42]}});
+        let mut no_transform = valid;
+        no_transform["product"] = Value::Null;
+        for bad in [missing, wrong_kind, wrong_command, raw, no_transform] {
+            fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+            assert!(matches!(
+                host.commit_by_id(&plan.plan_id),
+                Err(SaveReadError::TamperedRecord { .. })
+            ));
+            let decoded: SavePlan = serde_json::from_value(bad).unwrap();
+            assert!(matches!(
+                host.commit(&decoded),
+                Err(SaveReadError::TamperedRecord { .. })
+            ));
+            assert_eq!(fs::read(&save).unwrap(), before);
+            assert!(!host.backup_root().exists());
+            assert_eq!(host.receipt(&plan.plan_id).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn in_memory_resign_replays_the_donor_through_the_guarded_transaction() {
+        let root = TempRoot::new("resign-product");
+        let save = root.0.join("123/SAVEDATA00/SAVEDATA.BIN");
+        fs::create_dir_all(save.parent().unwrap()).unwrap();
+        let container = |account: u64, sentinel: u8| {
+            let mut plain = vec![0; crate::USER_SAVE_BYTES];
+            plain[..crate::USER_SAVE_MAGIC.len()].copy_from_slice(crate::USER_SAVE_MAGIC);
+            let offset = crate::resign::HEADER_ACCOUNT_OFFSET;
+            plain[offset..offset + 8].copy_from_slice(&account.to_le_bytes());
+            plain[0x200] = sentinel;
+            crate::patch_user_checksum(&mut plain).unwrap();
+            crate::encrypt_container(&plain).unwrap()
+        };
+        let before = container(123, 1);
+        fs::write(&save, &before).unwrap();
+        let host = SaveTransactionHost::new(&root.0.join("state")).without_quiescence_delay();
+        let plan = host
+            .plan_product(
+                PlanKind::Edit,
+                &save,
+                &sha256_hex(&before),
+                ProductPlanData::Resign {
+                    source: container(456, 2),
+                    game: crate::UserLayout::Legacy,
+                },
+            )
+            .unwrap();
+        assert!(host.store_plan(&plan).is_err());
+        assert!(serde_json::to_vec(&plan).is_err());
+        assert_eq!(fs::read(&save).unwrap(), before);
+        let receipt = host.commit(&plan).unwrap();
+        assert_eq!(receipt.outcome, ReceiptOutcome::Committed);
+        let checkpoint = host.backup_dir(receipt.backup_id.as_deref().unwrap());
+        assert_eq!(fs::read(checkpoint.join("SAVEDATA.BIN")).unwrap(), before);
+        let installed = crate::DecryptedSave::from_container(&fs::read(&save).unwrap()).unwrap();
+        assert_eq!(
+            crate::resign::header_account(installed.as_bytes()).unwrap(),
+            123
+        );
+        assert_eq!(installed.as_bytes()[0x200], 2);
+    }
+
+    #[test]
+    fn forward_install_reopens_every_checkpoint_file_and_manifest() {
+        let root = TempRoot::new("persisted-checkpoint");
+        let save = write_generation(&root.0);
+        let before = fs::read(&save).unwrap();
+        let host = SaveTransactionHost::new(&root.0.join("state")).without_quiescence_delay();
+        let plan = host
+            .plan_edit(&save, &sha256_hex(&before), Vec::new())
+            .unwrap();
+        let main = &plan.baseline[0];
+        let checkpoint = host
+            .write_backup(&plan.plan_id, "edit", &plan.baseline)
+            .unwrap();
+        let directory = host.backup_dir(&checkpoint.id);
+        let output = b"new generation";
+        for name in [
+            "SAVEDATA.BIN",
+            "BACKUP.BIN",
+            "SYSTEMSAVEDATA.BIN",
+            "backup-manifest.json",
+        ] {
+            let path = directory.join(name);
+            let original = fs::read(&path).unwrap();
+            let mut damaged = original.clone();
+            damaged[0] ^= 1;
+            fs::write(&path, damaged).unwrap();
+            assert!(
+                host.install(&plan, &checkpoint, main, output, &sha256_hex(output))
+                    .is_err(),
+                "{name}"
+            );
+            assert_eq!(fs::read(&save).unwrap(), before);
+            fs::write(&path, original).unwrap();
+        }
+        host.install(&plan, &checkpoint, main, output, &sha256_hex(output))
+            .unwrap();
+        assert_eq!(fs::read(&save).unwrap(), output);
+    }
+
+    #[test]
+    fn rollback_authenticates_truncated_foreign_and_valid_checkpoints() {
+        for damage in [
+            Some(b"short".as_slice()),
+            Some(b"fake-generation".as_slice()),
+            None,
+        ] {
+            let root = TempRoot::new("rollback-identity");
+            let save = write_generation(&root.0);
+            let before = fs::read(&save).unwrap();
+            let host = SaveTransactionHost::new(&root.0.join("state")).without_quiescence_delay();
+            let plan = host
+                .plan_edit(&save, &sha256_hex(&before), Vec::new())
+                .unwrap();
+            let main = &plan.baseline[0];
+            let checkpoint = host
+                .write_backup(&plan.plan_id, "edit", &plan.baseline)
+                .unwrap();
+            let saved = host.backup_dir(&checkpoint.id).join("SAVEDATA.BIN");
+            let output = b"owned generation";
+            let owned = sha256_hex(output);
+            host.install(&plan, &checkpoint, main, output, &owned)
+                .unwrap();
+            if let Some(damaged) = damage {
+                fs::write(&saved, damaged).unwrap();
+            }
+            host.faults().arm(FaultPoint::AfterReplace);
+            let failure = InstallFailure::AfterRename(
+                host.verify_installed(&save, output.len() as u64, &owned, &main.sha256)
+                    .unwrap_err(),
+            );
+            let target = host.recover_install(&failure, main, &checkpoint.id, &owned);
+            let (outcome, message, digest) = target.record("readback failed", &owned);
+            assert_eq!(outcome, ReceiptOutcome::Uncertain);
+            if let Some(damaged) = damage {
+                assert!(matches!(target, FailedCommitTarget::RecoveryFailed { .. }));
+                assert_eq!(fs::read(&save).unwrap(), output);
+                assert_eq!(digest.as_deref(), Some(owned.as_str()));
+                assert!(message.contains(&main.sha256));
+                // A matching pair of foreign disk files cannot prove no write.
+                fs::write(&save, damaged).unwrap();
+                assert!(host
+                    .target_matches_checkpoint(main, &checkpoint.id)
+                    .is_err());
+
+                // Even a manifest rewritten to match this foreign generation
+                // cannot supersede the source recorded in the outer intent.
+                let mut manifest = checkpoint.manifest;
+                let entry = &mut manifest.backup_files[0];
+                entry.size = damaged.len() as u64;
+                entry.sha256 = sha256_hex(damaged);
+                crate::backup::write_backup_manifest(&host.backup_dir(&checkpoint.id), &manifest)
+                    .unwrap();
+                let mut intent = receipt_record(&plan.plan_id, ReceiptOutcome::Pending);
+                intent.installed_sha256 = digest;
+                intent.backup_id = Some(checkpoint.id);
+                host.write_receipt(&intent).unwrap();
+                let unresolved = host
+                    .settle_unresolved(&plan.plan_id, &save, Some(&main.sha256), false)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(unresolved.outcome, ReceiptOutcome::Pending);
+            } else {
+                assert_eq!(target, FailedCommitTarget::Restored);
+                assert_eq!(digest, None);
+                assert_eq!(fs::read(&save).unwrap(), before);
+                assert!(host
+                    .target_matches_checkpoint(main, &checkpoint.id)
+                    .unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn save_stages_are_exclusive_verified_and_clean_up_only_their_own_file() {
+        let root = TempRoot::new("stage-ownership");
+        let save = write_generation(&root.0);
+        let before = fs::read(&save).unwrap();
+        for purpose in ["install", "rollback", "restore"] {
+            let create = |id: &str, bytes: &[u8]| {
+                SaveStage::create(
+                    SaveRole::Main,
+                    &save,
+                    id,
+                    purpose,
+                    bytes,
+                    &sha256_hex(bytes),
+                )
+            };
+            let id = "1".repeat(32);
+            let mut first = create(&id, b"first").unwrap();
+            let other = create(&"2".repeat(32), b"other").unwrap();
+            assert_ne!(first.path, other.path);
+            assert!(create(&id, b"intruder").is_err());
+            assert_eq!(fs::read(&first.path).unwrap(), b"first");
+            fs::write(&first.path, b"wrong").unwrap();
+            assert!(matches!(
+                first.replace_if(|| Ok(())),
+                Err(SaveReadError::IntegrityMismatch { .. })
+            ));
+            assert_eq!(fs::read(&save).unwrap(), before);
+            let first_path = first.path.clone();
+            drop(first);
+            assert!(!first_path.exists());
+            assert_eq!(fs::read(&other.path).unwrap(), b"other");
+            let other_path = other.path.clone();
+            drop(other);
+            assert!(!other_path.exists());
+        }
+    }
+
+    #[test]
+    fn save_directory_lock_excludes_another_process_and_releases_on_drop() {
+        const PROBE: &str = "NIOH3_TEST_SAVE_DIRECTORY_LOCK_PROBE";
+        if let Some(mode) = std::env::var_os(PROBE) {
+            let save = std::env::current_dir().unwrap().join("SAVEDATA.BIN");
+            assert_eq!(fs::read(&save).unwrap(), b"main-generation");
+            assert_eq!(lock_save_directory(&save).is_ok(), mode == "free");
+            println!("directory lock probe executed");
+            return;
+        }
+
+        let root = TempRoot::new("directory-lock");
+        let save = write_generation(&root.0);
+        let probe = |mode: &str| {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("save_directory_lock_excludes_another_process_and_releases_on_drop")
+                .arg("--nocapture")
+                .env(PROBE, mode)
+                .current_dir(save.parent().unwrap())
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("directory lock probe executed"),
+                "{stdout} {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        let guard = lock_save_directory(&save).unwrap();
+        assert!(lock_save_directory(&save).is_err());
+        let host = SaveTransactionHost::new(&root.0.join("state")).without_quiescence_delay();
+        let plan = host
+            .plan_edit(&save, &sha256_hex(b"main-generation"), Vec::new())
+            .unwrap();
+        assert!(matches!(host.commit(&plan), Err(SaveReadError::Io { .. })));
+        assert!(!host.backup_root().exists());
+        probe("busy");
+        drop(guard);
+        probe("free");
+        assert!(!save.with_file_name(".scroll-generator.lock").exists());
+        assert_eq!(fs::read(&save).unwrap(), b"main-generation");
+    }
+
+    #[test]
+    fn save_directory_lock_recovers_from_stale_lock_file_and_cleans_up_on_drop() {
+        let root = TempRoot::new("stale-directory-lock");
+        let save = write_generation(&root.0);
+        let lock_path = save.with_file_name(".scroll-generator.lock");
+        fs::write(&lock_path, b"").unwrap();
+        let guard = lock_save_directory(&save).unwrap();
+        assert!(lock_save_directory(&save).is_err());
+        drop(guard);
+        assert!(!lock_path.exists());
+        assert_eq!(fs::read(&save).unwrap(), b"main-generation");
+    }
+
+    #[test]
+    fn failed_staging_never_rolls_back_another_writers_identical_output() {
+        let root = TempRoot::new("foreign-output");
+        let save = write_generation(&root.0);
+        let host = SaveTransactionHost::new(&root.0.join("state"));
+        let baseline = capture_related_fingerprints(&save).unwrap();
+        let checkpoint = host.write_backup(&entropy_id(), "edit", &baseline).unwrap();
+        let output = b"matching external write";
+        fs::write(&save, output).unwrap();
+        let failure = InstallFailure::BeforeRename(SaveReadError::SaveChanged {
+            path: save.display().to_string(),
+        });
+        assert_eq!(
+            host.recover_install(&failure, &baseline[0], &checkpoint.id, &sha256_hex(output)),
+            FailedCommitTarget::Unproven
+        );
+        assert_eq!(fs::read(&save).unwrap(), output);
+        assert!(host
+            .rollback(&baseline[0], &checkpoint.id, &sha256_hex(b"other"))
+            .is_err());
+        assert_eq!(fs::read(&save).unwrap(), output);
+    }
+
+    #[test]
     fn a_failed_rollback_keeps_the_digest_that_can_settle_it() {
         let root = TempRoot::new("rollback-kept");
         let save = write_generation(&root.0.join("saves"));
         let owned = sha256_hex(&fs::read(&save).unwrap());
         let host = SaveTransactionHost::new(&root.0.join("state"));
         let operation_id = "55555555555555555555555555555555";
-        let (outcome, message, installed_sha256) = FailedCommitTarget::OwnBytesKept {
+        let (outcome, message, installed_sha256) = FailedCommitTarget::RecoveryFailed {
             rollback_error: "disk full".to_string(),
         }
         .record("readback failed", &owned);
@@ -3839,6 +4354,8 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(settled.outcome, ReceiptOutcome::Committed);
+        assert_eq!(settled.settlement_proof(), None);
+        assert!(settled.message.unwrap().contains("disk full"));
     }
 
     #[test]

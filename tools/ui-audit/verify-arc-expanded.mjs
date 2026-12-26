@@ -15,7 +15,7 @@
  *   - equipment add review cannot be opened, or abandoning it dispatches a commit;
  *   - 1,500-row equipment list clips its header, first row, last row, or filters;
  *   - cart/history cards lose their footer/actions or cannot scroll to the last card;
- *   - settings popup/theme controls are missing or outside the viewport;
+ *   - settings controls are unreachable or the light theme lock is lost;
  *   - the existing detector reports clip, escape, overlap, outside-card, select,
  *     or pageX findings at any checked locale/theme/viewport.
  */
@@ -44,7 +44,7 @@ const FAILURE_CASES = [
   "equipment add review cannot be opened, or abandoning it dispatches a commit",
   "1,500-row equipment list clips its header, first row, last row, or filters",
   "cart/history cards lose their footer/actions or cannot scroll to the last card",
-  "settings popup/theme controls are missing or outside the viewport",
+  "settings controls are unreachable or the light theme lock is lost",
   "existing text-fit detector reports a finding",
 ];
 
@@ -99,7 +99,7 @@ const evidence = {
     saveManagement: ".backup-page, .backup-list, .backup-confirm, .resign-panel",
     equipment: ".equipment-page.character-page, .character-table-wrap, .character-sections",
     cartHistory: "dialog[open] .cart-review, dialog[open] .history-pages",
-    settings: ".side-popup.settings-menu, [data-theme-choice]",
+    settings: ".side-popup.settings-menu, .appearance-choice [data-choice], [data-testid=font-scale-slider]",
     protectedCancel: ".backup-confirm button, [data-action=discard-character-plan]",
   },
 };
@@ -512,11 +512,23 @@ async function dismissOrdinaryDialog(page, label) {
   check(`${label}: ordinary dialog dismissed before next flow`, await page.locator("dialog[open]").count() === 0, null, "ownership");
 }
 
+async function checkLightTheme(page, label, stored) {
+  const actual = await page.evaluate(() => ({
+    stored: localStorage.getItem("nioh3-theme"),
+    darkOS: matchMedia("(prefers-color-scheme: dark)").matches,
+    theme: document.documentElement.dataset.theme,
+    controls: document.querySelectorAll("[data-theme-choice]").length,
+  }));
+  check(`${label}: light theme is locked (stored=${stored ?? "unset"})`,
+    actual.stored === stored && actual.darkOS && actual.theme === "light" && actual.controls === 0, actual);
+}
+
 async function runExpanded(page, matrix, locale, theme) {
   const run = "expanded";
   const callsBefore = () => page.evaluate(() => window.__arc.calls.map(call => call.method));
   const routeResult = {};
   try {
+    await checkLightTheme(page, `${locale}/${theme}/${matrix.label}/startup`, theme === "dark" ? "dark" : null);
     routeResult.search = await clickRoute(page, "search", ".search-page");
     evidence.routes[locale] ||= {};
     evidence.routes[locale].search = routeResult.search;
@@ -543,8 +555,11 @@ async function runExpanded(page, matrix, locale, theme) {
     const stressState = await capture(page, run, "text-stress-search", matrix, locale, theme, { ignoreSelect: true, ignorePressureMetadata: true, pressure: "visible text lengthened by 50%; .app-version/.app-build metadata excluded; native select findings remain recorded", pressureGeometryBefore, pressureGeometryAfter: await searchPressureGeometry(page) });
     const stressFailures = stressState.detector.filter(finding => finding.k !== "select" && !/app-version|app-build/.test(finding.at || ""));
     check(`${locale}/${theme}/${matrix.label}: text-stress has no non-select findings`, stressFailures.length === 0, stressFailures, "detector");
+    // Both stale preferences must be ignored even on the light-only CI matrix.
+    await page.evaluate(() => localStorage.setItem("nioh3-theme", "dark"));
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.locator("#root .shell").waitFor({ state: "visible", timeout: 15000 });
+    await checkLightTheme(page, `${locale}/${theme}/${matrix.label}/reload`, "dark");
     await page.waitForTimeout(1000);
     await page.locator(".search-actions button.primary-button").waitFor({ state: "visible", timeout: 10000 });
     await page.waitForFunction(() => !document.querySelector(".search-actions button.primary-button")?.disabled, null, { timeout: 10000 });
@@ -582,7 +597,10 @@ async function runExpanded(page, matrix, locale, theme) {
     // surfaces.  Seed one unresolved receipt to verify the recovery fence
     // remains visible inside the narrow install area, then resolve it through
     // the read-only receipt check before entering later save routes.
-    await page.evaluate(() => { localStorage.setItem('arc-compact-uncertain', '1'); });
+    await page.evaluate(() => {
+      localStorage.setItem("nioh3-theme", "system");
+      localStorage.setItem("arc-compact-uncertain", "1");
+    });
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.locator("#root .shell").waitFor({ state: "visible", timeout: 15000 });
     await page.waitForTimeout(500);
@@ -608,16 +626,25 @@ async function runExpanded(page, matrix, locale, theme) {
 
   try {
     await dismissOrdinaryDialog(page, `${locale}/${theme}/${matrix.label}/settings`);
-    const settingsRoute = await page.locator(".topbar .icon-button.settings").click();
+    await page.locator(".topbar .icon-button.settings").click();
     await page.locator(".side-popup.settings-menu").waitFor({ state: "visible", timeout: 3000 });
-    const settingsState = await capture(page, run, "settings-popup", matrix, locale, theme, { recoveryGeometrySettings: await recoveryGeometry(page) });
-    await reachability(page, "settings-popup", [".side-popup.settings-menu [data-theme-choice]", ".side-popup.settings-menu [data-action='open-about']"]);
-    check(`${locale}/${theme}/${matrix.label}: current theme choice is marked`, await page.locator(`.side-popup.settings-menu [data-theme-choice='${theme}']`).getAttribute("aria-checked") === "true");
-    await page.locator(`.side-popup.settings-menu [data-theme-choice='${theme}']`).click();
-    await page.keyboard.press("Escape");
+    await capture(page, run, "settings-popup", matrix, locale, theme, { recoveryGeometrySettings: await recoveryGeometry(page) });
+    await checkLightTheme(page, `${locale}/${theme}/${matrix.label}/settings`, "system");
+    const accent = ".side-popup.settings-menu .appearance-choice [data-choice='vermilion']";
+    const style = ".side-popup.settings-menu .appearance-choice [data-choice='workshop']";
+    await reachability(page, "settings-popup", [accent, style, ".side-popup.settings-menu [data-testid='font-scale-slider']", ".side-popup.settings-menu [data-action='open-about']"]);
+    for (const selector of [accent, style]) {
+      const choice = page.locator(selector);
+      check(`${locale}/${theme}/${matrix.label}: default appearance is selected (${selector})`, await choice.getAttribute("aria-pressed") === "true");
+      await choice.click();
+    }
+    await page.locator(style).press("Escape");
     await page.locator(".side-popup.settings-menu").waitFor({ state: "hidden", timeout: 5000 });
   } catch (error) {
     check(`${locale}/${theme}/${matrix.label}: settings flow completed`, false, String(error));
+    // Preserve this failure without letting an open overlay mask independent route failures.
+    const dismiss = page.locator(".popup-dismiss");
+    if (await dismiss.isVisible()) await dismiss.click();
   }
 
   try {
@@ -653,9 +680,12 @@ async function runExpanded(page, matrix, locale, theme) {
     await reachability(page, "resign-review", [".resign-panel .backup-confirm input[type=checkbox]", ".resign-panel .backup-confirm button:last-child"]);
     const resignCancel = page.locator(".resign-panel .backup-confirm button").last();
     check(`${locale}/${theme}/${matrix.label}: resign review exposes cancel`, await resignCancel.count() === 1);
-    await resignCancel.click(); await page.waitForTimeout(250);
+    const beforeResignCancel = await callsBefore();
+    await resignCancel.click();
+    await page.locator(".resign-panel .backup-confirm").waitFor({ state: "hidden" });
     const afterResignCancel = await callsBefore();
-    check(`${locale}/${theme}/${matrix.label}: resign cancel dispatches no commit`, !afterResignCancel.includes("save.commit"), afterResignCancel, "ownership");
+    check(`${locale}/${theme}/${matrix.label}: resign cancel discards the plan without commit`,
+      afterResignCancel.slice(beforeResignCancel.length).includes("save.discard") && !afterResignCancel.includes("save.commit"), afterResignCancel, "ownership");
     check(`${locale}/${theme}/${matrix.label}: save selection survives resign cancel`, await page.locator(".backup-page:visible .save-picker select").inputValue() === "arc-synthetic-save", await page.locator(".backup-page:visible .save-picker select").inputValue(), "ownership");
   } catch (error) {
     check(`${locale}/${theme}/${matrix.label}: save-management flow completed`, false, String(error));
@@ -673,7 +703,7 @@ async function runExpanded(page, matrix, locale, theme) {
     const rowCount = await page.locator('.character-page:visible .character-table tbody tr[data-row^="equipment-"]').count();
     check(`${locale}/${theme}/${matrix.label}: populated equipment list has approximately 1,500 records`, rowCount >= 1500, rowCount, "data-volume");
     await capture(page, run, "equipment-list-1500", matrix, locale, theme, { rowCount });
-    await reachability(page, "equipment-list-1500", [".character-sections [role=tab]", ".character-modes button", ".character-filters input", ".character-table thead", ".character-table tbody tr:first-child"]);
+    await reachability(page, "equipment-list-1500", [".character-sections[role=group] > button[aria-pressed]", ".character-modes button", ".character-filters input", ".character-table thead", ".character-table tbody tr:first-child"]);
     const listReach = await page.locator(".character-page:visible .character-table-wrap").evaluate(wrap => {
       const first = wrap.querySelector("tbody tr:first-child"), last = wrap.querySelector("tbody tr:last-child");
       const original = wrap.scrollTop; wrap.scrollTop = wrap.scrollHeight;
@@ -684,7 +714,10 @@ async function runExpanded(page, matrix, locale, theme) {
     const lastReachable = !!listReach.last && listReach.last.top >= listReach.wrap.top - 1 && listReach.last.bottom <= listReach.wrap.bottom + 1;
     check(`${locale}/${theme}/${matrix.label}: last populated row is reachable after list scroll`, lastReachable, listReach, "geometry");
 
-    await page.locator(".character-page:visible .character-sections [role=tab]").nth(1).click();
+    const addSection = page.locator('.character-page:visible .character-sections[role="group"] > button[aria-pressed]')
+      .filter({ hasText: /^(添加新装备|Add new equipment|新しい装備を追加)/ });
+    await addSection.click();
+    check(`${locale}/${theme}/${matrix.label}: Add new equipment is selected`, await addSection.getAttribute("aria-pressed") === "true");
     await page.locator('.character-page:visible .character-list [data-row^="add-"]').first().waitFor({ state: "visible", timeout: 10000 });
     await page.locator('.character-page:visible .character-list [data-row^="add-"]').first().click();
     await page.locator(".character-page:visible .character-detail").waitFor({ state: "visible", timeout: 10000 });
@@ -692,12 +725,10 @@ async function runExpanded(page, matrix, locale, theme) {
     await page.waitForTimeout(300);
     await capture(page, run, "add-equipment-editor", matrix, locale, theme);
     await reachability(page, "add-equipment-editor", [".character-edit-modes button", ".character-detail .character-fields input", ".character-detail .character-actions button.primary"]);
-    // The add editor has one primary action in this action row; its label is
-    // localized, while the class is a stable product affordance.
-    const addButton = page.locator(".character-page:visible .character-detail .character-actions button.primary").last();
+    const addButton = page.locator(".character-page:visible [data-action='queue-manual-equipment']");
     check(`${locale}/${theme}/${matrix.label}: add-equipment protected review entry point is visible`, await addButton.count() === 1, await addButton.allTextContents());
     check(`${locale}/${theme}/${matrix.label}: add-equipment queue action is enabled`, !(await addButton.isDisabled()), { disabled: await addButton.isDisabled(), text: await addButton.textContent() });
-    await addButton.click({ force: true });
+    await addButton.click();
     const planButton = page.locator(".character-page:visible .character-queue button.primary").first();
     await planButton.waitFor({ state: "visible", timeout: 5000 });
     await planButton.click();
@@ -705,9 +736,12 @@ async function runExpanded(page, matrix, locale, theme) {
     await capture(page, run, "add-equipment-review", matrix, locale, theme);
     await reachability(page, "add-equipment-review", [".character-page [data-action='confirm-character-plan']", ".character-page [data-action='commit-character-plan']", ".character-page [data-action='discard-character-plan']"]);
     const beforeDiscard = await callsBefore();
-    await page.locator(".character-page:visible [data-action='discard-character-plan']").click(); await page.waitForTimeout(300);
+    const discardButton = page.locator(".character-page:visible [data-action='discard-character-plan']");
+    await discardButton.click();
+    await discardButton.waitFor({ state: "hidden" });
     const afterDiscard = await callsBefore();
-    check(`${locale}/${theme}/${matrix.label}: abandoning add-equipment review dispatches no commit`, !afterDiscard.includes("save.commit"), { before: beforeDiscard, after: afterDiscard }, "ownership");
+    check(`${locale}/${theme}/${matrix.label}: abandoning add-equipment review discards the plan without commit`,
+      afterDiscard.slice(beforeDiscard.length).includes("save.discard") && !afterDiscard.includes("save.commit"), { before: beforeDiscard, after: afterDiscard }, "ownership");
     check(`${locale}/${theme}/${matrix.label}: add-equipment review closes without losing save ownership`, await page.locator(".character-page:visible .save-picker select").inputValue() === "arc-synthetic-save", await page.locator(".character-page:visible .save-picker select").inputValue(), "ownership");
   } catch (error) {
     check(`${locale}/${theme}/${matrix.label}: equipment and add flow completed`, false, String(error));
@@ -731,10 +765,13 @@ try {
     for (const locale of RUN_LOCALES) {
       for (const theme of RUN_THEMES) {
         if (!RUN_MATRIX.split(",").includes(matrix.label)) continue;
-        const context = await browser.newContext({ viewport: { width: matrix.width, height: matrix.height }, deviceScaleFactor: matrix.dpr });
+        const context = await browser.newContext({ viewport: { width: matrix.width, height: matrix.height }, deviceScaleFactor: matrix.dpr, colorScheme: "dark" });
         const page = await context.newPage();
         page.on("pageerror", error => evidence.failures.push({ name: `${locale}/${theme}/${matrix.label}: browser page error`, category: "browser", details: String(error) }));
-        await page.addInitScript(({ locale: initLocale, theme: initTheme }) => { localStorage.setItem("nioh3-ui-locale", initLocale); if (initTheme === "dark") localStorage.setItem("nioh3-theme", "dark"); else localStorage.removeItem("nioh3-theme"); }, { locale, theme });
+        await page.addInitScript(({ locale: initLocale, theme: initTheme }) => {
+          localStorage.setItem("nioh3-ui-locale", initLocale);
+          if (initTheme === "dark" && !localStorage.getItem("nioh3-theme")) localStorage.setItem("nioh3-theme", "dark");
+        }, { locale, theme });
         try {
           console.log(`RUN ${locale} ${theme} ${matrix.label}`);
           await page.goto(serverUrl, { waitUntil: "domcontentloaded" });

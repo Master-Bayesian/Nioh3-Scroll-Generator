@@ -1,6 +1,10 @@
-use super::{atomic_write, invalid, io, read_file};
+use super::{
+    changed, digest, discard_verified, file_id, invalid, io, move_verified, open_read, revision,
+    stream_file, Revision, FILE_LIMIT,
+};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::{fs::File, io::Write};
 
 pub(super) const NAME: &str = "renodx-nioh3-sdr-studio.json";
 pub(super) const WORD_COUNT: usize = 22;
@@ -43,7 +47,7 @@ pub(super) struct Settings {
     values: [f32; WORD_COUNT - 1],
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Preset {
     One,
@@ -96,20 +100,161 @@ impl Settings {
     }
 }
 
-pub(super) fn load(game: &Path) -> Result<Option<Settings>, String> {
-    read_file(&game.join(NAME), 4096)?
-        .map(|bytes| {
-            let settings: Settings =
-                serde_json::from_slice(&bytes).map_err(|_| invalid("VISUAL_SETTINGS_INVALID"))?;
-            settings.words()?;
-            Ok(settings)
-        })
-        .transpose()
+const SETTINGS_LIMIT: u64 = 4096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Status {
+    Missing,
+    Valid,
+    Invalid,
+    Oversized,
+    Unreadable,
 }
 
-pub(super) fn save(game: &Path, settings: &Settings) -> Result<[u32; WORD_COUNT], String> {
+#[derive(Clone, Serialize)]
+pub(super) struct Inspection {
+    pub status: Status,
+    pub revision: Option<Revision>,
+    #[serde(skip)]
+    pub value: Option<Settings>,
+}
+
+impl Inspection {
+    pub fn invalid(&self) -> bool {
+        matches!(
+            self.status,
+            Status::Invalid | Status::Oversized | Status::Unreadable
+        )
+    }
+
+    pub fn displayed(&self) -> Settings {
+        self.value
+            .clone()
+            .unwrap_or_else(|| Settings::preset(Preset::One))
+    }
+}
+
+pub(super) fn inspect(game: &Path) -> Inspection {
+    let read = || -> Result<Inspection, String> {
+        let Some(mut file) = open_read(&game.join(NAME))? else {
+            return Ok(Inspection {
+                status: Status::Missing,
+                revision: None,
+                value: None,
+            });
+        };
+        if file.metadata().map_err(io)?.len() > SETTINGS_LIMIT {
+            return Ok(Inspection {
+                status: Status::Oversized,
+                revision: stream_file(&mut file, FILE_LIMIT, &mut std::io::sink()).ok(),
+                value: None,
+            });
+        }
+        let mut bytes = Vec::new();
+        let rev = stream_file(&mut file, SETTINGS_LIMIT, &mut bytes)?;
+        let value = serde_json::from_slice::<Settings>(&bytes)
+            .ok()
+            .filter(|s| s.words().is_ok());
+        Ok(Inspection {
+            status: if value.is_some() {
+                Status::Valid
+            } else {
+                Status::Invalid
+            },
+            revision: Some(rev),
+            value,
+        })
+    };
+    read().unwrap_or(Inspection {
+        status: Status::Unreadable,
+        revision: None,
+        value: None,
+    })
+}
+
+// Only an explicit Preset One action may replace recoverable malformed JSON.
+// The displaced file remains alongside the original under a unique .bak name.
+pub(super) fn save_checked(
+    game: &Path,
+    settings: &Settings,
+    expected: &Inspection,
+    reset: bool,
+) -> Result<[u32; WORD_COUNT], String> {
     let words = settings.words()?;
+    if expected.invalid() && (!reset || expected.revision.is_none()) {
+        return Err(invalid("VISUAL_SETTINGS_INVALID"));
+    }
     let bytes = serde_json::to_vec_pretty(settings).map_err(io)?;
-    atomic_write(&game.join(NAME), &bytes)?;
-    Ok(words)
+    let path = game.join(NAME);
+    let id = uuid::Uuid::new_v4();
+    let temp = game.join(format!(".nioh3-{id}.tmp"));
+    let backup = game.join(format!("{NAME}.{id}.bak"));
+    let mut file = File::create_new(&temp).map_err(io)?;
+    let staged_id = file_id(&file)?;
+    let written = file.write_all(&bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(err) = written {
+        if let Ok(Some(partial)) = revision(&temp, SETTINGS_LIMIT) {
+            if partial.id == staged_id {
+                let _ = discard_verified(&temp, &partial);
+            }
+        }
+        return Err(io(err));
+    }
+    let staged = revision(&temp, SETTINGS_LIMIT)?.ok_or_else(changed)?;
+    if staged.id != staged_id || staged.sha256 != digest(&bytes) {
+        return Err(changed());
+    }
+    let write = || {
+        if revision(&path, FILE_LIMIT)? != expected.revision {
+            return Err(changed());
+        }
+        if let Some(old) = &expected.revision {
+            move_verified(&path, &backup, old)?;
+        }
+        if let Err(err) = move_verified(&temp, &path, &staged) {
+            if let Some(old) = &expected.revision {
+                let _ = move_verified(&backup, &path, old);
+            }
+            return Err(err);
+        }
+        if !expected.invalid() {
+            if let Some(old) = &expected.revision {
+                let _ = discard_verified(&backup, old);
+            }
+        }
+        Ok(words)
+    };
+    let result = write();
+    if result.is_err() {
+        let _ = discard_verified(&temp, &staged);
+    }
+    result
+}
+
+pub(super) fn initialize(game: &Path, expected: &Inspection) -> Result<(), String> {
+    match expected.status {
+        Status::Missing => {
+            save_checked(game, &Settings::preset(Preset::One), expected, false).map(|_| ())
+        }
+        Status::Valid => Ok(()),
+        Status::Invalid | Status::Oversized | Status::Unreadable => {
+            Err(invalid("VISUAL_SETTINGS_INVALID"))
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn load(game: &Path) -> Result<Option<Settings>, String> {
+    let current = inspect(game);
+    if current.invalid() {
+        return Err(invalid("VISUAL_SETTINGS_INVALID"));
+    }
+    Ok(current.value)
+}
+
+#[cfg(test)]
+pub(super) fn save(game: &Path, settings: &Settings) -> Result<[u32; WORD_COUNT], String> {
+    save_checked(game, settings, &inspect(game), false)
 }

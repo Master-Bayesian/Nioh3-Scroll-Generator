@@ -12,7 +12,21 @@ fn input() -> Input {
         build: PlayerBuild::Pc30002,
         base: M,
         roots: [0x400000, 0x410000, 0x420000, 0x430000],
-        map: Some([0x510000, 1, 0x520000, 7, 0x530000]),
+        map: Some(DefeatWitness {
+            key: 38347,
+            bucket: 5,
+            node: 0x530000,
+            checks: vec![
+                Guard::Qword(0x431e38, 0x510000),
+                Guard::Qword(0x431e40, 1),
+                Guard::Qword(0x431e48, 0x520000),
+                Guard::Qword(0x431e60, 7),
+                Guard::Qword(0x520050, 0x530000),
+                Guard::Qword(0x520058, 0x530000),
+                Guard::Dword(0x530010, 38347),
+            ],
+        }),
+        checks: vec![Guard::Dword(0x540028, 8915), Guard::Byte(0x5402f1, 1)],
         call: TitleCall::ExistingDefeat {
             key: 38347,
             delta: 3,
@@ -54,6 +68,9 @@ fn event(tid: u32) -> DebugEvent {
     }
 }
 fn fixture() -> (FakeDebugSession, Flight, Hooks) {
+    fixture_for(input())
+}
+fn fixture_for(i: Input) -> (FakeDebugSession, Flight, Hooks) {
     let mut mem = ByteMemory::default();
     for (p, v) in [
         (SP, M + L.dispatch_return_rva),
@@ -70,7 +87,7 @@ fn fixture() -> (FakeDebugSession, Flight, Hooks) {
     mem.write(Q + 0x1430, &[0; 4]);
     mem.write(Q + 0x16f2, &[1]);
     let mut s = FakeDebugSession::from_parts(42, mem, M, 77);
-    let mut f = Flight::new(input());
+    let mut f = Flight::new(i);
     f.prepare(&mut s).unwrap();
     let mut h = Hooks {
         valid: true,
@@ -137,9 +154,9 @@ fn title_dispatch_pc30101_uses_relocated_targets_and_return_rva() {
     assert_eq!(t.eval_fn_rva, 0xA7FCD4);
     let mut i = input();
     i.build = PlayerBuild::Pc30101;
-    let bytes = image(i).unwrap();
+    let bytes = image(&i).unwrap();
     assert_eq!(bytes.len(), 4096);
-    assert!(bytes[0x800..].iter().all(|&b| b == 0));
+    assert!(bytes[0x800..0x820].iter().all(|&b| b == 0));
     let hex_code = crate::mutation::native_abi::hex(&bytes[..0x800]);
     for expected in [M + 0x5819A0, M + 0xAE79E0, M + 0xA7FCD4, M + 0x1394E40 + 7] {
         assert!(
@@ -194,7 +211,7 @@ fn title_dispatch_pc30101_uses_relocated_targets_and_return_rva() {
     s.events.push_back(event(1));
     let e = s.wait(0).unwrap().unwrap();
     f.step(&mut s, &mut h, e, &AtomicBool::new(false)).unwrap();
-    assert!(f.entry.is_some());
+    assert!(f.redirect.pending().is_some());
     assert_eq!(h.calls, 1);
     let c = s.contexts.get_mut(&1).unwrap();
     c.rip = M + t.layout.dispatch_rva + 7;
@@ -242,6 +259,139 @@ fn title_dispatch_ack_requires_instance_nonce_marker_and_replay() {
         assert_eq!(s.read(M + L.dispatch_rva, 7).unwrap(), L.dispatch_signature);
     }
 }
+#[test]
+fn title_dispatch_dr1_context_retry_owns_the_same_stop_until_classified() {
+    for failures in [1, 4] {
+        let (mut s, mut f, mut h) = fixture();
+        hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+        s.memory
+            .write(f.allocation.unwrap() + 0x800, &result(3, 3, 1, 1));
+        s.contexts.get_mut(&1).unwrap().dr6 = 2;
+        f.context_faults.read_failures = failures;
+        let cancel = h.cancel.clone();
+        let prior = s.owner.resumes.len();
+        assert!(hit(&mut s, &mut f, &mut h, 1, true).is_err());
+        let pending = s.owner.current_event.unwrap();
+        let original = s.contexts[&1];
+        assert_eq!(original.dr6 & 0xe00f, 2);
+        for i in 0..failures {
+            assert_eq!(f.held, Some(HeldEvent::UnclassifiedStep(pending)));
+            assert!(f.resume(&mut s).is_err());
+            assert!(f.release(&mut s).is_err());
+            assert_eq!(s.owner.current_event, Some(pending));
+            assert_eq!(s.owner.resumes.len(), prior);
+            assert_eq!(s.contexts[&1], original);
+            assert!(s.freed.is_empty());
+            assert!(s.attached());
+            assert_eq!(
+                f.retry_retained(&mut s, &mut h, &cancel).is_ok(),
+                i + 1 == failures
+            );
+        }
+        assert_eq!(s.owner.resumes[prior], (pending, true));
+        assert_eq!(f.completion, Completion::Returned);
+        assert!(f.acknowledged);
+        assert!(!s.attached());
+        assert_eq!(s.freed.len(), 1);
+        assert_eq!(h.calls, 1);
+    }
+}
+
+#[test]
+fn title_dispatch_dr1_context_retry_preserves_proven_foreign_step() {
+    let (mut s, mut f, mut h) = fixture();
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    let cancel = h.cancel.clone();
+    let foreign = DebugEvent {
+        exception_address: Some(M + 0xbeef),
+        ..event(1)
+    };
+    let ctx = s.contexts.get_mut(&1).unwrap();
+    ctx.rip = M + 0xbeef;
+    ctx.dr6 = 2;
+    ctx.eflags &= !0x10000;
+    s.events.push_back(foreign);
+    let e = s.wait(0).unwrap().unwrap();
+    let prior = s.owner.resumes.len();
+    let original = s.contexts[&1];
+    f.context_faults.read_failures = 1;
+    assert!(f.step(&mut s, &mut h, e, &cancel).is_err());
+    assert_eq!(s.owner.resumes.len(), prior);
+    assert!(f.retry_retained(&mut s, &mut h, &cancel).is_err());
+    assert_eq!(s.owner.resumes[prior], (e, false));
+    assert_eq!(s.contexts[&1], original);
+    assert!(s.freed.is_empty());
+    assert!(!f.acknowledged);
+    s.memory
+        .write(f.allocation.unwrap() + 0x800, &result(3, 3, 1, 1));
+    hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+    f.release(&mut s).unwrap();
+    assert_eq!(h.calls, 1);
+}
+
+#[test]
+fn title_dispatch_failed_get_before_install_proves_no_redirect_while_stopped() {
+    let (mut s, mut f, mut h) = fixture();
+    f.context_faults.install_failure = Some("GetThreadContext");
+    let prior = s.owner.resumes.len();
+    assert!(hit(&mut s, &mut f, &mut h, 1, false).is_err());
+    assert!(matches!(f.redirect, Redirect::Intent(..)));
+    assert_eq!(s.owner.resumes.len(), prior);
+    assert_eq!(s.contexts[&1].rip, M + L.dispatch_rva);
+    // If the original stopped state cannot be proven, no continuation is safe.
+    s.contexts.get_mut(&1).unwrap().rsp += 8;
+    assert!(f.release(&mut s).is_err());
+    assert_eq!(s.owner.resumes.len(), prior);
+    s.contexts.get_mut(&1).unwrap().rsp -= 8;
+    f.release(&mut s).unwrap();
+    let report = f.report(true, &h.cancel);
+    assert!(matches!(f.redirect, Redirect::NotInstalled));
+    assert_eq!(report.completion, Completion::NotInstalled);
+    assert!(!report.attempted && !report.acknowledged && report.released);
+    assert!(report.thread_accounting.is_complete());
+    assert!(report.diagnostics.verification_passes > 0);
+    assert_eq!(s.owner.resumes[prior], (event(1), true));
+    assert!(!s.attached());
+    assert_eq!(s.freed.len(), 1);
+    assert_eq!(h.calls, 1);
+}
+
+#[test]
+fn title_dispatch_failed_set_retains_ambiguous_install_without_retry() {
+    let (mut s, mut f, mut h) = fixture();
+    f.context_faults.install_failure = Some("SetThreadContext");
+    assert!(hit(&mut s, &mut f, &mut h, 1, false).is_err());
+    assert!(matches!(f.redirect, Redirect::Ambiguous(..)));
+    assert!(f.release(&mut s).is_err());
+    assert!(f.report(false, &h.cancel).attempted);
+    assert!(s.freed.is_empty());
+    assert!(s.attached());
+    let cancel = h.cancel.clone();
+    assert!(f.retry_retained(&mut s, &mut h, &cancel).is_err());
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    assert_eq!(h.calls, 1);
+    assert!(f.release(&mut s).is_err());
+    s.memory
+        .write(f.allocation.unwrap() + 0x800, &result(3, 3, 1, 1));
+    hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+    f.release(&mut s).unwrap();
+    assert_eq!(h.calls, 1);
+}
+
+#[test]
+fn title_dispatch_post_spawn_reply_loss_keeps_unresolved_owner() {
+    let owner = Owner {
+        thread: std::thread::spawn(|| {}),
+        proof: Default::default(),
+    };
+    let (report, retained) = worker_reply(None, owner, &AtomicBool::new(false));
+    assert!(report.attempted && !report.released && !report.acknowledged);
+    assert_eq!(report.completion, Completion::Unknown);
+    let owner = retained.unwrap();
+    assert!(owner.released().is_none());
+    owner.thread.join().unwrap();
+}
+
 #[test]
 fn title_dispatch_idle_and_late_barriers() {
     let (mut s, mut f, mut h) = fixture();
@@ -304,7 +454,7 @@ fn title_dispatch_cancellation_during_wait_or_stopped_review_wins() {
         assert!(f.step(&mut s, &mut h, e, &cancel).is_err());
         assert_eq!(f.completion, Completion::Cancelled);
         assert_eq!(h.calls, 0);
-        assert!(f.entry.is_none());
+        assert!(f.redirect.ready());
         f.release(&mut s).unwrap();
     }
 }
@@ -327,6 +477,133 @@ fn title_dispatch_cancel_after_ack_preserves_original_marker() {
     }
 }
 #[test]
+fn title_dispatch_checks_review_before_gate_writes_and_defeat_evaluation() {
+    // Decode the local call targets and each conditional return. Every path
+    // must perform a fresh comparison after the preceding native call.
+    // This establishes guard ordering only. Other game threads can run
+    // across a native call, so this test does not prove mutual exclusion.
+    fn offsets(bytes: &[u8], address: u64) -> Vec<usize> {
+        bytes
+            .windows(8)
+            .enumerate()
+            .filter_map(|(at, bytes)| (bytes == address.to_le_bytes()).then_some(at))
+            .collect()
+    }
+    for build in [PlayerBuild::Pc30002, PlayerBuild::Pc30101] {
+        let t = targets_for(build).unwrap();
+        for call in [
+            TitleCall::Ordinary {
+                key: 805,
+                target: 30,
+            },
+            TitleCall::Event { key: 101 },
+            TitleCall::ExistingDefeat {
+                key: 38347,
+                delta: 3,
+            },
+        ] {
+            let mut i = input();
+            i.build = build;
+            i.call = call;
+            i.checks.push(Guard::Word(0x550010, 2));
+            let bytes = image(&i).unwrap();
+            let main = &bytes[..0x800];
+            let comparisons = &bytes[0x820..];
+            let sites = main
+                .windows(11)
+                .enumerate()
+                .filter_map(|(at, window)| {
+                    if window[0] != 0xe8 || window[5..7] != [0x0f, 0x85] {
+                        return None;
+                    }
+                    let distance = i32::from_le_bytes(window[1..5].try_into().unwrap());
+                    assert_eq!(at as i32 + 5 + distance, 0x820);
+                    let fail = i32::from_le_bytes(window[7..11].try_into().unwrap());
+                    assert!((0..0x800).contains(&(at as i32 + 11 + fail)));
+                    Some(at)
+                })
+                .collect::<Vec<_>>();
+            let mut calls = offsets(main, M + t.gate_fn_rva);
+            assert_eq!(calls.len(), 1);
+            match call {
+                TitleCall::Ordinary { .. } => calls.extend(offsets(main, M + t.ordinary_fn_rva)),
+                TitleCall::Event { .. } => calls.extend(offsets(main, M + t.event_fn_rva)),
+                TitleCall::ExistingDefeat { .. } => {
+                    calls.extend(offsets(main, M + t.defeat_fn_rva));
+                    calls.extend(offsets(main, M + t.eval_fn_rva));
+                    for addr in [0x520050, 0x520058, 0x530010] {
+                        assert_eq!(offsets(comparisons, addr).len(), 1);
+                    }
+                }
+            }
+            assert_eq!(calls.len(), 2 + i.increments() as usize);
+            let mut start = 0;
+            for at in calls {
+                assert!(sites.iter().any(|&check| (start..at).contains(&check)));
+                start = at + 8;
+            }
+            // Check each emitted guard's address, width and conditional exit
+            // to the shared return, including both scene and feature bytes.
+            let mut at = 0;
+            let mut exits = Vec::new();
+            for guard in review_checks(&i, t).unwrap() {
+                let (address, cmp) = match guard {
+                    Guard::Byte(addr, v) => (addr, vec![0x41, 0x80, 0x3a, v]),
+                    Guard::Word(addr, v) => (
+                        addr,
+                        [vec![0x66, 0x41, 0x81, 0x3a], v.to_le_bytes().to_vec()].concat(),
+                    ),
+                    Guard::Dword(addr, v) => (
+                        addr,
+                        [vec![0x41, 0x81, 0x3a], v.to_le_bytes().to_vec()].concat(),
+                    ),
+                    Guard::Qword(addr, v) => (
+                        addr,
+                        [
+                            vec![0x49, 0xbb],
+                            v.to_le_bytes().to_vec(),
+                            vec![0x4d, 0x39, 0x1a],
+                        ]
+                        .concat(),
+                    ),
+                };
+                assert_eq!(&comparisons[at..at + 2], &[0x49, 0xba]);
+                assert_eq!(comparisons[at + 2..at + 10], address.to_le_bytes());
+                at += 10;
+                assert_eq!(&comparisons[at..at + cmp.len()], cmp.as_slice());
+                at += cmp.len();
+                assert_eq!(comparisons[at..at + 2], [0x0f, 0x85]);
+                let rel = i32::from_le_bytes(comparisons[at + 2..at + 6].try_into().unwrap());
+                at += 6;
+                exits.push(at as i32 + rel);
+            }
+            assert_eq!(comparisons[at], 0xc3);
+            assert!(exits.iter().all(|&dst| dst == at as i32));
+            assert_eq!(decode(&result(2, 0, 0, 0), &i), Some(Completion::Stale));
+        }
+    }
+}
+
+#[test]
+fn title_dispatch_larger_review_is_read_back_in_full_before_intent() {
+    let mut i = input();
+    i.checks.resize(200, Guard::Byte(0x550000, 1));
+    let bytes = image(&i).unwrap();
+    assert!(bytes.len() > 4096);
+    assert!(bytes[0x800..0x820].iter().all(|&b| b == 0));
+    let (mut s, mut f, mut h) = fixture_for(i.clone());
+    s.memory
+        .write(f.allocation.unwrap() + 4096, &[bytes[4096] ^ 1]);
+    assert!(hit(&mut s, &mut f, &mut h, 1, false).is_err());
+    assert_eq!(f.completion, Completion::Stale);
+    assert_eq!(h.calls, 0);
+    f.release(&mut s).unwrap();
+    i.checks
+        .resize(MAX_DISPATCH_GUARDS + 1, Guard::Byte(0x550000, 1));
+    assert!(image(&i).is_err());
+}
+
+#[test]
 fn title_dispatch_offline_images() {
     for d in 0..=3 {
         let mut i = input();
@@ -342,9 +619,9 @@ fn title_dispatch_offline_images() {
                 delta: d,
             }
         }
-        let bytes = image(i).unwrap();
+        let bytes = image(&i).unwrap();
         assert_eq!(bytes.len(), 4096);
-        assert!(bytes[0x800..].iter().all(|&b| b == 0));
+        assert!(bytes[0x800..0x820].iter().all(|&b| b == 0));
         if let Some(dir) = std::env::var_os("NIOH3_TITLE_EVIDENCE") {
             std::fs::write(
                 std::path::PathBuf::from(dir).join(format!("shim-{d}.bin")),
@@ -366,13 +643,13 @@ fn title_dispatch_event_and_zero_count_defeat_trampolines_and_reviewed_input() {
         ev.build = build;
         ev.map = None;
         ev.current = 0;
-        ev.call = TitleCall::Event { key: 42 };
+        ev.call = TitleCall::Event { key: 101 };
         assert_eq!(ev.increments(), 0);
-        let bytes = image(ev).unwrap();
+        let bytes = image(&ev).unwrap();
         assert_eq!(bytes.len(), 4096);
-        assert!(bytes[0x800..].iter().all(|&b| b == 0));
+        assert!(bytes[0x800..0x820].iter().all(|&b| b == 0));
         let hex_code = crate::mutation::native_abi::hex(&bytes[..0x800]);
-        let cell = ev.roots[3] + 0x1c30 + 42;
+        let cell = ev.roots[3] + 0x1c30 + 101;
         assert!(hex_code.contains(&crate::mutation::native_abi::hex(&cell.to_le_bytes())));
         assert!(hex_code.contains("41803a00")); // cmp byte ptr [r10], 0
         assert!(hex_code.contains("41b001")); // mov r8b, 1
@@ -380,8 +657,8 @@ fn title_dispatch_event_and_zero_count_defeat_trampolines_and_reviewed_input() {
             &(M + expected_event_rva).to_le_bytes()
         )));
         assert!(hex_code.contains("41803a01")); // cmp byte ptr [r10], 1
-        assert_eq!(decode(&result(3, 0, 1, 1), ev), Some(Completion::Returned));
-        assert_eq!(decode(&result(3, 1, 1, 1), ev), None);
+        assert_eq!(decode(&result(3, 0, 1, 1), &ev), Some(Completion::Returned));
+        assert_eq!(decode(&result(3, 1, 1, 1), &ev), None);
 
         // 2. Zero-count existing defeat (kind == 2, current == 0 -> target == 1).
         let mut zd = input();
@@ -392,12 +669,12 @@ fn title_dispatch_event_and_zero_count_defeat_trampolines_and_reviewed_input() {
             delta: 1,
         };
         assert_eq!(zd.increments(), 1);
-        let zd_bytes = image(zd).unwrap();
+        let zd_bytes = image(&zd).unwrap();
         let zd_hex = crate::mutation::native_abi::hex(&zd_bytes[..0x800]);
         assert!(zd_hex.contains(&crate::mutation::native_abi::hex(
             &(M + expected_defeat_rva).to_le_bytes()
         )));
-        assert_eq!(decode(&result(3, 1, 1, 1), zd), Some(Completion::Returned));
+        assert_eq!(decode(&result(3, 1, 1, 1), &zd), Some(Completion::Returned));
     }
 
     // 3. Input::reviewed accepts kind == 1 (0 -> 1) and kind == 2 (0 -> 1 with present defeat).
@@ -434,7 +711,24 @@ fn title_dispatch_event_and_zero_count_defeat_trampolines_and_reviewed_input() {
         base: M,
         roots: [0x400000, 0x410000, 0x420000, 0x430000],
         defeat: None,
+        world: Some(crate::title_progress::WorldWitness {
+            binding: "d".repeat(64),
+            checks: input().checks,
+        }),
+        claims: Some(crate::title_progress::ClaimWitness {
+            insertions: vec![27265],
+            checks: vec![Guard::Qword(0x405ea0, 0)],
+        }),
     };
+    let mut incomplete = event_review.clone();
+    incomplete.claims = None;
+    assert!(Input::reviewed(&incomplete, 99).is_none());
+    incomplete.claims = event_review.claims.clone();
+    incomplete.claims.as_mut().unwrap().insertions.clear();
+    assert!(Input::reviewed(&incomplete, 99).is_none());
+    incomplete.claims = event_review.claims.clone();
+    incomplete.world = None;
+    assert!(Input::reviewed(&incomplete, 99).is_none());
     let ev_input = Input::reviewed(&event_review, 99).unwrap();
     assert!(matches!(ev_input.call, TitleCall::Event { key: 101 }));
 
@@ -470,7 +764,12 @@ fn title_dispatch_event_and_zero_count_defeat_trampolines_and_reviewed_input() {
         build: PlayerBuild::Pc30002,
         base: M,
         roots: [0x400000, 0x410000, 0x420000, 0x430000],
-        defeat: Some([0x510000, 1, 0x520000, 7, 0x530000]),
+        defeat: input().map,
+        world: event_review.world.clone(),
+        claims: Some(crate::title_progress::ClaimWitness {
+            insertions: Vec::new(),
+            checks: vec![Guard::Qword(0x405ea0, 0)],
+        }),
     };
     let zd_input = Input::reviewed(&zero_defeat_review, 99).unwrap();
     assert!(matches!(
@@ -498,7 +797,7 @@ fn title_dispatch_rejects_non_idle_and_conflicting_dr_slots() {
         s.memory.write(address, &17u64.to_le_bytes());
         hit(&mut s, &mut flight, &mut h, 1, false).unwrap();
         assert_eq!(h.calls, 0);
-        assert!(flight.entry.is_none());
+        assert!(flight.redirect.ready());
         flight.release(&mut s).unwrap();
     }
     let (mut s, mut f, mut h) = fixture();
@@ -574,7 +873,7 @@ fn title_dispatch_rejects_insufficient_stack_headroom_and_guard_pages() {
             h.calls, 0,
             "must never latch without committed writable stack headroom"
         );
-        assert!(f.entry.is_none());
+        assert!(f.redirect.ready());
         f.release(&mut s).unwrap();
     }
 
@@ -596,7 +895,7 @@ fn title_dispatch_rejects_insufficient_stack_headroom_and_guard_pages() {
     ]);
     hit(&mut s, &mut f, &mut h, 1, false).unwrap();
     assert_eq!(h.calls, 1);
-    assert!(f.entry.is_some());
+    assert!(f.redirect.pending().is_some());
     s.memory
         .write(f.allocation.unwrap() + 0x800, &result(3, 3, 1, 1));
     hit(&mut s, &mut f, &mut h, 1, true).unwrap();
@@ -953,7 +1252,7 @@ fn title_dispatch_disarms_other_threads_before_recheck_and_redirect() {
         "disarm_other_threads must execute before hooks.recheck()"
     );
     assert_eq!(h.calls, 0);
-    assert!(f.entry.is_none());
+    assert!(f.redirect.ready());
     s.owner.faults.disarm_other_tid_fault = None;
     f.release(&mut s).unwrap();
 
@@ -1194,7 +1493,7 @@ fn title_dispatch_step_handles_resurrected_single_step_on_disarmed_and_restore_f
     //    let tid 1 complete its DR1 acknowledgement cleanly.
     let (mut s, mut f, mut h) = fixture();
     hit(&mut s, &mut f, &mut h, 1, false).unwrap();
-    assert!(f.entry.is_some());
+    assert!(f.redirect.pending().is_some());
     assert_eq!(
         s.runtime_owner_snapshot()
             .threads
@@ -1416,7 +1715,7 @@ fn title_dispatch_adopts_without_arming_new_threads_after_entry_latched() {
     // a newly arriving CREATE_THREAD event must be adopted without arming.
     let (mut s, mut f, mut h) = fixture();
     hit(&mut s, &mut f, &mut h, 1, false).unwrap();
-    assert!(f.entry.is_some());
+    assert!(f.redirect.pending().is_some());
 
     s.contexts.insert(9, ThreadContext::default());
     let late_create = DebugEvent {

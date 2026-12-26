@@ -12,8 +12,15 @@ permissions:
 jobs:
   addon:
     runs-on: windows-2025
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      build_sha: ${{ steps.receipt.outputs.build_sha }}
+      preset_sha256: ${{ steps.receipt.outputs.preset_sha256 }}
+      file_sha256: ${{ steps.receipt.outputs.file_sha256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: clshortfuse/renodx
@@ -43,7 +50,22 @@ jobs:
           packages/renodx-nioh3-sdr/scripts/build.ps1 -UpstreamRoot renodx-upstream -BuildRoot "$env:RUNNER_TEMP/renodx-sdr" -PythonExe $env:MANAGED_PYTHON -Version $version
           Copy-Item -LiteralPath 'packages/renodx-nioh3-sdr/LICENSE' -Destination "$env:RUNNER_TEMP/renodx-sdr/artifact/LICENSE" -Force
           Copy-Item -LiteralPath 'packages/renodx-nioh3-sdr/THIRD_PARTY_NOTICES.md' -Destination "$env:RUNNER_TEMP/renodx-sdr/artifact/THIRD_PARTY_NOTICES.md" -Force
+      - name: Bind the exact five assets to the checked-out commit
+        id: receipt
+        shell: pwsh
+        run: |
+          $sha = git rev-parse --verify 'HEAD^{commit}'
+          if ($LASTEXITCODE -or $sha -cne $env:GITHUB_SHA) { throw 'Unexpected source commit.' }
+          $preset = (Get-FileHash -LiteralPath 'packages/renodx-nioh3-sdr/preset-1.json' -Algorithm SHA256).Hash.ToLowerInvariant()
+          $hashes = [ordered]@{}
+          foreach ($name in @('renodx-nioh3-sdr.addon64', 'renodx-nioh3-sdr.addon64.sha256', 'renodx-addon-manifest.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
+            $hashes[$name] = (Get-FileHash -LiteralPath "$env:RUNNER_TEMP/renodx-sdr/artifact/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          "build_sha=$sha" >> $env:GITHUB_OUTPUT
+          "preset_sha256=$preset" >> $env:GITHUB_OUTPUT
+          "file_sha256=$($hashes | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload
         with:
           name: renodx-nioh3-sdr-win-x64
           path: ${{ runner.temp }}/renodx-sdr/artifact
@@ -59,35 +81,72 @@ jobs:
     permissions:
       contents: write
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      BUILD_SHA: ${{ needs.addon.outputs.build_sha }}
       RELEASE_TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: renodx-nioh3-sdr-win-x64
+          artifact-ids: ${{ needs.addon.outputs.artifact_id }}
+          merge-multiple: true
           path: dist
       - name: Verify staged release files
+        env:
+          ARTIFACT_ID: ${{ needs.addon.outputs.artifact_id }}
+          FILE_SHA256: ${{ needs.addon.outputs.file_sha256 }}
+          PRESET_SHA256: ${{ needs.addon.outputs.preset_sha256 }}
         shell: pwsh
         run: |
           if ($env:RELEASE_TAG -cnotmatch '^renodx-[a-zA-Z0-9._-]+$') {
             throw 'Invalid RenoDX release tag.'
           }
-          $required = @(
-            'dist/renodx-nioh3-sdr.addon64',
-            'dist/renodx-nioh3-sdr.addon64.sha256',
-            'dist/renodx-addon-manifest.json',
-            'dist/LICENSE',
-            'dist/THIRD_PARTY_NOTICES.md'
-          )
-          foreach ($file in $required) {
-            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
+          if ($env:ARTIFACT_ID -cnotmatch '^[1-9][0-9]*$' -or $env:BUILD_SHA -cnotmatch '^[0-9a-f]{40}$' -or
+              $env:BUILD_SHA -cne $env:GITHUB_SHA -or $env:PRESET_SHA256 -cnotmatch '^[0-9a-f]{64}$') {
+            throw 'Invalid build receipt.'
           }
-          $expected = ((Get-Content -LiteralPath 'dist/renodx-nioh3-sdr.addon64.sha256' -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
-          $actual = (Get-FileHash -LiteralPath 'dist/renodx-nioh3-sdr.addon64' -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $expected) { throw "SHA-256 mismatch: $actual != $expected" }
+          $binary = 'renodx-nioh3-sdr.addon64'
+          $required = @($binary, "$binary.sha256", 'renodx-addon-manifest.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md')
+          $hashes = ConvertFrom-Json -InputObject $env:FILE_SHA256 -AsHashtable
+          if ($hashes.Count -ne 5 -or @(Get-ChildItem -LiteralPath dist -Force).Count -ne 5) {
+            throw 'Unexpected artifact members.'
+          }
+          foreach ($name in $required) {
+            $file = Get-Item -LiteralPath "dist/$name" -Force -ErrorAction Stop
+            if ($file.Name -cne $name -or $file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hashes[$name]) {
+              throw "Build receipt mismatch for $name."
+            }
+          }
+          $actual = $hashes[$binary]
+          if ((Get-Content -LiteralPath "dist/$binary.sha256" -Raw).TrimEnd() -cne "$actual *$binary") {
+            throw 'Unexpected checksum sidecar.'
+          }
+          $manifest = ConvertFrom-Json -InputObject (Get-Content -LiteralPath 'dist/renodx-addon-manifest.json' -Raw) -AsHashtable
+          foreach ($key in @('version', 'file', 'sha256', 'upstream_commit', 'preset_sha256')) {
+            if ($manifest[$key] -isnot [string]) { throw 'Invalid manifest identity field.' }
+          }
+          if ($manifest.Count -ne 6 -or $manifest.version -cne $env:RELEASE_TAG -or $manifest.file -cne $binary -or
+              $manifest.sha256 -cne $actual -or $manifest.upstream_commit -cne 'bfdb52d3c75a943690ab8eb9e6716bc2ed509492' -or
+              $manifest.studio_settings_version -isnot [long] -or $manifest.studio_settings_version -ne 1 -or
+              $manifest.preset_sha256 -cne $env:PRESET_SHA256) {
+            throw 'Manifest does not describe the verified build.'
+          }
       - name: Publish standalone RenoDX SDR release (non-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
+          # Check the public ref immediately before publication. Annotated tags
+          # advertise their peeled commit under the ^{} suffix.
+          $ref = "refs/tags/$env:RELEASE_TAG"
+          $refs = @{}
+          $lines = git ls-remote --exit-code "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $ref "$ref^{}"
+          if ($LASTEXITCODE) { throw 'Cannot resolve release tag.' }
+          foreach ($line in $lines) {
+            $sha, $name = $line -split "`t", 2
+            $refs[$name] = $sha
+          }
+          $commit = $refs["$ref^{}"] ?? $refs[$ref]
+          if (!$refs[$ref] -or $commit -cne $env:BUILD_SHA) { throw 'Release tag moved since build.' }
           $notes = @(
             "Standalone RenoDX native SDR add-on for Nioh 3 Studio (tag ``$env:RELEASE_TAG``).",
             "",

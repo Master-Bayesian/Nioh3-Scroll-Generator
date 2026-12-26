@@ -78,8 +78,21 @@ const HELPERS: &[(u32, u32)] = &[
     (0x735c1c, 76),
     (0xafd804, 34),
     (0x1be5980, 23),
+    // Claim miss, allocation, load check, list splice, cold rehash path,
+    // growth helpers and the lookup repeated after rebuilding the buckets.
+    (0xad5748, 225),
+    (0xad5950, 29),
+    (0xa48620, 54),
+    (0xad58a4, 96),
+    (0xad584c, 87),
+    (0x1afaafc, 47),
+    (0x23d6a64, 37),
+    (0x23c97b0, 68),
+    (0x23d087c, 355),
+    (0x581750, 84),
+    (0x5817a4, 48),
 ];
-const DIGEST: &str = "BFC36436170ADBA9DFCFAD5D3EC8CD9FDD9D1A9D6714283619B6FA076C528112";
+const DIGEST: &str = "BAA2DB42484E04704EA64DBA5EA3ABF2847A5A7A3FF0B53DA906C55C4B3E9EC8";
 const PC30101_HELPERS: &[(u32, u32)] = &[
     (0x261908, 184),
     (0x261eb0, 183),
@@ -132,8 +145,21 @@ const PC30101_HELPERS: &[(u32, u32)] = &[
     (0x7366bc, 76),
     (0xafd9e4, 34),
     (0x1be9caa, 23),
+    // Claim miss, allocation, load check, list splice, cold rehash path,
+    // growth helpers and the lookup repeated after rebuilding the buckets.
+    (0xad5898, 225),
+    (0xad5aa0, 29),
+    (0xa4a320, 54),
+    (0xad59f4, 96),
+    (0xad599c, 87),
+    (0x1afee0e, 47),
+    (0x23da638, 37),
+    (0x23cd384, 68),
+    (0x23d4450, 355),
+    (0x5817e0, 84),
+    (0x581834, 48),
 ];
-const PC30101_DIGEST: &str = "1925A2812C9D244B087B99ED02001A201AF9439A8CB7B036E005C8A14EF3C50A";
+const PC30101_DIGEST: &str = "3AE649F47B4A5B92FAB3FF2BB11DDC1732F3D16637C97A559E2F3DBD1AB30A96";
 
 struct SitePins {
     windows: &'static [(u64, &'static str)],
@@ -235,7 +261,7 @@ mod tests {
                 .insert(rva, crate::mutation::native_abi::hex_decode(text).unwrap());
         }
         assert_eq!(WINDOWS.len(), 11);
-        assert_eq!(HELPERS.len(), 51);
+        assert_eq!(HELPERS.len(), 62);
         let mut ranges = WINDOWS
             .iter()
             .map(|&(rv, s)| (rv, s.len() / 2))
@@ -302,7 +328,7 @@ mod tests {
                 .insert(rva, crate::mutation::native_abi::hex_decode(text).unwrap());
         }
         assert_eq!(PC30101_WINDOWS.len(), 11);
-        assert_eq!(PC30101_HELPERS.len(), 51);
+        assert_eq!(PC30101_HELPERS.len(), 62);
         let mut ranges = PC30101_WINDOWS
             .iter()
             .map(|&(rv, s)| (rv, s.len() / 2))

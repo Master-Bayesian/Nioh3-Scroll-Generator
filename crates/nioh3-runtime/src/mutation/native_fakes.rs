@@ -800,6 +800,9 @@ impl DebugSession for FakeDebugSession {
                 if context.rip == context.dr1 {
                     context.dr6 |= 2;
                 }
+                if let Some(thread) = self.owner.threads.get_mut(&event.tid) {
+                    thread.current_debug[4] = context.dr6;
+                }
             }
         }
         Ok(Some(event))

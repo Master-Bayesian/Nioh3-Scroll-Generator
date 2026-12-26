@@ -1,12 +1,13 @@
 //! Pinned official upstream install sources, strict redirect validation, and
 //! bounded ReShade SFX ZIP extraction (zero shader/effect packs).
 use super::{
-    addon, asset_redirect, digest, https_without_credentials_or_port, invalid, release_url,
-    DxgiStatus,
+    addon, asset_redirect, digest, https_without_credentials_or_port, invalid, release_url, u16_le,
+    u32_le, DxgiStatus,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeSet,
     io::{Cursor, Read},
     path::Path,
     time::Duration,
@@ -92,6 +93,60 @@ pub(super) fn reshade_origin_url(raw: &str) -> Option<reqwest::Url> {
     .then_some(url)
 }
 
+// zip 2.x consolidates names before exposing the archive. Inspect the physical
+// directory first, including the entry count and any SFX-relative offset.
+// Official setups use a single disk and classic ZIP with a possible signed tail.
+fn raw_directory(setup: &[u8], target: &[u8]) -> Option<usize> {
+    if setup.len() as u64 > RESHADE_DOWNLOAD_LIMIT {
+        return None;
+    }
+    let start = setup.len().saturating_sub(1024 * 1024);
+    let end = start
+        + setup
+            .get(start..)?
+            .windows(4)
+            .rposition(|w| w == b"PK\x05\x06")?;
+    let count = usize::from(u16_le(setup, end + 10)?);
+    if !(1..=MAX_SFX_ENTRIES).contains(&count)
+        || u32_le(setup, end + 4)? != 0
+        || usize::from(u16_le(setup, end + 8)?) != count
+        || end + 22 + usize::from(u16_le(setup, end + 20)?) > setup.len()
+    {
+        return None;
+    }
+    let directory = end.checked_sub(u32_le(setup, end + 12)? as usize)?;
+    let base = directory.checked_sub(u32_le(setup, end + 16)? as usize)?;
+    let mut cursor = directory;
+    let mut names = BTreeSet::new();
+    let mut found = false;
+    for _ in 0..count {
+        let header = setup.get(cursor..cursor + 46)?;
+        if !header.starts_with(b"PK\x01\x02") || u16_le(header, 34)? != 0 {
+            return None;
+        }
+        let len = usize::from(u16_le(header, 28)?);
+        let local = base.checked_add(u32_le(header, 42)? as usize)?;
+        cursor += 46;
+        let name = setup.get(cursor..cursor + len)?;
+        if len == 0
+            || len > 1024
+            || !names.insert(name.to_ascii_lowercase())
+            || local + 30 + len > directory
+            || setup.get(local..local + 4)? != b"PK\x03\x04"
+            || usize::from(u16_le(setup, local + 26)?) != len
+            || setup.get(local + 30..local + 30 + len)? != name
+        {
+            return None;
+        }
+        found |= name == target;
+        cursor += len + usize::from(u16_le(header, 30)?) + usize::from(u16_le(header, 32)?);
+        if cursor > end {
+            return None;
+        }
+    }
+    (found && cursor == end).then_some(count)
+}
+
 /// Extract ONLY the exact flat `entry_name` (e.g. `"ReShade64.dll"`) from the
 /// official ReShade SFX ZIP installer, verifying archive bounds, SHA-256, and
 /// full add-on PE classification. Zero shader/effect packs are ever extracted.
@@ -103,9 +158,11 @@ pub(super) fn extract_reshade64_from_sfx(
     if !is_valid_sha256_hex(expected_dll_sha256) {
         return Err(invalid("VISUAL_RESHADE_ARCHIVE_INVALID"));
     }
+    let count = raw_directory(setup_bytes, entry_name.as_bytes())
+        .ok_or_else(|| invalid("VISUAL_RESHADE_ARCHIVE_INVALID"))?;
     let mut archive = zip::ZipArchive::new(Cursor::new(setup_bytes))
         .map_err(|_| invalid("VISUAL_RESHADE_ARCHIVE_INVALID"))?;
-    if archive.is_empty() || archive.len() > MAX_SFX_ENTRIES {
+    if archive.len() != count {
         return Err(invalid("VISUAL_RESHADE_ARCHIVE_INVALID"));
     }
     let target_path = Path::new(entry_name);
@@ -133,11 +190,12 @@ pub(super) fn extract_reshade64_from_sfx(
         return Err(invalid("VISUAL_RESHADE_ARCHIVE_INVALID"));
     }
     let mut dll_bytes = Vec::with_capacity(entry.size().min(RESHADE_DOWNLOAD_LIMIT) as usize);
+    let size = entry.size();
     entry
         .take(RESHADE_DOWNLOAD_LIMIT + 1)
         .read_to_end(&mut dll_bytes)
         .map_err(|_| invalid("VISUAL_RESHADE_ARCHIVE_INVALID"))?;
-    if dll_bytes.is_empty() || dll_bytes.len() as u64 > RESHADE_DOWNLOAD_LIMIT {
+    if dll_bytes.len() as u64 != size {
         return Err(invalid("VISUAL_RESHADE_ARCHIVE_INVALID"));
     }
     if !digest(&dll_bytes).eq_ignore_ascii_case(expected_dll_sha256) {
@@ -234,7 +292,12 @@ pub(super) async fn download_reshade_addon(manifest: &ReshadeManifest) -> Result
     if !digest(&setup_bytes).eq_ignore_ascii_case(manifest.setup_sha256) {
         return Err(invalid("VISUAL_HASH_MISMATCH"));
     }
-    extract_reshade64_from_sfx(&setup_bytes, manifest.dll_entry, manifest.dll_sha256)
+    let manifest = *manifest;
+    tokio::task::spawn_blocking(move || {
+        extract_reshade64_from_sfx(&setup_bytes, manifest.dll_entry, manifest.dll_sha256)
+    })
+    .await
+    .map_err(super::io)?
 }
 
 pub(super) async fn download_pinned_renodx(manifest: &RenodxManifest) -> Result<Vec<u8>, String> {

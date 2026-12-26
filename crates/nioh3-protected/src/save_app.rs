@@ -59,7 +59,7 @@ use nioh3_save::inventory::{SaveInventory, ScrollInventoryEntry};
 use nioh3_save::resign::resign_for_layout;
 use nioh3_save::save::DecryptedSave;
 use nioh3_save::transaction::{
-    PlanCommand, PlanKind, ReceiptOutcome, SavePlan, SaveTransactionHost,
+    OperationReceipt, PlanCommand, PlanKind, ReceiptOutcome, SavePlan, SaveTransactionHost,
 };
 use nioh3_save::transform::{
     patch_local_scroll_header, patch_local_scroll_record, read_local_effect_slots, EffectPatch,
@@ -105,6 +105,20 @@ const STALE_INTENT_WARNING: &str =
 const ACKNOWLEDGED_WARNING: &str =
     "The outcome could not be proven from the bytes on disk; the user reviewed the save \
      and accepted its current contents";
+
+const SAVE_PRE_INTENT_REFUSED: &str = "SAVE_PRE_INTENT_REFUSED";
+
+/// The desktop joins the job code and message as "CODE: message". Only a
+/// fresh plan can take this path, before any create/write of its outer intent.
+fn pre_intent_refused(reason: &'static str) -> HostError {
+    HostError::coded(SAVE_PRE_INTENT_REFUSED, reason)
+}
+
+enum Settlement {
+    Core(OperationReceipt),
+    ReviewedSource,
+    Acknowledged,
+}
 
 /// The outer ledger's word for one operation, as published to the client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1940,12 +1954,13 @@ impl SaveApplication {
             resign_for_layout(&container, account, game).map_err(HostError::from_save)?;
         let plan = self
             .host()
-            .plan(
+            .plan_product(
                 PlanKind::Edit,
                 &save_path,
                 &source_hash,
-                PlanCommand::WriteMain {
-                    bytes: resigned.container,
+                nioh3_save::ProductPlanData::Resign {
+                    source: container,
+                    game,
                 },
             )
             .map_err(HostError::from_save)?;
@@ -2099,13 +2114,7 @@ impl SaveApplication {
             // public receipt cannot disagree after a restart. It stays a
             // projection: the core journal remains the authority, so a failed
             // rewrite only costs the next reader one recomputation.
-            if let Err(error) = self.write_ledger(plan_id, &value, true) {
-                eprintln!(
-                    "protected save host: could not persist the projected receipt for \
-                     {plan_id}: {}",
-                    error.message
-                );
-            }
+            self.persist_terminal_receipt(plan_id, &mut value);
         }
         if is_unresolved_status(&value) {
             self.settle(plan_id, &mut value, acknowledge);
@@ -2183,9 +2192,7 @@ impl SaveApplication {
                 Ok(Some(receipt)) => match receipt.outcome {
                     ReceiptOutcome::Committed
                     | ReceiptOutcome::NotCommitted
-                    | ReceiptOutcome::Acknowledged => {
-                        Some((commit_word(receipt.outcome), receipt.message.clone()))
-                    }
+                    | ReceiptOutcome::Acknowledged => Some(Settlement::Core(receipt)),
                     ReceiptOutcome::Pending
                     | ReceiptOutcome::Uncertain
                     | ReceiptOutcome::Discarded => None,
@@ -2199,19 +2206,9 @@ impl SaveApplication {
                         (Some(current), Some(reviewed)) if current.eq_ignore_ascii_case(reviewed)
                     );
                     if unchanged {
-                        Some((
-                            CommitStatus::NotCommitted,
-                            Some(
-                                "Settled from the bytes on disk: the save still holds the \
-                                 reviewed source generation"
-                                    .to_string(),
-                            ),
-                        ))
+                        Some(Settlement::ReviewedSource)
                     } else if acknowledge {
-                        Some((
-                            CommitStatus::Acknowledged,
-                            Some(ACKNOWLEDGED_WARNING.to_string()),
-                        ))
+                        Some(Settlement::Acknowledged)
                     } else {
                         None
                     }
@@ -2224,17 +2221,45 @@ impl SaveApplication {
                     None
                 }
             },
-            None if acknowledge => Some((
-                CommitStatus::Acknowledged,
-                Some(ACKNOWLEDGED_WARNING.to_string()),
-            )),
+            None if acknowledge => Some(Settlement::Acknowledged),
             None => None,
         };
-        let Some((outcome, message)) = settled else {
+        let Some(settled) = settled else {
             return;
         };
-        value["commit_status"] = json!(outcome.label());
-        value["warning"] = json!(message);
+        let outcome = match settled {
+            Settlement::Core(receipt) => project_core_receipt(value, &receipt),
+            Settlement::ReviewedSource | Settlement::Acknowledged => {
+                // The core never recorded intent. Do not carry over purported
+                // installation facts from an older outer projection.
+                let acknowledged = matches!(settled, Settlement::Acknowledged);
+                let status = if acknowledged {
+                    CommitStatus::Acknowledged
+                } else {
+                    CommitStatus::NotCommitted
+                };
+                value["commit_status"] = json!(status.label());
+                value["warning"] = if acknowledged {
+                    json!(ACKNOWLEDGED_WARNING)
+                } else {
+                    Value::Null
+                };
+                if let Some(details) = value.get_mut("details").and_then(Value::as_object_mut) {
+                    details.remove("installed_sha256");
+                    details.remove("backup_id");
+                    details.remove("core_outcome");
+                    if acknowledged {
+                        details.remove("resolution_message");
+                    } else {
+                        details.insert(
+                            "resolution_message".to_owned(),
+                            json!("The save still holds the reviewed source generation"),
+                        );
+                    }
+                }
+                status
+            }
+        };
         if let Some(details) = value.get_mut("details").and_then(Value::as_object_mut) {
             details.insert(
                 "resolution".to_string(),
@@ -2245,12 +2270,7 @@ impl SaveApplication {
                 }),
             );
         }
-        if let Err(error) = self.write_ledger(plan_id, value, true) {
-            eprintln!(
-                "protected save host: could not persist the settled receipt for {plan_id}: {}",
-                error.message
-            );
-        }
+        self.persist_terminal_receipt(plan_id, value);
     }
 
     /// Project the save-core receipt onto a stale outer intent.
@@ -2269,32 +2289,7 @@ impl SaveApplication {
                 return;
             }
         };
-        // The core's own words are the authority; the outer code only carries
-        // them. A core that still reads `pending` stays `unknown` because the
-        // operation never reached a terminal state.
-        let projected = commit_word(receipt.outcome);
-        value["commit_status"] = json!(projected.label());
-        value["warning"] = match receipt.message.as_deref().map(str::trim) {
-            Some(message) if !message.is_empty() => json!(message),
-            // A non-terminal core cannot explain itself, so the operator keeps
-            // the shipped warning rather than a silent null.
-            _ if projected == CommitStatus::Unknown => json!(STALE_INTENT_WARNING),
-            _ => Value::Null,
-        };
-        // Only a terminal outcome may publish the core's installed facts: a
-        // `pending` or `uncertain` core never confirmed an installation, so
-        // naming an `installed_sha256` for it would report something the core
-        // did not record. The reviewed target generation stays distinct from it.
-        if projected != CommitStatus::Unknown {
-            if let Some(details) = value.get_mut("details").and_then(Value::as_object_mut) {
-                details.insert(
-                    "installed_sha256".to_string(),
-                    json!(receipt.installed_sha256),
-                );
-                details.insert("backup_id".to_string(), json!(receipt.backup_id));
-                details.insert("core_outcome".to_string(), json!(receipt.outcome.label()));
-            }
-        }
+        project_core_receipt(value, &receipt);
     }
 
     fn operations(&mut self, save_id: &str) -> Result<Value, HostError> {
@@ -2344,7 +2339,9 @@ impl SaveApplication {
     }
 
     fn commit(&mut self, plan_id: &str) -> Result<Value, HostError> {
-        if self.ledger_dir().join(format!("{plan_id}.json")).is_file() {
+        if self.receipts.contains_key(plan_id)
+            || self.ledger_dir().join(format!("{plan_id}.json")).is_file()
+        {
             // The outer ledger already has a durable entry for this operation.
             // `operation` projects the save-core journal onto it, so a stale
             // `executing` intent whose core commit really landed resolves to the
@@ -2353,18 +2350,26 @@ impl SaveApplication {
             // returned exactly as written.
             return self.operation(plan_id, false);
         }
+        // A plan leaves the prepared set before dispatch. After any attempt
+        // to create the intent, a retry cannot enter pre-intent handling.
         let plan = self
             .plans
-            .get(plan_id)
-            .filter(|plan| plan.expires_at > Instant::now())
+            .remove(plan_id)
             .ok_or_else(|| HostError::rejected("Plan expired; prepare a new plan"))?;
-        let save_id = plan.save_id.clone();
+        if plan.expires_at <= Instant::now() {
+            return Err(pre_intent_refused("Plan expired; prepare a new plan"));
+        }
+        let save_id = plan.save_id;
         let kind = plan.kind;
-        let source_hash = plan.source_hash.clone();
-        let save_plan = plan.save_plan.clone();
-        let save_path = self.save_path(&save_id)?;
-        if sha256_file(&save_path)? != source_hash {
-            return Err(HostError::rejected(
+        let source_hash = plan.source_hash;
+        let save_plan = plan.save_plan;
+        let save_path = self
+            .save_path(&save_id)
+            .map_err(|_| pre_intent_refused("The selected save is no longer registered"))?;
+        let current = sha256_file(&save_path)
+            .map_err(|_| pre_intent_refused("Could not read the selected save"))?;
+        if current != source_hash {
+            return Err(pre_intent_refused(
                 "Save changed after preparation; no write attempted",
             ));
         }
@@ -2381,6 +2386,7 @@ impl SaveApplication {
             "details": {
                 "save_path": python_path_string(&save_path),
                 "reviewed_source_sha256": source_hash,
+                "kind": kind,
             },
         });
         self.write_ledger(plan_id, &intent, false)?;
@@ -2407,90 +2413,56 @@ impl SaveApplication {
         // into a `failed` job with `result = None` just because a record could
         // not be persisted, and an unprovable outcome must read as `unknown`
         // rather than as a retryable not-committed result.
-        let (mut commit_status, mut warning, core_outcome) = match core {
-            Ok(receipt) => (
-                commit_word(receipt.outcome),
-                receipt.message.clone(),
-                receipt.outcome.label().to_string(),
-            ),
-            // The core wrote the target and read it back, but its own terminal
-            // record did not land. The plan is consumed, so the operation id
-            // must not be retried.
-            Err(SaveReadError::CommitCompletedWithWarning { warning, .. }) => (
-                CommitStatus::CommittedWithWarning,
-                Some(warning),
-                "committed_with_warning".to_string(),
-            ),
-            // The core can prove neither that the bytes landed nor that they did
-            // not. `unknown` is the honest published word; fabricating either
-            // success or a retryable failure would be worse than the raw error.
-            Err(SaveReadError::CommitUncertain { message }) => (
-                CommitStatus::Unknown,
-                Some(message),
-                "uncertain".to_string(),
-            ),
-            // Every other core error happened before the target could move (or
-            // could be proven not to have moved), so the shipped refusal stays a
-            // refusal and no receipt is invented for it.
+        let mut result = intent;
+        match core {
+            Ok(receipt) => {
+                project_core_receipt(&mut result, &receipt);
+            }
+            Err(SaveReadError::CommitCompletedWithWarning { warning, .. }) => {
+                // Installation was verified, even if the last durable core
+                // record is still pending. It retains the output and backup.
+                if let Ok(Some(receipt)) = self.host().receipt(plan_id) {
+                    result["details"]["installed_sha256"] = json!(receipt.installed_sha256);
+                    result["details"]["backup_id"] = json!(receipt.backup_id);
+                }
+                result["details"]["core_outcome"] = json!("committed_with_warning");
+                result["commit_status"] = json!(CommitStatus::CommittedWithWarning.label());
+                result["warning"] = json!(warning);
+            }
+            Err(SaveReadError::CommitUncertain { message }) => {
+                result["commit_status"] = json!(CommitStatus::Unknown.label());
+                result["details"]["core_outcome"] = json!(ReceiptOutcome::Uncertain.label());
+                result["warning"] = json!(message);
+            }
             Err(error) => {
                 self.record_refused_commit(plan_id, &error);
                 return Err(HostError::from_save(error));
             }
-        };
-        // The two error arms still have a durable core record whenever the core
-        // managed to write one; re-read it so the published facts come from the
-        // core instead of being published as nulls the core actually recorded.
-        let core_record = self.host().receipt(plan_id).ok().flatten();
-        let installed_sha256 = core_record
-            .as_ref()
-            .and_then(|record| record.installed_sha256.clone());
-        let backup_id = core_record
-            .as_ref()
-            .and_then(|record| record.backup_id.clone());
-        let mut result = json!({
-            "operation_id": plan_id,
-            "save_id": save_id,
-            "commit_status": commit_status.label(),
-            "warning": warning,
-            "details": {
-                "save_path": python_path_string(&save_path),
-                // The target generation the human reviewed. This is the drift
-                // guard the outer transaction crate compares at commit time and
-                // is deliberately distinct from `installed_sha256`, which is the
-                // selected source bundle's identity. The two must never be
-                // conflated on the wire.
-                "reviewed_source_sha256": source_hash,
-                "kind": kind,
-                "installed_sha256": installed_sha256,
-                "backup_id": backup_id,
-                "core_outcome": core_outcome,
-            },
-        });
-        if let Err(error) = self.write_ledger(plan_id, &result, true) {
-            // Shipped `save_application.SaveApplication.commit`: a failed outer
-            // ledger update never demotes a completed write. `committed` becomes
-            // `committed_with_warning` and the failure is appended to the
-            // warning; any other status keeps its own word and gains the note.
-            if commit_status == CommitStatus::Committed {
-                commit_status = CommitStatus::CommittedWithWarning;
+        }
+        self.persist_terminal_receipt(plan_id, &mut result);
+        self.receipts.insert(plan_id.to_string(), result.clone());
+        self.snapshots.remove(&save_id);
+        Ok(result)
+    }
+
+    /// Bookkeeping failures must neither demote a completed write nor let
+    /// the client mistake a failed ledger update for clean success.
+    fn persist_terminal_receipt(&self, plan_id: &str, result: &mut Value) {
+        if let Err(error) = self.write_ledger(plan_id, result, true) {
+            if CommitStatus::of(result) == Some(CommitStatus::Committed) {
+                result["commit_status"] = json!(CommitStatus::CommittedWithWarning.label());
             }
             let note = format!("Operation ledger update failed: {}", error.message);
-            warning = Some(match warning.as_deref().map(str::trim) {
+            let warning = match result["warning"].as_str().map(str::trim) {
                 Some(existing) if !existing.is_empty() => format!("{existing} {note}"),
                 _ => note,
-            });
-            result["commit_status"] = json!(commit_status.label());
+            };
             result["warning"] = json!(warning);
             eprintln!(
                 "protected save host: could not persist the terminal receipt for {plan_id}: {}",
                 error.message
             );
         }
-        self.receipts.insert(plan_id.to_string(), result.clone());
-        if let Some(plan) = self.plans.remove(plan_id) {
-            self.snapshots.remove(&plan.save_id);
-        }
-        Ok(result)
     }
 
     /// Close the outer intent of a commit the core refused.
@@ -2499,14 +2471,11 @@ impl SaveApplication {
     /// so the intent written before the core ran must not read as a claimed
     /// write. Any other core state keeps the intent for recovery.
     fn record_refused_commit(&self, plan_id: &str, error: &SaveReadError) {
-        let untouched = match self.host().receipt(plan_id) {
-            Ok(None) => true,
-            Ok(Some(receipt)) => receipt.outcome == ReceiptOutcome::NotCommitted,
-            Err(_) => false,
+        let core = match self.host().receipt(plan_id) {
+            Ok(None) => None,
+            Ok(Some(receipt)) if receipt.outcome == ReceiptOutcome::NotCommitted => Some(receipt),
+            Ok(Some(_)) | Err(_) => return,
         };
-        if !untouched {
-            return;
-        }
         let path = self.ledger_dir().join(format!("{plan_id}.json"));
         let Some(mut value) = std::fs::read_to_string(path)
             .ok()
@@ -2514,7 +2483,11 @@ impl SaveApplication {
         else {
             return;
         };
-        value["commit_status"] = json!(CommitStatus::NotCommitted.label());
+        if let Some(receipt) = core {
+            project_core_receipt(&mut value, &receipt);
+        } else {
+            value["commit_status"] = json!(CommitStatus::NotCommitted.label());
+        }
         value["warning"] = json!(error.to_string());
         if let Err(failure) = self.write_ledger(plan_id, &value, true) {
             eprintln!(
@@ -2532,12 +2505,24 @@ impl SaveApplication {
     /// a recorded claim is exactly what the intent exists to prevent.
     fn write_ledger(&self, plan_id: &str, result: &Value, terminal: bool) -> Result<(), HostError> {
         let directory = self.ledger_dir();
-        std::fs::create_dir_all(&directory)
-            .map_err(|error| HostError::rejected(error.to_string()))?;
+        std::fs::create_dir_all(&directory).map_err(|error| {
+            if terminal {
+                HostError::rejected(error.to_string())
+            } else {
+                pre_intent_refused("Could not create the operation ledger directory")
+            }
+        })?;
         let path = directory.join(format!("{plan_id}.json"));
         let temporary = path.with_extension("tmp");
-        let text = serde_json::to_string(result)
-            .map_err(|error| HostError::rejected(error.to_string()))?;
+        let text = serde_json::to_string(result).map_err(|error| {
+            if terminal {
+                HostError::rejected(error.to_string())
+            } else {
+                pre_intent_refused("Could not encode the operation intent")
+            }
+        })?;
+        // No error below this boundary is a pre-intent refusal, even if the
+        // temporary write or its final rename reports a failure.
         let fault = match self.fault_mode {
             SaveFaultMode::Disabled => None,
             SaveFaultMode::Development if terminal => take_ledger_fault(),
@@ -3433,6 +3418,41 @@ fn fault_set_for(
     let faults = nioh3_save::transaction::TransactionFaults::default();
     faults.arm(point);
     faults
+}
+
+/// The same projection serves live commits, interrupted outer intents and
+/// subsequent settlement. A pending digest is an intention, not proof.
+fn project_core_receipt(value: &mut Value, receipt: &OperationReceipt) -> CommitStatus {
+    let status = commit_word(receipt.outcome);
+    let proof = receipt.settlement_proof();
+    value["commit_status"] = json!(status.label());
+    value["warning"] = match receipt.message.as_deref().map(str::trim) {
+        Some(message) if !message.is_empty() && proof.is_none() => json!(message),
+        _ if status == CommitStatus::Unknown => json!(STALE_INTENT_WARNING),
+        _ => Value::Null,
+    };
+    if let Some(details) = value.get_mut("details").and_then(Value::as_object_mut) {
+        details.insert("core_outcome".to_owned(), json!(receipt.outcome.label()));
+        details.remove("resolution");
+        details.remove("resolution_message");
+        if status == CommitStatus::Unknown {
+            details.remove("installed_sha256");
+            details.remove("backup_id");
+        } else {
+            details.insert(
+                "installed_sha256".to_owned(),
+                json!(receipt.installed_sha256),
+            );
+            details.insert("backup_id".to_owned(), json!(receipt.backup_id));
+        }
+        if let Some(message) = proof {
+            details.insert("resolution".to_owned(), json!("proven"));
+            details.insert("resolution_message".to_owned(), json!(message));
+        } else if status == CommitStatus::Acknowledged {
+            details.insert("resolution".to_owned(), json!("acknowledged"));
+        }
+    }
+    status
 }
 
 /// The published word for one save-core outcome.
@@ -4338,6 +4358,172 @@ pub(crate) fn unhex(text: &str) -> Result<Vec<u8>, HostError> {
 mod tests {
     use super::*;
 
+    fn test_save_application(state: PathBuf) -> Result<SaveApplication, HostError> {
+        let resources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let context = nioh3_worker::context::LegacyGenerationContext {
+            product_version: String::new(),
+            game_profile: String::new(),
+            resources_digest: String::new(),
+            algorithm_version: String::new(),
+            policy_version: String::new(),
+            seed_accelerator_abi: None,
+            seed_accelerator_build_id: None,
+            context_digest: String::new(),
+        };
+        SaveApplication::new(
+            state,
+            &resources,
+            EngineContext::LegacyTest(Box::new(context)),
+        )
+    }
+
+    #[test]
+    fn commit_marks_only_proven_pre_intent_failures() -> Result<(), Box<dyn std::error::Error>> {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("nioh3-intent-{}", new_snapshot_id()));
+        let path = root.join("123/SAVEDATA00/SAVEDATA.BIN");
+        fs::create_dir_all(path.parent().ok_or("save parent")?)?;
+        let bytes = vec![0x42; SYSTEM_CONTAINER_BYTES];
+        let save_id = "c".repeat(32);
+        for scenario in ["digest", "directory", "temporary", "core"] {
+            fs::write(&path, &bytes)?;
+            let mut app = test_save_application(root.join(scenario))?;
+            app.saves.insert(save_id.clone(), path.clone());
+            let source = sha256_file(&path)?;
+            let plan = app
+                .host()
+                .without_quiescence_delay()
+                .plan_edit(&path, &source, vec![])?;
+            let id = plan.plan_id.clone();
+            app.plan_payload(&save_id, &source, "edit", plan, json!({}));
+            let ledger = app.ledger_dir();
+            let intent = ledger.join(format!("{id}.json"));
+            match scenario {
+                "digest" => fs::remove_file(&path)?,
+                "directory" => {
+                    fs::create_dir_all(&app.state_root)?;
+                    fs::write(&ledger, b"occupied by a file")?;
+                }
+                "temporary" => fs::create_dir_all(ledger.join(format!("{id}.tmp")))?,
+                // An invalid synthetic container reaches the core only after intent.
+                "core" => {}
+                _ => return Err("unknown scenario".into()),
+            }
+            let error = app.commit(&id).err().ok_or("expected a commit refusal")?;
+            let pre_intent = matches!(scenario, "digest" | "directory");
+            assert_eq!(
+                error.job_code() == SAVE_PRE_INTENT_REFUSED,
+                pre_intent,
+                "{scenario}"
+            );
+            let desktop_error = format!("{}: {}", error.job_code(), error.message);
+            assert_eq!(
+                desktop_error.starts_with("SAVE_PRE_INTENT_REFUSED: "),
+                pre_intent
+            );
+            assert!(!app.plans.contains_key(&id));
+            assert_eq!(intent.exists(), scenario == "core");
+            if pre_intent {
+                assert!(!app.backup_root().exists());
+                assert!(app.host().receipt(&id)?.is_none());
+            }
+            if scenario == "core" {
+                assert_eq!(app.operation(&id, false)?["commit_status"], "not_committed");
+            }
+            if scenario == "temporary" {
+                let retry = app.commit(&id).err().ok_or("expected a consumed plan")?;
+                assert_ne!(retry.job_code(), SAVE_PRE_INTENT_REFUSED);
+            }
+            if scenario != "digest" {
+                assert_eq!(fs::read(&path)?, bytes);
+            }
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn settlement_projects_the_same_terminal_facts_as_a_direct_commit(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("nioh3-settle-{}", new_snapshot_id()));
+        let path = root.join("123/SAVEDATA00/SAVEDATA.BIN");
+        fs::create_dir_all(path.parent().ok_or("save parent")?)?;
+        let mut app = test_save_application(root.join("state"))?;
+        let core_dir = app.transaction_root.join("v2-operations");
+        fs::create_dir_all(&core_dir)?;
+        let reviewed = sha256_bytes(b"source").to_ascii_uppercase();
+        let installed = sha256_bytes(b"installed");
+        for (bytes, terminal, acknowledge) in [
+            (b"installed".as_slice(), ReceiptOutcome::Committed, false),
+            (b"source".as_slice(), ReceiptOutcome::NotCommitted, false),
+            (b"external".as_slice(), ReceiptOutcome::Acknowledged, true),
+        ] {
+            fs::write(&path, bytes)?;
+            let id = new_snapshot_id();
+            let mut core = OperationReceipt {
+                operation_id: id.clone(),
+                kind: "edit".to_owned(),
+                outcome: if terminal == ReceiptOutcome::Committed {
+                    ReceiptOutcome::Uncertain
+                } else {
+                    ReceiptOutcome::Pending
+                },
+                installed_sha256: Some(installed.clone()),
+                backup_id: Some(format!("backup-{id}")),
+                message: Some("earlier inconclusive readback".to_owned()),
+            };
+            fs::write(
+                core_dir.join(format!("{id}.json")),
+                serde_json::to_vec(&core)?,
+            )?;
+            let mut direct = json!({
+                "operation_id": id,
+                "save_id": "fixture",
+                "commit_status": "unknown",
+                "warning": "stale uncertainty",
+                "details": {
+                    "save_path": python_path_string(&path),
+                    "reviewed_source_sha256": reviewed,
+                    "core_outcome": "uncertain",
+                    "backup_id": "stale",
+                    "installed_sha256": "stale"
+                }
+            });
+            app.write_ledger(&id, &direct, false)?;
+            let result = app.operation(&id, acknowledge)?;
+            core.outcome = terminal;
+            core.message = None;
+            project_core_receipt(&mut direct, &core);
+            assert_eq!(result["commit_status"], direct["commit_status"]);
+            assert_eq!(result["details"]["core_outcome"], terminal.label());
+            assert_eq!(result["details"]["installed_sha256"], installed);
+            assert_eq!(result["details"]["backup_id"], json!(core.backup_id));
+            for key in [
+                "reviewed_source_sha256",
+                "installed_sha256",
+                "backup_id",
+                "core_outcome",
+            ] {
+                assert_eq!(result["details"][key], direct["details"][key], "{key}");
+            }
+            if acknowledge {
+                assert_eq!(result["details"]["resolution"], "acknowledged");
+                assert!(result["warning"].is_string());
+            } else {
+                assert_eq!(result["details"]["resolution"], "proven");
+                assert!(result["details"]["resolution_message"].is_string());
+                assert_eq!(result["warning"], Value::Null);
+            }
+            let persisted: Value =
+                serde_json::from_slice(&fs::read(app.ledger_dir().join(format!("{id}.json")))?)?;
+            assert_eq!(persisted, result);
+            assert_eq!(fs::read(&path)?, bytes);
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
     #[test]
     #[allow(clippy::unwrap_used)]
     fn relocated_save_worker_writes_the_original_settings_pointer() {
@@ -4345,25 +4531,10 @@ mod tests {
         let profile = root.join("a");
         let first = root.join("b");
         let second = root.join("c");
-        let resources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         let open = |root| {
-            let context = nioh3_worker::context::LegacyGenerationContext {
-                product_version: String::new(),
-                game_profile: String::new(),
-                resources_digest: String::new(),
-                algorithm_version: String::new(),
-                policy_version: String::new(),
-                seed_accelerator_abi: None,
-                seed_accelerator_build_id: None,
-                context_digest: String::new(),
-            };
-            SaveApplication::new(
-                root,
-                &resources,
-                EngineContext::LegacyTest(Box::new(context)),
-            )
-            .unwrap()
-            .with_settings_root(profile.clone())
+            test_save_application(root)
+                .unwrap()
+                .with_settings_root(profile.clone())
         };
         let initial = open(profile.clone());
         assert_eq!(initial.backup_root(), profile.join("backups"));

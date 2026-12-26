@@ -10,6 +10,9 @@ Local mode:
       --version 0.8.0 --expected-sha <full candidate commit>
       --report <verification.json>
 
+Optional preparation identity checks (also available in public mode):
+  ... --expected-run-id <release.yml run> [--acceptance-evidence <extracted tauri-acceptance-evidence>]
+
 Public mode (adds the live release checks):
   ... --public [--public-download-dir <fresh, empty or absent dir>]
 
@@ -265,7 +268,76 @@ def verify_outer(exe_path: Path, report: Report, zip_summary: dict) -> dict:
     }
 
 
-def verify_local(directory: Path, version: str, expected_sha: str, repository: str, report: Report) -> dict:
+# Both v1 profiles run the same report producers. The packaged frontend report
+# records which profile it actually executed (tools/build_release_test_inventory.mjs).
+ACCEPTANCE_REPORTS = frozenset({
+    "verification.json", "add-layout/verification.json", "real-update-restart.json",
+    "rust-packaged/host-package.json", "rust-packaged/packaged-frontend.json",
+    "rust-packaged/identity-offline_search.json", "rust-packaged/identity-save.json",
+    "rust-packaged/identity-runtime.json", "onefile-standalone.json",
+    "onefile-direct-launch.json", "enemy-preview/report.json",
+    "onefile-real-update-restart.json", "onefile-rollback.json",
+})
+
+
+def verify_inventory(inventory: object, version: str, expected_sha: str, run_id: str,
+                     outer: dict, evidence: Path | None, report: Report) -> None:
+    """Bind the unsigned inventory to the verified EXE and the selected preparation run."""
+    if not isinstance(inventory, dict):
+        report.record("test_inventory_identity", False, "expected a JSON object")
+        return
+    expected = {
+        "schema": "nioh3-release-test-inventory/v1", "workflowRunId": run_id,
+        "sourceCommit": expected_sha, "version": version, "outer": outer,
+    }
+    mismatches = [key for key, value in expected.items() if inventory.get(key) != value]
+    if inventory.get("profile") not in ("release", "extended"):
+        mismatches.append("profile")
+    report.record("test_inventory_identity", not mismatches,
+                  ", ".join(mismatches) if mismatches else f"run {run_id}, {inventory['profile']}")
+    entries = inventory.get("reports")
+    if not isinstance(entries, list) or len(entries) != len(ACCEPTANCE_REPORTS) or not all(
+        isinstance(entry, dict) and isinstance(entry.get("path"), str)
+        and type(entry.get("bytes")) is int and entry["bytes"] > 0
+        and isinstance(entry.get("sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", entry["sha256"])
+        for entry in entries
+    ) or {entry["path"] for entry in entries} != ACCEPTANCE_REPORTS:
+        report.record("test_inventory_reports", False, "expected one valid entry per required acceptance report")
+        return
+
+    # Read only the fixed allowlist, never a path supplied by the inventory.
+    if evidence is None:
+        report.record("test_inventory_reports", True, f"{len(entries)} entries, retained bytes not supplied")
+        return
+    by_path = {entry["path"]: entry for entry in entries}
+    problems = []
+    for name in sorted(ACCEPTANCE_REPORTS):
+        try:
+            data = (evidence / name).read_bytes()
+            entry = by_path[name]
+            if len(data) != entry["bytes"] or hashlib.sha256(data).hexdigest() != entry["sha256"]:
+                problems.append(f"{name} digest or size")
+                continue
+            receipt = json.loads(data)
+            if not isinstance(receipt, dict):
+                problems.append(f"{name} malformed")
+            elif name == "rust-packaged/packaged-frontend.json" and (
+                receipt.get("profile") != inventory.get("profile") or receipt.get("releaseCandidate") is not True
+            ):
+                problems.append(f"{name} profile")
+            elif name == "enemy-preview/report.json" and (
+                receipt.get("sourceExeSha256") != outer["sha256"] or receipt.get("sourceCommit") != expected_sha
+                or receipt.get("pass") is not True
+            ):
+                problems.append(f"{name} candidate")
+        except (OSError, ValueError) as error:
+            problems.append(f"{name} {type(error).__name__}")
+    report.record("test_inventory_reports", not problems,
+                  ", ".join(problems) if problems else f"{len(entries)} verified against {evidence}")
+
+
+def verify_local(directory: Path, version: str, expected_sha: str, repository: str, report: Report,
+                 *, expected_run_id: str | None = None, acceptance_evidence: Path | None = None) -> dict:
     """Verify the six assets in ``directory``; returns the report body."""
     names = asset_names(version)
     present = sorted(path.name for path in directory.iterdir() if path.is_file())
@@ -320,10 +392,16 @@ def verify_local(directory: Path, version: str, expected_sha: str, repository: s
     zip_summary.update({"zip_bytes": assets[zip_name]["bytes"], "zip_sha256": zip_sha})
 
     try:
-        json.loads((directory / "test-inventory.json").read_text(encoding="utf-8"))
+        inventory = json.loads((directory / "test-inventory.json").read_text(encoding="utf-8"))
         report.record("test_inventory_json_valid", True, "parsed")
-    except (json.JSONDecodeError, OSError) as error:
+    except (ValueError, OSError) as error:
         report.record("test_inventory_json_valid", False, str(error))
+    else:
+        if expected_run_id is not None:
+            verify_inventory(inventory, version, expected_sha, expected_run_id,
+                             assets[exe_name], acceptance_evidence, report)
+        elif acceptance_evidence is not None:
+            report.record("test_inventory_identity", False, "missing expected run ID")
 
     outer = verify_outer(directory / exe_name, report, zip_summary)
     return {"assets": assets, "zip": {k: v for k, v in zip_summary.items() if k != "launcher"}, "outer": outer}
@@ -412,6 +490,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expected-sha", required=True, help="full candidate commit recorded by build-manifest.json")
     parser.add_argument("--report", type=Path, required=True, help="path for the JSON verification report")
     parser.add_argument("--repository", default=DEFAULT_REPOSITORY, help="owner/repo of the release")
+    parser.add_argument("--expected-run-id", help="bind the inventory and required reports to this release.yml run")
+    parser.add_argument("--acceptance-evidence", type=Path, help="compare reports against that run's extracted evidence")
     parser.add_argument("--public", action="store_true", help="also verify the live GitHub release")
     parser.add_argument("--public-download-dir", type=Path, help="fresh dir for a public re-download (implies --public)")
     args = parser.parse_args(argv)
@@ -423,11 +503,16 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"--version is not a release version: {args.version!r}")
     if not re.fullmatch(r"[0-9a-f]{40}", args.expected_sha):
         parser.error(f"--expected-sha is not a full lowercase commit: {args.expected_sha!r}")
+    if args.expected_run_id is not None and not re.fullmatch(r"[1-9][0-9]*", args.expected_run_id):
+        parser.error("--expected-run-id must be a positive decimal run ID")
+    if args.acceptance_evidence is not None and args.expected_run_id is None:
+        parser.error("--acceptance-evidence requires --expected-run-id")
     if not args.directory.is_dir():
         parser.error(f"--directory is not a directory: {args.directory}")
 
     report = Report()
-    body = verify_local(args.directory, args.version, args.expected_sha, args.repository, report)
+    body = verify_local(args.directory, args.version, args.expected_sha, args.repository, report,
+                        expected_run_id=args.expected_run_id, acceptance_evidence=args.acceptance_evidence)
     if public:
         if body.get("assets"):
             body["public"] = verify_public(args.directory, args.version, args.expected_sha, args.repository, args.public_download_dir, report)

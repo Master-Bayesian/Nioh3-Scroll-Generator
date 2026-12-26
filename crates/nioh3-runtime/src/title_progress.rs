@@ -231,6 +231,66 @@ impl InventoryMemory for ReadPageCache<'_> {
     }
 }
 
+/// Typed comparisons captured from one verified read. Keep parent pointers
+/// before their dependants so a changed root short-circuits the walk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Guard {
+    Byte(u64, u8),
+    Word(u64, u16),
+    Dword(u64, u32),
+    Qword(u64, u64),
+}
+
+fn guard_digest(checks: &[Guard]) -> String {
+    let mut hash = Sha256::new();
+    for &check in checks {
+        let (addr, width, value) = match check {
+            Guard::Byte(at, v) => (at, 1, u64::from(v)),
+            Guard::Word(at, v) => (at, 2, u64::from(v)),
+            Guard::Dword(at, v) => (at, 4, u64::from(v)),
+            Guard::Qword(at, v) => (at, 8, v),
+        };
+        hash.update(addr.to_le_bytes());
+        hash.update([width]);
+        hash.update(value.to_le_bytes());
+    }
+    format!("{:x}", hash.finalize())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DefeatWitness {
+    pub key: u32,
+    pub bucket: u64,
+    pub node: u64,
+    pub checks: Vec<Guard>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClaimWitness {
+    pub insertions: Vec<u32>,
+    pub checks: Vec<Guard>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WorldWitness {
+    pub binding: String,
+    pub checks: Vec<Guard>,
+}
+
+// Bound both the review and the native comparison sequence. An excessively
+// long lookup is ineligible for editing, even if passive inspection succeeds.
+pub(crate) const MAX_DISPATCH_GUARDS: usize = 8192;
+const MAX_BUCKET_PATH: usize = 64;
+
+fn map_bucket(key: u32, mask: u64) -> u64 {
+    key.to_le_bytes()
+        .into_iter()
+        .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+        })
+        & mask
+}
+
 /// Strict hash-map reader scoped to title progress tables.
 /// Never shares or weakens `prestige::Map`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -283,13 +343,7 @@ impl TitleMap {
                     return Err(invalid("title progress invalid bucket chain"));
                 }
                 let key = read_word(m, checked_add(node, 0x10, "node key")?)?;
-                let hash = key
-                    .to_le_bytes()
-                    .into_iter()
-                    .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
-                        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
-                    });
-                if hash & self.mask != i || index.insert(key, node).is_some() {
+                if map_bucket(key, self.mask) != i || index.insert(key, node).is_some() {
                     return Err(invalid("title progress misplaced or duplicate map key"));
                 }
                 if node == first {
@@ -302,6 +356,190 @@ impl TitleMap {
             return Err(invalid("title progress unreachable map nodes"));
         }
         Ok(index)
+    }
+
+    fn header(&self, at: u64) -> Vec<Guard> {
+        vec![
+            Guard::Qword(at + 8, self.sentinel),
+            Guard::Qword(at + 0x10, self.count),
+            Guard::Qword(at + 0x18, self.buckets),
+            Guard::Qword(at + 0x30, self.mask),
+        ]
+    }
+
+    // Replay the native search from the bucket tail, including the first-node
+    // stop and each intervening key. Reading a detached payload is not proof.
+    fn lookup_path(
+        &self,
+        m: &dyn InventoryMemory,
+        key: u32,
+        expected: u64,
+        checks: &mut Vec<Guard>,
+    ) -> Result<(), RuntimeError> {
+        let index = map_bucket(key, self.mask);
+        let bucket = self.buckets + index * 16;
+        let first = read_ptr(m, bucket)?;
+        let mut node = read_ptr(m, bucket + 8)?;
+        checks.extend([Guard::Qword(bucket, first), Guard::Qword(bucket + 8, node)]);
+        let mut seen = BTreeSet::new();
+        while node != self.sentinel
+            && first != self.sentinel
+            && seen.len() < MAX_BUCKET_PATH
+            && (seen.len() as u64) < self.count
+            && seen.insert(node)
+        {
+            let actual = read_word(m, node + 16)?;
+            checks.push(Guard::Dword(node + 16, actual));
+            if map_bucket(actual, self.mask) != index {
+                break;
+            }
+            if actual == key && node == expected {
+                return Ok(());
+            }
+            if node == first || actual == key {
+                break;
+            }
+            let previous = read_ptr(m, node + 8)?;
+            checks.push(Guard::Qword(node + 8, previous));
+            node = previous;
+        }
+        Err(invalid("Unverified title bucket membership"))
+    }
+
+    fn defeat_witness(
+        &self,
+        m: &dyn InventoryMemory,
+        at: u64,
+        key: u32,
+    ) -> Result<DefeatWitness, RuntimeError> {
+        let node = *self
+            .index(m)?
+            .get(&key)
+            .ok_or_else(|| invalid("Absent defeat"))?;
+        let mut checks = self.header(at);
+        self.lookup_path(m, key, node, &mut checks)?;
+        Ok(DefeatWitness {
+            key,
+            bucket: map_bucket(key, self.mask),
+            node,
+            checks,
+        })
+    }
+
+    // Inline counters need no node. A new award can allocate a 24-byte claim
+    // node, rebuild the bucket vector and splice the node into the global list.
+    // Validate the entire circular list, including both links of an empty head.
+    fn insertion_checks(
+        &self,
+        m: &dyn InventoryMemory,
+        at: u64,
+        index: &BTreeMap<u32, u64>,
+    ) -> Result<ClaimInsertion, RuntimeError> {
+        let load_bits = read_word(m, at)?;
+        let max_load = f32::from_bits(load_bits);
+        let end = read_ptr(m, at + 0x20)?;
+        let storage = read_ptr(m, at + 0x28)?;
+        let capacity = read_qword(m, at + 0x38)?;
+        if capacity != self.mask + 1
+            || capacity < 8
+            || end != self.buckets + capacity * 16
+            || storage < end
+            || storage > self.buckets + MAX_MAP_BUCKETS * 16
+            || !max_load.is_normal()
+            || max_load <= 0.0
+            || self.count as f32 / capacity as f32 > max_load
+            || index.len() as u64 != self.count
+            || (capacity as usize) * 2 + index.len() * 3 + 10 > MAX_DISPATCH_GUARDS
+        {
+            return Err(invalid("Unverified claim bucket vector or load policy"));
+        }
+        let mut checks = self.header(at);
+        checks.extend([
+            Guard::Dword(at, load_bits),
+            Guard::Qword(at + 0x20, end),
+            Guard::Qword(at + 0x28, storage),
+            Guard::Qword(at + 0x38, capacity),
+        ]);
+        let mut ranges = vec![
+            (at, at + 64),
+            (self.buckets, storage),
+            (self.sentinel, self.sentinel + 24),
+        ];
+        for &node in index.values() {
+            ranges.push((node, node + 24));
+        }
+        ranges.sort_unstable();
+        if ranges.windows(2).any(|r| r[0].1 > r[1].0)
+            || ranges.iter().any(|&(_, end)| end > 0x8000_0000_0000)
+        {
+            return Err(invalid("Overlapping claim map storage"));
+        }
+
+        let mut seen = BTreeSet::new();
+        let mut bounds = BTreeMap::<u64, (u64, u64)>::new();
+        let mut previous_bucket = None;
+        let mut previous = self.sentinel;
+        let mut node = read_ptr(m, self.sentinel)?;
+        checks.push(Guard::Qword(self.sentinel, node));
+        while node != self.sentinel {
+            if seen.len() >= index.len() || !seen.insert(node) || read_ptr(m, node + 8)? != previous
+            {
+                return Err(invalid("Broken claim list predecessor"));
+            }
+            let key = read_word(m, node + 16)?;
+            if index.get(&key) != Some(&node) {
+                return Err(invalid("Claim list differs from buckets"));
+            }
+            let bucket = map_bucket(key, self.mask);
+            if previous_bucket != Some(bucket) && bounds.contains_key(&bucket) {
+                return Err(invalid("Split claim bucket chain"));
+            }
+            bounds.entry(bucket).or_insert((node, node)).1 = node;
+            previous_bucket = Some(bucket);
+            let next = read_ptr(m, node)?;
+            checks.extend([
+                Guard::Qword(node + 8, previous),
+                Guard::Dword(node + 16, key),
+                Guard::Qword(node, next),
+            ]);
+            previous = node;
+            node = next;
+        }
+        if seen.len() != index.len() || read_ptr(m, self.sentinel + 8)? != previous {
+            return Err(invalid("Broken claim sentinel or list length"));
+        }
+        checks.push(Guard::Qword(self.sentinel + 8, previous));
+        for i in 0..capacity {
+            let slot = self.buckets + 16 * i;
+            let (first, last) = bounds
+                .get(&i)
+                .copied()
+                .unwrap_or((self.sentinel, self.sentinel));
+            if read_ptr(m, slot)? != first || read_ptr(m, slot + 8)? != last {
+                return Err(invalid("Claim bucket endpoints differ from list"));
+            }
+            checks.extend([Guard::Qword(slot, first), Guard::Qword(slot + 8, last)]);
+        }
+        Ok(ClaimInsertion {
+            count: self.count,
+            max_load,
+            checks,
+        })
+    }
+}
+
+struct ClaimInsertion {
+    count: u64,
+    max_load: f32,
+    checks: Vec<Guard>,
+}
+
+impl ClaimInsertion {
+    fn supports(&self, additional: usize) -> bool {
+        // Native rehash may grow a full map. Require enough room for the
+        // entire projection under the verified, bounded power-of-two policy.
+        let total = self.count + additional as u64;
+        total <= CLAIM_MAP_MAX && (total as f32 / self.max_load).ceil() <= MAX_MAP_BUCKETS as f32
     }
 }
 
@@ -1046,23 +1284,28 @@ mod tests {
                 .or_default()
                 .push(node_addr);
         }
+        let mut previous = sentinel;
         for (bucket_idx, nodes) in by_bucket {
             let b_addr = buckets_addr + bucket_idx * 16;
-            let first = nodes[0];
-            let last = *nodes.last().unwrap();
-            mem.write_u64(b_addr, first);
-            mem.write_u64(b_addr + 8, last);
-            for w in nodes.windows(2) {
-                mem.write_u64(w[1] + 8, w[0]);
+            mem.write_u64(b_addr, nodes[0]);
+            mem.write_u64(b_addr + 8, *nodes.last().unwrap());
+            for node in nodes {
+                mem.write_u64(previous, node);
+                mem.write_u64(node + 8, previous);
+                previous = node;
             }
         }
-        mem.write_u64(map_addr, 0);
+        mem.write_u64(previous, sentinel);
+        mem.write_u64(sentinel + 8, previous);
+        mem.write_u32(map_addr, 1.0f32.to_bits());
         mem.write_u64(map_addr + 8, sentinel);
         mem.write_u64(map_addr + 0x10, entries.len() as u64);
         mem.write_u64(map_addr + 0x18, buckets_addr);
-        mem.write_u64(map_addr + 0x20, 0);
-        mem.write_u64(map_addr + 0x28, 0);
+        let end = buckets_addr + (mask + 1) * 16;
+        mem.write_u64(map_addr + 0x20, end);
+        mem.write_u64(map_addr + 0x28, end);
         mem.write_u64(map_addr + 0x30, mask);
+        mem.write_u64(map_addr + 0x38, mask + 1);
     }
 
     include!("title_progress/review_tests.rs");

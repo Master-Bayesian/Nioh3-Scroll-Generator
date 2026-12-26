@@ -7,11 +7,13 @@
   Default (read-only) mode:
     1. Confirm origin is the repository being promoted.
     2. Validate that -RunId is a successful release.yml run of exactly -ExpectedSha.
-    3. Download only the existing `nioh3-tauri-release` artifact from that run.
+    3. Download the signed assets and retained acceptance evidence from that run.
     4. Stage the six assets and verify them with tools/verify_release_artifacts.py,
        run through tools/run_python_tests.ps1.
-    5. Determine the branch, tag and release state, then write <Output>/plan.json.
-       No remote mutation is performed.
+    5. Determine the branch, tag and release state and check the exact Tests
+       run and full aggregate. Record tests_ci_status in <Output>/plan.json.
+       No remote mutation is performed. -SkipTestsCiCheck is for diagnostic
+       plans only. It cannot be combined with -Publish.
 
   -Publish (explicit) repeats the read-only gate, then either verifies an existing
   matching public release (no mutation) or performs the command-scoped annotated
@@ -37,7 +39,8 @@ param(
     # configured globally, and this helper must never write a global git config.
     [string]$TagIdentityName = 'Nioh3 release promotion',
     [string]$TagIdentityEmail = 'nioh3-release-promotion@users.noreply.github.com',
-    [switch]$Publish
+    [switch]$Publish,
+    [switch]$SkipTestsCiCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -118,6 +121,107 @@ function Get-ApiBody([string]$text) {
     return ''
 }
 
+# Match the final aggregate emitted by tools/ci/gate.mjs. Array comparisons
+# in PowerShell can return a matching subset, so use scalar equality here.
+function Test-CompleteTestsGate($gate, [string]$testsRunId) {
+    if ($gate -isnot [System.Collections.IDictionary] -or
+        ![object]::Equals($gate.schema, 'nioh3-ci-gate/v1') -or
+        ![object]::Equals($gate.state, 'Passed') -or
+        ![object]::Equals($gate.testedSha, $ExpectedSha) -or
+        ![object]::Equals($gate.profile, 'normal-full') -or
+        ![object]::Equals($gate.lanes, 'all') -or
+        ![object]::Equals($gate.executionMode, 'Full') -or
+        ![object]::Equals($gate.timings.provenance.runId, $testsRunId) -or
+        ![object]::Equals($gate.timings.provenance.sourceCommit, $ExpectedSha) -or
+        ![object]::Equals($gate.timings.provenance.profile, $gate.profile) -or
+        $gate.referenceTasks -isnot [long] -or $gate.referenceTasks -le 0 -or
+        $gate.completed -isnot [array]) { return $false }
+
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($task in $gate.completed) {
+        if ([object]::Equals($task.profile, 'shadow')) { continue }
+        if (![object]::Equals($task.profile, 'reference') -or $task.id -isnot [string] -or
+            [string]::IsNullOrWhiteSpace($task.id) -or !$seen.Add($task.id)) { return $false }
+    }
+    return $seen.Count -eq $gate.referenceTasks
+}
+
+# The signing job and the complete Tests workflow are independent. A PR run
+# can list the branch head while its aggregate tested a synthetic merge commit.
+function Get-TestsCiStatus {
+    $result = [ordered]@{
+        status = 'unavailable'
+        workflow = 'tests.yml'
+        expected_sha = $ExpectedSha
+        run_id = $null
+        attempt = $null
+        url = $null
+        aggregate = $null
+        detail = $null
+    }
+    if ($SkipTestsCiCheck) {
+        $result.status = 'skipped'
+        $result.detail = 'Explicit -SkipTestsCiCheck diagnostic plan only.'
+        return $result
+    }
+
+    $list = Invoke-Gh @('run', 'list', '--workflow', 'tests.yml', '--commit', $ExpectedSha,
+        '--repo', $Repository, '--limit', '100', '--json', 'databaseId,attempt,headSha,status,conclusion,workflowName,url')
+    if ($list.ExitCode -ne 0) {
+        $result.detail = "gh run list failed (exit $($list.ExitCode))."
+        return $result
+    }
+    try {
+        $runs = ConvertFrom-Json -InputObject $list.Output -NoEnumerate -ErrorAction Stop
+        if ($runs -isnot [array]) { throw 'Expected a run list.' }
+    } catch {
+        $result.detail = 'Could not parse the Tests workflow response.'
+        return $result
+    }
+    $exact = @($runs | Where-Object {
+        [object]::Equals($_.workflowName, 'Tests') -and [object]::Equals($_.headSha, $ExpectedSha) -and
+        $_.databaseId -is [long] -and $_.databaseId -gt 0 -and $_.attempt -is [long] -and $_.attempt -gt 0
+    })
+    $successful = @($exact | Where-Object {
+        [object]::Equals($_.status, 'completed') -and [object]::Equals($_.conclusion, 'success')
+    })
+    if (!$successful.Count) {
+        $result.status = 'no_success'
+        $result.detail = 'No successful Tests run for this commit.'
+        if ($exact.Count) {
+            $result.run_id = $exact[0].databaseId
+            $result.attempt = $exact[0].attempt
+            $result.url = $exact[0].url
+            $result.detail += " Latest run: $($exact[0].status) / $($exact[0].conclusion)."
+        }
+        return $result
+    }
+
+    $result.status = 'unverified_aggregate'
+    $result.detail = 'No matching complete normal-full aggregate in the successful Tests runs.'
+    foreach ($candidate in $successful) {
+        $result.run_id = $candidate.databaseId
+        $result.attempt = $candidate.attempt
+        $result.url = $candidate.url
+        $directory = Join-Path $outputRoot ("tests-ci-" + [guid]::NewGuid().ToString('N'))
+        $artifact = "ci-final-evidence-a$($candidate.attempt)"
+        $download = Invoke-Gh @('run', 'download', "$($candidate.databaseId)", '--repo', $Repository,
+            '--name', $artifact, '--dir', $directory)
+        $result.aggregate = Join-Path $directory 'gate.json'
+        if ($download.ExitCode -ne 0) { continue }
+        try {
+            $gate = Get-Content -LiteralPath $result.aggregate -Raw -ErrorAction Stop |
+                ConvertFrom-Json -NoEnumerate -AsHashtable -ErrorAction Stop
+        } catch { continue }
+        if (Test-CompleteTestsGate $gate $candidate.databaseId) {
+            $result.status = 'success'
+            $result.detail = "Verified $($gate.referenceTasks) reference tasks against $artifact."
+            break
+        }
+    }
+    return $result
+}
+
 function ConvertFrom-RemoteUrl([string]$url) {
     $value = $url.Trim()
     $value = $value -replace '^git@([^:]+):', 'https://$1/'
@@ -128,6 +232,7 @@ function ConvertFrom-RemoteUrl([string]$url) {
     return ''
 }
 
+if ($Publish -and $SkipTestsCiCheck) { Fail '-SkipTestsCiCheck is only valid for read-only diagnostic plans.' }
 if ($Version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)\.[0-9]+)?$') { Fail "invalid -Version '$Version'" }
 # The production signer uses exactly these two prerelease suffixes.
 $isBeta = $Version.Contains('-')
@@ -187,11 +292,19 @@ foreach ($name in $expectedNames) {
     Copy-Item -LiteralPath $matches[0].FullName -Destination (Join-Path $assetsDir $name) -Force
 }
 
+# Never reuse a prior run's acceptance files when an artifact is incomplete.
+$acceptanceDir = Join-Path $outputRoot ("acceptance-" + [guid]::NewGuid().ToString('N'))
+$acceptance = Invoke-Gh @('run', 'download', $RunId, '--repo', $Repository,
+    '--name', 'tauri-acceptance-evidence', '--dir', $acceptanceDir)
+if ($acceptance.ExitCode -ne 0) { Fail "could not download packaged acceptance evidence for run $RunId" }
+
 Write-Host 'Verifying the downloaded bytes through the project Python runner'
 $verifyBaseArguments = @(
     '--directory', $assetsDir,
     '--version', $Version,
     '--expected-sha', $ExpectedSha,
+    '--expected-run-id', $RunId,
+    '--acceptance-evidence', $acceptanceDir,
     '--repository', $Repository
 )
 $publicReportPath = Join-Path $outputRoot 'public-verify-report.json'
@@ -202,16 +315,15 @@ if (-not $report.passed) { Fail "artifact verification reported failures; see $r
 $checks = $report.checks.Count
 $assetTable = @{}
 foreach ($property in $report.assets.PSObject.Properties) { $assetTable[$property.Name] = $property.Value }
-if ($isBeta) {
-    $inventory = Get-Content -LiteralPath (Join-Path $assetsDir 'test-inventory.json') -Raw | ConvertFrom-Json
-    $outerName = "Nioh3Studio-$Version-win-x64.exe"
-    if ($inventory.schema -cne 'nioh3-release-test-inventory/v1' -or
-        $inventory.workflowRunId -cne $RunId -or $inventory.sourceCommit -cne $ExpectedSha -or
-        $inventory.version -cne $Version -or $inventory.profile -cnotin @('release','extended') -or
-        $inventory.outer.name -cne $outerName -or $inventory.outer.sha256 -cne $assetTable[$outerName].sha256 -or
-        $inventory.outer.bytes -ne $assetTable[$outerName].bytes -or !$inventory.reports.Count) {
-        Fail 'The packaged acceptance inventory does not identify the selected run and executable.'
-    }
+$inventory = Get-Content -LiteralPath (Join-Path $assetsDir 'test-inventory.json') -Raw | ConvertFrom-Json
+$outerName = "Nioh3Studio-$Version-win-x64.exe"
+if ($inventory.schema -cne 'nioh3-release-test-inventory/v1' -or
+    $inventory.workflowRunId -cne $RunId -or $inventory.sourceCommit -cne $ExpectedSha -or
+    $inventory.version -cne $Version -or $inventory.profile -cnotin @('release','extended') -or
+    $inventory.outer.name -cne $outerName -or $inventory.outer.sha256 -cne $assetTable[$outerName].sha256 -or
+    $inventory.outer.bytes -ne $assetTable[$outerName].bytes -or
+    $inventory.reports -isnot [array] -or !$inventory.reports.Count) {
+    Fail 'The packaged acceptance inventory does not identify the selected run and executable.'
 }
 Write-Host "Verified $checks checks over the six assets"
 
@@ -318,6 +430,7 @@ if ($releaseState -eq 'absent') {
     $plannedMutations += "gh release edit v$Version --repo $Repository --draft=false $($publishFlags -join ' ')"
 }
 
+$testsCi = Get-TestsCiStatus
 $plan = [ordered]@{
     generated_at_utc  = (Get-Date).ToUniversalTime().ToString('o')
     channel           = $channel
@@ -331,6 +444,10 @@ $plan = [ordered]@{
     run_url           = $run.html_url
     run_head_branch   = $run.head_branch
     artifact          = $artifactName
+    acceptance_profile = $inventory.profile
+    acceptance_evidence = $acceptanceDir
+    tests_ci_status   = $testsCi.status
+    tests_ci          = $testsCi
     verifier_checks   = $checks
     verify_report     = $reportPath
     assets            = @($expectedNames | ForEach-Object {
@@ -345,7 +462,11 @@ $plan = [ordered]@{
     planned_mutations = $plannedMutations
 }
 $plan | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $planPath -Encoding utf8
-Write-Host "Plan written to $planPath (tag=$tagState release=$releaseState)"
+Write-Host "Plan written to $planPath (tag=$tagState release=$releaseState tests_ci_status=$($testsCi.status))"
+
+if ($testsCi.status -cne 'success' -and ($Publish -or !$SkipTestsCiCheck)) {
+    Fail "Tests CI for $ExpectedSha is $($testsCi.status). $($testsCi.detail) See $planPath"
+}
 
 if ($releaseState -eq 'draft') {
     Fail "a DRAFT release already exists for v$Version; it is partial state, not a matching public release. Inspect and resolve it manually instead of overwriting it."

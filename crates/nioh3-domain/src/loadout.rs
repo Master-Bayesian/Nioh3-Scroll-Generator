@@ -619,8 +619,12 @@ impl ReadOnlySnapshot {
             }
             if let Some(w) = row.worn {
                 for (s, c) in w.into_iter().enumerate() {
-                    if c != 17 && self.equipment[s].get(c as usize) != Some(&(row.index as u32)) {
-                        self.coverage = Coverage::Partial
+                    // ScrollMain has its own index space and no Held backpointer.
+                    if c != 17
+                        && (!CODES[..10].iter().any(|&code| code as u32 == c)
+                            || self.equipment[s].get(c as usize) != Some(&(row.index as u32)))
+                    {
+                        self.coverage = Coverage::Partial;
                     }
                 }
             }
@@ -765,6 +769,55 @@ pub fn resolve(edges: &[Vec<usize>], choices: &[(usize, usize)]) -> Result<Vec<D
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn held_worn_code_cannot_link_to_the_same_scroll_index() -> Result<()> {
+        let mut held = Payload([0; 0xe8]);
+        held.0[0] = 1;
+        held.0[28] = 1;
+        held.0[40] = 1;
+        let mut scroll = Payload([0; 0xe8]);
+        scroll.0[0] = 2;
+        scroll.0[28] = 2;
+        scroll.0[40] = 2;
+        scroll.0[24..28].copy_from_slice(&SCROLL_EQUIPPABLE_FLAG.to_le_bytes());
+        let mut view = ReadOnlySnapshot {
+            headers: Vec::new(),
+            active: Detail::default(),
+            selected: None,
+            inventory: vec![
+                Local {
+                    bank: Bank::Held,
+                    index: 7,
+                    payload: held,
+                    worn: Some([17, 17]),
+                },
+                Local {
+                    bank: Bank::ScrollMain,
+                    index: 7,
+                    payload: scroll,
+                    worn: None,
+                },
+            ],
+            coverage: Coverage::Complete,
+            equipment: [[EMPTY; 17]; 2],
+            cores: [EMPTY; 10],
+            current_style: 0,
+        };
+        for style in 0..2 {
+            view.equipment[style][Scroll as usize] = 7;
+            view.inventory[0].worn = Some([17, 17]);
+            view.coverage = Coverage::Complete;
+            view.resolve_active()?;
+            assert_eq!(view.coverage, Coverage::Complete);
+            let mut worn = [17, 17];
+            worn[style] = Scroll as u32;
+            view.inventory[0].worn = Some(worn);
+            view.resolve_active()?;
+            assert_eq!(view.coverage, Coverage::Partial);
+        }
+        Ok(())
+    }
+
     #[test]
     fn loadout_distinct_refs_do_not_reuse_targets() {
         let edges = [vec![1, 2], vec![1, 2]];

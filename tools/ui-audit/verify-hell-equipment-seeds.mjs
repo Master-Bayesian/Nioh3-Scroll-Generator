@@ -281,7 +281,10 @@ async function runLocale(page, locale) {
   await editor(page).locator('.save-picker select option[value="arc-synthetic-save"]').waitFor({ state: "attached" });
   await editor(page).locator(".save-picker select").selectOption("arc-synthetic-save");
   await editor(page).locator(".character-table-wrap").waitFor();
-  await editor(page).locator('.character-sections [role="tab"]').nth(1).click();
+  const addSection = editor(page).locator('.character-sections[role="group"] > button[aria-pressed]')
+    .filter({ hasText: /^(添加新装备|Add new equipment|新しい装備を追加)/ });
+  await addSection.click();
+  check(`${locale}: Add new equipment is selected`, await addSection.getAttribute("aria-pressed") === "true");
   await chooseItem(page);
   check(`${locale}: seed search is available on the initial add screen`, await panel(page).count() === 1);
   const ordinaryPool = await pickerIds(page);

@@ -140,6 +140,52 @@ pub fn write_backup_manifest(
     Ok(path)
 }
 
+/// Re-open a freshly persisted checkpoint against the in-memory manifest
+/// derived from the reviewed generation. The on-disk manifest cannot redefine
+/// either the expected files or their digests.
+pub(crate) fn verify_checkpoint(
+    root: &Path,
+    backup_id: &str,
+    expected: &BackupManifest,
+) -> Result<(), SaveReadError> {
+    use std::io::Read;
+
+    let directory = validated_backup_directory_at_root(root, backup_id)?;
+    let path = directory.join("backup-manifest.json");
+    let io_error = |error: std::io::Error| SaveReadError::Io {
+        path: path.display().to_string(),
+        message: error.to_string(),
+    };
+    let encoded = serde_json::to_vec_pretty(expected).map_err(|error| SaveReadError::Io {
+        path: path.display().to_string(),
+        message: error.to_string(),
+    })?;
+    let mut persisted = Vec::with_capacity(encoded.len());
+    if fs::symlink_metadata(&path).map_err(io_error)?.is_file() {
+        fs::File::open(&path)
+            .map_err(io_error)?
+            .take(encoded.len() as u64 + 1)
+            .read_to_end(&mut persisted)
+            .map_err(io_error)?;
+    }
+    if persisted != encoded {
+        return Err(SaveReadError::TamperedRecord {
+            kind: "backup manifest",
+            message: "checkpoint manifest changed after writing".to_string(),
+        });
+    }
+    for entry in &expected.backup_files {
+        let role = role_from_label(&entry.source_role)?;
+        crate::transaction::read_verified_bytes(
+            role,
+            &directory.join(role_backup_file(role)),
+            entry.size,
+            &entry.sha256,
+        )?;
+    }
+    Ok(())
+}
+
 /// Read and validate one bundle's manifest.
 ///
 /// The bundle must be a direct child of `backups/`, must not be a link, and must

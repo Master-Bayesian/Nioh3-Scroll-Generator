@@ -126,12 +126,22 @@ impl<'a> TitleEditPolicy<'a> {
             return Err(Reason::Eligibility);
         }
         rows.sort_by_key(|s| order.iter().position(|&id| id == s.id));
+        // Every unclaimed sibling at or below the requested target can be
+        // awarded, including overdue ones. A future veto only cuts the interval.
+        if let Some(first_veto) = rows
+            .iter()
+            .filter(|s| s.acquisition != Acquisition::Acquired && !eligible.contains(&s.id))
+            .map(|s| u64::from(s.threshold))
+            .min()
+        {
+            limit = limit.min(first_veto.saturating_sub(1));
+            if limit <= current {
+                return Err(Reason::Eligibility);
+            }
+        }
         let awards = rows
             .iter()
             .filter(|s| s.acquisition != Acquisition::Acquired && u64::from(s.threshold) <= limit);
-        if awards.clone().any(|s| !eligible.contains(&s.id)) {
-            return Err(Reason::Eligibility);
-        }
         let before = budget.filter(|b| b.valid(build)).ok_or(Reason::Reward)?;
         for threshold in awards
             .map(|s| u64::from(s.threshold))
@@ -171,6 +181,29 @@ impl<'a> TitleEditPolicy<'a> {
             before,
         })
     }
+    fn with_claim_limits(mut self, claims: &projection::ClaimReview) -> Result<Self, Reason> {
+        let mut pending = self
+            .rows
+            .iter()
+            .filter(|r| r.acquisition == Acquisition::Absent)
+            .map(|r| u64::from(r.threshold))
+            .collect::<Vec<_>>();
+        pending.sort_unstable();
+        for (i, threshold) in pending.into_iter().enumerate() {
+            if threshold > self.limit {
+                break;
+            }
+            if !claims.can_insert(i + 1) {
+                self.limit = threshold.saturating_sub(1);
+                if self.limit <= self.current {
+                    return Err(Reason::Eligibility);
+                }
+                break;
+            }
+        }
+        Ok(self)
+    }
+
     fn plan(&self, target: u64) -> Result<Value, ReviewError> {
         if target <= self.current {
             return Err(ReviewError::NotIncreasing);
@@ -199,9 +232,17 @@ pub struct Review {
     pub(crate) build: PlayerBuild,
     pub(crate) base: u64,
     pub(crate) roots: [u64; 4],
-    pub(crate) defeat: Option<[u64; 5]>,
+    pub(crate) defeat: Option<DefeatWitness>,
+    pub(crate) claims: Option<ClaimWitness>,
+    pub(crate) world: Option<WorldWitness>,
 }
 impl Review {
+    /// Opaque identity of the reviewed roots, scene, selector resolution and
+    /// feature inputs. It remains comparable after an award changes the image.
+    pub fn world_binding(&self) -> Option<&str> {
+        self.world.as_ref().map(|w| w.binding.as_str())
+    }
+
     pub fn plan(&self) -> &Value {
         &self.response["title_progress_review"]["preview"]
     }
@@ -273,7 +314,7 @@ pub(super) fn once(
         return Err(ReviewError::Stale);
     }
     let cache = ReadPageCache::new(m);
-    let image = Image::read(&cache, &s, &p)?;
+    let (image, claim_review) = Image::read(&cache, &s, &p)?;
     let before = image.digest();
     let wrapper = read_ptr(m, base + build.wrapper_rva())?;
     if read_ptr(m, wrapper)? != s.owner {
@@ -281,6 +322,7 @@ pub(super) fn once(
     }
     let roots = [s.owner, wrapper, s.record, s.body];
     let mut defeat = None;
+    let mut claims = None;
     let sites_verified = sites::verify(m, build).is_ok();
     let writer = if sites_verified {
         writer
@@ -288,6 +330,19 @@ pub(super) fn once(
         WriterCapability::Unavailable
     };
     let gates = eligibility::decode(&cache, build).ok();
+    let world = gates.as_ref().map(|g| {
+        let identity = json!([
+            "nioh3/title-world/v1",
+            base,
+            roots,
+            g.evidence,
+            guard_digest(&g.checks)
+        ]);
+        WorldWitness {
+            binding: format!("{:x}", Sha256::digest(identity.to_string())),
+            checks: g.checks.clone(),
+        }
+    });
     let empty = BTreeSet::new();
     let mut groups = BTreeMap::new();
     for (i, row) in s.rows.iter().enumerate() {
@@ -327,7 +382,8 @@ pub(super) fn once(
             budget,
             writer,
             false,
-        );
+        )
+        .and_then(|policy| policy.with_claim_limits(&claim_review));
         for (i, _) in members {
             let r = &mut response["titles"][i];
             r["editable"] = json!(policy.is_ok());
@@ -356,16 +412,32 @@ pub(super) fn once(
             let after = image
                 .expected(row, v.target, &plan)
                 .ok_or(ReviewError::RewardInvalid)?;
+            let claim_proof = claim_review
+                .witness(&cache, &plan)
+                .ok_or(ReviewError::GateUnverified)?;
+            let world_proof = world.as_ref().ok_or(ReviewError::GateUnverified)?;
             if kind == 2 {
-                let map = TitleMap::read(&cache, s.body + DEFEAT_MAP_OFFSET, DEFEAT_MAP_MAX)?;
-                let node = *map.index(&cache)?.get(&key).ok_or(ReviewError::Stale)?;
-                defeat = Some([map.sentinel, map.count, map.buckets, map.mask, node]);
+                let at = s.body + DEFEAT_MAP_OFFSET;
+                let map = TitleMap::read(&cache, at, DEFEAT_MAP_MAX)?;
+                defeat = Some(map.defeat_witness(&cache, at, key)?);
+            }
+            if world_proof.checks.len()
+                + claim_proof.checks.len()
+                + defeat.as_ref().map_or(0, |d| d.checks.len())
+                > MAX_DISPATCH_GUARDS
+            {
+                return Err(ReviewError::GateUnverified);
             }
             let inputs = json!([
-                "nioh3/title-review/v1",
+                "nioh3/title-review/v2",
                 base,
                 roots,
-                defeat,
+                world_proof.binding,
+                claim_proof.insertions,
+                guard_digest(&claim_proof.checks),
+                defeat
+                    .as_ref()
+                    .map(|d| (d.key, d.bucket, d.node, guard_digest(&d.checks))),
                 s.pid,
                 s.birth,
                 s.owner_binding(),
@@ -377,6 +449,7 @@ pub(super) fn once(
                 before,
                 after
             ]);
+            claims = Some(claim_proof);
             plan["review_id"] = json!(format!("{:x}", Sha256::digest(inputs.to_string())));
             response["preview"] = plan;
             expected = Some(after);
@@ -397,6 +470,8 @@ pub(super) fn once(
         base,
         roots,
         defeat,
+        claims,
+        world,
     })
 }
 

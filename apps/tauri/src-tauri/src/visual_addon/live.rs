@@ -40,6 +40,20 @@ impl LatestPublish {
     }
 }
 
+#[cfg(any(windows, test))]
+pub(super) fn finish_enumeration(ids: Vec<u32>, error: u32) -> Result<Vec<u32>, String> {
+    // ERROR_NO_MORE_FILES is the sole documented normal end, including an empty snapshot.
+    #[cfg(windows)]
+    use windows_sys::Win32::Foundation::ERROR_NO_MORE_FILES;
+    #[cfg(not(windows))]
+    const ERROR_NO_MORE_FILES: u32 = 18;
+    if error == ERROR_NO_MORE_FILES {
+        Ok(ids)
+    } else {
+        Err(super::invalid("VISUAL_GAME_STATE_UNKNOWN"))
+    }
+}
+
 #[cfg(windows)]
 mod windows {
     use super::*;
@@ -55,7 +69,8 @@ mod windows {
     };
     use windows_sys::Win32::{
         Foundation::{
-            CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_ABANDONED, WAIT_OBJECT_0,
+            CloseHandle, GetLastError, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_ABANDONED,
+            WAIT_OBJECT_0,
         },
         System::{
             Memory::{
@@ -90,6 +105,70 @@ mod windows {
         fn drop(&mut self) {
             unsafe { CloseHandle(self.0) };
         }
+    }
+
+    // The host's windows-sys feature set omits Diagnostics::ToolHelp.
+    // Keep the SDK PROCESSENTRY32W layout local to this read-only probe.
+    #[repr(C)]
+    struct ProcessEntry {
+        size: u32,
+        usage: u32,
+        pid: u32,
+        heap_id: usize,
+        module_id: u32,
+        threads: u32,
+        parent_pid: u32,
+        base_priority: i32,
+        flags: u32,
+        image: [u16; 260],
+    }
+
+    const _: () = {
+        assert!(
+            size_of::<ProcessEntry>()
+                == if cfg!(target_pointer_width = "64") {
+                    568
+                } else {
+                    556
+                }
+        );
+    };
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> HANDLE;
+        fn Process32FirstW(snapshot: HANDLE, entry: *mut ProcessEntry) -> i32;
+        fn Process32NextW(snapshot: HANDLE, entry: *mut ProcessEntry) -> i32;
+    }
+
+    pub(in super::super) fn process_ids() -> Result<Vec<u32>, String> {
+        const TH32CS_SNAPPROCESS: u32 = 2;
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err(super::super::invalid("VISUAL_GAME_STATE_UNKNOWN"));
+        }
+        let snapshot = Handle(snapshot);
+        let mut ids = Vec::new();
+        // Only dwSize is an input. All remaining fields are integer outputs.
+        let mut entry: ProcessEntry = unsafe { std::mem::zeroed() };
+        entry.size = size_of::<ProcessEntry>() as u32;
+        let mut ok = unsafe { Process32FirstW(snapshot.0, &mut entry) };
+        while ok != 0 {
+            let end = entry
+                .image
+                .iter()
+                .position(|&unit| unit == 0)
+                .unwrap_or(entry.image.len());
+            if String::from_utf16_lossy(&entry.image[..end])
+                .eq_ignore_ascii_case(nioh3_runtime::GAME_IMAGE_NAME)
+            {
+                ids.push(entry.pid);
+            }
+            ok = unsafe { Process32NextW(snapshot.0, &mut entry) };
+        }
+        // Read before closing the snapshot or making any other Win32 call.
+        let terminal = unsafe { GetLastError() };
+        finish_enumeration(ids, terminal)
     }
 
     struct Mapping {
@@ -341,7 +420,7 @@ mod windows {
 }
 
 #[cfg(windows)]
-pub(super) use windows::{acknowledged, publish};
+pub(super) use windows::{acknowledged, process_ids, publish};
 #[cfg(not(windows))]
 pub(super) fn publish(_: &Path, _: &[u32], _: &[u32; WORD_COUNT]) -> Option<Expected> {
     None

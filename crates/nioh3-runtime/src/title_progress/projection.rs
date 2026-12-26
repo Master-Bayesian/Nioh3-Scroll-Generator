@@ -58,6 +58,71 @@ pub(super) fn project(
     )
 }
 
+/// Address-level proof stays separate from the logical post-image. A rehash
+/// is allowed to relocate buckets without changing the projected title values.
+pub(super) struct ClaimReview {
+    at: u64,
+    map: TitleMap,
+    index: BTreeMap<u32, u64>,
+    insertion: Option<ClaimInsertion>,
+}
+impl ClaimReview {
+    pub(super) fn read(m: &dyn InventoryMemory, at: u64) -> Result<Self, RuntimeError> {
+        let map = TitleMap::read(m, at, CLAIM_MAP_MAX)?;
+        let index = map.index(m)?;
+        // An unavailable insertion proof does not invalidate the passive view
+        // or an award updating only a pre-existing, reachable claim.
+        let insertion = map.insertion_checks(m, at, &index).ok();
+        Ok(Self {
+            at,
+            map,
+            index,
+            insertion,
+        })
+    }
+
+    pub(super) fn can_insert(&self, count: usize) -> bool {
+        count == 0
+            || self
+                .insertion
+                .as_ref()
+                .is_some_and(|proof| proof.supports(count))
+    }
+
+    pub(super) fn witness(&self, m: &dyn InventoryMemory, plan: &Value) -> Option<ClaimWitness> {
+        let mut insertions = Vec::new();
+        let mut existing = Vec::new();
+        for sibling in plan["siblings"].as_array()? {
+            if sibling["after"] != "acquired" {
+                continue;
+            }
+            let key = u32::try_from(sibling["id"].as_u64()?).ok()?;
+            match (sibling["before"].as_str()?, self.index.get(&key)) {
+                ("absent", None) => insertions.push(key),
+                ("unacquired", Some(&node)) => existing.push((key, node, 0)),
+                ("acquired", Some(&node)) => existing.push((key, node, 1)),
+                _ => return None,
+            }
+        }
+        if !self.can_insert(insertions.len()) {
+            return None;
+        }
+        let mut checks = if insertions.is_empty() {
+            self.map.header(self.at)
+        } else {
+            self.insertion.as_ref()?.checks.clone()
+        };
+        for (key, node, state) in existing {
+            self.map.lookup_path(m, key, node, &mut checks).ok()?;
+            if read_bytes(m, node + 0x14, 1).ok()? != [state] {
+                return None;
+            }
+            checks.push(Guard::Byte(node + 0x14, state));
+        }
+        Some(ClaimWitness { insertions, checks })
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Image {
     cells: Vec<u8>,
@@ -72,7 +137,7 @@ impl Image {
         m: &dyn InventoryMemory,
         s: &Snapshot,
         p: &prestige::Snapshot,
-    ) -> Result<Self, RuntimeError> {
+    ) -> Result<(Self, ClaimReview), RuntimeError> {
         let mut kills = BTreeMap::new();
         let mut claims = BTreeMap::new();
         for (k, n) in TitleMap::read(m, s.body + DEFEAT_MAP_OFFSET, DEFEAT_MAP_MAX)?.index(m)? {
@@ -82,7 +147,8 @@ impl Image {
             .build
             .claim_map_offset()
             .ok_or_else(|| invalid("Unsupported title claim map build"))?;
-        for (k, n) in TitleMap::read(m, s.owner + claim_map_offset, CLAIM_MAP_MAX)?.index(m)? {
+        let review = ClaimReview::read(m, s.owner + claim_map_offset)?;
+        for (&k, &n) in &review.index {
             if !s.rows.iter().any(|r| r.id == k) {
                 return Err(invalid("Unknown claim key"));
             }
@@ -113,22 +179,25 @@ impl Image {
                 return Err(invalid("Unstable title image"));
             }
         }
-        Ok(Self {
-            cells,
-            events,
-            kills,
-            claims,
-            categories: p
-                .categories
-                .iter()
-                .map(|c| (c.id, c.node.map(|_| Budget::from(c).json())))
-                .collect(),
-            bonuses: p
-                .bonuses
-                .iter()
-                .map(|&(k, node, level, allocated)| (k, (node.is_some(), level, allocated)))
-                .collect(),
-        })
+        Ok((
+            Self {
+                cells,
+                events,
+                kills,
+                claims,
+                categories: p
+                    .categories
+                    .iter()
+                    .map(|c| (c.id, c.node.map(|_| Budget::from(c).json())))
+                    .collect(),
+                bonuses: p
+                    .bonuses
+                    .iter()
+                    .map(|&(k, node, level, allocated)| (k, (node.is_some(), level, allocated)))
+                    .collect(),
+            },
+            review,
+        ))
     }
     pub fn digest(&self) -> String {
         let mut h = Sha256::new();

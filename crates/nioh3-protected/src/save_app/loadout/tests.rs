@@ -617,7 +617,8 @@ fn loadout_review_prepare_commit_and_reimport(
             | ProductPlanData::EquipmentUnlock { .. }
             | ProductPlanData::ShuraJade { .. }
             | ProductPlanData::LoadoutPresetWrite { .. }
-            | ProductPlanData::LoadoutActiveEquip { .. } => return Err("unexpected plan".into()),
+            | ProductPlanData::LoadoutActiveEquip { .. }
+            | ProductPlanData::Resign { .. } => return Err("unexpected plan".into()),
         };
         assert!(fs::read(&path)? == before);
         let receipt = app.commit(plan_id)?;
@@ -2643,9 +2644,113 @@ fn loadout_dirty_marker_accessory_clean_rebuild_and_preset_chain(
 }
 
 #[test]
+fn loadout_review_blocks_broken_selectors_and_missing_hell_table_only_for_equip(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let plain = synthetic()?;
+    let ranges = tag_ranges(&plain).map_err(write_error)?;
+    let selectors = [ranges[&0xde252889].start, ranges[&0x74a03954].start];
+    let hell = ranges[&0xbad30588].start;
+    let cases = [
+        (selectors[0], 2),
+        (selectors[1], 2),
+        (hell - 8, 0x1234_5678),
+        (hell, 0x16ff),
+    ];
+    let damage = |at: usize, value: u32| -> Result<Vec<u8>> {
+        let mut bad = plain.clone();
+        u32_at(&mut bad, at, value);
+        nioh3_save::patch_user_checksum(&mut bad).map_err(HostError::from_save)?;
+        Ok(bad)
+    };
+    assert!(initial_equip_blockers(&plain, Coverage::Complete).is_empty());
+    for (at, value) in cases {
+        let bad = damage(at, value)?;
+        let view = inspect(&bad, SourceSelection::Active).map_err(decode_error)?;
+        assert_eq!(view.coverage, Coverage::Complete);
+        assert_eq!(
+            initial_equip_blockers(&bad, view.coverage),
+            BTreeSet::from([EquipBlocker::CoverageIncomplete])
+        );
+        assert_eq!(empty_preset_slots(&bad).map_err(write_error)?.len(), 20);
+    }
+
+    // Exercise the protected review itself when the installed catalog is available.
+    let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+        eprintln!("SKIP installed catalog review: NIOH3_PC30001_EXECUTABLE is unset");
+        return Ok(());
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tmp = std::env::temp_dir().join(format!("nioh3-review-layout-{}", new_snapshot_id()));
+    let path = tmp.join("123/SAVEDATA00/SAVEDATA.BIN");
+    fs::create_dir_all(path.parent().ok_or("save parent")?)?;
+    let mut app = SaveApplication::from_pc30001_with_contract(
+        tmp.join("state"),
+        &root.join("data"),
+        exe.clone().into(),
+        installed_version(&exe),
+        &root.join("packages/contracts"),
+        None,
+    )?;
+    let id = "e".repeat(32);
+    app.saves.insert(id.clone(), path.clone());
+    let pc = crate::pc30001::installed()?;
+    let mut view = inspect(&plain, SourceSelection::Active).map_err(decode_error)?;
+    view.active.positions[10] = Some(
+        view.inventory
+            .iter()
+            .find(|row| row.bank == Bank::ScrollMain)
+            .ok_or("scroll")?
+            .payload
+            .clone(),
+    );
+    fs::write(&path, nioh3_save::crypto::encrypt_container(&plain)?)?;
+    let source = sha256_file(&path)?;
+    let index = app.dispatch("loadout_index", json!({"save_id": id}))?;
+    let snap = index["loadout_index"]["snapshot_ref"]
+        .as_str()
+        .ok_or("snapshot")?;
+    let package = project(
+        &view,
+        &json!({"save_id": id, "snapshot_ref": snap, "selection": {"kind": "active"}}),
+        snap,
+        Some(&source),
+        pc,
+        Path::new(&exe),
+    )?["loadout_detail"]["package"]
+        .to_string();
+    let control = app.dispatch("loadout_review", json!({
+        "save_id": id, "source_sha256": source, "scope": "all", "choices": [], "package": package,
+    }))?;
+    assert_eq!(
+        control["loadout_review"]["write_readiness"]["equip_ready"],
+        true
+    );
+    for (at, value) in cases {
+        let encrypted = nioh3_save::crypto::encrypt_container(&damage(at, value)?)?;
+        fs::write(&path, &encrypted)?;
+        let review = app.dispatch(
+            "loadout_review",
+            json!({
+                "save_id": id, "source_sha256": sha256_file(&path)?, "scope": "all",
+                "choices": [], "package": package,
+            }),
+        )?;
+        let readiness = &review["loadout_review"]["write_readiness"];
+        assert_eq!(readiness["equip_ready"], false);
+        assert_eq!(readiness["equip_blockers"], json!(["coverage_incomplete"]));
+        assert_eq!(readiness["preset_ready"], true);
+        assert!(app.plans.is_empty());
+        assert_eq!(fs::read(&path)?, encrypted);
+    }
+    fs::remove_dir_all(tmp)?;
+    Ok(())
+}
+
+#[test]
 fn loadout_module_b_direct_equip_end_to_end_via_save_application(
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+        eprintln!("SKIP installed direct equip: NIOH3_PC30001_EXECUTABLE is unset");
         return Ok(());
     };
     let pc = crate::pc30001::installed()?;
@@ -2860,7 +2965,7 @@ fn loadout_module_b_direct_equip_end_to_end_via_save_application(
     assert_eq!(sam_melee, 1);
 
     // Re-reviewing the exact same active 22-slot loadout reports equip_ready=false, no_changes.
-    let hash_after = nioh3_save::sha256_hex(&after_bytes);
+    let hash_after = sha256_file(&path)?;
     let rev_noop = app.dispatch(
         "loadout_review",
         json!({

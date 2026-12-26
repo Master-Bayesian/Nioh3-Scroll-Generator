@@ -249,7 +249,40 @@ pub(crate) fn validate(path: &Path, v: &Value) -> Result<()> {
                 }
                 None => true,
             };
-            cancel_ok && diag_ok && o.len() == expected && keys.iter().all(|k| o.contains_key(*k))
+            let world_ok = match o.get("world_binding") {
+                Some(binding) => {
+                    expected += 1;
+                    hash(binding)
+                }
+                None => true, // Legacy revision-1 receipts have no world witness.
+            };
+            let no_install_ok = match o.get("redirect_not_installed") {
+                Some(flag) => {
+                    expected += 1;
+                    let diag = &v["dispatch_diagnostics"];
+                    flag.as_bool() == Some(true)
+                        && v["phase"] == "rejected"
+                        && v["released"] == true
+                        && !v["attempt"].is_null()
+                        && v["ack"].is_null()
+                        && v["marker"].is_null()
+                        && diag["verification_passes"].as_u64().is_some_and(|n| n > 0)
+                        && diag["unresolved_tids"]
+                            .as_array()
+                            .is_some_and(Vec::is_empty)
+                        && diag["cleanup_detail"].is_null()
+                        && v["primary_error"] == "TITLE_PROGRESS_REFUSED"
+                        && v["cleanup_error"].is_null()
+                        && v["error"] == "TITLE_PROGRESS_REFUSED"
+                }
+                None => true,
+            };
+            cancel_ok
+                && diag_ok
+                && world_ok
+                && no_install_ok
+                && o.len() == expected
+                && keys.iter().all(|k| o.contains_key(*k))
         })
         && v["checksum"] == checksum(v)
         && v["request_digest"] == digest(&request(v))
@@ -304,7 +337,7 @@ pub(crate) fn validate(path: &Path, v: &Value) -> Result<()> {
         };
         let ok = match cells {
             [1, 1, 0, 0, 0, 0] => v["ack"] == "blocked" || v["ack"] == "mixed",
-            [1, 2, 0, 0, 1, 0] => v["ack"] == "stale" || v["ack"] == "mixed",
+            [1, 2, 0, 0, 0 | 1, 0] => v["ack"] == "stale" || v["ack"] == "mixed",
             [1, 3, n, 1, 1, 0] => {
                 u64::from(n) == delta && (v["ack"] == "returned" || v["ack"] == "mixed")
             }
@@ -321,6 +354,7 @@ pub(crate) fn validate(path: &Path, v: &Value) -> Result<()> {
     let applied = attempted && released && v["ack"] == "returned" && v["observed"] == v["expected"];
     let unchanged = released
         && (!attempted
+            || v["redirect_not_installed"] == true
             || matches!(v["ack"].as_str(), Some("blocked" | "stale"))
                 && v["observed"] == v["before"]);
     let phase = [
@@ -399,7 +433,14 @@ pub fn replay(root: &Path, p: &Value) -> Result<Option<Value>> {
     Ok(None)
 }
 #[cfg(any(windows, test))]
-fn prepare(root: &Path, p: &Value, plan: &Value, before: &str, expected: &str) -> Result<Value> {
+fn prepare(
+    root: &Path,
+    p: &Value,
+    plan: &Value,
+    before: &str,
+    expected: &str,
+    world_binding: &str,
+) -> Result<Value> {
     let mut v = json!({"revision":1,"namespace":NS,"request_digest":digest(p),"plan":plan,"before":before,"expected":expected,
         "attempt":null,"released":false,"ack":null,"marker":null,"observed":null,"primary_error":null,"cleanup_error":null});
     for k in [
@@ -412,7 +453,8 @@ fn prepare(root: &Path, p: &Value, plan: &Value, before: &str, expected: &str) -
     ] {
         v[k] = p[k].clone()
     }
-    if request(&v) != *p {
+    v["world_binding"] = json!(world_binding);
+    if !hash(&v["world_binding"]) || request(&v) != *p {
         return Err(stale());
     }
     Phase::Prepared.apply(&mut v, None);
@@ -458,6 +500,14 @@ fn reconcile(
     }
     save(root, &mut v)?;
     Ok(public(&v))
+}
+
+#[cfg(any(windows, test))]
+fn matches_world(v: &Value, actual: Option<&str>) -> bool {
+    match v.get("world_binding") {
+        Some(binding) => actual.is_some_and(|id| binding == id),
+        None => true, // Old receipts predate this comparison.
+    }
 }
 
 #[cfg(windows)]
@@ -536,6 +586,7 @@ mod live {
         let r = inspect(None, None)?;
         let actual = &r.response["title_progress_review"];
         if !r.sites_verified
+            || !matches_world(v, r.world_binding())
             || ["process_id", "process_birth", "owner_binding"]
                 .iter()
                 .any(|k| actual[k] != v[k])
@@ -577,6 +628,7 @@ mod live {
                 | Completion::Unknown
                 | Completion::IdleTimeout
                 | Completion::Refused
+                | Completion::NotInstalled
                 | Completion::Cancelled => false,
             }
         }
@@ -634,10 +686,34 @@ mod live {
                 | Completion::Unknown
                 | Completion::IdleTimeout
                 | Completion::Cancelled
-                | Completion::Refused => "mixed",
+                | Completion::Refused
+                | Completion::NotInstalled => "mixed",
             })
         }
     }
+    // Keep the durable intent and its UUID. Only the same stopped DR0 plus
+    // completed restore, verification and detach can prove it never ran.
+    fn reject_uninstalled(v: &mut Value, report: &native::Report) -> bool {
+        if report.completion != Completion::NotInstalled
+            || report.attempted
+            || report.acknowledged
+            || report.marker.is_some()
+            || !report.released
+            || !report.thread_accounting.is_complete()
+            || report.diagnostics.verification_passes == 0
+            || report.diagnostics.cleanup_detail.is_some()
+            || v["attempt"].is_null()
+            || !v["ack"].is_null()
+        {
+            return false;
+        }
+        v["redirect_not_installed"] = json!(true);
+        v["cleanup_error"] = Value::Null;
+        v["primary_error"] = json!("TITLE_PROGRESS_REFUSED");
+        Phase::Rejected.apply(v, Some("TITLE_PROGRESS_REFUSED"));
+        true
+    }
+
     pub struct Retained {
         owner: native::Owner,
         id: String,
@@ -654,7 +730,9 @@ mod live {
             let mut v = lookup(root, &json!({"operation_id":old.id}))?.ok_or_else(io)?;
             if v["state"] == "uncertain" {
                 evidence(&mut v, &report);
-                Phase::Uncertain.apply(&mut v, Some("TITLE_PROGRESS_DISPATCH_UNCERTAIN"));
+                if !reject_uninstalled(&mut v, &report) {
+                    Phase::Uncertain.apply(&mut v, Some("TITLE_PROGRESS_DISPATCH_UNCERTAIN"));
+                }
                 save(root, &mut v)?
             }
             Ok(())
@@ -678,9 +756,12 @@ mod live {
             Completion::Cancelled => "TITLE_PROGRESS_CANCELLED",
             Completion::IdleTimeout => "TITLE_PROGRESS_IDLE_TIMEOUT",
             Completion::Unknown => "TITLE_PROGRESS_DISPATCH_UNCERTAIN",
-            Completion::Refused => "TITLE_PROGRESS_REFUSED",
+            Completion::Refused | Completion::NotInstalled => "TITLE_PROGRESS_REFUSED",
         };
         evidence(v, report);
+        if reject_uninstalled(v, report) {
+            return;
+        }
         if report.cancelled && report.attempted {
             v["primary_error"] = json!("TITLE_PROGRESS_CANCELLED")
         } else if c != Completion::Returned {
@@ -709,6 +790,43 @@ mod live {
             }
         }
     }
+    // The caller holds both admission locks. Only a typed pre-worker failure
+    // can take this path. A missing post-spawn reply carries a retained owner.
+    pub(super) fn finish_dispatch(
+        root: &Path,
+        p: &Value,
+        retained: &mut Option<Retained>,
+        result: std::result::Result<(native::Report, Option<native::Owner>), native::NotStarted>,
+    ) -> Result<Value> {
+        let id = receipts::operation_id(p)?;
+        let (report, owner) = match result {
+            Ok(started) => started,
+            Err(native::NotStarted::InvalidReview | native::NotStarted::SpawnFailed) => {
+                let mut v = lookup(root, p)?.ok_or_else(io)?;
+                if v["request_digest"] != digest(p)
+                    || v["phase"] != "prepared"
+                    || !v["attempt"].is_null()
+                    || retained.is_some()
+                {
+                    return Err(io());
+                }
+                v["released"] = json!(true);
+                v["primary_error"] = json!("TITLE_PROGRESS_REFUSED");
+                Phase::Rejected.apply(&mut v, Some("TITLE_PROGRESS_REFUSED"));
+                save(root, &mut v)?;
+                return Ok(public(&v));
+            }
+        };
+        *retained = owner.map(|owner| Retained {
+            owner,
+            id: id.into(),
+        });
+        let mut v = lookup(root, p)?.ok_or_else(io)?;
+        settle_report(&mut v, &report, observe);
+        save(root, &mut v)?;
+        Ok(public(&v))
+    }
+
     pub fn execute(
         root: &Path,
         native_dir: &Path,
@@ -721,7 +839,7 @@ mod live {
             return Ok(saved);
         }
         receipts::assert_no_pending(root).map_err(|_| fail("TITLE_PROGRESS_RECOVERY_REQUIRED"))?;
-        let id = receipts::operation_id(p)?;
+        receipts::operation_id(p)?;
         let pid = p["process_id"]
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
@@ -766,6 +884,7 @@ mod live {
             r.plan(),
             &r.before,
             r.expected.as_deref().ok_or_else(stale)?,
+            r.world_binding().ok_or_else(stale)?,
         )?;
         let hooks = Hooks {
             root: root.to_owned(),
@@ -773,16 +892,7 @@ mod live {
             review: r.clone(),
             selection: selected,
         };
-        let (report, owner) = native::dispatch(&r, hooks, cancel)
-            .map_err(|_| fail("TITLE_PROGRESS_DISPATCH_UNCERTAIN"))?;
-        *retained = owner.map(|owner| Retained {
-            owner,
-            id: id.into(),
-        });
-        let mut v = lookup(root, p)?.ok_or_else(io)?;
-        settle_report(&mut v, &report, observe);
-        save(root, &mut v)?;
-        Ok(public(&v))
+        finish_dispatch(root, p, retained, native::dispatch(&r, hooks, cancel))
     }
     pub fn recover(root: &Path, p: &Value) -> Result<Value> {
         reconcile(
@@ -812,7 +922,15 @@ mod tests {
             "expected":{"fame":1215,"rank":24,"earned":1400,"spent":1270,"available":130},
             "siblings":[{"id":59714,"threshold":10,"nominal_fame":30,"credited_fame":30,"before":"absent","after":"acquired"},
             {"id":13368,"threshold":30,"nominal_fame":35,"credited_fame":0,"before":"absent","after":"absent"}]});
-        let record = prepare(&root, &p, &plan, &"e".repeat(64), &"f".repeat(64)).unwrap();
+        let record = prepare(
+            &root,
+            &p,
+            &plan,
+            &"e".repeat(64),
+            &"f".repeat(64),
+            &"9".repeat(64),
+        )
+        .unwrap();
         (root, p, record)
     }
     #[test]
@@ -839,6 +957,19 @@ mod tests {
         );
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn title_progress_observation_binds_the_reviewed_world_across_restart() {
+        let (root, p, _) = fixture("world");
+        let v = lookup(&root, &p).unwrap().unwrap();
+        assert!(matches_world(&v, Some(&"9".repeat(64))));
+        assert!(!matches_world(&v, Some(&"8".repeat(64))));
+        assert!(!matches_world(&v, None));
+        assert!(public(&v)["title_progress_edit"]
+            .get("world_binding")
+            .is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn title_progress_replay_and_exit_are_passive() {
         let (root, p, mut v) = fixture("replay");
@@ -1004,6 +1135,79 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn title_progress_no_worker_is_released_and_replay_safe_after_restart() {
+        use nioh3_runtime::mutation::title_dispatch::NotStarted;
+        for (name, failure) in [
+            ("spawn-failed", NotStarted::SpawnFailed),
+            ("invalid-input", NotStarted::InvalidReview),
+        ] {
+            let (root, p, _) = fixture(name);
+            let mut retained = None;
+            let lock = receipts::admission(&root).unwrap();
+            let reply = live::finish_dispatch(&root, &p, &mut retained, Err(failure)).unwrap();
+            drop(lock);
+            assert!(retained.is_none());
+            assert_eq!(reply["title_progress_edit"]["state"], "rejected");
+            assert_eq!(reply["title_progress_edit"]["outcome"], "not_applied");
+            let saved = lookup(&root, &p).unwrap().unwrap();
+            assert!(saved["attempt"].is_null() && saved["released"] == true);
+            assert_eq!(replay(&root, &p).unwrap(), Some(reply.clone()));
+            assert_eq!(
+                reconcile(&root, &p, |_, _| Ok(false), |_| unreachable!()).unwrap(),
+                reply
+            );
+            assert!(receipts::assert_no_pending(&root).is_ok());
+            let mut conflict = p.clone();
+            conflict["target"] = json!("11");
+            assert_eq!(
+                replay(&root, &conflict).unwrap_err().code,
+                Some("TITLE_PROGRESS_ID_CONFLICT")
+            );
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn title_progress_uninstalled_intent_requires_verified_release_for_no_write() {
+        use nioh3_runtime::mutation::title_dispatch::{
+            Completion, DispatchDiagnosticSummary, Report,
+        };
+        let (root, p, mut v) = fixture("uninstalled");
+        v["attempt"] = json!({"tid":1,"instance":2,"stack":3,"allocation":4,"nonce":5});
+        Phase::Attempted.apply(&mut v, None);
+        let mut report = Report {
+            cancelled: false,
+            completion: Completion::NotInstalled,
+            released: false,
+            acknowledged: false,
+            attempted: false,
+            marker: None,
+            thread_accounting: Default::default(),
+            diagnostics: DispatchDiagnosticSummary {
+                verification_passes: 1,
+                ..Default::default()
+            },
+        };
+        live::settle_report(&mut v, &report, |_| unreachable!());
+        assert_eq!(v["state"], "uncertain");
+        assert!(v.get("redirect_not_installed").is_none());
+        report.released = true;
+        live::settle_report(&mut v, &report, |_| unreachable!());
+        save(&root, &mut v).unwrap();
+        let saved = lookup(&root, &p).unwrap().unwrap();
+        assert_eq!(saved["redirect_not_installed"], true);
+        assert_eq!(saved["attempt"]["nonce"], 5);
+        assert_eq!(saved["outcome"], "not_applied");
+        assert!(public(&saved)["title_progress_edit"]
+            .get("redirect_not_installed")
+            .is_none());
+        assert!(receipts::assert_no_pending(&root).is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn title_progress_incomplete_thread_accounting_forces_released_false_and_uncertain() {
         use nioh3_runtime::mutation::{
             title_dispatch::{Completion, DispatchDiagnosticSummary, Report},
@@ -1158,7 +1362,15 @@ mod tests {
                 "after": "acquired"
             }]
         });
-        let mut v_ev = prepare(&root, &p_ev, &plan_ev, &"e".repeat(64), &"f".repeat(64)).unwrap();
+        let mut v_ev = prepare(
+            &root,
+            &p_ev,
+            &plan_ev,
+            &"e".repeat(64),
+            &"f".repeat(64),
+            &"9".repeat(64),
+        )
+        .unwrap();
         v_ev["released"] = json!(true);
         v_ev["attempt"] = json!({"tid": 1, "instance": 2, "stack": 3, "allocation": 4, "nonce": 5});
         v_ev["ack"] = json!("returned");
@@ -1211,7 +1423,15 @@ mod tests {
                 "after": "absent"
             }]
         });
-        let mut v_zd = prepare(&root, &p_zd, &plan_zd, &"e".repeat(64), &"f".repeat(64)).unwrap();
+        let mut v_zd = prepare(
+            &root,
+            &p_zd,
+            &plan_zd,
+            &"e".repeat(64),
+            &"f".repeat(64),
+            &"9".repeat(64),
+        )
+        .unwrap();
         v_zd["released"] = json!(true);
         v_zd["attempt"] = json!({"tid": 1, "instance": 2, "stack": 3, "allocation": 4, "nonce": 5});
         v_zd["ack"] = json!("returned");

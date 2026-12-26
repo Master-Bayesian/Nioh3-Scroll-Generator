@@ -6,7 +6,16 @@ struct Table {
     slots: Vec<(u32, u32)>,
     empty: u32,
     count: u32,
+    start: u64,
+    header: Vec<Guard>,
 }
+fn lookup_size(start: u64, end: u64) -> Result<usize> {
+    end.checked_sub(start)
+        .filter(|n| (8..=65536 * 8).contains(n) && n.is_multiple_of(8))
+        .map(|n| n as usize)
+        .ok_or_else(|| invalid("Invalid lookup size"))
+}
+
 impl Table {
     fn read(m: &dyn InventoryMemory, slot: u64) -> Result<Self> {
         let handle = read_ptr(m, slot)?;
@@ -16,13 +25,10 @@ impl Table {
         let empty = read_word(m, desc + 4)?;
         let start = read_ptr(m, desc + 8)?;
         let end = read_ptr(m, desc + 16)?;
-        let size = end
-            .checked_sub(start)
-            .filter(|n| (8..=65536 * 8).contains(n) && n % 8 == 0)
-            .ok_or_else(|| invalid("Invalid lookup size"))?;
+        let size = lookup_size(start, end)?;
         let mut keys = BTreeSet::new();
         let mut slots = Vec::new();
-        for b in read_bytes(m, start, size as usize)?.as_chunks::<8>().0 {
+        for b in read_bytes(m, start, size)?.as_chunks::<8>().0 {
             let k = read_u32(b, 0)?;
             let i = read_u32(b, 4)?;
             if k != empty && (!keys.insert(k) || i >= count) {
@@ -35,14 +41,29 @@ impl Table {
             count,
             empty,
             slots,
+            start,
+            header: vec![
+                Guard::Qword(slot, handle),
+                Guard::Qword(handle, store),
+                Guard::Dword(store + 4, count),
+                Guard::Qword(handle + 0x20, desc),
+                Guard::Dword(desc + 4, empty),
+                Guard::Qword(desc + 8, start),
+                Guard::Qword(desc + 16, end),
+            ],
         })
     }
-    fn index_opt(&self, k: u32) -> Option<u32> {
+    fn probe(&self, k: u32, mut record: impl FnMut(Guard)) -> Option<u32> {
         let x = k.wrapping_mul(9) & 0x7fffffff;
         let y = x ^ (x >> 11);
         let h = (y << 15).wrapping_add(y).wrapping_add(k >> 16) & 0x7fffffff;
         for j in 0..self.slots.len() {
-            let (id, i) = self.slots[(h as usize + j) % self.slots.len()];
+            let slot = (h as usize + j) % self.slots.len();
+            let (id, i) = self.slots[slot];
+            record(Guard::Qword(
+                self.start + slot as u64 * 8,
+                u64::from(id) | (u64::from(i) << 32),
+            ));
             if id == self.empty {
                 break;
             }
@@ -53,7 +74,7 @@ impl Table {
         None
     }
     fn index(&self, k: u32) -> Result<u32> {
-        self.index_opt(k)
+        self.probe(k, |_| {})
             .ok_or_else(|| invalid("Unresolved lookup"))
     }
 }
@@ -67,14 +88,22 @@ fn flag(
     state: u64,
     bank: u64,
     k: u32,
+    checks: &mut Vec<Guard>,
 ) -> Result<(u32, u8, bool)> {
-    let i = t.index(k)?;
+    let i = t
+        .probe(k, |g| checks.push(g))
+        .ok_or_else(|| invalid("Unresolved flag"))?;
     if i >= 1024 {
         return Err(invalid("Invalid feature flag index"));
     }
-    let raw = byte(m, state + 0x2f0 + bank * 0x400 + u64::from(i))?;
+    let at = state + 0x2f0 + bank * 0x400 + u64::from(i);
+    let raw = byte(m, at)?;
+    checks.push(Guard::Byte(at, raw));
     let value = if raw == 255 {
-        byte(m, t.store + 8 + 40 * u64::from(i) + 12)?
+        let default = t.store + 8 + 40 * u64::from(i) + 12;
+        let value = byte(m, default)?;
+        checks.push(Guard::Byte(default, value));
+        value
     } else {
         raw
     };
@@ -84,7 +113,13 @@ fn flag(
     Ok((i, raw, value == 1))
 }
 
-fn permits(mask: u32, flag83: bool, flag124: bool, excluded: bool, features: u64) -> bool {
+pub(super) fn permits(
+    mask: u32,
+    flag83: bool,
+    flag124: bool,
+    excluded: bool,
+    features: u64,
+) -> bool {
     let eight = features & 256 != 0;
     let nine = features & 512 != 0;
     flag83
@@ -98,6 +133,7 @@ fn permits(mask: u32, flag83: bool, flag124: bool, excluded: bool, features: u64
 pub(super) struct Gates {
     pub allowed: BTreeSet<u32>,
     pub evidence: Value,
+    pub checks: Vec<Guard>,
 }
 pub(super) fn decode(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Gates> {
     let layout = build_layout(build)?;
@@ -110,6 +146,11 @@ pub(super) fn decode(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Gate
     let g = read_ptr(m, base + layout.playthrough_selector_rva)?;
     let s = read_ptr(m, g + 8)?;
     let selector = read_word(m, s + 0x28)?;
+    let mut checks = vec![
+        Guard::Qword(base + layout.playthrough_selector_rva, g),
+        Guard::Qword(g + 8, s),
+        Guard::Dword(s + 0x28, selector),
+    ];
     // Exact native selector_gate (0x581a0c -> 0x1ba7ee6 -> 0x5878b8):
     // selector == 0 -> allowed; selector != 0 looks up [manager + 0x00] (stride 0x198);
     // NULL -> allowed; Some(idx) -> blocked iff (u32[row + 0x40] >> 2) & 1 != 0.
@@ -117,10 +158,18 @@ pub(super) fn decode(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Gate
         json!(null)
     } else {
         let modes = Table::read(m, p)?;
-        match modes.index_opt(selector) {
+        // The native probe compares the key before it tests for an empty slot.
+        // A reserved marker cannot establish a trustworthy hit or miss.
+        if selector == modes.empty {
+            return Err(invalid("Ambiguous mode selector"));
+        }
+        checks.extend_from_slice(&modes.header);
+        match modes.probe(selector, |g| checks.push(g)) {
             None => json!([modes.store, null, null]),
             Some(idx) => {
-                let flags = read_word(m, modes.store + 8 + u64::from(idx) * 0x198 + 0x40)?;
+                let at = modes.store + 8 + u64::from(idx) * 0x198 + 0x40;
+                let flags = read_word(m, at)?;
+                checks.push(Guard::Dword(at, flags));
                 if (flags >> 2) & 1 != 0 {
                     return Err(invalid("Mode table blocks title acquisition"));
                 }
@@ -128,10 +177,18 @@ pub(super) fn decode(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Gate
             }
         }
     };
-    let scene = read_ptr(m, read_ptr(m, base + layout.scene_ptr_rva)?)?;
-    if byte(m, scene + 0x101af4)? != 0 || read_u16(&read_bytes(m, scene + 16, 2)?, 0)? == 1 {
+    let scene_root = read_ptr(m, base + layout.scene_ptr_rva)?;
+    let scene = read_ptr(m, scene_root)?;
+    let scene_state = read_u16(&read_bytes(m, scene + 16, 2)?, 0)?;
+    if byte(m, scene + 0x101af4)? != 0 || scene_state == 1 {
         return Err(invalid("Scene blocks title acquisition"));
     }
+    checks.extend([
+        Guard::Qword(base + layout.scene_ptr_rva, scene_root),
+        Guard::Qword(scene_root, scene),
+        Guard::Byte(scene + 0x101af4, 0),
+        Guard::Word(scene + 16, scene_state),
+    ]);
     let source = byte(m, g)?;
     let kind = if source == 6 {
         byte(m, s + 0x10)?
@@ -151,13 +208,40 @@ pub(super) fn decode(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Gate
     } else {
         return Err(invalid("Unknown bank"));
     };
-    let a = flag(m, &flags, s, bank, 0x83)?;
-    let b = flag(m, &flags, s, bank, 0x124)?;
+    checks.extend([Guard::Byte(g, source), Guard::Dword(g + 4, raw)]);
+    if source == 6 {
+        checks.push(Guard::Byte(s + 0x10, kind));
+    }
+    if raw == 0 {
+        checks.push(Guard::Dword(s + 0x24, mode));
+    }
+    for table in [&titles, &conditions, &categories, &flags] {
+        checks.extend_from_slice(&table.header);
+    }
+    let a = flag(m, &flags, s, bank, 0x83, &mut checks)?;
+    if !a.2 {
+        return Err(invalid("Title progression flag is disabled"));
+    }
+    let b = flag(m, &flags, s, bank, 0x124, &mut checks)?;
     let system = read_ptr(m, base + layout.mode_ptr_rva)?;
     let switches = read_bytes(m, system + 0x3c, 5)?;
-    let special = read_word(m, read_ptr(m, base + layout.special_ptr_rva)? + 8)?;
+    let special_root = read_ptr(m, base + layout.special_ptr_rva)?;
+    let special = read_word(m, special_root + 8)?;
     let excluded = switches[1..].iter().any(|&x| x != 0) || special == 1;
-    let bits = read_qword(m, read_ptr(m, base + layout.entitlement_rva)? + 8)?;
+    let entitlement = read_ptr(m, base + layout.entitlement_rva)?;
+    let bits = read_qword(m, entitlement + 8)?;
+    checks.extend([
+        Guard::Qword(base + layout.mode_ptr_rva, system),
+        Guard::Dword(system + 0x3c, read_u32(&switches, 0)?),
+        Guard::Byte(system + 0x40, switches[4]),
+        Guard::Qword(base + layout.special_ptr_rva, special_root),
+        Guard::Dword(special_root + 8, special),
+        Guard::Qword(base + layout.entitlement_rva, entitlement),
+        Guard::Qword(entitlement + 8, bits),
+    ]);
+    if checks.len() > MAX_DISPATCH_GUARDS {
+        return Err(invalid("Unbounded world lookup"));
+    }
     let features = if switches[0] == 0 { bits } else { 0 };
     let mut allowed = BTreeSet::new();
     let mut verified = Vec::new();
@@ -207,7 +291,11 @@ pub(super) fn decode(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Gate
         bits,
         verified
     ]);
-    Ok(Gates { allowed, evidence })
+    Ok(Gates {
+        allowed,
+        evidence,
+        checks,
+    })
 }
 
 pub(super) fn order(
@@ -232,9 +320,13 @@ pub(super) fn order(
     let mut seen = BTreeSet::new();
     let (mut low, mut high) = (i64::MIN, i64::MAX);
     let key = i64::from(first.key);
-    while at != head && seen.len() < 64 && seen.insert(at) {
-        if byte(m, at + 0x19)? != 0 {
-            break;
+    // Native lower_bound retains equality but still reads the left subtree.
+    // Only the original sentinel terminates the walk. Never trust a vector
+    // until the entire path (including the suffix after equality) is valid.
+    let mut candidate = None;
+    while at != head {
+        if seen.len() >= 64 || !seen.insert(at) || byte(m, at + 0x19)? != 0 {
+            return Err(invalid("Invalid evaluator tree path"));
         }
         let value = match first.kind {
             0 | 1 => i64::from(read_u16(&read_bytes(m, at + 32, 2)?, 0)?),
@@ -242,30 +334,32 @@ pub(super) fn order(
             _ => return Err(invalid("Unknown counter")),
         };
         if value <= low || value >= high {
-            break;
+            return Err(invalid("Invalid evaluator tree ordering"));
         }
-        if value == key {
-            let start = read_ptr(m, at + 40)?;
-            let end = read_qword(m, at + 48)?;
-            if !(1..=4).contains(&rows.len()) || end != start + 4 * rows.len() as u64 {
-                break;
+        if key <= value {
+            if key == value {
+                candidate = Some(at);
             }
-            let ids = (0..rows.len())
-                .map(|i| read_word(m, start + i as u64 * 4))
-                .collect::<Result<Vec<_>>>()?;
-            if rows.iter().all(|r| ids.contains(&r.id)) {
-                return Ok(ids);
-            }
-            break;
-        } else if key < value {
             high = value;
-            at = read_ptr(m, at)?
+            at = read_ptr(m, at)?;
         } else {
             low = value;
-            at = read_ptr(m, at + 16)?
+            at = read_ptr(m, at + 16)?;
         }
     }
-    Err(invalid("Unverified evaluator group"))
+    let node = candidate.ok_or_else(|| invalid("Missing evaluator group"))?;
+    let start = read_ptr(m, node + 40)?;
+    let end = read_qword(m, node + 48)?;
+    if !(1..=4).contains(&rows.len()) || end != start + 4 * rows.len() as u64 {
+        return Err(invalid("Invalid evaluator vector size"));
+    }
+    let ids = (0..rows.len())
+        .map(|i| read_word(m, start + i as u64 * 4))
+        .collect::<Result<Vec<_>>>()?;
+    if !rows.iter().all(|r| ids.contains(&r.id)) {
+        return Err(invalid("Unverified evaluator group"));
+    }
+    Ok(ids)
 }
 
 #[cfg(test)]
@@ -286,15 +380,24 @@ mod tests {
             count: 3,
             empty: 0,
             slots: vec![(9, 2), (11, 1)],
+            start: 0x10000,
+            header: Vec::new(),
         };
         assert_eq!(table.index(9).ok(), Some(2));
         assert!(table.index(10).is_err());
+    }
 
-        // Unaligned lookup table byte size must fail closed instead of dropping trailing bytes.
-        struct UnalignedMemory;
+    #[test]
+    fn lookup_checks_canonical_endpoints_and_exact_slot_lengths() {
+        use std::cell::RefCell;
+
+        struct UnalignedMemory {
+            end: u64,
+            reads: RefCell<Vec<(u64, usize)>>,
+        }
         impl InventoryMemory for UnalignedMemory {
             fn module_base(&self) -> u64 {
-                0
+                0x10000
             }
             fn process(&self) -> crate::inventory::InventoryProcess {
                 crate::inventory::InventoryProcess {
@@ -306,20 +409,54 @@ mod tests {
                 Ok(1)
             }
             fn read(&self, addr: u64, len: usize) -> Result<Vec<u8>> {
-                let mut buf = vec![0u8; len];
-                match (addr, len) {
-                    (0x100, 8) => buf.copy_from_slice(&0x200u64.to_le_bytes()),
-                    (0x200, 8) => buf.copy_from_slice(&0x300u64.to_le_bytes()),
-                    (0x304, 4) => buf.copy_from_slice(&1u32.to_le_bytes()),
-                    (0x220, 8) => buf.copy_from_slice(&0x400u64.to_le_bytes()),
-                    (0x404, 4) => buf.copy_from_slice(&0u32.to_le_bytes()),
-                    (0x408, 8) => buf.copy_from_slice(&0x500u64.to_le_bytes()),
-                    (0x410, 8) => buf.copy_from_slice(&0x509u64.to_le_bytes()),
-                    _ => return Err(invalid("unexpected read")),
-                }
-                Ok(buf)
+                self.reads.borrow_mut().push((addr, len));
+                let value: u64 = match (addr, len) {
+                    (0x10100, 8) => 0x10200,
+                    (0x10200, 8) => 0x10300,
+                    (0x10304, 4) => 1,
+                    (0x10220, 8) => 0x10400,
+                    (0x10404, 4) => 0,
+                    (0x10408, 8) => 0x10500,
+                    (0x10410, 8) => self.end,
+                    (0x10500, 8) if self.end == 0x10508 => 9,
+                    _ => unreachable!("unexpected lookup read at {addr:#x} of {len} bytes"),
+                };
+                Ok(value.to_le_bytes()[..len].to_vec())
             }
         }
-        assert!(Table::read(&UnalignedMemory, 0x100).is_err());
+        for (end, expected) in [
+            (0x10508, None),
+            (0x10509, Some("title progress invalid pointer")),
+            (0x104f8, Some("Invalid lookup size")),
+            (0x10500, Some("Invalid lookup size")),
+            (0x10500 + 65537 * 8, Some("Invalid lookup size")),
+        ] {
+            let m = UnalignedMemory {
+                end,
+                reads: RefCell::default(),
+            };
+            let mut reads = vec![
+                (0x10100, 8),
+                (0x10200, 8),
+                (0x10304, 4),
+                (0x10220, 8),
+                (0x10404, 4),
+                (0x10408, 8),
+                (0x10410, 8),
+            ];
+            let table = Table::read(&m, 0x10100);
+            if let Some(reason) = expected {
+                assert!(
+                    matches!(table, Err(RuntimeError::NativeDispatch { detail }) if detail == reason)
+                );
+            } else {
+                assert_eq!(table.and_then(|t| t.index(9)).ok(), Some(0));
+                reads.push((0x10500, 8));
+            }
+            assert_eq!(m.reads.into_inner(), reads);
+        }
+        // Aligned pointers cannot exercise the independent divisibility check.
+        assert!(matches!(lookup_size(0x10500, 0x10509),
+            Err(RuntimeError::NativeDispatch { detail }) if detail == "Invalid lookup size"));
     }
 }

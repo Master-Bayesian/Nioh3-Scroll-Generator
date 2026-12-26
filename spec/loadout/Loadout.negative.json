@@ -70,5 +70,26 @@
       "SingleTx": false
     },
     "expected": "Invariant AtomicPresetCommit is violated"
-  }
+  },
+  {"name":"equip-runtime","overrides":{"SaveOnly":false,"AllowEquipOnRuntime":true},"expected":"Invariant EquipSaveOnly is violated"},
+  {"name":"equip-storage","overrides":{"AllowEquipOnStorage":true},"expected":"Invariant EquipHeldOnly is violated"},
+  {"name":"equip-incomplete","overrides":{"AllowEquipIncomplete":true},"expected":"Invariant EquipReady is violated"},
+  {"name":"equip-missing","overrides":{"AllowEquipMissing":true},"expected":"Invariant EquipReady is violated"},
+  {"name":"equip-ineligible","overrides":{"AllowEquipIneligible":true},"expected":"Invariant EquipReady is violated"},
+  {"name":"equip-ambiguous","overrides":{"AllowEquipAmbiguous":true},"expected":"Invariant ResolvedBeforePrepare is violated"},
+  {"name":"equip-incompatible","overrides":{"AllowEquipIncompatible":true},"expected":"Invariant EquipReady is violated"},
+  {"name":"equip-unsupported","overrides":{"AllowEquipUnsupported":true},"expected":"Invariant EquipReady is violated"},
+  {"name":"equip-no-op","overrides":{"AllowEquipNoOpCommit":true},"expected":"Invariant EquipHasChanges is violated"},
+  {"name":"equip-reuse-review","overrides":{"AllowEquipReviewReuse":true},"expected":"Invariant ReviewConsumedOnce is violated"},
+  {"name":"equip-discard-leak","overrides":{"AllowEquipDiscardLeak":true},"expected":"Invariant DiscardClearsPlan is violated"},
+  {"name":"equip-wrong-kind","overrides":{"AllowEquipWrongKind":true},"expected":"Invariant EquipEditPlan is violated"},
+  {"name":"equip-no-backup","overrides":{"AllowEquipWithoutBackup":true},"expected":"Invariant EquipBackedUp is violated"},
+  {"name":"equip-split-tx","overrides":{"AllowEquipSplitTx":true},"expected":"Invariant AtomicEquipCommit is violated"},
+  {"name":"equip-replay","overrides":{"AllowEquipDoubleCommit":true},"expected":"Invariant NoDuplicateCommit is violated"},
+  {"name":"equip-core-clobber","overrides":{"AllowEquipCoreClobber":true},"expected":"Invariant EquipPreservesCores is violated"},
+  {"name":"equip-onmyo-clobber","overrides":{"AllowEquipOnmyoClobber":true},"expected":"Invariant EquipPreservesOnmyo is violated"},
+  {"name":"equip-other-slot","overrides":{"AllowEquipOtherSlot":true},"expected":"Invariant EquipScopeOnly is violated"},
+  {"name":"equip-restore-drift","overrides":{"AllowEquipRestoreDrift":true},"expected":"Invariant EquipRestoreExact is violated"},
+  {"name":"equip-mode-leak","overrides":{"AllowEquipSwitchLeak":true},"expected":"Invariant DiscardClearsPlan is violated"},
+  {"name":"equip-false-recovery","overrides":{"AllowEquipFalseRecovery":true},"expected":"Invariant EquipReceiptMatches is violated"}
 ]

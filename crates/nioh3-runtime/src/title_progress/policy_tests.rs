@@ -31,6 +31,59 @@ fn policy(rows: &[Title], b: Budget) -> Result<TitleEditPolicy<'_>, Reason> {
         false,
     )
 }
+#[test]
+fn mixed_masks_clamp_only_unclaimed_thresholds_and_refuse_overdue_awards() {
+    fn masked(
+        rows: &[Title],
+        excluded: bool,
+        features: u64,
+    ) -> Result<TitleEditPolicy<'_>, Reason> {
+        let ids = rows.iter().rev().map(|s| s.id).collect::<Vec<_>>();
+        let allowed = rows
+            .iter()
+            .filter(|s| {
+                let mask = match s.threshold {
+                    10 | 50 => 0x81,
+                    80 if excluded => 0x200,
+                    80 => 0x08,
+                    85 => 0x10,
+                    _ => unreachable!(),
+                };
+                eligibility::permits(mask, true, true, excluded, features)
+            })
+            .map(|s| s.id)
+            .collect();
+        TitleEditPolicy::for_group(
+            PlayerBuild::Pc30002,
+            rows.iter().collect(),
+            Some(&ids),
+            &allowed,
+            Some(B),
+            WriterCapability::Ordinary,
+            false,
+        )
+    }
+    let mut rows = group(0, 154, 0);
+    assert_eq!(rows.len(), 4);
+    let p = masked(&rows, false, 0x100).unwrap();
+    assert_eq!(p.limit, 84);
+    assert_eq!(p.plan(10).unwrap()["fame_delta"], 19);
+    assert!(p.plan(84).is_ok());
+    assert_eq!(p.plan(85), Err(ReviewError::TargetLimit));
+    assert_eq!(masked(&rows, false, 0).unwrap().limit, 79);
+    assert_eq!(masked(&rows, true, 0x300).unwrap().limit, 79);
+    assert_eq!(masked(&rows, false, 0x300).unwrap().limit, 85);
+    for row in &mut rows {
+        row.count = Some(80);
+    }
+    assert_eq!(masked(&rows, true, 0x300).unwrap_err(), Reason::Eligibility);
+    rows.iter_mut()
+        .find(|s| s.threshold == 80)
+        .unwrap()
+        .acquisition = Acquisition::Acquired;
+    assert_eq!(masked(&rows, true, 0x300).unwrap().limit, 85);
+}
+
 const B: Budget = Budget {
     fame: 1185,
     rank: 23,

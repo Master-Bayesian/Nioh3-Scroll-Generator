@@ -28,31 +28,69 @@ fn title_progress_opt_in_only() {
         let review: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
         let mut reply = json!({"protocol":1,"id":"r","ok":true,"result":review});
         assert!(c.response_valid(&reply));
-        let field = "/result/title_progress_review/titles/428";
-        reply.pointer_mut(field).unwrap()["read_only_reason"] = json!("writer_unavailable");
-        assert!(!c.response_valid(&reply));
-        let active = reply.pointer_mut(field).unwrap();
+        let titles = &reply["result"]["title_progress_review"]["titles"];
+        let row = |kind: u8, key: u32| {
+            titles
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|t| t["kind"] == kind && t["key"] == key)
+                .unwrap()
+        };
+        let ordinary = row(0, 805);
+        let defeat = row(2, 38347);
+        let event = row(1, 101);
+        let mut refused = reply.clone();
+        refused["result"]["title_progress_review"]["titles"][ordinary]["read_only_reason"] =
+            json!("writer_unavailable");
+        assert!(!c.response_valid(&refused));
+
+        // Exercise the actual existing-zero defeat group in an unselected view.
+        let mut zero = reply.clone();
+        let view = &mut zero["result"]["title_progress_review"];
+        view["preview"] = Value::Null;
+        let active = &mut view["titles"][defeat];
+        assert_eq!(active["id"], 52438);
         active["read_only_reason"] = Value::Null;
-        active["kind"] = json!(2);
+        active["editable"] = json!(true);
+        active["availability"] = json!("present");
+        active["acquisition"] = json!("absent");
         active["count"] = json!("0");
+        active["max_target"] = json!("3");
         active["max_delta"] = json!("4");
-        assert!(!c.response_valid(&reply));
-        reply.pointer_mut(field).unwrap()["max_delta"] = json!("3");
-        assert!(c.response_valid(&reply));
-        // Editable kind == 1 event row requires count "0", max_target "1", max_delta "1", key 0..=511.
-        let ev = reply.pointer_mut(field).unwrap();
-        ev["kind"] = json!(1);
-        ev["key"] = json!(42);
+        assert!(!c.response_valid(&zero));
+        zero["result"]["title_progress_review"]["titles"][defeat]["max_delta"] = json!("3");
+        assert!(c.response_valid(&zero));
+
+        let view = &mut reply["result"]["title_progress_review"];
+        let ev = &mut view["titles"][event];
+        assert_eq!(ev["id"], 27265);
+        assert_eq!(ev["category_id"], 60307);
+        assert_eq!(ev["threshold"], 1);
+        assert_eq!(ev["fame"], 20);
+        ev["availability"] = json!("present");
+        ev["acquisition"] = json!("absent");
         ev["count"] = json!("0");
+        ev["editable"] = json!(true);
+        ev["read_only_reason"] = Value::Null;
         ev["max_target"] = json!("1");
         ev["max_delta"] = json!("1");
+        view["preview"] = json!({
+            "kind":1, "key":101, "category_id":60307, "current":"0", "target":"1",
+            "review_id":"d".repeat(64), "fame_delta":20, "earned_delta":50,
+            "before":{"fame":0, "rank":0, "earned":0, "spent":0, "available":0},
+            "expected":{"fame":20, "rank":1, "earned":50, "spent":0, "available":50},
+            "siblings":[{"id":27265, "threshold":1, "before":"absent", "after":"acquired",
+                "nominal_fame":20, "credited_fame":20}]
+        });
+        assert!(nioh3_runtime::title_progress::valid_plan(&view["preview"]));
         assert!(c.response_valid(&reply));
-        reply.pointer_mut(field).unwrap()["max_delta"] = json!("2");
+        reply["result"]["title_progress_review"]["titles"][event]["max_delta"] = json!("2");
         assert!(!c.response_valid(&reply));
     }
     // kind == 1 event review requires key <= 511 and target == "1".
     query["review"]["kind"] = json!(1);
-    query["review"]["key"] = json!(42);
+    query["review"]["key"] = json!(101);
     query["review"]["target"] = json!("1");
     assert!(valid(snap, &query));
     query["review"]["target"] = json!("2");
@@ -64,7 +102,7 @@ fn title_progress_opt_in_only() {
     let mut p = json!({"kind":2,"key":38347,"operation_id":ID,"process_id":42,"process_birth":"77","owner_binding":hash,
         "snapshot_id":hash,"prestige_snapshot_id":hash,"review_id":hash,"target":"20","confirmed":true});
     assert!(valid(edit, &p));
-    let ev_edit = json!({"kind":1,"key":42,"operation_id":ID,"process_id":42,"process_birth":"77","owner_binding":hash,
+    let ev_edit = json!({"kind":1,"key":101,"operation_id":ID,"process_id":42,"process_birth":"77","owner_binding":hash,
         "snapshot_id":hash,"prestige_snapshot_id":hash,"review_id":hash,"target":"1","confirmed":true});
     assert!(valid(edit, &ev_edit));
     let mut bad_ev_edit = ev_edit.clone();
