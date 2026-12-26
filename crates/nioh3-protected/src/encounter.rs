@@ -399,12 +399,8 @@ mod tests {
         assert_eq!(state.borrow().bytes(SITE, 5), CALL);
     }
 
-    #[test]
-    fn grouped_encounter_rolls_back_rank_and_keeps_ambiguous_ownership() {
-        use nioh3_runtime::mutation::RuntimeMutationHost;
-        let factory = FakeMemoryFactory::new();
-        let state = factory.state.clone();
-        let plan = Encounter {
+    fn full_growth_plan() -> Encounter {
+        Encounter {
             seed: 77,
             revision: 2,
             difficulty: 4,
@@ -432,23 +428,121 @@ mod tests {
             ]),
             recommended: Some(3000),
             growth: Growth::Full,
+        }
+    }
+
+    fn full_growth_sessions(
+        plan: &Encounter,
+        factory: &FakeMemoryFactory,
+    ) -> Vec<OverrideSession<FakeMemoryFactory>> {
+        let memory = || FakeMemoryFactory {
+            state: factory.state.clone(),
+            faults: factory.faults.clone(),
         };
-        let sessions = || {
-            let memory = || FakeMemoryFactory {
-                state: state.clone(),
-                faults: factory.faults.clone(),
-            };
-            vec![
-                OverrideSession::mission_rank(&plan, 4242, profile(), memory())
-                    .unwrap()
-                    .unwrap(),
-                OverrideSession::combatant(&plan, 4242, profile(), memory())
-                    .unwrap()
-                    .unwrap(),
-                OverrideSession::growth(&plan, 4242, profile(), memory()).unwrap(),
-                OverrideSession::encounter(plan.clone(), 4242, profile(), memory()).unwrap(),
-            ]
-        };
+        vec![
+            OverrideSession::mission_rank(plan, 4242, profile(), memory())
+                .unwrap()
+                .unwrap(),
+            OverrideSession::combatant(plan, 4242, profile(), memory())
+                .unwrap()
+                .unwrap(),
+            OverrideSession::growth(plan, 4242, profile(), memory()).unwrap(),
+            OverrideSession::encounter(plan.clone(), 4242, profile(), memory()).unwrap(),
+        ]
+    }
+
+    fn readback_failure(sites: usize) -> FakeMemoryFactory {
+        use nioh3_runtime::mutation::Faults;
+        // Two reads and two data writes per site, plus one of each for
+        // enabling the shared switch. Fail that site's patch readback,
+        // then the group's first write to close the switch.
+        let factory = FakeMemoryFactory::with_faults(Faults {
+            fail_read_call: Some(2 * sites + 1),
+            fail_write_call: Some(2 * sites + 2),
+            ..Faults::default()
+        });
+        {
+            let mut state = factory.state.borrow_mut();
+            state.seed(RANK_SITE, &STORE);
+            state.seed(SPAWN_SITE, &SPAWN_CALL);
+            state.seed(GROWTH_SITE, &GROWTH_LOAD);
+            state.seed(SITE, &CALL);
+        }
+        factory
+    }
+
+    #[test]
+    fn unverified_install_keeps_every_site_until_the_shared_switch_closes() {
+        use nioh3_runtime::mutation::RuntimeMutationHost;
+        let plan = full_growth_plan();
+        for (sites, last) in [(4, SITE), (3, GROWTH_SITE), (2, SPAWN_SITE)] {
+            let factory = readback_failure(sites);
+            let mut host = RuntimeMutationHost::new();
+            let error = host
+                .start_override(full_growth_sessions(&plan, &factory))
+                .unwrap_err();
+            assert!(matches!(
+                error,
+                nioh3_runtime::error::RuntimeError::MemoryRead { address, .. } if address == last
+            ));
+            let status = host.status();
+            assert_eq!(status.override_state, "unknown");
+            assert!(!status.safe_to_shutdown);
+            let gate = factory.state.borrow().allocated[1] + 4080;
+            {
+                let state = factory.state.borrow();
+                assert_eq!(state.bytes(gate, 8), 1u64.to_le_bytes());
+                assert_eq!(state.code_writes.len(), sites);
+                assert_eq!(state.closed, 0);
+                assert_eq!(state.code_writes.last().unwrap().0, last);
+                for (site, patch) in &state.code_writes {
+                    assert_eq!(state.bytes(*site, 5), *patch);
+                }
+            }
+            assert!(host
+                .start_override(full_growth_sessions(&plan, &factory))
+                .is_err());
+            assert!(host.stop_override().unwrap().safe_to_shutdown);
+            let state = factory.state.borrow();
+            assert_eq!(state.closed, sites);
+            assert_eq!(state.bytes(gate, 8), 0u64.to_le_bytes());
+            assert_eq!(state.bytes(SITE, 5), CALL);
+            assert_eq!(state.bytes(GROWTH_SITE, 5), GROWTH_LOAD);
+            assert_eq!(state.bytes(SPAWN_SITE, 5), SPAWN_CALL);
+            assert_eq!(state.bytes(RANK_SITE, 5), STORE);
+            let written: Vec<_> = state.code_writes.iter().map(|(site, _)| *site).collect();
+            assert_eq!(written.len(), 2 * sites);
+            assert!(written[..sites].iter().rev().eq(written[sites..].iter()));
+        }
+    }
+
+    #[test]
+    fn unverified_group_cannot_reenter_start_or_report_hits_before_recovery() {
+        use nioh3_runtime::mutation::OverrideGroup;
+        let factory = readback_failure(4);
+        let mut group = OverrideGroup::new(full_growth_sessions(&full_growth_plan(), &factory));
+        assert!(group.start().is_err());
+        assert!(group.hit_count().is_err());
+        assert!(group.start().is_err());
+        assert_eq!(factory.state.borrow().code_writes.len(), 4);
+        assert!(group.stop().is_err());
+        assert!(group.start().is_err());
+        assert_eq!(factory.state.borrow().code_writes.len(), 4);
+        group.stop().unwrap();
+        assert_eq!(factory.state.borrow().closed, 4);
+        group.start().unwrap();
+        assert_eq!(group.hit_count().unwrap(), 0);
+        group.stop().unwrap();
+        assert_eq!(factory.state.borrow().closed, 8);
+    }
+
+    #[test]
+    fn grouped_encounter_rolls_back_rank_and_keeps_ambiguous_ownership() {
+        use nioh3_runtime::mutation::RuntimeMutationHost;
+        let factory = FakeMemoryFactory::new();
+        let state = factory.state.clone();
+        let plan = full_growth_plan();
+        let sessions = || full_growth_sessions(&plan, &factory);
         let mut host = RuntimeMutationHost::new();
         state.borrow_mut().seed(RANK_SITE, &STORE);
         state.borrow_mut().seed(SPAWN_SITE, &SPAWN_CALL);

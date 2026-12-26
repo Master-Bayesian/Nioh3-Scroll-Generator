@@ -101,6 +101,13 @@ impl ChallengeOverrideProfile {
     }
 }
 
+/// The owner that must restore an attempted code write. A group can have
+/// readers that must be disabled before any of its sites are detached.
+enum RollbackOwner {
+    Session,
+    Group,
+}
+
 enum SessionCode {
     Auxiliary(OverrideProfile),
     Encounter(Encounter),
@@ -391,7 +398,7 @@ impl<F: SessionMemory> OverrideSession<F> {
 
     /// Port of `start`. Fails closed before any write, then installs.
     pub fn start(&mut self) -> Result<(), RuntimeError> {
-        self.start_after(&[])
+        self.start_after(&[], RollbackOwner::Session)
     }
 
     fn shared_binding(
@@ -446,7 +453,7 @@ impl<F: SessionMemory> OverrideSession<F> {
         Ok(Some(spawn.counter_address()))
     }
 
-    fn start_after(&mut self, previous: &[Self]) -> Result<(), RuntimeError> {
+    fn start_after(&mut self, previous: &[Self], owner: RollbackOwner) -> Result<(), RuntimeError> {
         if self.active() {
             return Ok(());
         }
@@ -515,7 +522,13 @@ impl<F: SessionMemory> OverrideSession<F> {
         match self.install(binding) {
             Ok(()) => Ok(()),
             Err(error) => {
-                self.rollback_start();
+                // A failed readback may follow a successful write. Once a
+                // group has attempted that write, only its ordered stop may
+                // restore it. An unpublished allocation is still local.
+                match owner {
+                    RollbackOwner::Group if self.installed_once => {}
+                    RollbackOwner::Group | RollbackOwner::Session => self.rollback_start(),
+                }
                 Err(error)
             }
         }
@@ -809,7 +822,11 @@ impl<F: SessionMemory> OverrideGroup<F> {
         }
         for i in 0..self.sessions.len() {
             let (previous, rest) = self.sessions.split_at_mut(i);
-            rest[0].start_after(previous)?;
+            if let Err(error) = rest[0].start_after(previous, RollbackOwner::Group) {
+                // No counter or second start can certify this partial group.
+                self.recovery = Some(error.clone());
+                return Err(error);
+            }
         }
         Ok(())
     }

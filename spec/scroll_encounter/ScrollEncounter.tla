@@ -2,7 +2,8 @@
 EXTENDS Naturals
 
 CONSTANTS CheckFresh, CheckTerrain, CheckSession, CheckMission, CheckTable,
-          KeepOwner, KeepDuplicates, ClearBinding, CheckActor, CheckGrowth, DisarmFirst
+          KeepOwner, KeepDuplicates, ClearBinding, CheckActor, CheckGrowth, DisarmFirst,
+          GroupRollback
 
 \* One attempted replacement. A good draft has 25 equal keys and 25 unique
 \* tasks. Time between a status reply, stop and start is nondeterministic.
@@ -14,7 +15,8 @@ vars == <<phase, input, fresh, owner, prior, pending, attempt, applied,
           matched, changedRank, rankScope, count, terrain, lost, bound, actorScope, changedActor,
           enabled, growthScope, changedGrowth>>
 Inputs == {"valid", "terrain", "unsupported", "mixed", "invalid"}
-Phases == {"draft", "status", "stop", "ready", "install", "armed",
+Phases == {"draft", "status", "stop", "ready", "install", "verifying",
+           "rollback", "armed",
            "observed", "rejected", "detaching", "recovery", "restored"}
 priorStates == {"clear", "active", "unknown"}
 session == <<owner, prior, pending>>
@@ -66,9 +68,16 @@ Start ==
           ELSE /\ phase' = "rejected" /\ UNCHANGED <<owner, attempt, terrain>>
     /\ UNCHANGED <<fresh, input, prior, pending, effect, lost>>
 
-Armed ==
-    /\ phase = "install" /\ phase' = "armed" /\ enabled' = TRUE
+\* A code write can reach the target before the host confirms its readback.
+\* After switch activation, a failed readback must use the group close path.
+InstallReaders ==
+    /\ phase = "install" /\ phase' = "verifying" /\ enabled' = TRUE
     /\ UNCHANGED <<fresh, input, session, attempt, entry, terrain, lost>>
+
+Readback(ok) ==
+    /\ phase = "verifying"
+    /\ phase' = IF ok THEN "armed" ELSE IF GroupRollback THEN "rollback" ELSE "detaching"
+    /\ UNCHANGED <<fresh, input, session, attempt, effect, terrain, lost>>
 
 \* Scope models the terminal pair, input rank, table identity and active manager.
 Enter(hit, scope) ==
@@ -106,7 +115,7 @@ Rebuild(scope) ==
 \* independent switch prevents subsequent reads from using that reference.
 \* A failed close retains every owner until the next explicit stop.
 Close(ok) ==
-    /\ phase \in {"install", "armed", "observed", "recovery"}
+    /\ phase \in {"install", "rollback", "armed", "observed", "recovery"}
     /\ phase' = IF ok THEN "detaching" ELSE "recovery"
     /\ enabled' = (enabled /\ (~ok \/ ~DisarmFirst))
     /\ changedActor' = FALSE /\ changedGrowth' = FALSE
@@ -122,8 +131,8 @@ Restore(confirmed) ==
     /\ UNCHANGED <<fresh, input, prior, pending, attempt, terrain, effect>>
 
 Next ==
-    \/ Preview \/ Invalidate \/ Status \/ Start \/ Armed
-    \/ \E ok \in BOOLEAN : StopPrior(ok) \/ Close(ok) \/ Restore(ok)
+    \/ Preview \/ Invalidate \/ Status \/ Start \/ InstallReaders
+    \/ \E ok \in BOOLEAN : StopPrior(ok) \/ Readback(ok) \/ Close(ok) \/ Restore(ok)
     \/ \E hit, scope \in BOOLEAN : Enter(hit, scope)
     \/ \E scope \in BOOLEAN : Spawn(scope) \/ Rebuild(scope)
 
@@ -144,7 +153,7 @@ NoStaleBinding == bound => matched
 OnlyScopedActor == changedActor => (enabled /\ bound /\ actorScope)
 OnlyScopedGrowth == changedGrowth => (enabled /\ changedActor /\ growthScope)
 ClosedBeforeDetach == (phase \in {"detaching", "restored"}) => ~enabled
-NoLostOwner == ~lost /\ (phase = "recovery" => owner)
+NoLostOwner == ~lost /\ (phase \in {"install", "verifying", "rollback", "recovery"} => owner)
 NoCollapsedRoster == applied => count = 25
 
 =============================================================================
