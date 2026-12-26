@@ -478,6 +478,11 @@ const visualMessages: Record<string, string> = {
   VISUAL_LOADER_CONFLICT: "ReShade.ini 的插件设置有冲突。请检查 [ADDON] 配置，恢复默认插件路径并启用 RenoDX，然后重新检测。",
 };
 
+const encounterMessages = {
+  SCROLL_ENCOUNTER_INVALID: "请核对波次、敌人和挑战等级，再重新应用。",
+  SCROLL_ENCOUNTER_UNSUPPORTED: "自定义挑战需要 PC 3.1.1.0 的游戏和资源。",
+  SCROLL_TERRAIN_LOCKED: "临时修改保留原地形，避免神社和敌人消失。",
+};
 const titleReadMessages: Record<string, string> = {
   TITLE_PROGRESS_UNSUPPORTED: "当前游戏版本不支持称号进度查看。称号进度仅支持已验证的 PC 3.0.2.0 / 3.1.1.0。",
   TITLE_PROGRESS_REFUSED: "已拒绝读取称号进度，请重新读取角色数据后重试。",
@@ -513,7 +518,7 @@ function typedMessage(failure: BackendFailure, subject: ErrorSubject, names?: Er
   if (code === "SEARCH_INVALID_REQUEST" || (code === "INVALID_REQUEST" && /^search\.start\b/.test(detail)))
     return "筛选条件无法提交。请更新应用；若仍出现，请导出反馈文件发给开发者。";
   if (code === "REQUEST_REJECTED") return visualMessages.VISUAL_REQUEST_INVALID;
-  for (const table of [playerResourceMessages, titleReadMessages, titleMutationMessages, visualMessages] as Record<string, string>[]) {
+  for (const table of [encounterMessages, playerResourceMessages, titleReadMessages, titleMutationMessages, visualMessages] as Record<string, string>[]) {
     if (Object.hasOwn(table, code)) return table[code];
   }
   if (Object.hasOwn(loadoutMessages, code) || ["INVALID_LOADOUT_EXPORT", "INVALID_LOADOUT_RESULT", "EXPORTED_LOADOUT_NOT_FOUND"].includes(code))
@@ -990,7 +995,7 @@ function registerTone(tone: FailureTone, ...messages: string[]) {
     for (const translated of ui[source] ?? []) outcomeTones.set(translated, tone);
   }
 }
-registerTone("error", ...Object.values(playerResourceMessages), ...Object.values(titleReadMessages),
+registerTone("error", ...Object.values(encounterMessages), ...Object.values(playerResourceMessages), ...Object.values(titleReadMessages),
   ...Object.values(titleMutationMessages), ...Object.values(visualMessages), ...Object.values(startupMessages),
   preIntent, packageFailed, unsupportedExecutable, unknownResource, liveAddLockMessage, ...Object.values(loadoutMessages));
 registerTone("warning", pendingWrite, playerResourceMessages.PLAYER_RESOURCE_REFUSED,

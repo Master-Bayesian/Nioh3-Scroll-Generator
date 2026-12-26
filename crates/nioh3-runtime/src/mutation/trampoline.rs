@@ -7,6 +7,9 @@
 
 use crate::error::RuntimeError;
 
+#[path = "encounter.rs"]
+pub mod encounter;
+
 /// Maximum code size of one trampoline (`REMOTE_ALLOCATION_SIZE - 8`).
 pub const TRAMPOLINE_CAPACITY: usize = 0x1000 - 8;
 

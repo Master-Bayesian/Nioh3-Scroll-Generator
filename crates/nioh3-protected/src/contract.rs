@@ -73,6 +73,12 @@ fn extend(value: &mut Value) {
                         field["maximum"] = json!(5);
                     }
                 }
+                if p.contains_key("enemy_keys") && p.contains_key("terrain_value") {
+                    p.insert(
+                        "encounter".into(),
+                        nioh3_runtime::mutation::trampoline::encounter::schema(),
+                    );
+                }
                 if p.contains_key("challenge_capacity") || p.contains_key("record_stage") {
                     p.insert("revision".into(), json!({"enum":[1,2]}));
                 }
@@ -1839,5 +1845,51 @@ fn partitioned_job_results_reuse_the_frozen_save_plan() -> Result<(), String> {
     assert!(!response["oneOf"][0]["properties"]["result"]["anyOf"]
         .to_string()
         .contains("OnlyJob"));
+    Ok(())
+}
+
+#[test]
+fn encounter_is_an_installed_only_closed_request() -> Result<(), String> {
+    let mut c =
+        Contract::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts"))?;
+    let mut q = json!({"protocol":1,"id":"challenge","method":"runtime.start_override","params":{"profile":{
+        "seed":0xdead_beefu32,"enemy_keys":[],"terrain_value":null,"special_rule_keys":null,
+        "challenge_capacity":null,"encounter":{"version":1,"revision":2,"difficulty":4,
+        "waves":vec![vec![0x41a50;5];5],"all_wraith":true,"spawn_interval":180,"skip_wait":true,"recommended_level":3950}}}});
+    assert!(!c.request_valid(&q));
+    c.enable_pc30001()?;
+    assert!(c.request_valid(&q));
+    for (name, v) in [
+        ("version", json!(2)),
+        ("difficulty", json!(5)),
+        ("revision", json!(0)),
+        ("waves", json!([[]])),
+        ("waves", json!([[0]])),
+        ("waves", json!([[4294967296u64]])),
+        ("waves", json!(vec![vec![1; 6]])),
+        ("waves", json!(vec![vec![1]; 6])),
+        ("recommended_level", json!(2349)),
+        ("recommended_level", json!(3951)),
+        ("all_wraith", json!(1)),
+        ("skip_wait", json!(1)),
+        ("spawn_interval", json!(59)),
+        ("terrain", json!(0)),
+        ("role", json!(5)),
+        ("address", json!(12)),
+    ] {
+        let mut bad = q.clone();
+        bad["params"]["profile"]["encounter"][name] = v;
+        assert!(!c.request_valid(&bad), "{name}");
+    }
+    let Some(obj) = q["params"]["profile"]["encounter"].as_object_mut() else {
+        return Err("missing fixture".into());
+    };
+    obj.remove("waves");
+    assert!(!c.request_valid(&q));
+    q["params"]["profile"]["encounter"] =
+        json!({"version":1,"revision":1,"difficulty":3,"recommended_level":2351});
+    assert!(c.request_valid(&q));
+    q["params"]["profile"]["encounter"] = json!({"version":1,"revision":1,"difficulty":3});
+    assert!(!c.request_valid(&q));
     Ok(())
 }

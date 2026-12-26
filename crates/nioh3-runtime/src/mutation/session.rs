@@ -10,6 +10,7 @@
 //! positively confirmed, and it never overwrites bytes that another writer
 //! changed underneath it.
 
+use super::trampoline::encounter::{self, Encounter};
 use crate::error::RuntimeError;
 use crate::mutation::live_add::LiveAddOwnership;
 use crate::mutation::memory::TargetProcess;
@@ -74,6 +75,8 @@ pub trait SessionMemory {
 pub enum SessionSite {
     /// `descriptor_complete` of the approved auxiliary profile.
     DescriptorComplete,
+    MissionRegistration,
+    MissionRank,
     /// The PC v2.01 challenge capacity getter.
     ChallengeCapacity,
 }
@@ -98,6 +101,8 @@ impl ChallengeOverrideProfile {
 
 enum SessionCode {
     Auxiliary(OverrideProfile),
+    Encounter(Encounter),
+    MissionRank(Encounter),
     Challenge(ChallengeOverrideProfile),
     Pc30001Challenge(ChallengeOverrideProfile, u8),
 }
@@ -138,6 +143,58 @@ impl<F: SessionMemory> OverrideSession<F> {
             runtime_profile,
             factory,
         ))
+    }
+
+    /// Only the verified PC 3.1.1.0 mission consumer has this layout.
+    pub fn encounter(
+        plan: Encounter,
+        pid: u32,
+        runtime_profile: NativeRuntimeProfile,
+        factory: F,
+    ) -> Result<Self, RuntimeError> {
+        if runtime_profile.display_version != crate::pc30001::V30101_DISPLAY {
+            return Err(RuntimeError::InvalidOverrideProfile {
+                detail: "SCROLL_ENCOUNTER_UNSUPPORTED".into(),
+            });
+        }
+        plan.validate()?;
+        Ok(Self::new(
+            SessionCode::Encounter(plan),
+            SessionSite::MissionRegistration,
+            pid,
+            GAME_MODULE_NAME.to_owned(),
+            runtime_profile,
+            factory,
+        ))
+    }
+
+    /// The terminal result overlay is only needed above the final native knot.
+    pub fn mission_rank(
+        plan: &Encounter,
+        pid: u32,
+        runtime_profile: NativeRuntimeProfile,
+        factory: F,
+    ) -> Result<Option<Self>, RuntimeError> {
+        plan.validate()?;
+        if !plan
+            .recommended
+            .is_some_and(|v| v > encounter::LAST_RECOMMENDED)
+        {
+            return Ok(None);
+        }
+        if runtime_profile.display_version != crate::pc30001::V30101_DISPLAY {
+            return Err(RuntimeError::InvalidOverrideProfile {
+                detail: "SCROLL_ENCOUNTER_UNSUPPORTED".into(),
+            });
+        }
+        Ok(Some(Self::new(
+            SessionCode::MissionRank(plan.clone()),
+            SessionSite::MissionRank,
+            pid,
+            GAME_MODULE_NAME.to_owned(),
+            runtime_profile,
+            factory,
+        )))
     }
 
     /// Challenge capacity session for a version with a verified getter.
@@ -367,6 +424,15 @@ impl<F: SessionMemory> OverrideSession<F> {
         self.counter_address = allocation + (REMOTE_ALLOCATION_SIZE - COUNTER_RESERVE) as u64;
 
         let code = match &self.code {
+            SessionCode::MissionRank(plan) => {
+                encounter::rank_result(plan, self.hook_address - encounter::RANK_SITE)?
+            }
+            SessionCode::Encounter(plan) => encounter::build(
+                plan,
+                self.hook_address - encounter::SITE,
+                allocation,
+                self.counter_address,
+            )?,
             SessionCode::Auxiliary(profile) => build_override_trampoline(
                 profile,
                 self.hook_address + hook_bytes.len() as u64,
@@ -509,6 +575,10 @@ impl<F: SessionMemory> OverrideSession<F> {
 
     fn site_bytes(&self) -> Result<(u64, Vec<u8>), RuntimeError> {
         match self.code {
+            SessionCode::MissionRank(_) => {
+                Ok((encounter::RANK_SITE, encounter::RANK_STORE.to_vec()))
+            }
+            SessionCode::Encounter(_) => Ok((encounter::SITE, encounter::CALL.to_vec())),
             SessionCode::Auxiliary(_) => Ok((
                 self.runtime_profile.descriptor_complete.rva,
                 self.runtime_profile.descriptor_complete.signature.clone(),
@@ -533,6 +603,8 @@ impl<F: SessionMemory> OverrideSession<F> {
     fn site_name(&self) -> &'static str {
         match self.site {
             SessionSite::DescriptorComplete => "descriptor_complete",
+            SessionSite::MissionRegistration => "scroll_mission_registration",
+            SessionSite::MissionRank => "scroll_mission_rank",
             SessionSite::ChallengeCapacity => "capacity",
         }
     }

@@ -2677,6 +2677,7 @@ mod imp {
 
         /// `RuntimeApplication.start_override`.
         pub(super) fn start_override(&mut self, profile: &Value) -> Result<Value, HostError> {
+            crate::encounter::admit(profile)?;
             let approved = self.admit_runtime_feature("temporary_override")?;
             if profile
                 .get("challenge_capacity")
@@ -2711,7 +2712,10 @@ mod imp {
         }
 
         pub(crate) fn capacity_selector(profile: &Value) -> Result<u8, HostError> {
-            match profile.get("revision") {
+            match profile
+                .get("revision")
+                .or_else(|| profile.get("encounter")?.get("revision"))
+            {
                 None => Ok(2),
                 Some(v) => v
                     .as_u64()
@@ -2765,13 +2769,6 @@ mod imp {
                     Some(resolved)
                 }
             };
-            let terrain_value = match profile.get("terrain_value") {
-                None | Some(Value::Null) => None,
-                Some(value) => Some(
-                    u8::try_from(value.as_u64().ok_or_else(HostError::invalid_request)?)
-                        .map_err(|_| HostError::rejected("terrain_value must fit in uint8"))?,
-                ),
-            };
             let challenge_capacity = match profile.get("challenge_capacity") {
                 None | Some(Value::Null) => None,
                 Some(value) => Some(
@@ -2784,7 +2781,38 @@ mod imp {
             };
 
             let mut sessions = Vec::new();
-            if !enemy_keys.is_empty() || special_rule_keys.is_some() || terrain_value.is_some() {
+            if let Some(request) = profile.get("encounter") {
+                if runtime_profile.display_version != nioh3_runtime::pc30001::V30101_DISPLAY {
+                    return Err(HostError::coded(
+                        "SCROLL_ENCOUNTER_UNSUPPORTED",
+                        "Custom missions require PC 3.1.1.0",
+                    ));
+                }
+                let plan =
+                    crate::encounter::resolve(&crate::pc30001::installed()?.r, seed, request)?;
+                if let Some(rank) = OverrideSession::mission_rank(
+                    &plan,
+                    pid,
+                    runtime_profile.clone(),
+                    WindowsSessionMemory,
+                )
+                .map_err(|_| HostError::coded("SCROLL_ENCOUNTER_INVALID", "Invalid mission rank"))?
+                {
+                    sessions.push(rank);
+                }
+                sessions.push(
+                    OverrideSession::encounter(
+                        plan,
+                        pid,
+                        runtime_profile.clone(),
+                        WindowsSessionMemory,
+                    )
+                    .map_err(|_| {
+                        HostError::coded("SCROLL_ENCOUNTER_INVALID", "Encounter bounds rejected")
+                    })?,
+                );
+            }
+            if !enemy_keys.is_empty() || special_rule_keys.is_some() {
                 let installed;
                 let roles =
                     if nioh3_runtime::pc30001::is_pc3_display(&runtime_profile.display_version) {
@@ -2828,7 +2856,7 @@ mod imp {
                             seed,
                             enemy_groups: groups,
                             special_rule_keys,
-                            terrain_value,
+                            terrain_value: None,
                         },
                         pid,
                         runtime_profile.clone(),

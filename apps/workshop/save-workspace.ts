@@ -35,7 +35,12 @@ export async function enrichEntry(sample:Sample){
     const ng=sample.playthrough || 3;
     const preview=await previewSeed(Number(sample.seed),sample.rarity,sample.level || 200,false,"solo",ng,
       {revision:sample.revision,record_type:sameKind?sample.record_type:undefined});
-    return {...sample,capacity:preview.capacity,enemyKeys:preview.enemyKeys,enemySlotKeys:preview.enemySlotKeys,
+    // The fifth journey can canonicalize the seed. Never arm the user's
+    // unadjusted ID against a different preview or a stale revision.
+    const encounterReady=Number(preview.seed)===Number(sample.seed) &&
+      preview.playthrough===ng && preview.revision===sample.revision &&
+      (!sameKind || preview.record_type===sample.record_type) && !!preview.terrainId && !!preview.enemyWaves;
+    return {...sample,encounterReady,capacity:preview.capacity,enemyKeys:preview.enemyKeys,enemySlotKeys:preview.enemySlotKeys,enemyWaves:preview.enemyWaves,
       enemies:preview.enemies,terrainId:preview.terrainId,terrainKeys:preview.terrainKeys,rules:preview.rules};
   }
   const aux=await readAuxiliary({seed:Number(sample.seed),playthrough:sample.playthrough||3});return {...sample,capacity:aux.initial_challenge_capacity,enemyKeys:aux.enemy_groups.flatMap(g=>g.map(e=>e.lookup_key)),enemySlotKeys:aux.enemy_groups.map(g=>g[0]?.lookup_key).filter(k=>k!==undefined),enemies:aux.enemy_groups.flatMap(g=>g.map(e=>(pc30001?installedEnemies.get(e.lookup_key):undefined)||data.enemies.find(v=>v.keys.includes(e.lookup_key))?.name||String(e.lookup_key))),terrainKeys:aux.terrain.display_effect_keys,rules:aux.special_rules.map(rule=>({key:rule.key,name:data.rules.find(r=>r.keys.includes(rule.key))?.name||String(rule.key),value:rule.display_value===null?rule.display_grade||'':String(rule.display_value)+(rule.display_unit==='percent'?'%':rule.display_unit==='seconds'?' 秒':'')}))}}

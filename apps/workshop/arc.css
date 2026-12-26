@@ -1200,3 +1200,120 @@ html .effect-picker-list button.effect-variant-toggle:hover{background:var(--a-s
 .effect-variant-list>li>button[role="option"]{font-size:0.75rem;padding:4px 8px}
 .effect-picker-option-label{display:flex;flex-direction:column;gap:1px;min-width:0;text-align:left}
 .effect-picker-option-meta{font-size:0.6875rem;color:var(--a-mute);font-weight:400;line-height:1.3;overflow-wrap:anywhere}
+
+/* Temporary mission composition stays within the editor column. */
+html .editor-page .encounter-mode,
+html .editor-page .encounter-actions,
+html .editor-page .encounter-toggles,
+html .editor-page .encounter-heading,
+html .editor-page .encounter-terrain {
+  display:flex; flex-wrap:wrap; gap:6px; align-items:center;
+}
+html .editor-page .encounter-mode {
+  width:fit-content; max-width:100%; padding:3px; background:var(--a-fill); border-radius:9px;
+}
+html .editor-page .encounter-mode button {
+  background:transparent; border:1px solid transparent; box-shadow:none; color:var(--a-text2);
+}
+html .editor-page .encounter-mode button[aria-pressed=true] {
+  color:var(--a-text); background:var(--a-card); box-shadow:var(--a-shadow); border-color:var(--a-line);
+}
+html .editor-page .temporary-fields fieldset.encounter {
+  container-type:inline-size; grid-template-columns:minmax(0,1fr); border-color:var(--a-line2);
+  padding:10px; gap:10px; font-size:.8125rem; color:var(--a-text);
+}
+html .editor-page .encounter legend {font-weight:650; padding:0 5px}
+html .editor-page .encounter label {display:flex; align-items:center; gap:6px; min-width:0}
+html .editor-page .encounter label input[type=checkbox] {flex-shrink:0; margin:0}
+html .editor-page .encounter-heading {justify-content:space-between}
+html .editor-page .encounter-toggles {gap:8px 18px}
+html .editor-page .encounter-level {
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; padding:8px;
+  background:var(--a-fill); border-radius:8px;
+}
+html .editor-page .encounter-level input {width:88px; font-variant-numeric:tabular-nums}
+html .editor-page .encounter-level input[aria-invalid=true] {border-color:var(--a-danger)}
+html .editor-page .encounter p,
+html .editor-page .encounter-terrain p {
+  font-size:.75rem; line-height:1.55; color:var(--a-text2); margin:0; overflow-wrap:anywhere;
+}
+html .editor-page .encounter-terrain {font-size:.75rem; gap:4px 10px}
+html .editor-page .encounter-level p {flex:1 1 175px}
+html .editor-page .encounter .encounter-warning {color:var(--a-warn)}
+html .editor-page .encounter-board {display:grid; gap:5px; min-width:0}
+html .editor-page .encounter-wave {
+  display:grid; gap:4px; grid-template-columns:54px repeat(5,minmax(0,1fr)); align-items:stretch;
+}
+html .editor-page .encounter-wave>span {
+  font-size:.6875rem; color:var(--a-text2); align-self:center; font-variant-numeric:tabular-nums;
+}
+html .editor-page .encounter-results {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; align-content:start;
+  max-height:154px; overflow:auto; overscroll-behavior:contain; padding:3px; margin:-3px;
+}
+html .editor-page .encounter-results p {grid-column:1/-1; text-align:center; padding:12px}
+html .editor-page .encounter-wave button,
+html .editor-page .encounter-results button {
+  display:flex; align-items:center; justify-content:space-between; gap:5px;
+  min-width:0; height:auto; min-height:32px; padding:5px 8px; box-shadow:none;
+  border:1px solid var(--a-line); color:var(--a-text); background:var(--a-card);
+  font-size:.75rem; font-weight:500; line-height:1.35;
+}
+html .editor-page .encounter-wave button {
+  flex-direction:column; justify-content:center; gap:1px; padding:5px 3px;
+}
+html .editor-page .encounter-wave button span,html .editor-page .encounter-results button span {
+  display:block; max-width:100%; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+html .editor-page .encounter button small {
+  color:var(--a-mute); font-size:.6875rem; font-weight:400; flex:none; max-width:100%;
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+html .editor-page .encounter-wave button:hover,html .editor-page .encounter-results button:hover {
+  background:var(--a-fill); border-color:var(--a-line2);
+}
+html .editor-page .encounter button[aria-pressed=true] {
+  background:color-mix(in srgb,var(--k-blue) 10%,var(--a-card)); border-color:var(--k-blue);
+  box-shadow:inset 0 0 0 .5px var(--k-blue);
+}
+html .editor-page .encounter-actions button {
+  font-size:.75rem; min-height:28px; height:auto; white-space:normal; line-height:1.4; padding:4px 8px;
+}
+html .editor-page .encounter-presets {border-top:1px solid var(--a-line); padding-top:9px}
+html .editor-page .encounter .encounter-target {color:var(--a-text); font-weight:600}
+html .editor-page .encounter-search {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(86px,auto) auto; gap:6px;
+  align-items:center; color:var(--a-text2); font-size:.6875rem;
+}
+html .editor-page .encounter-search input,html .editor-page .encounter-search select {
+  width:100%; min-width:0; height:32px; font-size:.75rem;
+}
+@container (max-width:410px) {
+  html .editor-page .encounter-wave {grid-template-columns:repeat(5,minmax(0,1fr))}
+  html .editor-page .encounter-wave>span {grid-column:1/-1}
+  html .editor-page .encounter-results {grid-template-columns:minmax(0,1fr)}
+  html .editor-page .encounter-search {grid-template-columns:minmax(0,1fr) auto}
+  html .editor-page .encounter-search input {grid-column:1/-1}
+}
+
+html .editor-review .encounter-summary {
+  background:color-mix(in srgb,var(--k-blue) 5%,var(--a-card));
+  border:1px solid color-mix(in srgb,var(--k-blue) 25%,var(--a-line));
+  border-radius:12px; padding:12px 14px; margin:12px 0; color:var(--a-text);
+}
+html .editor-review .encounter-summary h3 {margin:0 0 6px; color:var(--k-blue)}
+html .editor-review .encounter-summary p {margin:4px 0; color:var(--a-text); font-size:.8125rem}
+html .editor-review .encounter-summary ul {
+  display:grid; padding:0; margin:8px 0 0; gap:4px; overflow:auto; max-height:150px;
+}
+html .editor-review .encounter-summary li {
+  display:flex; gap:6px; justify-content:space-between; margin:0;
+  padding:4px 0; font-size:.75rem; color:var(--a-text2); border-top:1px solid var(--a-line);
+}
+html .editor-review .encounter-summary strong {flex:none; font-variant-numeric:tabular-nums}
+
+html .editor-page .encounter-pace,html .editor-page .encounter-pace label {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:.75rem; color:var(--a-text);
+}
+html .editor-page .encounter-pace {justify-content:space-between; gap:6px 12px}
+html .editor-page .encounter-pace select {width:auto; min-width:100px; height:29px; font-size:.75rem}

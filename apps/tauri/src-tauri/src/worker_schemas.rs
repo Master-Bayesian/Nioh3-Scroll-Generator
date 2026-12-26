@@ -789,6 +789,12 @@ fn extend(value: &mut Value) {
                         field["maximum"] = json!(5);
                     }
                 }
+                if p.contains_key("enemy_keys") && p.contains_key("terrain_value") {
+                    p.insert(
+                        "encounter".into(),
+                        nioh3_runtime::mutation::trampoline::encounter::schema(),
+                    );
+                }
                 if p.contains_key("challenge_capacity") || p.contains_key("record_stage") {
                     p.insert("revision".into(), json!({"enum":[1,2]}));
                 }
@@ -1011,6 +1017,14 @@ fn pc3_protected_schemas_preserve_base_digest() -> Result<(), String> {
     let legacy = compile_schemas("runtime", request, response, false)?;
     let installed = compile_schemas("runtime", request, response, true)?;
     assert_eq!(installed.digest, legacy.digest);
+    let mut challenge = json!({"protocol":1,"id":"challenge","method":"runtime.start_override","params":{"profile":{
+        "seed":42,"revision":2,"enemy_keys":[],"terrain_value":null,"special_rule_keys":null,
+        "challenge_capacity":null,"encounter":{"version":1,"revision":2,"difficulty":4,
+        "waves":vec![vec![0x41a50;5];5],"all_wraith":true,"recommended_level":3950}}}});
+    assert!(!legacy.request.is_valid(&challenge));
+    assert!(installed.request.is_valid(&challenge));
+    challenge["params"]["profile"]["encounter"]["waves"] = json!([[1, 2, 3, 4, 5, 6]]);
+    assert!(!installed.request.is_valid(&challenge));
     let mut inventory = json!({
         "protocol": 1,
         "id": "r",

@@ -39,9 +39,16 @@ pub fn installed_version() -> Option<&'static str> {
 }
 pub struct Binding {
     executable: PathBuf,
+    encounter_build: bool,
 }
 
 impl Binding {
+    fn from_installation(installation: &Installation) -> Self {
+        Self {
+            executable: installation.executable.clone(),
+            encounter_build: installation.version == "3.1.1.0",
+        }
+    }
     pub fn for_install(data: &Path) -> Option<Arc<Self>> {
         #[cfg(test)]
         {
@@ -76,16 +83,13 @@ impl Binding {
                 let version = WindowsFileVersionReader.read(&path).ok()?;
                 Installation::verified(path, version)
             });
-            path.as_ref().map(|installation| {
-                Arc::new(Self {
-                    executable: installation.executable.clone(),
-                })
-            })
+            path.as_ref().map(Self::from_installation).map(Arc::new)
         }
     }
     pub async fn catalog(&self, value: Value) -> Result<Value, String> {
         let locale: Locale = serde_json::from_value(value).map_err(|_| "INVALID_LOCALE")?;
         let executable = self.executable.clone();
+        let encounter_build = self.encounter_build;
         tauri::async_runtime::spawn_blocking(move || {
             let catalog = Catalog::load(&executable, locale)
                 .map_err(|error| crate::worker::catalog_error(&error))?;
@@ -93,6 +97,8 @@ impl Binding {
             if matches!(catalog.locale, Locale::Chinese) {
                 let resources = nioh3_pc30001::Resources::load(&executable)
                     .map_err(|error| crate::worker::catalog_error(&error))?;
+                result["encounter_available"] =
+                    json!(resources.exact_tables_match && encounter_build);
                 let keys: std::collections::BTreeSet<_> = [
                     nioh3_pc30001::Revision::Original,
                     nioh3_pc30001::Revision::Expanded,
@@ -252,6 +258,10 @@ mod tests {
         for version in ["3.0.1.0", "3.0.2.0", "3.1.1.0"] {
             let selected = select(version).unwrap();
             assert_eq!(selected.version, version);
+            assert_eq!(
+                Binding::from_installation(&selected).encounter_build,
+                version == "3.1.1.0"
+            );
             assert_eq!(selected.executable, std::path::Path::new("Nioh3.exe"));
         }
         for version in ["2.0.2.0", "3.0.3.0", "3.0.2.1"] {
@@ -330,10 +340,20 @@ mod tests {
         let Some(path) = crate::pc30001_test_input::game() else {
             return;
         };
-        let binding = Binding { executable: path };
+        use crate::game_version::{FileVersionReader, WindowsFileVersionReader};
+        let version = WindowsFileVersionReader
+            .read(&path)
+            .map(|v| v.dotted())
+            .unwrap_or_default();
+        let binding = Binding::from_installation(&Installation {
+            executable: path,
+            version: version.clone(),
+        });
         let mut previous = None;
         for locale in ["zh-CN", "en-US", "ja-JP"] {
             let catalog = binding.catalog(json!(locale)).await.unwrap();
+            assert_eq!(catalog["encounter_roles"].as_object().unwrap().len(), 554);
+            assert_eq!(catalog["encounter_extras"].as_object().unwrap().len(), 541);
             assert_eq!(catalog["items"].as_object().unwrap().len(), 3785);
             assert_eq!(catalog["effects"].as_object().unwrap().len(), 3997);
             for kind in [0xdd82, 0xd523] {
@@ -342,6 +362,7 @@ mod tests {
                 assert!(!row["name"].as_str().unwrap().is_empty());
             }
             if locale == "zh-CN" {
+                assert_eq!(catalog["encounter_available"], version == "3.1.1.0");
                 assert!(!catalog["possessed_keys"].as_array().unwrap().is_empty());
             }
             let ids = ["rules", "enemies"].map(|k| {

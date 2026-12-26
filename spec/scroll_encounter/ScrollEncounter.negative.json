@@ -1,0 +1,9 @@
+[
+  {"name":"stale-draft","overrides":{"CheckFresh":false},"expected":"Invariant FreshAtStart is violated"},
+  {"name":"allow-terrain","overrides":{"CheckTerrain":false},"expected":"Invariant OriginalTerrain is violated"},
+  {"name":"ignore-pending","overrides":{"CheckSession":false},"expected":"Invariant ConfirmedStop is violated"},
+  {"name":"different-mission","overrides":{"CheckMission":false},"expected":"Invariant NoCrossMissionEdit is violated"},
+  {"name":"different-table","overrides":{"CheckTable":false},"expected":"Invariant OnlyScopedRank is violated"},
+  {"name":"drop-failed-rollback","overrides":{"KeepOwner":false},"expected":"Invariant NoLostOwner is violated"},
+  {"name":"collapse-duplicates","overrides":{"KeepDuplicates":false},"expected":"Invariant NoCollapsedRoster is violated"}
+]
