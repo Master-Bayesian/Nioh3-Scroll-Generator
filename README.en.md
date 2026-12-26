@@ -19,6 +19,19 @@ WebView2 Runtime, normally already present on Windows.
 [Download the latest release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [Read the current release notes](packaging/release-notes.md)
 
+## 0.8.28 highlights
+
+Prepared for release as [0.8.28](docs/product/releases/v0.8.28.md) (direct EXE link goes live upon publication: `https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.28/Nioh3Studio-0.8.28-win-x64.exe`). Adds Soul Core & Prepared Onmyo direct equip (Module B Scope 2), service-first loadout import with 4-state legality, framed offline share codes, Set/Grace bonus aggregation, One-Click Eye Comfort beginner UX with live DX12 sync acceptance, Title Progress absent enemy-defeat insertion support, and confirmed Glory save-bound persistence.
+
+- **Soul Core & Prepared Onmyo direct equip (Loadout Module B Scope 2):** Keeps 22-slot gear/scroll equip (`equipment_and_scrolls`) as the default and adds an explicit opt-in checkbox for 30-slot equip (`equipment_scrolls_and_cores`) synchronizing equipped Soul Cores (`0xAB0E9943`), Prepared Onmyo (`0xBBFB81A6`), and Seen Items (`0xB4801375`) in one atomic backed-up transaction. Live-verified on PC `3.1.1.0` `SAVEDATA02` and confirmed in game before exact backup restore.
+- **Service-first loadout import & 4-state legality:** Always imports binary-safe equipment, rerolled scrolls, and Soul Cores instead of silently refusing; honestly reports `verified_native`, `verified_rules`, `unknown_legality`, or `illegal_modded` with 18 closed reasons across `zh-CN` / `en-US` / `ja-JP`.
+- **Framed offline share codes:** Adds full-loadout (`N3L1-START:...:N3L1-END`) and single-item (`N3I1-START:...:N3I1-END`) share codes with CRC32 checks, anti-truncation framing, chat extraction, single-item safety guards (never overwrites the other 29 slots), and a manual copy fallback when clipboard access is unavailable.
+- **Set & Grace bonus aggregation fix:** Expands unlocked fixed-set, Grace, `+`, and cross-style bonus tiers using PC `3.1.1.0` `ord 273` (`67` sets, `36` Graces, `635` tiers, `407` items) and exact native `archive_17.bin` strings across all three locales (zero fallback leaks in `ja-JP`).
+- **One-Click Eye Comfort beginner UX & live DX12 acceptance:** Writes `[OVERLAY] TutorialProgress=4` to a new `ReShade.ini` on clean first install so ReShade's tutorial banner stays dismissed (never overwrites an existing `ReShade.ini`), adds a plain-language 3-locale quick-start guide, and collapses the 21 advanced tuning sliders by default. Live-verified in a running PC `3.1.1.0` DX12 session (`Local\Nioh3StudioRenoDxSdrV1` acknowledged in `46 ms`, 5 RenoDX shaders registered, zero shader packs).
+- **Title Progress absent enemy-defeat insertion & Glory sync clarification:** Adds `TitleCall::AbsentDefeat` (`absent.rs`, revision-3 receipt, 5th strict response arm, 3-locale UI, 144 Unicorn scenarios) for eligible absent defeat rows, and updates the 3-locale Glory note to reflect confirmed save-bound persistence (not rolled back by online sync).
+
+Back up your save before editing. Supported PC builds are `3.0.2.0` and `3.1.1.0` (`2.0.2.0` legacy profile remains separate). Live absent-defeat insertion write (awaiting a mid-progress save with both allocated prestige category nodes and an unbeaten enemy) and PC `2.0.2.0` live resource/prestige writes remain outside live-game acceptance.
+
 ## 0.8.27 highlights
 
 Published as the [0.8.27 stable release](docs/product/releases/v0.8.27.md) ([direct EXE download](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.27/Nioh3Studio-0.8.27-win-x64.exe)). Hardening release closing deep-audit findings across One-Click Eye Comfort Mode, Loadout direct equip, Player Resources, Title Progress, and host/worker diagnostics (building on [0.8.26](docs/product/releases/v0.8.26.md) and integrating PR #80 design preview, content-sized dropdowns, and compatibility-dialog copy alignment).
@@ -133,7 +146,7 @@ Requirements:
 
 - Windows x64
 - Microsoft Edge WebView2 Runtime
-- A supported PC build of Nioh 3 for game-connected features
+- A supported PC build of Nioh 3 for game-connected features (`3.1.1.0` live-verified for Eye Comfort DX12 `46 ms` sync, Soul Core Scope 2 direct equip, title write `id=18316`, Fragments round-trip, and Glory persistence; absent-defeat live write awaits a mid-progress save; `3.0.2.0` supported; `2.0.2.0` legacy profile remains separate)
 
 The launcher prepares and verifies its runtime cache automatically. Old caches
 have count and size limits; settings and save backups are kept separately.

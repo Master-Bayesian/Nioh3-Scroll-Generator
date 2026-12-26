@@ -1,6 +1,6 @@
 # Title Progress editing contract
 
-PC 3.0.2.0 and PC 3.1.1.0 (working tree, product version `0.8.27`). The released 0.8.21 viewer remains available.
+PC 3.0.2.0 and PC 3.1.1.0 (product version `0.8.28`, prepared for release). The released 0.8.21 viewer remains available.
 The production adapter in [compatibility.rs](../../crates/nioh3-protected/src/compatibility.rs)
 returns `WriterCapability::OrdinaryDefeatInsertionAndEvent` strictly after exact
 PC 3.0.2.0 (`V30002_SHA256`) or PC 3.1.1.0 (`V30101_SHA256`) version and SHA-256
@@ -117,9 +117,17 @@ Controlled PC 3.0.2.0 live and reload verification confirmed:
   single-line diagnostic summaries on both host (`apps/tauri/src-tauri/src/broker.rs`)
   and client (`apps/desktop/src/invoke-with-diagnostics.ts`), keeping `desktop.log`
   strictly within line-length bounds with zero `part=` chunk splits.
-  This outer-EXE walkthrough is historical **PC 3.0.2.0** evidence; PC `3.1.1.0`
-  title live read/preview (`477` titles, `11` editable) is tracked separately in
-  `CURRENT_HANDOFF.md` and release records.
+  This outer-EXE walkthrough is historical **PC 3.0.2.0** evidence. On **PC 3.1.1.0**,
+  live read/preview (`477` titles, `11` editable) and a controlled live ordinary title
+  write (`id = 18316`, `kind = 0`, `key = 803`, `51 -> 52`, `11/11` checks, prestige
+  unchanged) succeeded on signed `v0.8.27` worker `b0132832...`. Absent enemy-defeat
+  insertion (`TitleCall::AbsentDefeat`, `TitleProgress.tla` `1+7` incl.
+  `InsertProofRequired`, `144` Unicorn cases) passed offline verification; live
+  absent-defeat probes checked Lv.1 `SAVEDATA03` (`absent = 111`, intentionally
+  gated on unallocated `0`-fame prestige category nodes) and Lv.450 `SAVEDATA01`
+  (`absent = 0` across all `477` titles), so live absent-defeat insertion write
+  remains pending a mid-progress save with both allocated category nodes and an
+  unbeaten enemy. See `CURRENT_HANDOFF.md` and release records.
 
 ## Player experience parity
 

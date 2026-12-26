@@ -1,6 +1,17 @@
 # Current release checkpoint — 2026-12-26
 
-[0.8.27](../product/releases/v0.8.27.md) is the **published** stable release, superseding [0.8.26](../product/releases/v0.8.26.md). Tag immutability is project release policy verified at release time rather than a claim of server-side enforcement.
+[0.8.28](../product/releases/v0.8.28.md) is **prepared for release** (superseding [0.8.27](../product/releases/v0.8.27.md) once CI, signing, and publication complete).
+
+## Pending release (`v0.8.28`)
+
+- Adds Soul Core & Prepared Onmyo direct equip (Loadout Module B Scope 2, 22-slot default with explicit 30-slot opt-in), service-first loadout import with 4-state legality (`18` closed localized reasons), framed offline share codes (`N3L1`/`N3I1`), PC `3.1.1.0` `ord 273` Set/Grace bonus aggregation, One-Click Eye Comfort beginner UX (first-install `TutorialProgress=4` in `ReShade.ini`, collapsed 21 advanced sliders, 3-locale guide), `TitleCall::AbsentDefeat` backend/UI/schema (`TitleProgress.tla` `8/8`), `Loadout.tla` (`37/37`), and confirmed Glory save-bound persistence.
+- Live PC `3.1.1.0` acceptance completed for Eye Comfort DX12 `46 ms` sync (5 shaders, zero shader packs), Scope 2 `SAVEDATA02` commit + in-game confirmation + exact backup restore (`9340173e...`), and title write `id=18316: 51->52` (on signed `v0.8.27` worker `b0132832...`).
+- Open boundaries: live absent-defeat insertion write awaits a mid-progress save with both allocated prestige category nodes and an unbeaten enemy (`SAVEDATA03` Lv.1 had `absent=111` gated at `0` fame; `SAVEDATA01` Lv.450 had `absent=0`), and PC `2.0.2.0` live resource/prestige writes remain outside live-game acceptance.
+- All 8 frozen base contract anchors and the base raw schema SHA-256 (`e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7`) remain unchanged.
+
+## Historical release checkpoint (`v0.8.27`)
+
+[0.8.27](../product/releases/v0.8.27.md) is the previous **published** stable release, superseding [0.8.26](../product/releases/v0.8.26.md). Tag immutability is project release policy verified at release time rather than a claim of server-side enforcement.
 
 ## Published release evidence (`v0.8.27`)
 
