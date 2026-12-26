@@ -106,7 +106,7 @@ function bridge({language,theme,available,seed,preview}) {
     header:{seed:seed+i,level:200,playthrough:5,rarity:4,transfer_count:0},
     effects,derived:{initial_challenge_capacity:5,remaining_challenge_attempts:5,recommended_displayed_level:750},
   });
-  const status=()=>({override_state:state.status,hit_count:0,pending_remote_calls:0,
+  const status=()=>({override_state:state.status,hit_count:state.hits??0,pending_remote_calls:state.pending??0,
     safe_to_shutdown:state.status==='stopped',error:state.cached?'cached':null});
   window.nioh={
     searchCatalog:async()=>(await fetch('/pool')).json(),
@@ -128,8 +128,11 @@ function bridge({language,theme,available,seed,preview}) {
       switch(method) {
         case 'save.discover':return {saves:[{save_id:'fixture',account_id:'1',path:'fixture',save_slot:1}]};
         case 'save.inventory':return {save_id:'fixture',snapshot_id:'fixture-'+state.generation,
-          source_sha256:'a'.repeat(64),account_id:'1',empty_slots:2,entries:[entry(0),entry(1)],highest_played:5};
+          source_sha256:'a'.repeat(64),account_id:'1',empty_slots:2,entries:state.empty ? [] : [entry(0),entry(1)],highest_played:5};
         case 'save.operations':return {operations:[]};
+        case 'runtime.menu_selection':
+          await new Promise(done=>{state.located=done;});
+          return {menu_open:true,container:'scroll',item_id:0xd523,slot_index:1};
         case 'runtime.status':
           if (state.defer) await new Promise(done=>{state.release=done;});
           return status();
@@ -391,6 +394,30 @@ try {
         await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
       });
       assert.equal(await cells.count(),25);
+      // A same-target preview in Standard must keep the custom draft.
+      const standard=section.locator('.encounter-mode button').first();
+      await standard.click();
+      const previewButton=section.locator('.temporary-fields > div').first().locator('button').first();
+      await previewButton.click();
+      await mode.click();
+      assert.equal(await cells.count(),25);
+      // A late cursor reply must not pick another scroll over a new draft.
+      await page.evaluate(async()=>{window.fixture.generation++;await window.reloadInventory();});
+      if (!await section.evaluate(el=>el.open)) await section.locator('summary').click();
+      await page.locator('.inventory-pane > button').first().click();
+      await page.waitForFunction(()=>!!window.fixture.located);
+      await mode.click();
+      await presets.nth(1).click();
+      await page.evaluate(async()=>{window.fixture.located();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});
+      assert.equal(await cells.count(),25);
+      assert.ok(await page.locator('.inventory-item').first().locator('.selected').count());
+      // A confirmed stop followed by an inconclusive start has two outcomes.
+      await page.evaluate(()=>{Object.assign(window.fixture,{status:'armed_no_hit',unknownStart:true,defer:false});});
+      await apply();
+      const replacement=await page.evaluate(()=>window.t('上一次临时修改已停止。新修改尚未确认，请检查生效状态。'));
+      assert.ok((await page.locator('.editor-replacement').innerText()).includes(replacement));
+      assert.ok((await notice.innerText()).includes(caution));
+      assert.equal((await submissions()).length,6);
       await page.evaluate(async()=>{
         window.fixture.badSeed = true;
         window.fixture.generation++;
@@ -399,10 +426,38 @@ try {
       await page.waitForFunction(()=>document.querySelector('.encounter-mode')?.textContent.includes(
         window.t('副本预览与绘卷不匹配，请核对绘卷 ID 和周目。')));
       assert.ok(await mode.isDisabled());
-      assert.equal((await submissions()).length,5);
+      if (!await section.evaluate(el=>el.open)) await section.locator('summary').click();
+      const beforeMismatch=await page.evaluate(()=>window.fixture.commands.length);
+      await apply();
+      assert.equal(await page.evaluate(()=>window.fixture.commands.length),beforeMismatch);
+      assert.equal((await submissions()).length,6);
+      // A global override outlives the selected inventory. Inspection remains
+      // descriptive even when the strict replacement guard would reject it.
+      await page.evaluate(async()=>{
+        Object.assign(window.fixture,{empty:true,status:'stopped',pending:2,hits:17});
+        await window.reloadInventory();
+      });
+      const empty=page.locator('.editor-empty');
+      const recovery=empty.locator('.temporary-recovery button');
+      await recovery.first().click();
+      assert.match(await empty.locator('.editor-notice').innerText(),/17.*2/);
+      await page.evaluate(()=>{Object.assign(window.fixture,{pending:0,status:'armed_no_hit',cached:true});});
+      await recovery.first().click();
+      const unknown=await page.evaluate(()=>window.t('状态待核对'));
+      assert.ok((await empty.locator('.editor-notice').innerText()).includes(unknown));
+      await page.evaluate(()=>{Object.assign(window.fixture,{cached:false,unknownStop:true});});
+      await recovery.last().click();
+      assert.ok((await empty.locator('.editor-notice').innerText()).includes(caution));
+      await page.evaluate(()=>{window.fixture.unknownStop=false;});
+      await recovery.last().click();
+      assert.equal(await page.evaluate(()=>window.fixture.status),'stopped');
+      assert.equal(await page.locator('.editor-work').count(),0);
+      assert.deepEqual(await page.evaluate(()=>window.fixture.commands.slice(-4).map(c=>c.method)),
+        ['runtime.status','runtime.status','runtime.stop_override','runtime.stop_override']);
+      await screenshot('empty-recovery');
       assert.deepEqual(await page.evaluate(()=>window.fixture.rejected),[]);
       assert.deepEqual(errors,[]);
-      proof.push({language,theme,width,available,layout,commands,featuredPresets:true,variantWarning:true,perSlotLevels:true,levelUndo:true,nativeAndFullGrowth:true,submissions:5,staleRejected:true,unknownStartRejected:true,unknownStopRejected:true,latePreviewRejected:true,badSeedRejected:true});
+      proof.push({language,theme,width,available,layout,commands,featuredPresets:true,variantWarning:true,perSlotLevels:true,levelUndo:true,nativeAndFullGrowth:true,submissions:6,emptyRecovery:true,standardMismatchRejected:true,staleCursorIgnored:true,draftPreserved:true,partialReplacementReported:true,staleRejected:true,unknownStartRejected:true,unknownStopRejected:true,latePreviewRejected:true,badSeedRejected:true});
     } catch (error) {
       await screenshot('failure');
       console.error(language,errors,await page.evaluate(()=>[window.counts,window.fixture.commands.map(c=>c.method),

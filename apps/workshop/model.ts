@@ -66,6 +66,7 @@ type CatalogSample = (typeof catalog.samples)[number];
 type SampleEffect = CatalogSample["effects"][number] & { star?: boolean; raw_rarity_tier?:number; journey_start?:number|null };
 export type Sample = InstalledFields & Omit<CatalogSample, "effects"> & {
   enemyWaves?: number[][];
+  previewMatches?: boolean;
   encounterReady?: boolean;
   effects: SampleEffect[];
   masterpieceUpgrade?: {

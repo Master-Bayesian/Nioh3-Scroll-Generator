@@ -159,6 +159,7 @@ type Temporary = {
   seed: number;
   ng: number;
   challenge: ChallengeDraft;
+  previewMatches: boolean;
   encounterReady: boolean;
   challengeRules?: boolean;
   rulesEnabled?: boolean;
@@ -170,6 +171,7 @@ function temporaryFromSample(s: Sample): Temporary {
     seed: Number(s.seed),
     ng: s.playthrough || 3,
     challenge: initialChallenge(s.enemyWaves, encounterEnemies),
+    previewMatches: s.previewMatches === true,
     encounterReady: s.encounterReady === true,
     capacity: s.capacity,
     terrain:s.terrainId ||
@@ -294,8 +296,15 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     saveState?.inventory?.source_sha256,
     saveState?.inventory?.snapshot_id,
   ]);
-  const [message, setMessage] = useState(""),
-    [review, setReview] = useState(false),
+  const [feedback, setFeedback] = useState<{ text: string; previousStopped?: true }>({text:""});
+  const setMessage = (text: string) => setFeedback({text});
+  const message = feedback.text;
+  const editorNotice = <>
+    {feedback.previousStopped && <Notice tone="warning" className="editor-replacement"
+      text="上一次临时修改已停止。新修改尚未确认，请检查生效状态。" />}
+    <Notice text={message} className="editor-notice" />
+  </>;
+  const [review, setReview] = useState(false),
     [pending, setPending] = useState<Sample | null>(null);
   // The confirmation lives in the side panel; bring it into view whenever a
   // reviewed plan opens it, so a successful check is never invisible.
@@ -673,7 +682,18 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
       requireCurrentRecord();
       if (identity !== draftIdentity.current || temporaryRef.current !== temporary) throw Error("SAVE_VIEW_STALE");
       const loaded = temporaryFromSample(sample);
-      if (custom) {
+      if (pc30001 && !loaded.previewMatches) throw Error("副本预览与绘卷不匹配，请核对绘卷 ID 和周目。");
+      // Previewing the same target is a read. Only Reset discards the other mode's draft.
+      if (pc30001 && temporary.previewMatches && temporary.seed === seed && temporary.ng === ng) {
+        loaded.challenge = temporary.challenge;
+        loaded.challengeRules = temporary.challengeRules;
+        loaded.rulesEnabled = temporary.rulesEnabled;
+        loaded.enemyEnabled = temporary.enemyEnabled;
+        loaded.enemies = temporary.enemies;
+        loaded.rules = temporary.rules;
+        loaded.capacityEnabled = temporary.capacityEnabled;
+        loaded.capacity = temporary.capacity;
+      } else if (custom) {
         if (!loaded.encounterReady) throw Error("副本预览与绘卷不匹配，请核对绘卷 ID 和周目。");
         loaded.challenge = temporary.challenge;
         loaded.challengeRules = temporary.challengeRules;
@@ -692,18 +712,20 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     }
   }
   async function inspectTemporary() {
+    setBackendBusy(true);
     try {
-      const result = await window.operations.execute({
-        method: "runtime.status",
-        params: {},
-      });
-      confirmedOverride(result);
-      if (result && "override_state" in result)
-        setMessage(
-          `临时修改：${({ stopped: "未开启", armed_no_hit: "等待触发", applied_hit: "已触发", unknown: "状态待核对" } as Record<string, string>)[result.override_state] || result.override_state} · 触发 ${result.hit_count} 次 · 待完成调用 ${result.pending_remote_calls}`,
-        );
+      const result = await window.operations.execute({ method: "runtime.status", params: {} });
+      if (!result || !("override_state" in result)) throw Error("状态待核对");
+      // Inspection is descriptive. Only confirmedOverride can authorize a replacement.
+      const labels = {stopped:"未开启", armed_no_hit:"等待触发", applied_hit:"已触发", unknown:"状态待核对"};
+      const label = result.error !== null ? labels.unknown : labels[result.override_state] ?? labels.unknown;
+      setMessage(localizeFormat("临时修改：{state} · 触发 {hits} 次 · 待完成调用 {pending}", {
+        state: localize(label), hits: result.hit_count, pending: result.pending_remote_calls,
+      }));
     } catch (e) {
       setMessage(errorText(e));
+    } finally {
+      setBackendBusy(false);
     }
   }
   const [,refreshValues]=useState(0);
@@ -863,8 +885,12 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
   }
   /** Select the scroll under the in-game inventory cursor. */
   async function locateSelected() {
+    const identity = draftIdentity.current;
+    const read = activeRead.current;
     try {
       const result = await window.operations.execute({ method: "runtime.menu_selection", params: {} });
+      if (!visibleRef.current || read !== activeRead.current || identity !== draftIdentity.current ||
+          temporaryRef.current !== temporary || !ownsCurrentRecord(saveSession?.getSnapshot().inventory)) return;
       if (!result || !("menu_open" in result)) throw Error("没有读到游戏里的选中物品，请确认游戏正在运行后再试。");
       if (!result.menu_open)
         return setMessage("游戏里的背包没有打开：请在游戏里打开背包，把光标停在一张绘卷上，再点“定位游戏里选中的绘卷”。");
@@ -887,6 +913,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     }
   }
   async function applyTemporary() {
+    let previousStopped = false;
     const identity = draftIdentity.current;
     const epoch = resourceEpoch;
     const requireFresh = () => {
@@ -904,9 +931,11 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
       const seed = Number(draft.seed);
       if (!draft.seed.trim() || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
         throw Error("请输入有效的绘卷 ID 和周目。");
-      if (custom && (!canCustomize || readingEncounter || !temporary.encounterReady))
+      const usesPreview = custom || temporary.enemyEnabled !== false || rulesEnabled;
+      if ((custom && (!canCustomize || !temporary.encounterReady)) ||
+          (pc30001 && usesPreview && (readingEncounter || !temporary.previewMatches)))
         throw Error("副本预览与绘卷不匹配，请核对绘卷 ID 和周目。");
-      if (custom && (temporary.seed !== seed || temporary.ng !== ng))
+      if (pc30001 && usesPreview && (temporary.seed !== seed || temporary.ng !== ng))
         throw Error("绘卷 ID 或周目已变化，请先按当前种子预览副本。");
       const encounter = encounterRequest(temporary.challenge, current.revision, ng, encounterEnemies);
       const replaceEnemies = !encounter && temporary.enemyEnabled !== false;
@@ -934,6 +963,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
         });
         if (confirmedOverride(stopped) !== "stopped")
           throw Error("请先停止临时修改，确认游戏状态后再试。");
+        previousStopped = true;
       }
       const started = await runtimeObserver!.run(() => {
         requireFresh();
@@ -951,7 +981,8 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
           ? "临时修改已更新为当前内容。停止修改后重新打开绘卷，或退出游戏即可恢复。"
           : "临时修改已开启。停止修改后重新打开绘卷，或退出游戏即可恢复。");
     } catch (error) {
-      setMessage(errorText(error));
+      if (previousStopped) setFeedback({text:errorText(error),previousStopped:true});
+      else setMessage(errorText(error));
     } finally {
       setBackendBusy(false);
     }
@@ -1182,6 +1213,11 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
             ? "当前存档没有绘卷，可以先从购物车添加。"
             : "读取后可编辑词条和修改副本内容。"}
         </p>
+        <div className="temporary-recovery">
+          <button type="button" disabled={backendBusy} onClick={() => void inspectTemporary()}>检查生效状态</button>
+          <button type="button" disabled={backendBusy} onClick={() => void stopTemporary()}>停止临时修改</button>
+        </div>
+        {editorNotice}
       </section>
     );
   return (
@@ -1768,7 +1804,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
             核对修改
           </button>
         </div>
-        <Notice text={message} className="editor-notice" />
+        {editorNotice}
       </section>
       <aside className="editor-review">
         <h2>修改预览</h2>

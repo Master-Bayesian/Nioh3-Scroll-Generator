@@ -230,6 +230,8 @@ R5 · 橙色	R5 · Orange	R5 · 橙
 等待打开绘卷	Waiting for scroll details	絵巻の詳細画面を待機中
 已生效	Active	適用中
 状态待核对	Needs verification	確認が必要
+临时修改：{state} · 触发 {hits} 次 · 待完成调用 {pending}	Temporary changes {state} · Triggers {hits} · Pending calls {pending}	一時変更 {state} · 発動 {hits} 回 · 処理待ち {pending} 件
+上一次临时修改已停止。新修改尚未确认，请检查生效状态。	Previous changes stopped. Check the status to see whether the new changes took effect.	前の一時変更を停止しました。新しい変更が適用されたか、状態を確認してください。
 · 触发	· Applied	· 適用
 次 · 待完成调用	times · Pending calls	回 · 処理待ち
 槽：	Slot: 	枠：

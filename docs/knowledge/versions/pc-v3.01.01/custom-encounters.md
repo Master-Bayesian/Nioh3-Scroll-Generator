@@ -12,6 +12,12 @@ This opt-in experiment changes the roster consumed during mission entry. It keep
 
 Use offline. Journeys 4 and 5 both pass difficulty 4. Matching copies can be affected together. The existing optional rule control matches the seed and the capacity control matches seed and revision. Leave them off to change only the encounter. The first wave has three eligible points, so five simultaneous enemies can overlap. Unusual variants may lack models, AI, events or completion conditions in a scroll. The single-player guidance is advisory. No online-session detection or multiplayer compatibility is claimed. See the limited playtest results below.
 
+## Editor recovery
+
+Previewing the same target keeps the other mode's draft. Use **Restore original content** to reset it. Standard enemy and rule changes require a matching preview, just like Custom. A delayed cursor lookup cannot switch away from a newly edited draft. If the old override stopped but the replacement is unconfirmed, check its status before trying again. Status and Stop remain accessible in the empty editor, including after an inventory failure.
+
+The installed-catalog browser replay in `verify-scroll-encounters.mjs` covers all three locales with offline replies, including an unknown stop, a second stop, an empty inventory, mismatched Standard input, a late selection and a failed replacement. The `Preview`, `Invalidate`, `Status` and stop actions in `ScrollEncounter` correspond to the editor's freshness checks and strict replacement gate. Reading a status is informational. It cannot authorize replacement.
+
 ## Why change the consumer
 
 REA and Ghidra identified two independent paths. Original instructions and the bounded native replay below check their argument flow. All addresses here are image-relative and all offsets are hexadecimal unless marked otherwise.
