@@ -10,6 +10,22 @@ pub use nioh3_save::loadout::VerifiedCoreTables;
 use nioh3_save::sha256_hex;
 use std::{collections::BTreeMap, path::Path};
 
+/// Verify the exact growth data used by the optional 32-bit combat path.
+/// This is independent of ordinary catalog, generation and save admission.
+pub fn combat_growth(exe: &Path) -> Result<Table<64>> {
+    verify_executable(exe)?;
+    let archive = Archive::read(exe, Source::Parameters)?;
+    let (table, matched) = Table::<64>::read_checked(
+        &archive,
+        294,
+        3534,
+        0,
+        "78dcfaf0a0b83ddfdd2b4103746898a55be71e53b4bd1801516a69fd46673dfc",
+    )?;
+    check(matched, "unverified enemy growth data")?;
+    Ok(table)
+}
+
 pub(crate) fn float(r: &[u8], i: usize) -> f32 {
     f32::from_bits(long(r, i))
 }

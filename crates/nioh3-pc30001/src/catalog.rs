@@ -440,6 +440,9 @@ pub struct Catalog {
     pub enemies: Vec<Enemy>,
     /// Complete localized lookup-key index over original (ord 879) union expanded (ord 1383).
     pub enemy_names: BTreeMap<u32, String>,
+    /// Named actors outside both scroll pools. Only the temporary encounter picker consumes these.
+    pub encounter_extras: BTreeMap<u32, String>,
+    pub encounter_roles: BTreeMap<u32, u8>,
     pub skills: BTreeMap<u16, String>,
     pub terrain_effect_names: BTreeMap<u16, String>,
     pub grade_roll_windows: Vec<[u32; 2]>,
@@ -710,11 +713,16 @@ impl Catalog {
         let old_pool = rows(&params, 879, 487, 24, 0)?;
         let old_enemies = lookup(&old_pool, 24, 12)?;
         let mut enemy_names = BTreeMap::new();
+        let mut encounter_roles = BTreeMap::new();
+        let mut roles_consistent = true;
         for r in old_pool.as_chunks::<24>().0.iter() {
             let id = long(r, 4);
             let (name, _) = db.get(&id).ok_or("missing original enemy")?;
             check(!name.is_empty(), "incomplete original enemy")?;
             enemy_names.insert(id, name.clone());
+            roles_consistent &= encounter_roles
+                .insert(id, r[21])
+                .is_none_or(|old| old == r[21]);
         }
         let mut enemies = Vec::new();
         let mut unique = BTreeSet::new();
@@ -727,6 +735,9 @@ impl Catalog {
                 "incomplete enemy",
             )?;
             enemy_names.insert(id, name.clone());
+            roles_consistent &= encounter_roles
+                .insert(id, r[21])
+                .is_none_or(|old| old == r[21]);
             enemies.push(Enemy {
                 id,
                 name: name.clone(),
@@ -734,6 +745,11 @@ impl Catalog {
                 pool_only: !old_enemies.contains_key(&candidate),
                 raw_type: *raw,
             });
+        }
+        if !roles_consistent {
+            // An ambiguous role disables custom encounters only. Older catalogs
+            // still supply their normal search and edit projections.
+            encounter_roles.clear();
         }
         let base = rows(&params, 1330, 301, 28, 0)?;
         let base_index = lookup(&base, 28, 8)?;
@@ -796,6 +812,14 @@ impl Catalog {
             effects,
             rules,
             enemies,
+            encounter_roles,
+            encounter_extras: db
+                .into_iter()
+                .filter_map(|(id, (name, _))| {
+                    (id != 0 && !enemy_names.contains_key(&id) && !name.trim().is_empty())
+                        .then_some((id, name))
+                })
+                .collect(),
             enemy_names,
             skills,
             terrain_effect_names,
@@ -1057,6 +1081,21 @@ mod tests {
             let catalog = Catalog::load(&exe, locale)?;
             assert_eq!(catalog.enemies.len(), 550);
             assert_eq!(catalog.enemy_names.len(), 554);
+            assert!(catalog
+                .encounter_extras
+                .keys()
+                .all(|id| !catalog.enemy_names.contains_key(id)));
+            assert_eq!(catalog.encounter_roles.len(), 554);
+            assert_eq!(catalog.encounter_extras.len(), 541);
+            assert_eq!(catalog.encounter_roles.get(&0xb68fa), Some(&5));
+            assert_eq!(catalog.encounter_roles.get(&0x41a50), Some(&5));
+            for (pooled, extra) in [(0x41a50, 0x1046e), (0xb68fa, 0x65c66)] {
+                assert_eq!(
+                    catalog.enemy_names.get(&pooled),
+                    catalog.encounter_extras.get(&extra)
+                );
+                assert!(catalog.encounter_extras.contains_key(&extra));
+            }
             for key in missing_from_expanded {
                 assert!(
                     !catalog.enemies.iter().any(|enemy| enemy.id == key),

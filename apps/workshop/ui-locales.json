@@ -12899,6 +12899,342 @@
     "高级微调滑块（选填，普通用户无需调整）": [
       "Advanced fine-tuning sliders (optional)",
       "詳細な微調整スライダー（任意・通常は調整不要）"
+    ],
+    "请核对波次、敌人和挑战等级，再重新应用。": [
+      "Check the waves, enemies and challenge level, then apply again.",
+      "ウェーブ、敵、挑戦レベルを確認してから、もう一度適用してください。"
+    ],
+    "自定义挑战需要 PC 3.1.1.0 的游戏和资源。": [
+      "Custom challenges require PC 3.1.1.0 and matching game data.",
+      "カスタム挑戦には PC 3.1.1.0 と対応するゲームデータが必要です。"
+    ],
+    "临时修改保留原地形，避免神社和敌人消失。": [
+      "Temporary changes keep the original terrain so the shrine and enemies can load.",
+      "社や敵が消えないように、一時変更では元の地形を維持します。"
+    ],
+    "魔改挑战": [
+      "Custom challenge",
+      "魔改造チャレンジ"
+    ],
+    "常规调整": [
+      "Standard",
+      "通常の変更"
+    ],
+    "临时修改模式": [
+      "Temporary edit mode",
+      "一時変更モード"
+    ],
+    "实验功能，建议离线使用。部分敌人可能无法出场或结算，首次尝试可先单挑。": [
+      "Experimental. Use offline. Some enemies may fail to spawn or block completion. Try a duel first.",
+      "試験機能です。オフライン推奨。一部の敵は出現しないか、クリアできない場合があります。まずは一対一で試してください。"
+    ],
+    "自定义波次": [
+      "Edit waves",
+      "ウェーブを編集"
+    ],
+    "突破推荐等级": [
+      "Raise recommended level",
+      "推奨レベルの上限突破"
+    ],
+    "临时推荐等级": [
+      "Temporary level",
+      "一時推奨レベル"
+    ],
+    "范围 {min}–{max}。只改本次任务等级，部分属性仍按原上限计算。": [
+      "{min}–{max} for this mission. Some stats still use the original cap.",
+      "今回のミッションのみ {min}～{max}。一部の能力値には元の上限が適用されます。"
+    ],
+    "保留游戏生成的整份敌人名单。": [
+      "Keep every original enemy in each wave.",
+      "各ウェーブの敵はすべて元のままです。"
+    ],
+    "请选择自定义波次或突破推荐等级。": [
+      "Choose waves, a higher level or both.",
+      "ウェーブ編集か推奨レベルの上限突破を選択してください。"
+    ],
+    "敌人战斗等级 {level}": [
+      "Enemy combat level {level}",
+      "敵の戦闘レベル {level}"
+    ],
+    "任务等级": [
+      "Mission level",
+      "任務レベル"
+    ],
+    "设为 30 万": [
+      "Set 300,000",
+      "30万に設定"
+    ],
+    "默认跟随任务": [
+      "Use mission level",
+      "任務レベルに戻す"
+    ],
+    "低等级按游戏曲线取不低于输入值的最近等级。": [
+      "Low levels round up to the nearest value on the game's curve.",
+      "低レベルはゲームの成長曲線に合わせて、指定値以上の最も近いレベルになります。"
+    ],
+    "默认敌人等级": [
+      "Default enemy level",
+      "敵の既定レベル"
+    ],
+    "沿用任务": [
+      "Mission",
+      "任務に従う"
+    ],
+    "统一等级": [
+      "Use default for all",
+      "全員を既定値に戻す"
+    ],
+    "选中位置等级": [
+      "Selected slot level",
+      "選択した枠のレベル"
+    ],
+    "跟随默认": [
+      "Use default",
+      "既定値に戻す"
+    ],
+    "原生成长": [
+      "Native growth",
+      "標準成長"
+    ],
+    "完整成长": [
+      "Full growth",
+      "完全成長"
+    ],
+    "成长方式": [
+      "Stat growth",
+      "成長方式"
+    ],
+    "可填 {min}–{max}。留空沿用任务等级，也可逐个指定。": [
+      "Enter {min}–{max} or leave blank for the mission level. You can override individual slots.",
+      "{min}～{max} を入力します。空欄は任務レベルを使います。枠ごとに個別指定もできます。"
+    ],
+    "请输入 {min}–{max} 的整数，或留空。": [
+      "Enter a whole number from {min} to {max}, or leave blank.",
+      "{min}～{max} の整数を入力するか、空欄にしてください。"
+    ],
+    "原生成长仅使用内部等级的低 16 位，超过 {limit} 级会从头计算。": [
+      "Native growth uses the low 16 bits of the internal level and wraps above level {limit}.",
+      "標準成長は内部レベルの下位16ビットを使うため、レベル {limit} を超えると値が一周します。"
+    ],
+    "完整成长按完整内部等级计算基础体力、攻击和防御。其他属性仍可能受限。": [
+      "Full growth uses the entire internal level for base Life, Attack and Defense. Other stats can still be capped.",
+      "完全成長では体力・攻撃力・防御力の基礎値を内部レベル全体で計算します。他の能力には上限が残る場合があります。"
+    ],
+    "成长计算值 {rank}": [
+      "Growth input {rank}",
+      "成長計算値 {rank}"
+    ],
+    "自定义敌人等级": [
+      "Custom enemy levels",
+      "敵の個別レベル"
+    ],
+    "全员地狱附身": [
+      "Give every enemy Wraith status",
+      "全員を地獄憑きにする"
+    ],
+    "挑战预设": [
+      "Challenge presets",
+      "挑戦プリセット"
+    ],
+    "单挑{enemy}": [
+      "Duel {enemy}",
+      "{enemy}と一対一"
+    ],
+    "{enemy} × 25 · 同波间隔 1 秒": [
+      "{enemy} × 25 · 1 s apart per wave",
+      "{enemy} × 25・各ウェーブで1秒間隔"
+    ],
+    "绘卷外的{enemy}曾在出场后消失。推荐使用同名的高手版本。": [
+      "The outside-scroll version of {enemy} disappeared shortly after spawning in a playtest. Choose the High pool version for combat.",
+      "絵巻外の{enemy}は実機で出現直後に消えることがありました。同名の「高位の枠」をおすすめします。"
+    ],
+    "实测可交战": [
+      "Combat tested",
+      "交戦確認済み"
+    ],
+    "可能消失": [
+      "May despawn",
+      "消失の恐れ"
+    ],
+    "绘卷外": [
+      "Outside scrolls",
+      "絵巻外"
+    ],
+    "{waves} 波 · 共 {count} 名敌人": [
+      "{waves} waves · {count} enemies",
+      "{waves} ウェーブ・敵 {count} 体"
+    ],
+    "出场顺序": [
+      "Spawn order",
+      "出現順"
+    ],
+    "第 {n} 波": [
+      "Wave {n}",
+      "第 {n} 波"
+    ],
+    "第 {wave} 波，第 {slot} 位，{enemy}": [
+      "Wave {wave}, slot {slot} · {enemy}",
+      "第 {wave} 波、{slot} 枠目・{enemy}"
+    ],
+    "加一位": [
+      "Add slot",
+      "枠を追加"
+    ],
+    "移除选中": [
+      "Remove slot",
+      "選択枠を削除"
+    ],
+    "新增一波": [
+      "Add wave",
+      "ウェーブを追加"
+    ],
+    "复制本波": [
+      "Copy wave",
+      "ウェーブを複製"
+    ],
+    "删除本波": [
+      "Remove wave",
+      "ウェーブを削除"
+    ],
+    "本波前移": [
+      "Move wave up",
+      "前へ移動"
+    ],
+    "本波后移": [
+      "Move wave down",
+      "後ろへ移動"
+    ],
+    "原阵容无法完整载入。请选一名敌人开始新挑战。": [
+      "The original lineup could not be loaded in full. Pick an enemy to start a new challenge.",
+      "元の編成をすべて読み込めません。敵を選んで新しい挑戦を始めてください。"
+    ],
+    "搜索挑战敌人": [
+      "Find a challenge enemy",
+      "挑戦する敵を検索"
+    ],
+    "搜索敌人，点击替换选中位置": [
+      "Search and pick a replacement",
+      "敵を検索し、選択枠に配置"
+    ],
+    "筛选挑战敌人": [
+      "Filter challenge enemies",
+      "敵を絞り込む"
+    ],
+    "{count} 个结果": [
+      "{count} results",
+      "{count} 件"
+    ],
+    "可选敌人": [
+      "Available enemies",
+      "選択可能な敵"
+    ],
+    "没有匹配的敌人": [
+      "No matching enemies",
+      "一致する敵はいません"
+    ],
+    "显示更多": [
+      "Show more",
+      "さらに表示"
+    ],
+    "单挑选中敌人": [
+      "Duel selected enemy",
+      "選択した敵と一騎打ち"
+    ],
+    "用选中敌人填满 5 × 5": [
+      "Fill 5 × 5 with selected enemy",
+      "選択した敵で 5 × 5 を埋める"
+    ],
+    "高手车轮战 1 → 5": [
+      "Boss rush 1 → 5",
+      "強敵連戦 1 → 5"
+    ],
+    "用筛选结果随机混战": [
+      "Shuffle filtered enemies",
+      "絞り込み結果で乱戦"
+    ],
+    "预设会替换整个阵容，可撤销。首波只有三个出生点，多名敌人可能重叠。": [
+      "Presets replace the lineup and can be undone. The first wave has three spawn points, so enemies may overlap.",
+      "プリセットは編成全体を置き換えます。元に戻せます。第1波の出現地点は3か所で、敵が重なることがあります。"
+    ],
+    "保留原地形": [
+      "Original terrain locked",
+      "元の地形を維持"
+    ],
+    "更换地形可能导致神社和敌人消失。": [
+      "Changing terrain can prevent the shrine and enemies from appearing.",
+      "地形を変えると社や敵が出現しない場合があります。"
+    ],
+    "按绘卷 ID、修订和难度匹配，同条件绘卷也受影响。不写入存档，触发次数不代表出场数量。": [
+      "Applies to every scroll with the same ID, revision and difficulty. Saves stay unchanged. Hits count how often the override runs.",
+      "同じ絵巻 ID、改訂、難易度の絵巻すべてに適用。セーブは変更しません。発動回数と出現数は異なります。"
+    ],
+    "绘卷 ID 或周目已变化，请先按当前种子预览副本。": [
+      "The scroll ID or playthrough changed. Preview the current seed first.",
+      "絵巻 ID または周回数が変わりました。現在のシードでプレビューしてください。"
+    ],
+    "请至少选择一项临时修改。": [
+      "Select at least one temporary change.",
+      "一時変更する項目を選択してください。"
+    ],
+    "请先停止临时修改，确认游戏状态后再试。": [
+      "Stop temporary changes and check game status before retrying.",
+      "一時変更を停止し、ゲームの状態を確認してから再試行してください。"
+    ],
+    "临时修改已停止。已进入的挑战请退出任务后再核对。": [
+      "Temporary changes stopped. Leave any active challenge before checking again.",
+      "一時変更を停止しました。挑戦中はミッションを終了してから再確認してください。"
+    ],
+    "已恢复原始副本草稿。已开启的临时修改需单独停止。": [
+      "Original draft restored. Stop active changes separately.",
+      "元の下書きに戻しました。適用中の一時変更は別途停止してください。"
+    ],
+    "等待触发": [
+      "Waiting for a match",
+      "発動待ち"
+    ],
+    "已触发": [
+      "Triggered",
+      "発動済み"
+    ],
+    "副本预览与绘卷不匹配，请核对绘卷 ID 和周目。": [
+      "The preview does not match the scroll. Check the scroll ID and playthrough.",
+      "プレビューと絵巻が一致しません。絵巻 ID と周回数を確認してください。"
+    ],
+    "临时挑战草稿": [
+      "Temporary challenge draft",
+      "一時チャレンジの下書き"
+    ],
+    "原绘卷与常规修改": [
+      "Scroll and regular edits",
+      "元の絵巻と通常の編集"
+    ],
+    "已为绘卷 ID {seed} 开启临时挑战。草稿已变化，请核对或停止修改。": [
+      "Challenge armed for scroll ID {seed}. The draft has changed. Check or stop the override.",
+      "絵巻 ID {seed} のチャレンジを有効にしました。下書きが変わったため、内容を確認するか一時変更を停止してください。"
+    ],
+    "同时出场": [
+      "All at once",
+      "一斉に出現"
+    ],
+    "同波间隔": [
+      "Spawn spacing",
+      "出現間隔"
+    ],
+    "约每 {seconds} 秒一名": [
+      "About every {seconds} s",
+      "約 {seconds} 秒ごとに1体"
+    ],
+    "清场后立即接下一波": [
+      "Skip the wait between waves",
+      "全滅後すぐに次の組を開始"
+    ],
+    "绘卷 ID {seed} 的挑战已就绪。进入对应绘卷即可触发。停止后退出任务即可恢复。": [
+      "Challenge ready for scroll ID {seed}. Enter that scroll to trigger it. Stop the override and exit the mission to restore normal play.",
+      "絵巻 ID {seed} のチャレンジを準備しました。対象の絵巻に入ると発動します。停止してミッションを退出すると元に戻ります。"
+    ],
+    "特殊规则按绘卷 ID 生效，次数上限按 ID 和修订生效，可能影响其他同 ID 绘卷。": [
+      "Rules match the scroll ID. Attempt limits match the ID and revision. Other scrolls with the same ID may be affected.",
+      "特殊ルールは絵巻 ID、挑戦回数上限は ID と改訂で照合するため、同じ ID の絵巻にも影響する場合があります。"
     ]
   },
   "game": {

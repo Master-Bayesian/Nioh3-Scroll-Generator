@@ -1,0 +1,13 @@
+[
+  {"name":"stale-draft","overrides":{"CheckFresh":false},"expected":"Invariant FreshAtStart is violated"},
+  {"name":"allow-terrain","overrides":{"CheckTerrain":false},"expected":"Invariant OriginalTerrain is violated"},
+  {"name":"ignore-pending","overrides":{"CheckSession":false},"expected":"Invariant ConfirmedStop is violated"},
+  {"name":"different-mission","overrides":{"CheckMission":false},"expected":"Invariant NoCrossMissionEdit is violated"},
+  {"name":"different-table","overrides":{"CheckTable":false},"expected":"Invariant OnlyScopedRank is violated"},
+  {"name":"drop-failed-rollback","overrides":{"KeepOwner":false},"expected":"Invariant NoLostOwner is violated"},
+  {"name":"reuse-stale-roster","overrides":{"ClearBinding":false},"expected":"Invariant NoStaleBinding is violated"},
+  {"name":"different-actor","overrides":{"CheckActor":false},"expected":"Invariant OnlyScopedActor is violated"},
+  {"name":"unrelated-growth","overrides":{"CheckGrowth":false},"expected":"Invariant OnlyScopedGrowth is violated"},
+  {"name":"detach-with-stale-readers","overrides":{"DisarmFirst":false},"expected":"Invariant ClosedBeforeDetach is violated"},
+  {"name":"collapse-duplicates","overrides":{"KeepDuplicates":false},"expected":"Invariant NoCollapsedRoster is violated"}
+]
