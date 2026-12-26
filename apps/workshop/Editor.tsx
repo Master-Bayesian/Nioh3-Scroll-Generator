@@ -6,6 +6,7 @@ import { confirmedOverride, encounterRequest, initialChallenge, type ChallengeDr
 import {installedPool, type Pool} from "./installed-catalog";
 import { installedEffects, pc30001, scrollTitle } from "../tauri/pc30001-data";
 import { sameSnapshot } from "../desktop/src/save-session";
+import { deletionSelection, type DeleteSelection, type ScrollReview } from "./scroll-review";
 import { Notice } from "./Notice";
 import {CountEditor} from "./CountEditor";
 import {ScrollCompletion} from "./ScrollCompletion";
@@ -233,6 +234,15 @@ function fromSample(s: Sample): Draft {
     }),
   };
 }
+function DeleteTargets({ selection, lockedOnly = false }: { selection: DeleteSelection; lockedOnly?: boolean }) {
+  return <ul className="delete-targets" tabIndex={0}>
+    {selection.targets.filter(t => !lockedOnly || t.locked).map(t => <li key={t.slot}>
+      {t.locked && <strong>保护</strong>}
+      {localizeFormat("栏位 {slot} · 绘卷 ID {seed}", { slot: t.slot + 1, seed: t.seed })}
+    </li>)}
+  </ul>;
+}
+
 // Keep the inventory sidebar synchronized with completed save reads. Only a
 // visible editor owns detail enrichment, draft controls and effect pickers.
 const EditorView = React.memo(function EditorView({render}: {visible:boolean; snapshot?:string; render:()=>React.ReactNode}) {
@@ -245,10 +255,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
   }, []);
   const [saveState, setSaveState] = useState(() => saveSession?.getSnapshot());
   const [writeMode, setWriteModeRaw] = useState<WriteMode>(storedWriteMode);
-  const [livePlan, setLivePlan] = useState<{ operation_id: string; plan_digest: string } | null>(null);
-  const [reviewedPlan, setReviewedPlan] = useState<string | null>(null),
-    [saveStateConfirmed, setSaveStateConfirmed] = useState(false),
-    [backendBusy, setBackendBusy] = useState(false);
+  const [backendBusy, setBackendBusy] = useState(false);
   const [effectScope, setEffectScopeRaw] = useState<EffectScope>(storedEffectScope);
   function setEffectScope(next: EffectScope) {
     setEffectScopeRaw(next);
@@ -262,16 +269,16 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
   // preview, which has no save, keeps its stars locally.
   const localPins = usePinned("scroll");
   const isFavorite = (s: Sample) => (desktop ? !!s.saveEntry?.favorite : localPins.has(scrollKey(s)));
-  const [deleteLockedPrompt, setDeleteLockedPrompt] = useState(0);
-  const [deleteLockedConfirmed, setDeleteLockedConfirmed] = useState(false);
-  useEffect(() => {
-    if (deleteLockedConfirmed) void prepareDelete();
-  }, [deleteLockedConfirmed]);
+  const [deleteWarning, setDeleteWarning] = useState<DeleteSelection | null>(null);
+  const deleteEpoch = useRef(0);
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const activeRead = useRef(0);
   const [readingEncounter,setReadingEncounter] = useState(false);
   const [deleteSlots, setDeleteSlots] = useState<number[]>([]);
-  useEffect(() => setDeleteSlots([]), [saveState?.inventory?.snapshot_id]);
+  useEffect(() => {
+    deleteEpoch.current++;
+    setDeleteSlots([]);
+  }, [saveState?.inventory]);
   useEffect(
     () =>
       saveSession?.subscribe(() => setSaveState(saveSession!.getSnapshot())),
@@ -304,8 +311,19 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
       text="上一次临时修改已停止。新修改尚未确认，请检查生效状态。" />}
     <Notice text={message} className="editor-notice" />
   </>;
-  const [review, setReview] = useState(false),
-    [pending, setPending] = useState<Sample | null>(null);
+  const [prepared, setReview] = useState<ScrollReview | null>(null);
+  const [pending, setPending] = useState<Sample | null>(null);
+  const saveReview = prepared?.kind === "edit" || prepared?.kind === "delete" ? prepared : null;
+  const ownedId = saveReview?.planId, ownedSnapshot = saveReview?.snapshotId;
+  const currentPlan = saveState?.pendingDiscard ? null : saveState?.plan?.plan_id;
+  const review = saveReview && ownedId !== currentPlan ? null : prepared;
+  useEffect(() => {
+    if (ownedId && ownedId !== currentPlan) setReview(null);
+  }, [ownedId, currentPlan]);
+  useEffect(() => () => {
+    if (ownedId && ownedSnapshot && !saveSession?.getSnapshot().busy)
+      void saveSession?.discardIfOwned(ownedId, ownedSnapshot).catch(error => setMessage(errorText(error)));
+  }, [ownedId, ownedSnapshot]);
   // The confirmation lives in the side panel; bring it into view whenever a
   // reviewed plan opens it, so a successful check is never invisible.
   const reviewPrompt = useRef<HTMLDivElement>(null);
@@ -338,10 +356,9 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     return overlay ?? fromSample(sample);
   }
   useEffect(() => {
-    setReview(false);
-    setReviewedPlan(null);
-    setLivePlan(null);
-    setSaveStateConfirmed(false);
+    setReview(null);
+    setDeleteWarning(null);
+    deleteEpoch.current++;
   }, [draft, writeMode]);
   function setWriteMode(next: WriteMode) {
     if (next === writeMode) return;
@@ -404,14 +421,10 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     displayedInventory.current = undefined;
     appliedOwner.current = undefined;
     setPending(null);
-    setReview(false);
-    setReviewedPlan(null);
-    setLivePlan(null);
-    setSaveStateConfirmed(false);
+    setReview(null);
+    setDeleteWarning(null);
     setUndoStack([]);
     setRedoStack([]);
-    setDeleteLockedPrompt(0);
-    setDeleteLockedConfirmed(false);
     if (!visible) return;
     displayedInventory.current = saveState?.inventory;
     appliedOwner.current = saveState?.selected?.save_id;
@@ -505,7 +518,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     setRedoStack([]);
     setTemporaryRaw(temporaryFromSample(s));
     setPending(null);
-    setReview(false);
+    setReview(null);
     if (desktop) {
       const read = ++activeRead.current;
       setReadingEncounter(true);
@@ -521,6 +534,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
   }
   async function validate() {
     const identity = draftIdentity.current;
+    setDeleteWarning(null);
     setMessage("正在核对修改…");
     try {
       toRecordTransferCount(Number(draft.transfers));
@@ -631,17 +645,17 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
           if (plan.state !== "prepared") throw Error(plan.error || "核对失败，请重新读取后再试。");
           if (identity !== draftIdentity.current)
             throw Error("内容已改变，请重新核对修改。");
-          setLivePlan({ operation_id: plan.operation_id, plan_digest: plan.plan_digest });
+          setReview({kind:"live", operation:{ operation_id: plan.operation_id, plan_digest: plan.plan_digest }});
         } else {
           setMessage("正在生成写入计划…");
           const plan = await saveSession!.prepareEdit([edit], source);
-          if (identity !== draftIdentity.current)
+          if (identity !== draftIdentity.current) {
+            await saveSession!.discardIfOwned(plan.plan_id, source.snapshot_id);
             throw Error("内容已改变，请重新核对修改。");
-          setReviewedPlan(plan.plan_id);
-          setSaveStateConfirmed(false);
+          }
+          setReview({kind:"edit", planId:plan.plan_id, snapshotId:source.snapshot_id, confirmed:false});
         }
-      }
-      setReview(true);
+      } else setReview({kind:"preview"});
       setMessage(
         desktop
           ? writeMode === "live"
@@ -652,7 +666,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     } catch (e) {
       // Backend failures reject with plain strings; never leave the status
       // line blank, or the button looks like it did nothing.
-      setReview(false);
+      setReview(null);
       setMessage(errorText(e, "核对失败，也没有返回原因；请导出反馈文件发给开发者。"));
     } finally {
       setBackendBusy(false);
@@ -1005,7 +1019,8 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     }
   }
   async function applyLive() {
-    if (!livePlan) return;
+    if (review?.kind !== "live") return;
+    const livePlan = review.operation;
     const identity = draftIdentity.current;
     const key = recordKey(current);
     setBackendBusy(true);
@@ -1031,8 +1046,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
         );
       if (identity !== draftIdentity.current) return;
       requireCurrentRecord();
-      setReview(false);
-      setLivePlan(null);
+      setReview(null);
       if (result.state === "verified") {
         setSaved(structuredClone(draft));
         records.current[key] = structuredClone(draft);
@@ -1050,20 +1064,26 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     }
   }
   async function applyReal() {
-    if (!reviewedPlan || !saveStateConfirmed) return;
+    if ((review?.kind !== "edit" && review?.kind !== "delete") || !review.confirmed || backendBusy) return;
     setBackendBusy(true);
     try {
-      requireCurrentRecord();
-      const receipt = await saveSession!.commit(reviewedPlan);
-      setReview(false);
-      setReviewedPlan(null);
+      const source = requireCurrentRecord();
+      if (source.snapshot_id !== review.snapshotId || (review.kind === "delete" &&
+          review.selection.identity !== deletionSelection(source, deleteSlots, current.saveEntry?.slot_index).identity)) {
+        setReview(null);
+        throw Error("SAVE_VIEW_STALE");
+      }
+      const receipt = await saveSession!.commit(review.planId);
+      setReview(null);
       // A warning never means "not written": do not invite a second write.
       setMessage(
         receipt.commit_status === "committed_with_warning"
           ? `修改已写入存档，但有警告：${receipt.warning || "请核对操作回执"}。请勿重复写入。`
           : receipt.commit_status === "committed"
             ? "修改已写入存档。"
-            : "写入结果尚未确认，请核对操作回执。",
+            : receipt.commit_status === "not_committed"
+              ? "已确认：上次写入没有写进存档，存档保持原样，已解锁。"
+              : "写入结果尚未确认，请核对操作回执。",
       );
       if (receipt.commit_status.startsWith("committed"))
         await saveSession!.refresh();
@@ -1073,36 +1093,28 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
       setBackendBusy(false);
     }
   }
-  async function prepareDelete() {
-    try { requireCurrentRecord(); }
-    catch (error) { setMessage(errorText(error)); return; }
-    const targets = deleteSlots.length ? deleteSlots : current.saveEntry ? [current.saveEntry.slot_index] : [];
-    const locked = inventory.filter(
-      (s) => s.saveEntry && targets.includes(s.saveEntry.slot_index) && s.saveEntry.locked,
-    ).length;
-    if (locked && !deleteLockedConfirmed) {
-      setDeleteLockedPrompt(locked);
-      return;
-    }
-    setDeleteLockedPrompt(0);
-    setDeleteLockedConfirmed(false);
-    setBackendBusy(true);
+  async function prepareDelete(consent?: DeleteSelection) {
+    if (backendBusy || saveSession?.getSnapshot().busy) return;
+    const epoch = ++deleteEpoch.current;
+    const identity = draftIdentity.current;
+    setReview(null);
+    setDeleteWarning(null);
     try {
-      if (!current.saveEntry) return;
       const source = requireCurrentRecord();
-      const identity = draftIdentity.current;
-      const plan = await saveSession!.prepareDelete(
-        (deleteSlots.length ? deleteSlots : [current.saveEntry.slot_index]) as [
-          number,
-          ...number[],
-        ],
-        source,
-      );
-      if (identity !== draftIdentity.current) return;
-      setReviewedPlan(plan.plan_id);
-      setReview(true);
-      setSaveStateConfirmed(false);
-      setMessage(`将删除 ${deleteSlots.length || 1} 张绘卷，请核对后确认。`);
+      const selection = deletionSelection(source, deleteSlots, current.saveEntry?.slot_index);
+      if (selection.targets.some(t => t.locked) && consent?.identity !== selection.identity) {
+        setDeleteWarning(selection);
+        return;
+      }
+      setBackendBusy(true);
+      setMessage("");
+      const plan = await saveSession!.prepareDelete(selection.slots, source);
+      if (epoch !== deleteEpoch.current || identity !== draftIdentity.current ||
+          !ownsCurrentRecord(saveSession!.getSnapshot().inventory)) {
+        await saveSession!.discardIfOwned(plan.plan_id, source.snapshot_id);
+        return;
+      }
+      setReview({kind:"delete", selection, planId:plan.plan_id, snapshotId:source.snapshot_id, confirmed:false});
     } catch (error) {
       setMessage(errorText(error));
     } finally {
@@ -1136,8 +1148,9 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
                     aria-label={"选择删除栏位" + (s.saveEntry.slot_index + 1)}
                     checked={deleteSlots.includes(s.saveEntry.slot_index)}
                     onChange={(e) => {
-                      setReview(false);
-                      setReviewedPlan(null);
+                      deleteEpoch.current++;
+                      setReview(null);
+                      setDeleteWarning(null);
                       const slot = s.saveEntry!.slot_index;
                       setDeleteSlots(
                         e.target.checked
@@ -1197,6 +1210,61 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
         </div>
     );
   }
+  const confirmation = review && (
+    <div className="editor-prompt" ref={reviewPrompt} role="region" aria-label="确认修改">
+      <h3>确认修改</h3>
+      {review.kind === "delete" ? <>
+        {saveState?.selected && <strong>{localizeFormat("存档 {slot}", {slot:saveState.selected.save_slot+1})}</strong>}
+        <p>{localizeFormat("删除以下 {count} 张绘卷？", {count:review.selection.targets.length})}</p>
+        <DeleteTargets selection={review.selection} />
+      </> : <p>{review.kind === "preview" ? `本次将应用 ${changes.length} 项变化。`
+        : review.kind === "live"
+          ? `已核对 ${changes.length} 项变化，已自动备份存档，尚未写入游戏。请在右侧“确认修改”中确认后写入。`
+          : `已核对 ${changes.length} 项变化，尚未写入存档。请在右侧“确认修改”中确认后写入。`}</p>}
+      {review.kind === "live" ? (
+        <button disabled={backendBusy} onClick={() => void applyLive()}>
+          确认写入游戏
+        </button>
+      ) : review.kind !== "preview" ? (
+        <>
+          <label>
+            <input
+              type="checkbox"
+              checked={review.confirmed}
+              onChange={(e) => setReview({...review, confirmed:e.target.checked})}
+            />
+            {"游戏已回到标题界面"}
+          </label>
+          <button
+            disabled={!review.confirmed || backendBusy || !!saveState?.busy}
+            onClick={() => void applyReal()}
+          >
+            确认写入存档
+          </button>
+          <button disabled={backendBusy || !!saveState?.busy} onClick={async () => {
+            try {
+              await saveSession!.discardIfOwned(review.planId, review.snapshotId);
+              setReview(null);
+              setMessage("");
+            } catch (error) {
+              setMessage(errorText(error));
+            }
+          }}>取消</button>
+        </>
+      ) : (
+        <button
+          onClick={() => {
+            setSaved(structuredClone(draft));
+            records.current[recordKey(current)] = structuredClone(draft);
+            setReview(null);
+            setMessage("修改已应用到本次预览。");
+          }}
+        >
+          应用到预览
+        </button>
+      )}
+    </div>
+  );
   return <EditorView visible={visible} snapshot={saveState?.inventory?.snapshot_id} render={() => {
   if (!visible) {
     const entries = saveState?.inventory?.entries;
@@ -1273,11 +1341,12 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
             定位游戏里选中的绘卷
           </button>
         )}
-        {deleteLockedPrompt > 0 && (
+        {deleteWarning && (
           <div className="editor-prompt" role="alert">
-            要删除的绘卷里有 {deleteLockedPrompt} 张在游戏里加了保护。确定仍要删除吗？
-            <button onClick={() => setDeleteLockedConfirmed(true)}>仍然删除</button>
-            <button onClick={() => setDeleteLockedPrompt(0)}>取消</button>
+            要删除的绘卷里有 {deleteWarning.targets.filter(t=>t.locked).length} 张在游戏里加了保护。确定仍要删除吗？
+            <DeleteTargets selection={deleteWarning} lockedOnly />
+            <button disabled={backendBusy || !!saveState?.busy} onClick={() => void prepareDelete(deleteWarning)}>仍然删除</button>
+            <button onClick={() => setDeleteWarning(null)}>取消</button>
           </div>
         )}
         <button
@@ -1350,7 +1419,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
                     value={draft[k]}
                     onChange={(e) => {
                       setDraft({ ...draft, [k]: e.target.value });
-                      setReview(false);
+                      setReview(null);
                     }}
                   />
                 </label>
@@ -1792,7 +1861,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
             onClick={() => {
               setDraft(structuredClone(saved));
               if (pc30001) setMessage("");
-              setReview(false);
+              setReview(null);
             }}
           >
             放弃修改
@@ -1807,6 +1876,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
         {editorNotice}
       </section>
       <aside className="editor-review">
+        {review?.kind === "delete" && confirmation}
         <h2>修改预览</h2>
         <p>绘卷 ID {draft.seed}</p>
         {custom && <>
@@ -1879,45 +1949,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
         ) : (
           <p>选择词条或修改基础信息，即可在这里核对。</p>
         )}
-        {review && (
-          <div className="editor-prompt" ref={reviewPrompt} role="region" aria-label="确认修改">
-            <h3>确认修改</h3>
-            <p>{desktop ? message : `本次将应用 ${changes.length} 项变化。`}</p>
-            {desktop && writeMode === "live" && livePlan ? (
-              <button disabled={backendBusy} onClick={() => void applyLive()}>
-                确认写入游戏
-              </button>
-            ) : desktop ? (
-              <>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={saveStateConfirmed}
-                    onChange={(e) => setSaveStateConfirmed(e.target.checked)}
-                  />
-                  {"游戏已回到标题界面"}
-                </label>
-                <button
-                  disabled={!saveStateConfirmed || !reviewedPlan || backendBusy}
-                  onClick={() => void applyReal()}
-                >
-                  确认写入存档
-                </button>
-              </>
-            ) : (
-              <button
-                onClick={() => {
-                  setSaved(structuredClone(draft));
-                  records.current[recordKey(current)] = structuredClone(draft);
-                  setReview(false);
-                  setMessage("修改已应用到本次预览。");
-                }}
-              >
-                应用到预览
-              </button>
-            )}
-          </div>
-        )}
+        {review?.kind !== "delete" && confirmation}
         <p className="editor-boundary">
           {desktop
             ? writeMode === "live"

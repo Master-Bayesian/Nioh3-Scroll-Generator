@@ -1,0 +1,9 @@
+[
+  {"name":"transfer-consent","overrides":{"BindConsent":false},"expected":"Invariant SameConsent is violated"},
+  {"name":"late-prepare","overrides":{"BindReply":false},"expected":"Invariant SameSelection is violated"},
+  {"name":"overwrite-with-status","overrides":{"KeepReview":false},"expected":"Invariant AccurateReview is violated"},
+  {"name":"reuse-live-plan","overrides":{"RouteByReview":false},"expected":"Invariant ReviewedRoute is violated"},
+  {"name":"discard-successor","overrides":{"ScopeDiscard":false},"expected":"Invariant OtherOwnerSurvives is violated"},
+  {"name":"lose-stop-on-empty","overrides":{"KeepStop":false},"expected":"Invariant CanStop is violated"},
+  {"name":"restore-withdrawn-consent","overrides":{"WithdrawFirst":false},"expected":"Invariant NoSubmissionAfterDiscard is violated"}
+]

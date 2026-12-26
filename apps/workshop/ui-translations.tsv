@@ -137,6 +137,8 @@ R5 · 橙色	R5 · Orange	R5 · 橙
 ⌕ 开始搜索	⌕ Search	⌕ 検索開始
 下一批 →	Next batch →	次の結果 →
 取消	Cancel	キャンセル
+未能取消核对计划。没有提交写入，请重试取消。	The plan could not be discarded. No write was submitted. Try discarding it again.	確認したプランを取り消せませんでした。書き込みは送信されていません。もう一度取り消してください。
+重试取消	Retry discard	取消を再試行
 已知绘卷 ID	Known scroll ID	既知の絵巻ID
 已知绘卷ID	Known scroll ID	既知の絵巻ID
 输入种子，单点查看	Enter seed to preview	シードを入力して確認
@@ -2862,6 +2864,9 @@ R5 初版	R5 First clear	R5 初版
 当前存档库存未完整核实，为确保安全已阻止写入配装。	Inventory coverage is incomplete for this save; loadout write was blocked for safety.	セーブの所持品範囲を完全に確認できないため、安全のため書き込みを中止しました。
 配装操作未完成，请重新读取后再试。	Loadout operation incomplete. Reload and try again.	操作が完了しませんでした。再読み込みしてお試しください。
 存档 {slot}	Save slot {slot}	セーブ枠{slot}
+档案 {profile} · 存档 {slot}	Profile {profile} · Slot {slot}	プロフィール{profile} · セーブ枠{slot}
+栏位 {slot} · 绘卷 ID {seed}	Slot {slot} · Scroll ID {seed}	枠{slot} · 絵巻ID {seed}
+删除以下 {count} 张绘卷？	Delete these scrolls ({count})?	次の絵巻を削除しますか（{count} 枚）？
 未命名	Unnamed	名前なし
 日期未知	Date unavailable	日付不明
 查看词条	View effects	特殊効果を確認

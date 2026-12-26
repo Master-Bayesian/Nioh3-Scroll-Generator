@@ -193,7 +193,7 @@ test("direct equip counts actual clears by style and bank, including a core-only
 
 const reference = { save_id: target.save_id, account_id: "test", path: "fixture", save_slot: 0 };
 const deletePlan: SavePlan = { kind: "delete", plan_id: "intent", save_id: target.save_id,
-  source_sha256: target.source_sha256, expires_in_seconds: 60, preview: {} };
+  source_sha256: target.source_sha256, expires_in_seconds: 60, preview: {slots:[0]} };
 const refusal = { code: "SAVE_PRE_INTENT_REFUSED", message: "Could not read the selected save" };
 const failedCommit: PublicOperationJob = { job_id: "commit-job", kind: "save.commit", state: "failed",
   sequence: 2, cancellable: false, progress: null, result: null, error: refusal };

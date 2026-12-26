@@ -381,6 +381,9 @@ html .editor-review .scroll .effect-line{height:auto;min-height:34px;border-bott
 html .editor-bottom{background:transparent;border:0}
 html .editor-notice,html .temporary-warning{border-radius:12px}
 .editor-empty .temporary-recovery{display:flex;flex-wrap:wrap;gap:8px;margin-block:12px}
+.editor-prompt .delete-targets{margin:8px 0;padding:0;list-style:none;max-height:22vh;overflow-y:auto;overflow-wrap:anywhere}
+.editor-prompt .delete-targets li{padding:3px 0;font-variant-numeric:tabular-nums}
+.editor-prompt .delete-targets strong{display:inline-block;margin-inline-end:6px}
 html .backup-page section,html .backup-page .module,html .character-list,html .character-side{background:var(--a-card);border:1px solid var(--a-line);border-radius:18px;box-shadow:var(--a-shadow)}
 html table{border-collapse:separate;border-spacing:0}
 html th{color:var(--a-text2);font-weight:600;background:var(--a-fill)}

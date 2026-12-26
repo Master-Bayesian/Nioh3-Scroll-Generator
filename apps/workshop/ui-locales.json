@@ -556,6 +556,14 @@
       "Cancel",
       "キャンセル"
     ],
+    "未能取消核对计划。没有提交写入，请重试取消。": [
+      "The plan could not be discarded. No write was submitted. Try discarding it again.",
+      "確認したプランを取り消せませんでした。書き込みは送信されていません。もう一度取り消してください。"
+    ],
+    "重试取消": [
+      "Retry discard",
+      "取消を再試行"
+    ],
     "已知绘卷 ID": [
       "Known scroll ID",
       "既知の絵巻ID"
@@ -11451,6 +11459,18 @@
     "存档 {slot}": [
       "Save slot {slot}",
       "セーブ枠{slot}"
+    ],
+    "档案 {profile} · 存档 {slot}": [
+      "Profile {profile} · Slot {slot}",
+      "プロフィール{profile} · セーブ枠{slot}"
+    ],
+    "栏位 {slot} · 绘卷 ID {seed}": [
+      "Slot {slot} · Scroll ID {seed}",
+      "枠{slot} · 絵巻ID {seed}"
+    ],
+    "删除以下 {count} 张绘卷？": [
+      "Delete these scrolls ({count})?",
+      "次の絵巻を削除しますか（{count} 枚）？"
     ],
     "未命名": [
       "Unnamed",

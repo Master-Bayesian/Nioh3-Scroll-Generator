@@ -80,6 +80,7 @@ const bundle = await build({
     setUiLocale(window.language);
     window.t = localize;
     window.reloadInventory = () => saveSession.refresh();
+    window.saveState = () => saveSession.getSnapshot();
     createRoot(document.getElementById('root')).render(<Editor cart={[]}/>);
   `},
   outdir:output, bundle:true, write:false, minify:true, format:'esm', platform:'browser',
@@ -96,6 +97,7 @@ const pageHtml = '<!doctype html><meta charset="utf-8"><style>'+css+'</style>'+
 function bridge({language,theme,available,seed,preview}) {
   addEventListener('DOMContentLoaded',()=>document.documentElement.dataset.theme = theme);
   localStorage.setItem('nioh3-ui-locale',language);
+  localStorage.setItem('nioh3-last-save','fixture');
   window.language=language;
   window.available=available;
   const state=window.fixture={commands:[],rejected:[],status:'stopped',generation:1};
@@ -104,7 +106,8 @@ function bridge({language,theme,available,seed,preview}) {
   const entry=i=>({
     slot_index:i,record_hex:'23d5'+'00'.repeat(13)+'02'+'00'.repeat(170)+String(i).padStart(2,'0'),
     header:{seed:seed+i,level:200,playthrough:5,rarity:4,transfer_count:0},
-    effects,derived:{initial_challenge_capacity:5,remaining_challenge_attempts:5,recommended_displayed_level:750},
+    locked:!!state.locked?.includes(i),
+    effects,derived:{initial_challenge_capacity:5,remaining_challenge_attempts:5,recommended_displayed_level:750,recommended_raw_level:1000},
   });
   const status=()=>({override_state:state.status,hit_count:state.hits??0,pending_remote_calls:state.pending??0,
     safe_to_shutdown:state.status==='stopped',error:state.cached?'cached':null});
@@ -122,14 +125,30 @@ function bridge({language,theme,available,seed,preview}) {
   };
   window.operations={
     current:async()=>({job:null,busy:false}),
+    prepareScrollEdit:async()=>({count_edit:{operation_id:'live-only',plan_digest:'live-edit',state:'prepared'}}),
     execute:async command=>{
       const {method,params}=command;
       state.commands.push(structuredClone(command));
       switch(method) {
-        case 'save.discover':return {saves:[{save_id:'fixture',account_id:'1',path:'fixture',save_slot:1}]};
+        case 'save.discover': {
+          const owner={save_id:'fixture',account_id:'123456789',path:'fixture',save_slot:1,
+            summary:{playthrough:5,character_level:180,saved_at_unix:1798243200,play_time_seconds:3660}};
+          const saves=[owner,{...owner,save_id:'different-slot',save_slot:2},
+            {...owner,save_id:'different-profile',account_id:'987654321'}];
+          return {saves:state.reorder?saves.reverse():saves};
+        }
         case 'save.inventory':return {save_id:'fixture',snapshot_id:'fixture-'+state.generation,
           source_sha256:'a'.repeat(64),account_id:'1',empty_slots:2,entries:state.empty ? [] : [entry(0),entry(1)],highest_played:5};
         case 'save.operations':return {operations:[]};
+        case 'save.discard':
+          if(state.failDiscard){state.failDiscard=false;throw Error('Discard unavailable');}
+          return {discarded:true};
+        case 'save.prepare_delete':
+          if(state.holdDelete)await new Promise(done=>{state.releaseDelete=done;});
+          return {save_id:'fixture',source_sha256:'a'.repeat(64),kind:'delete',preview:{slots:params.slots},
+            expires_in_seconds:300,plan_id:'delete-'+params.slots.join('-')+'-'+state.commands.length};
+        case 'save.commit':
+          return {operation_id:params.plan_id,save_id:'fixture',commit_status:'not_committed',warning:null,details:{}};
         case 'runtime.menu_selection':
           await new Promise(done=>{state.located=done;});
           return {menu_open:true,container:'scroll',item_id:0xd523,slot_index:1};
@@ -455,9 +474,100 @@ try {
       assert.deepEqual(await page.evaluate(()=>window.fixture.commands.slice(-4).map(c=>c.method)),
         ['runtime.status','runtime.status','runtime.stop_override','runtime.stop_override']);
       await screenshot('empty-recovery');
+      await page.evaluate(async()=>{
+        Object.assign(window.fixture,{empty:false,badSeed:false,locked:[],holdDelete:true});
+        await window.reloadInventory();
+      });
+      const select=page.locator('.inventory-pane .save-select select');
+      const labels=()=>select.locator('option:not([value=""])').allTextContents();
+      const selectedLabel=()=>page.locator('.inventory-pane .save-select-face b').innerText();
+      const slots=page.locator('.inventory-item > input[type=checkbox]');
+      const requestDelete=page.locator('.inventory-pane > button').last();
+      const review=page.locator('.editor-review [role=region]');
+      const warning=page.locator('.inventory-pane .editor-prompt');
+      const commandsFor=method=>page.evaluate(m=>window.fixture.commands.filter(c=>c.method===m),method);
+      await slots.nth(1).check();
+      await requestDelete.click();
+      await page.waitForFunction(()=>!!window.fixture.releaseDelete);
+      await slots.nth(1).uncheck();
+      await slots.nth(0).check();
+      await page.evaluate(()=>window.fixture.releaseDelete());
+      await page.waitForFunction(()=>!window.saveState().busy);
+      await page.waitForFunction(()=>!document.querySelector('.inventory-pane > button:last-child')?.disabled);
+      assert.equal(await review.count(),0,'a stale reply cannot open an actionable review');
+      assert.equal(await page.evaluate(()=>window.saveState().plan),null);
+      assert.equal((await commandsFor('save.discard')).length,1);
+      assert.equal((await commandsFor('save.commit')).length,0);
+      const beforeLabels=await labels();
+      assert.equal(new Set(beforeLabels).size,3);
+      assert.doesNotMatch(beforeLabels.join(' '),/123456789|987654321|fixture/);
+      const selectedBefore=await selectedLabel();
+      await page.evaluate(()=>{window.fixture.reorder=true;});
+      await page.locator('.inventory-pane .save-picker > button').first().click();
+      await page.waitForFunction(()=>document.querySelector('.inventory-pane select')?.options[1].value==='different-profile');
+      assert.deepEqual(await labels(),beforeLabels.reverse());
+      assert.equal(await selectedLabel(),selectedBefore);
+      assert.equal(await select.inputValue(),'fixture');
+      await page.evaluate(async()=>{
+        Object.assign(window.fixture,{holdDelete:false,locked:[0,1]});
+        await window.reloadInventory();
+      });
+      await slots.nth(1).check();
+      await requestDelete.click();
+      assert.match(await warning.innerText(),new RegExp(String(seed+1)));
+      await slots.nth(1).uncheck();
+      await slots.nth(0).check();
+      assert.equal(await warning.count(),0);
+      assert.equal((await commandsFor('save.prepare_delete')).length,1);
+      await requestDelete.click();
+      assert.match(await warning.innerText(),new RegExp(String(seed)));
+      await slots.nth(1).check();
+      assert.equal(await warning.count(),0);
+      await requestDelete.click();
+      await warning.locator('button').first().click();
+      await review.locator('input').check();
+      const immutable=await review.innerText();
+      assert.ok(immutable.includes(String(seed)) && immutable.includes(String(seed+1)));
+      if (!await section.evaluate(el=>el.open)) await section.locator('summary').click();
+      await mode.click();
+      await section.locator('.temporary-fields > div').first().locator('button').last().click();
+      assert.equal(await review.innerText(),immutable);
+      assert.ok(await review.locator('input').isChecked());
+      const box=await review.boundingBox();
+      assert.ok(box && box.y>=0 && box.y+box.height<=page.viewportSize().height,JSON.stringify(box));
+      await screenshot('delete-review');
+      await page.evaluate(()=>{window.fixture.failDiscard=true;});
+      await slots.nth(1).uncheck();
+      const retry=page.locator('.inventory-pane .save-picker [role=alert] button').first();
+      await retry.waitFor();
+      assert.equal(await review.count(),0);
+      await retry.click();
+      await page.waitForFunction(()=>!window.saveState().busy && !window.saveState().plan);
+      await requestDelete.click();
+      await warning.locator('button').first().click();
+      await review.locator('button').last().click();
+      await page.waitForFunction(()=>!window.saveState().busy && !window.saveState().plan);
+      assert.equal(await review.count(),0);
+      await page.evaluate(async()=>{window.fixture.locked=[];await window.reloadInventory();});
+      // A live edit review and a subsequent save deletion have different owners.
+      await page.locator('.editor-write-mode button').first().click();
+      const basics=page.locator('.editor-basics');
+      if (!await basics.evaluate(el=>el.open)) await basics.locator('summary').click();
+      await basics.locator('.editor-marks input').last().check();
+      await page.locator('.editor-bottom button').last().click();
+      await review.waitFor();
+      assert.equal(await review.locator('input').count(),0);
+      await requestDelete.click();
+      await review.locator('input').check();
+      const planId=await page.evaluate(()=>window.saveState().plan.plan_id);
+      await review.locator('button').first().click();
+      await page.waitForFunction(()=>!window.saveState().busy && !!window.saveState().receipt);
+      assert.deepEqual((await commandsFor('save.commit')).map(c=>c.params.plan_id),[planId]);
+      assert.deepEqual((await commandsFor('save.prepare_delete')).map(c=>c.params.slots),[[1],[0,1],[0],[0]]);
+      assert.equal((await commandsFor('runtime.count_execute')).length,0);
       assert.deepEqual(await page.evaluate(()=>window.fixture.rejected),[]);
       assert.deepEqual(errors,[]);
-      proof.push({language,theme,width,available,layout,commands,featuredPresets:true,variantWarning:true,perSlotLevels:true,levelUndo:true,nativeAndFullGrowth:true,submissions:6,emptyRecovery:true,standardMismatchRejected:true,staleCursorIgnored:true,draftPreserved:true,partialReplacementReported:true,staleRejected:true,unknownStartRejected:true,unknownStopRejected:true,latePreviewRejected:true,badSeedRejected:true});
+      proof.push({language,theme,width,available,layout,commands,featuredPresets:true,variantWarning:true,perSlotLevels:true,levelUndo:true,nativeAndFullGrowth:true,submissions:6,emptyRecovery:true,standardMismatchRejected:true,staleCursorIgnored:true,draftPreserved:true,reviewAndSelectionBound:true,duplicateSaveLabelsDistinct:true,partialReplacementReported:true,staleRejected:true,unknownStartRejected:true,unknownStopRejected:true,latePreviewRejected:true,badSeedRejected:true});
     } catch (error) {
       await screenshot('failure');
       console.error(language,errors,await page.evaluate(()=>[window.counts,window.fixture.commands.map(c=>c.method),
