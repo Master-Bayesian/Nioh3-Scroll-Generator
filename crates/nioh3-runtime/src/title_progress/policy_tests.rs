@@ -99,7 +99,7 @@ fn aggregate_guard_budget_matches_selected_witness_at_8192_and_8193() {
             .unwrap();
         let base = policy_for_build(build, &rows, B).unwrap();
         let plan = base.plan(1).unwrap();
-        let cost = defeat.checks.len() + claims.witness(&m, &plan).unwrap().checks.len();
+        let cost = defeat.checks().len() + claims.witness(&m, &plan).unwrap().checks.len();
         let world = 8192 - cost;
         assert_eq!(MAX_DISPATCH_GUARDS, 8192);
         let test = |n| {
@@ -308,7 +308,7 @@ fn catalog_groups_and_priority() {
     assert_eq!(zero_plan["current"], "0");
     assert_eq!(zero_plan["target"], "1");
     assert!(valid_plan(&zero_plan));
-    // Absent defeat row remains strictly fail-closed.
+    // A legacy capability cannot admit a miss.
     rows[0].availability = Availability::Absent;
     rows[0].count = None;
     assert_eq!(policy(&rows, B).unwrap_err(), Reason::Absent);
@@ -438,4 +438,129 @@ fn overdue_acquired_fame_and_point_caps() {
         policy(&group(0, 805, 9), Budget { earned: 1950, ..B }).unwrap_err(),
         Reason::Reward
     );
+}
+
+fn absent_policy(build: PlayerBuild, rows: &[Title]) -> Result<TitleEditPolicy<'_>, Reason> {
+    let ids = rows.iter().map(|s| s.id).collect::<Vec<_>>();
+    TitleEditPolicy::for_group(
+        build,
+        rows.iter().collect(),
+        Some(&ids),
+        &ids.iter().copied().collect(),
+        Some(B),
+        WriterCapability::OrdinaryDefeatInsertionAndEvent,
+        false,
+    )
+}
+
+fn absent_group(build: PlayerBuild, key: u32) -> Vec<Title> {
+    let mut rows = group_for_build(build, 2, key, 0);
+    for row in &mut rows {
+        row.availability = Availability::Absent;
+        row.count = None;
+    }
+    rows
+}
+
+#[test]
+fn absent_defeat_requires_verified_origin_and_canonical_bounded_target() {
+    for build in [PlayerBuild::Pc30002, PlayerBuild::Pc30101] {
+        for (id, key, threshold, fame, maximum) in [
+            (58566, 18445, 1, 16, 1),
+            (8327, 41535, 2, 17, 2),
+            (17017, 61450, 10, 24, 3),
+        ] {
+            let mut rows = absent_group(build, key);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(
+                (rows[0].id, rows[0].threshold, rows[0].fame),
+                (id, threshold, fame)
+            );
+            let candidate = absent_policy(build, &rows).unwrap();
+            assert_eq!(candidate.origin, CounterOrigin::AbsentDefeat);
+            assert_eq!(candidate.limit, maximum);
+            assert_eq!(candidate.plan(0), Err(ReviewError::NotIncreasing));
+            assert_eq!(candidate.plan(maximum + 1), Err(ReviewError::TargetLimit));
+            for target in 1..=maximum {
+                let mut plan = candidate.plan(target).unwrap();
+                assert_eq!(plan["current"], "0");
+                assert_eq!(
+                    plan["fame_delta"],
+                    if target == u64::from(threshold) {
+                        fame
+                    } else {
+                        0
+                    }
+                );
+                plan["review_id"] = json!("e".repeat(64));
+                assert!(valid_plan_for_build(build, &plan));
+                for bad in ["0", "01", "+1", "4", "18446744073709551616"] {
+                    plan["target"] = json!(bad);
+                    assert!(!valid_plan_for_build(build, &plan));
+                }
+            }
+            assert_eq!(
+                absent_policy(PlayerBuild::Pc202, &rows).unwrap_err(),
+                Reason::Absent
+            );
+            rows[0].count = Some(0);
+            assert_eq!(absent_policy(build, &rows).unwrap_err(), Reason::Counter);
+            rows[0].availability = Availability::Present;
+            assert_eq!(
+                absent_policy(build, &rows).unwrap().origin,
+                CounterOrigin::Existing { current: 0 }
+            );
+            rows.push(absent_group(build, key).remove(0));
+            rows[1].id += 1;
+            assert_eq!(absent_policy(build, &rows).unwrap_err(), Reason::Counter);
+            rows.remove(0);
+            rows[0].key = 0;
+            assert_eq!(absent_policy(build, &rows).unwrap_err(), Reason::Counter);
+        }
+    }
+}
+
+#[test]
+fn absent_defeat_claim_insertion_is_independent_and_only_trims_award_steps() {
+    let at = 0x200300000 + DEFEAT_MAP_OFFSET;
+    for build in [PlayerBuild::Pc30002, PlayerBuild::Pc30101] {
+        let rows = absent_group(build, 41535);
+        let (mut m, index, claims) = map_fixture(build, 8, &[], &[]);
+        let table = DefeatTable::read(&m, &m, at, &index).unwrap();
+        let fixed = table.cost();
+        let cap = |m: &crate::title_progress::tests::SparseMemory, n| {
+            let mut budget = DispatchBudget::new(m, m, &index, &claims, n);
+            budget.absent = Some(&table);
+            absent_policy(build, &rows)?
+                .with_dispatch_limits(&budget)
+                .map(|p| p.limit)
+        };
+        assert_eq!(
+            cap(
+                &m,
+                MAX_DISPATCH_GUARDS - fixed - index.claim_map.insertion_cost()
+            ),
+            Ok(2)
+        );
+        assert_eq!(
+            cap(
+                &m,
+                MAX_DISPATCH_GUARDS - fixed - index.claim_map.insertion_cost() + 1
+            ),
+            Ok(1)
+        );
+        assert_eq!(
+            cap(&m, MAX_DISPATCH_GUARDS - fixed - MAP_HEADER_GUARDS),
+            Ok(1)
+        );
+        assert_eq!(
+            cap(&m, MAX_DISPATCH_GUARDS - fixed - MAP_HEADER_GUARDS + 1),
+            Err(Reason::Eligibility)
+        );
+        m.read_only = Some(index.claim_map.sentinel + 8);
+        assert_eq!(cap(&m, 8), Ok(1));
+        m.read_only = Some(at + 8);
+        assert!(DefeatTable::read(&m, &m, at, &index).is_err());
+        assert!(index.check_insertion(&m, &m).is_ok());
+    }
 }

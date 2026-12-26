@@ -6,7 +6,7 @@ import React, { useEffect, useRef } from "react";
 import { localize, localizeFormat } from "./presentation";
 import { titleMutationError } from "./public-errors";
 import {
-  canSubmit, group, predictedAward, shortcut, validTarget,
+  canSubmit, effectiveCurrent, group, predictedAward, shortcut, validTarget,
   type Editing, type Projection, type TitleEvent, type TitleState,
 } from "./title-progress-model";
 
@@ -52,6 +52,7 @@ export function TitleProgressEditor({ state, dispatch, submit, name, blocked }: 
   const input = useRef<HTMLInputElement>(null), heading = useRef<HTMLHeadingElement>(null);
   const composing = useRef(false);
   const { row, target } = state;
+  const current = effectiveCurrent(row);
   const siblings = group(state), hint = shortcut(row, siblings);
   const reviewing = state.kind === "Reviewing";
   const plan = state.kind === "Previewing" ? undefined : state.plan;
@@ -98,14 +99,16 @@ export function TitleProgressEditor({ state, dispatch, submit, name, blocked }: 
     <h5 id="title-editor-heading" ref={heading} tabIndex={-1}>
       {localize(reviewing ? "核对称号进度" : "提高进度")} · {name(row.id)}
     </h5>
+    {row.availability === "absent" && <p id="title-insertion">{localize("首次提高进度时，将创建该敌人的讨伐记录，次数从 0 开始计算。")}</p>}
     {!reviewing && <>
       <p id="title-range">{localizeFormat("当前 {current} · 目标值 {threshold} · 可输入 {min}–{max} · 关联 {count} 个称号", {
-        current:row.count, threshold:row.threshold, min:String(BigInt(row.count)+1n), max:row.max_target, count:siblings.length,
+        current, threshold:row.threshold, min:String(BigInt(current)+1n), max:row.max_target, count:siblings.length,
       })}</p>
       <div className="title-actions">
         <label>{localize("目标进度")}
           <input ref={input} type="text" inputMode="numeric" value={target} disabled={blocked}
-            aria-describedby="title-range title-validation" aria-invalid={!!target && invalid && !composing.current}
+            aria-describedby={row.availability === "absent" ? "title-insertion title-range title-validation" : "title-range title-validation"}
+            aria-invalid={!!target && invalid && !composing.current}
             onCompositionStart={event => { composing.current = true; change(event.currentTarget.value); }}
             onCompositionEnd={event => { composing.current = false; change(event.currentTarget.value); }}
             onKeyDown={event => {

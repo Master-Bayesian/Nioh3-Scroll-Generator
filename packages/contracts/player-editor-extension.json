@@ -3436,6 +3436,129 @@
                       "max_target",
                       "max_delta"
                     ]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4294967295
+                      },
+                      "category_id": {
+                        "type": "integer",
+                        "enum": [
+                          50152,
+                          19338,
+                          41583,
+                          29207,
+                          60307,
+                          1486,
+                          18917,
+                          50326,
+                          41813
+                        ]
+                      },
+                      "kind": {
+                        "const": 2
+                      },
+                      "key": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 4294967295
+                      },
+                      "count": {
+                        "const": null
+                      },
+                      "availability": {
+                        "const": "absent"
+                      },
+                      "threshold": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 4294967295
+                      },
+                      "fame": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4294967295
+                      },
+                      "acquisition": {
+                        "enum": [
+                          "acquired",
+                          "unacquired",
+                          "absent"
+                        ]
+                      },
+                      "editable": {
+                        "const": true
+                      },
+                      "read_only_reason": {
+                        "const": null
+                      },
+                      "max_target": {
+                        "enum": [
+                          "1",
+                          "2",
+                          "3"
+                        ]
+                      },
+                      "max_delta": {
+                        "enum": [
+                          "1",
+                          "2",
+                          "3"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "category_id",
+                      "kind",
+                      "key",
+                      "count",
+                      "availability",
+                      "threshold",
+                      "fame",
+                      "acquisition",
+                      "editable",
+                      "read_only_reason",
+                      "max_target",
+                      "max_delta"
+                    ],
+                    "oneOf": [
+                      {
+                        "properties": {
+                          "max_target": {
+                            "const": "1"
+                          },
+                          "max_delta": {
+                            "const": "1"
+                          }
+                        }
+                      },
+                      {
+                        "properties": {
+                          "max_target": {
+                            "const": "2"
+                          },
+                          "max_delta": {
+                            "const": "2"
+                          }
+                        }
+                      },
+                      {
+                        "properties": {
+                          "max_target": {
+                            "const": "3"
+                          },
+                          "max_delta": {
+                            "const": "3"
+                          }
+                        }
+                      }
+                    ]
                   }
                 ]
               },

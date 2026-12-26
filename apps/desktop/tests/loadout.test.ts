@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { decodeShareCode, encodeLoadoutShareCode, encodeSingleItemShareCode } from "../src/loadout-share-code";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type {
@@ -10,6 +12,7 @@ import { isSavePreIntentRefusal, matchesInstalledSave, saveGateway, saveReceiptF
 import { OperationController, OperationJobFailureError } from "../src/operation-controller";
 import type { OperationsApi, ProtectedResult, PublicOperationJob } from "../src/operations-api";
 import {
+  bonusSets, rewardGroups, copyShareFrame, collectSets, combineRaw, effectKey, equipScope, importPermissions, legalityLabels, legalityReasons, shareErrors,
   canPrepare, canPrepareEquip, canPreparePreset, coverageText, defaultWriteMode,
   directEquipCounts, equipBlockerText, equipBlockers, equipPrepareParams, equipReviewBlockers, exclusionReasonText,
   exclusions, exportName, markerRepairedText, parseLoadoutPackage, portableText, presetBlockerText, presetBlockers, readCachedDrafts,
@@ -23,14 +26,14 @@ const review:LoadoutReview = {
   review_ref:"a".repeat(64),expires_in_seconds:20,blocked:false,unsupported:["r03"],unchanged:["r03"],
   eligible_families:["equipment","scroll"],counts:{matched:0,missing:2,eligible:2,ambiguous:0,storage:0},
   rows:[
-    {ref:"r01",status:"missing",exclusion:null,eligible:"equipment",choices:[],audit:"replayed"},
-    {ref:"r02",status:"missing",exclusion:null,eligible:"scroll",choices:[],audit:"replayed"},
-    {ref:"r03",status:"unsupported",exclusion:null,eligible:null,choices:[],audit:"unknown"},
+    {ref:"r01",status:"missing",exclusion:null,eligible:"equipment",choices:[],legality:"unknown_legality",legality_reasons:[],audit:"replayed"},
+    {ref:"r02",status:"missing",exclusion:null,eligible:"scroll",choices:[],legality:"unknown_legality",legality_reasons:[],audit:"replayed"},
+    {ref:"r03",status:"unsupported",exclusion:null,eligible:null,choices:[],legality:"unknown_legality",legality_reasons:[],audit:"unknown"},
   ],
   write_readiness:{
     empty_preset_slots:[0,1,2],occupied_positions_count:3,resolved_held_count:0,
     resolved_storage_count:0,resolved_scroll_count:0,already_locked_count:0,to_lock_count:0,
-    preset_ready:false,preset_blockers:["missing_items"],equip_ready:false,equip_blockers:["unsupported_feature"],
+    preset_ready:false,preset_blockers:["missing_items"],equip_all_ready:false,equip_all_blockers:["unsupported_feature"],equip_ready:false,equip_blockers:["unsupported_feature"],
   },
 };
 const checking:State = {phase:"checking",generation:1};
@@ -38,7 +41,7 @@ const reviewed = reduceLoadout(checking,{type:"review",generation:1,result:revie
 
 test("a new choice invalidates the token and retains intent until the matching generation returns",()=>{
   const uncertain:LoadoutReview = {...review,rows:[...review.rows,
-    {ref:"r04",status:"ambiguous",exclusion:null,eligible:null,choices:["a","b"],audit:"unknown"}]};
+    {ref:"r04",status:"ambiguous",exclusion:null,eligible:null,choices:["a","b"],legality:"unknown_legality",legality_reasons:[],audit:"unknown"}]};
   const initial = reduceLoadout(checking,{type:"review",generation:1,result:uncertain,now:0});
   assert.equal(canPrepare(initial,1),false);
   const next = reduceLoadout(initial,{type:"check",generation:2,family:"equipment"});
@@ -574,8 +577,8 @@ const presetReadyReview: LoadoutReview = {
   eligible_families: [],
   counts: { matched: 1, missing: 0, storage: 1, ambiguous: 0, eligible: 0 },
   rows: [
-    { ref: "r01", status: "equivalent_local_recipe", exclusion: null, eligible: null, choices: [], audit: "natural" },
-    { ref: "r02", status: "storage_only", exclusion: null, eligible: null, choices: [], audit: "natural" },
+    { ref: "r01", status: "equivalent_local_recipe", exclusion: null, eligible: null, choices: [], legality:"unknown_legality",legality_reasons:[],audit: "natural" },
+    { ref: "r02", status: "storage_only", exclusion: null, eligible: null, choices: [], legality:"unknown_legality",legality_reasons:[],audit: "natural" },
   ],
   write_readiness: {
     empty_preset_slots: [3, 7, 19],
@@ -587,7 +590,7 @@ const presetReadyReview: LoadoutReview = {
     to_lock_count: 1,
     preset_ready: true,
     preset_blockers: [],
-    equip_ready: false,
+    equip_all_ready:false,equip_all_blockers:["unsupported_feature"],equip_ready:false,
     equip_blockers: ["unsupported_feature"],
   },
 };
@@ -832,7 +835,7 @@ test("Module B Scope 1 is wired in Workshop UI, zero 氏族 remains, and export 
   const reviewSrc = readFileSync(new URL("../../workshop/LoadoutReview.tsx", import.meta.url), "utf8");
   const panelSrc = readFileSync(new URL("../../workshop/LoadoutPanel.tsx", import.meta.url), "utf8");
   const modelSrc = readFileSync(new URL("../../workshop/loadout-model.ts", import.meta.url), "utf8");
-  assert.match(panelSrc, /prepare_equip/);
+  assert.match(panelSrc, /importPermissions/);
   assert.match(reviewSrc, /prepareLoadoutEquip/);
   assert.match(modelSrc, /save\.prepare_loadout_equip/);
   for (const src of [reviewSrc, panelSrc, modelSrc]) {
@@ -1086,6 +1089,19 @@ test("Module B Scope 1: canPrepareEquip, equipBlockerText (3 locales), reduceLoa
   assert.equal(goodPlan.plan_id, "equip-plan-0");
   assert.equal(goodPlan.preview.loadout_equip.soul_cores_untouched, true);
   await session.discard();
+  const all = { ...request, equip_scope: "equipment_scrolls_and_cores" as const };
+  const expected = { ...counts, cores: { min: 1, max: 2 } };
+  const coreOnly = { ...equipPreviewFixture, equipment_changed: 0, scrolls_changed: 0, positions_written: 5,
+    soul_cores_untouched: false, soul_cores_changed: 1, prepared_onmyo_written: 2, serials_consumed: 2, seen_items_updated: 1 };
+  preview = coreOnly;
+  assert.equal((await session.prepareLoadoutEquip(target, all, expected)).preview.loadout_equip.soul_cores_untouched, false);
+  await session.discard();
+  await assert.rejects(session.prepareLoadoutEquip(target, request, expected));
+  for (const change of [{ positions_written: 4 }, { prepared_onmyo_written: 9 }, { soul_cores_changed: 3 },
+    { seen_items_updated: -1 }, { serials_consumed: 1.5 }, { soul_cores_untouched: true, equipment_changed: 1, positions_written: 3 }]) {
+    preview = { ...coreOnly, ...change };
+    await assert.rejects(session.prepareLoadoutEquip(target, all, expected));
+  }
   const empty = parseLoadoutPackage(JSON.stringify(emptyLoadout()));
   const active = structuredClone(empty);
   active.styles[0].positions[1].ref = "r01";
@@ -1169,4 +1185,111 @@ test("Wave 3D: markers_repaired notices, export filename helper, export error ma
 
   const css = readFileSync(new URL("../../workshop/loadout.css", import.meta.url), "utf8");
   assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, "loadout.css must not contain hex color literals");
+});
+
+test("Archive 17 Japanese labels cover every marker and reward, including alias-free groups", () => {
+  assert.equal(Object.keys(bonusSets).length, 103);
+  assert.equal(Object.keys(rewardGroups).length, 354);
+  const labels = [bonusSets, rewardGroups].map(table => Object.entries(table).map(([id, row]) => {
+    assert.ok(row["ja-JP"].trim());
+    assert.doesNotMatch(row["ja-JP"], /伤害|发动/);
+    return [id, row["ja-JP"]];
+  }));
+  // PC 3.1.1.0 archive_17 members 395, 678 and 321, joined by message ID.
+  assert.equal(createHash("sha256").update(JSON.stringify(labels)).digest("hex"),
+    "606dc00d8fc3dbf9086ee6454a8ed93c18bd343a27c52ec33ae162166ece149b");
+  assert.equal(rewardGroups[839]["ja-JP"], "冬月のダメージ");
+  assert.equal(rewardGroups[1903]["ja-JP"], "陰陽術発動動作短縮");
+});
+
+test("Manual copy preserves the decoded full loadout and item when clipboard access fails", async () => {
+  const pkg = parseLoadoutPackage(JSON.stringify(emptyLoadout()));
+  const item = { build: pkg.build, position: 0, record: {
+    ref: "r01", kind: "equipment", item_id: 171,
+    fields: { level: 200, rarity: 5, seed: 1, plus: 10, appearance_id: 171, quantity: 1, level_before_forge: 200,
+      familiarity: 0, hell: false, hell_skill: 0, enhanced_skill: 0, set_bonus_plus: false },
+    effects: [null, null, null, null, null, null, null], coverage: [],
+    audit: { status: "unverified", evidence_kind: "snapshot", reason_codes: ["local_audit_required"] },
+  } } satisfies Parameters<typeof encodeSingleItemShareCode>[0];
+  pkg.records.push(item.record);
+  pkg.styles[0].positions[0].ref = item.record.ref;
+  for (const [frame, expected] of [
+    [await encodeLoadoutShareCode(pkg), { kind: "loadout", package: pkg }],
+    [await encodeSingleItemShareCode(item), { kind: "item", ...item }],
+  ] as const) {
+    for (const clipboard of [undefined, { writeText: async () => { throw Error("Denied"); } }]) {
+      const result = await copyShareFrame(frame, clipboard);
+      assert.equal(result.kind, "manual");
+      assert.ok(result.frame === frame);
+      assert.deepEqual(await decodeShareCode(result.frame), expected);
+    }
+  }
+});
+
+test("Single item permissions suppress both writes, full scope requires capability and readiness", () => {
+  const caps = ["prepare_items", "prepare_preset", "prepare_equip", "prepare_equip_with_cores"];
+  assert.deepEqual(importPermissions(true, caps), {
+    allowPrepare: true, allowPreparePreset: false, allowPrepareEquip: false, allowPrepareEquipWithCores: false,
+  });
+  const full = { ...review, write_readiness: { ...review.write_readiness, equip_all_ready: true, equip_all_blockers: [] } };
+  assert.equal(equipScope(full, false), "equipment_and_scrolls");
+  assert.equal(equipScope(review, true), "equipment_and_scrolls");
+  const ready = { ...full, write_readiness: { ...full.write_readiness, equip_ready: true, equip_blockers: [] } };
+  const response = { type: "review", result: ready, now: 1, allowEquip: true, coreCap: true } as const;
+  const initial = reduceLoadout({ phase: "checking", generation: 0 }, { ...response, generation: 0 });
+  assert.equal(initial.phase, "reviewed");
+  assert.equal(initial.withCores, false);
+  assert.equal(equipPrepareParams("ref", equipScope(ready, initial.withCores)).equip_scope, "equipment_and_scrolls");
+  const checking = reduceLoadout(initial, { type: "check", generation: 1, family: initial.family, includeCores: true });
+  const optedIn = reduceLoadout(checking, { ...response, generation: 1 });
+  assert.equal(optedIn.phase, "reviewed");
+  assert.equal(equipPrepareParams("ref", equipScope(ready, optedIn.withCores)).equip_scope, "equipment_scrolls_and_cores");
+});
+
+test("Legality and share errors have complete translations and advisory status never removes eligibility", () => {
+  const messages = JSON.parse(readFileSync(new URL("../../workshop/ui-locales.json", import.meta.url), "utf8")).ui;
+  assert.deepEqual([legalityLabels, legalityReasons, shareErrors].map(m => Object.keys(m).length), [4, 18, 8]);
+  for (const key of Object.values({ ...legalityLabels, ...legalityReasons, ...shareErrors })) {
+    assert.ok(messages[key]?.every(Boolean), key);
+  }
+  for (const legality of Object.keys(legalityLabels) as (keyof typeof legalityLabels)[]) {
+    const result = { ...review, rows: review.rows.map(row => ({ ...row, legality })) };
+    const state = reduceLoadout({ phase: "checking", generation: 0 }, { type: "review", generation: 0, result, now: 0 });
+    assert.ok(canPrepare(state, 1));
+  }
+});
+
+test("Set banks preserve stronger duplicates, plus thresholds, Grace level scaling, aliases and maxima", () => {
+  const items = JSON.parse(readFileSync(new URL("../../workshop/item-sets.json", import.meta.url), "utf8")).items;
+  assert.equal(Object.keys(items).length, 407);
+  for (const id of [64913,8271,44243,24309,61968,1921,42722,14866]) assert.equal(items[id], undefined);
+  const gear = (id: number, item: number, level: number, plus = false, reduction = 0) => ({
+    kind: "equipment", item_id: item, fields: { level, set_bonus_plus: plus },
+    effects: [{ effect_id: id }, { effect_id: reduction }],
+  } as unknown as Parameters<typeof collectSets>[0][number]);
+  const bank = (...records: Parameters<typeof collectSets>[0]) => collectSets(records, new Map())[0];
+  const susano = bank(gear(52840, 1, 220, true), gear(52840, 1, 180));
+  assert.equal(susano.rewards[0].value, 334);
+  assert.equal(susano.plusCount, 0);
+  const reduced = bank(gear(52840, 1, 200, false, 39430), gear(52840, 2, 180, false, 21460));
+  assert.equal(reduced.displayCount, 3);
+  assert.equal(reduced.rewards[0].value, 340);
+  assert.equal(bank(...Array.from({ length: 8 }, (_, i) => gear(52840, i, 150))).total, 7);
+  assert.equal(collectSets([gear(29274, 24309, 200)], new Map()).length, 0);
+  const east = Object.keys(items).map(Number).filter(id => items[id] === 34437);
+  const warrior = (marked: number) => bank(...east.map((id, i) => gear(34437, id, 200, i < marked)));
+  assert.equal(warrior(1).rewards.some(t => t.plus_only), false);
+  assert.ok(warrior(6).rewards.some(t => t.plus_only && t.reward_group_id === 64986));
+  const members = Object.keys(items).map(Number).filter(id => items[id] === 29274);
+  const herald = (count: number, reduction = 0) => members.map((id, i) => gear(29274, id, 170, i < count, reduction));
+  assert.equal(bank(...herald(4)).rewards.some(t => t.plus_only), false);
+  assert.ok(bank(...herald(4, 21460)).rewards.some(t => t.plus_only && t.cross_style));
+  assert.ok(bank(...herald(5)).rewards.some(t => t.reward_group_id === 45013 && t.value === 0));
+  assert.equal(bank(...herald(0), gear(29274, members[0], 170, true)).plusCount, 0);
+  const duplicate = bank(...herald(0), gear(29274, members[0], 180, true), gear(29274, members[0], 200));
+  assert.deepEqual([duplicate.total, duplicate.plusCount], [6, 1]);
+  assert.equal(effectKey(31480), -45494);
+  assert.equal(effectKey(65407), -45494);
+  assert.equal(combineRaw(effectKey(31480), 334, 15), 349);
+  assert.equal(combineRaw(-893, 23, 11), 23);
 });

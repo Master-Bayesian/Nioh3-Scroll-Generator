@@ -1905,7 +1905,7 @@ PC 3.01.01 尚未完成实机写入验收	Live writes have yet to be verified in
 修改灵银地金内储存的精华，随身精华和道具数量保持不变。	Edit the Amrita stored in Silabar Ingot. Carried Amrita and item quantities are preserved.	霊銀の地金に貯蔵したアムリタを変更します。所持アムリタと道具の個数は変更しません。
 修改供养魂核获得、用于魂核和守护灵觉醒等操作的常世的残思。	Edit Soul Fragments obtained from Resting Rites and used for Soul Core and Guardian Spirit enhancement.	魂代供養で得られ、魂代・守護霊の強化などに使う常世の残思を変更します。
 武功余额和各武家的阶级分别修改。武家阶级会结合该武家的贡献与隶属时间计算。	Edit Glory balance and individual clan ranks separately. Clan rank includes contribution and time in the clan.	所持武功と各武家の役職を個別に変更します。役職は武家への貢献と所属期間から計算されます。
-武功余额属于账号共用数据；联网同步后的保留情况仍待验证。	Glory balance is shared by the account. Persistence after online synchronization remains unverified.	所持武功はアカウント共通のデータです。オンライン同期後に維持されるかは未検証です。
+武功余额属于账号共用数据，随存档保存，联机同步不会覆盖或回滚。	Glory balance is shared by the account, saved with your save data, and is not overwritten or rolled back by online synchronization.	所持武功はアカウント共通のデータでセーブデータに保存され、オンライン同期で上書きや巻き戻しはされません。
 有待核对的人物操作	Player operation needs checking	確認が必要な人物操作
 确认人物数据修改	Review player data change	人物データの変更確認
 修改项目	Field	変更項目
@@ -2714,6 +2714,7 @@ R5 初版	R5 First clear	R5 初版
 清单中有其他存档或旧快照的装备，请移除并重新核对。	Remove and reverify queued equipment from another save or an older snapshot.	別のセーブまたは古い読み込み時点の装備をリストから削除し、再確認してください。
 事件称号需在游戏中达成。	Complete this event in the game.	ゲーム内でイベントを達成してください。
 这项进度还会影响其他记录，仅供查看。	This counter also affects other records. View only.	他の記録にも影響するため閲覧のみです。
+首次提高进度时，将创建该敌人的讨伐记录，次数从 0 开始计算。	The first increase creates a defeat record for this enemy, starting at 0.	初めて進捗を増やすと、この敵の討伐記録が作成され、討伐数は 0 から加算されます。
 尚无讨伐记录，请先在游戏中讨伐。	No defeat record yet. Defeat this enemy in the game first.	討伐記録がありません。先にゲーム内で討伐してください。
 讨伐次数为零，请先在游戏中讨伐。	The recorded count is zero. Defeat this enemy in the game first.	討伐回数がゼロです。先にゲーム内で討伐してください。
 无法核实进度，请重新读取。	Progress could not be verified. Reload it.	進捗を確認できません。再読み込みしてください。
@@ -3157,3 +3158,67 @@ ReShade 已禁用插件。请检查 DisabledAddons，启用 RenoDX 后重新检�
 旧版恢复记录无法核实。请保留原目录和备份，核对安装记录并导出反馈文件交给开发者。	The older recovery record could not be verified. Keep the original directory and backups, check the installation history, and export a feedback file for the developer.	旧版の復旧記録を確認できません。元のフォルダーとバックアップを残し、インストール履歴を確認して、開発者向けのフィードバックファイルを書き出してください。
 即使内容完全相同，复制的文件也可能具有不同的系统文件标识。	Even a byte-for-byte copy can have a different file ID in the operating system.	内容が完全に同じコピーでも、OS 上のファイル ID が異なる場合があります。
 无法安全重置。请先手动备份以下设置文件，将原文件移出游戏目录后重新检测。	A safe reset is unavailable. Back up the settings file below, move the original out of the game directory, then scan again.	安全にリセットできません。次の設定ファイルを手動でバックアップし、元のファイルをゲームフォルダーの外に移してから再検出してください。
+原生验证	Native verified	実機仕様で確認
+规则验证	Rules verified	規則で確認
+合法性待确认	Unverified legality	合法性未確認
+非法或魔改	Invalid or modified	不正・改造
+绘卷无法这样重绘	Impossible reroll	絵巻の再抽選では再現不可
+重绘组合尚未查完	Reroll search incomplete	再抽選の調査未完了
+词条不在绘卷候选池中	Effect outside the scroll pool	絵巻の候補外の効果
+绘卷词条冲突	Conflicting scroll effects	絵巻の効果が競合
+绘卷词条数值越界	Scroll effect value out of range	絵巻の効果値が範囲外
+绘卷固定栏位不符	Fixed scroll slot mismatch	絵巻の固定枠が不一致
+绘卷字段越界	Scroll field out of range	絵巻の項目が範囲外
+无法核实绘卷合法性	Cannot verify this scroll	絵巻の合法性を確認不可
+不符合地狱装备条件	Ineligible for Hell gear	地獄装備の条件外
+地狱武技无效	Invalid Hell skill	地獄武技が無効
+强化武技无效	Invalid enhanced skill	強化武技が無効
+套装强化标记无效	Invalid set bonus + flag	揃え効果＋の印が無効
+稀有度与栏位不符	Rarity and slot mismatch	希少度と枠が不一致
+装备字段越界	Equipment field out of range	装備の項目が範囲外
+装备词条不合法	Invalid equipment effect	装備効果が規則外
+装备获取途径未核实	Gear source unverified	装備の入手経路が未確認
+已修复物品标记	Item markers repaired	アイテムの印を修復済み
+已跳过本地未净化物品	Unpurified local item skipped	未浄化の所持品を除外
+分享码缺少结束标记。	Missing end marker.	共有コードの終了記号がありません。
+分享码缺少起始标记。	Missing start marker.	共有コードの開始記号がありません。
+分享码标记不匹配，请一次粘贴一个。	Mismatched markers. Paste one code at a time.	記号が一致しません。コードを一つずつ貼り付けてください。
+分享码编码无效。	Invalid code encoding.	共有コードの形式が無効です。
+不支持此分享码版本。	Unsupported code version.	未対応の共有コードのバージョンです。
+分享码校验失败，请重新复制。	Checksum failed. Copy the code again.	検証に失敗しました。コピーし直してください。
+无法解压分享码。	Cannot decompress the code.	共有コードを展開できません。
+分享码内容无效。	Invalid code contents.	共有コードの内容が無効です。
+不支持此魂核数据版本	Unsupported core revision	未対応の魂代バージョン
+不支持此魂核数据表	Unsupported core tables	未対応の魂代データ表
+魂核栏位结构异常	Invalid core layout	魂代の配置が不正
+魂核重复	Duplicate core	魂代が重複
+魂核尚未净化	Unpurified core	未浄化の魂代
+魂核无效	Invalid core	魂代が無効
+咒力不足	Insufficient magic	呪力不足
+无法生成阴阳术	No Onmyo output	陰陽術を生成不可
+被动效果状态未知	Unknown passive state	常時効果の状態が不明
+阴阳术上限冲突	Onmyo limit conflict	陰陽術の上限が競合
+发现记录已满	Discovery list full	発見記録が満杯
+物品序号冲突	Item serial conflict	アイテム番号が競合
+物品序号已用尽	Item serials exhausted	アイテム番号の空きなし
+检查结果已过期	Review expired	確認結果の期限切れ
+复制单件码	Copy item code	単品コードをコピー
+复制失败，请检查剪贴板权限。	Copy failed. Check clipboard access.	コピーに失敗しました。クリップボードの権限を確認してください。
+导入配装或单件	Import loadout or item	構成・単品の読み込み
+粘贴配装 JSON、配装码或单件码，可包含聊天文字。	Paste loadout JSON or a loadout or item code. Chat text is OK.	構成 JSON、構成コード、単品コードを貼り付けます。チャット文も可。
+单件码只向库存添加这一件物品，其他 29 个栏位保持不变。	Item codes only add this item to inventory. The other 29 slots stay unchanged.	単品コードでは所持品にこの一品だけを追加し、他の29枠は変更しません。
+仅应用装备和绘卷，魂核未应用的原因	Gear and scrolls only. Cores excluded because	装備と絵巻のみ適用。魂代を除外する理由
+同步全部 30 个栏位，含魂核与阴阳术。空栏位会卸下对应物品。	Sync all 30 slots including cores and prepared Onmyo. Empty slots unequip items.	魂代と支度済み陰陽術を含む全30枠を同期します。空き枠の装備は外れます。
+魂核变更 {cores}，阴阳术写入 {magic}，消耗序号 {serials}，发现记录更新 {seen}。	Cores changed {cores} · Prepared Onmyo written {magic} · Serials used {serials} · Discoveries updated {seen}	魂代変更 {cores}・陰陽術支度 {magic}・番号消費 {serials}・発見記録更新 {seen}
+已应用配装，请重新载入存档确认效果。	Loadout applied. Reload the save to verify.	構成を適用しました。再読込して確認してください。
+强化 {count} 件	{count} enhanced	強化 {count}点
+直接应用全部 30 栏	Apply all 30 slots	全30枠を適用
+备份并应用全部 30 栏	Back up and apply all 30 slots	バックアップして全30枠を適用
+{count} 个来源，取最高值	Highest of {count} sources	{count}件の最大値
+魂核与阴阳术无需变更。	Cores and prepared Onmyo already match.	魂代と支度済み陰陽術は変更不要です。
+魂核占用 {occupied} 栏，卸下 {cleared} 栏	Cores equipped {occupied} · Removed {cleared}	魂代装着 {occupied}枠・解除 {cleared}枠
+装备与绘卷变更 {changed} 栏（装备 {equip}、绘卷 {scrolls}），清空 {cleared} 栏，地狱武技绑定更新 {hell} 处。	Gear and scroll slots changed {changed} (gear {equip}, scrolls {scrolls}), cleared {cleared}. Hell skill bindings updated {hell}.	装備と絵巻の変更 {changed}枠（装備 {equip}・絵巻 {scrolls}）、解除 {cleared}枠、地獄武技の更新 {hell}件。
+同时穿戴魂核并重建备战阴阳术	Also equip Soul Cores and rebuild prepared Onmyo Magic	魂代も装着し、支度済みの陰陽術を再設定する
+剪贴板不可用，请手动复制分享码	Clipboard unavailable. Copy the share code manually.	クリップボードを使用できません。共有コードを手動でコピーしてください。
+全选分享码	Select entire code	共有コードを全選択
+重试复制	Retry copy	コピーを再試行

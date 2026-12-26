@@ -308,6 +308,10 @@ for (const [version, suffix] of [["3.0.2.0", "30002"], ["3.1.1.0", "30101"]] as 
     const event: ActiveRow = { ...definition(1, 101), ...present, kind: 1, max_target: "1", max_delta: "1" };
     const defeat: ActiveRow = { ...definition(2, 57764), ...present, kind: 2, max_target: "1", max_delta: "1" };
     const partial: ActiveRow = { ...definition(2, 38347), ...present, kind: 2, max_target: "3", max_delta: "3" };
+    const insertion: ActiveRow = { ...partial, kind: 2, availability: "absent", count: null,
+      editable: true, max_target: "3", max_delta: "3" };
+    for (const value of ["1", "2", "3"]) assert.ok(validTarget(value, insertion));
+    for (const value of ["0", "01", "-1", "4"]) assert.ok(!validTarget(value, insertion));
     const missing: Enhanced["titles"][number] = { ...definition(2, 12342), kind: 2, availability: "absent",
       count: null, acquisition: "unacquired", editable: false, read_only_reason: "absent_defeat_entry_unverified",
       max_target: null, max_delta: null };
@@ -320,7 +324,7 @@ for (const [version, suffix] of [["3.0.2.0", "30002"], ["3.1.1.0", "30101"]] as 
 
     for (const [active, fame, target, credit, afterRank] of [
       [event, 100, "1", 20, 5], [event, 1250, "1", 0, 25],
-      [defeat, 100, "1", 8, 5], [partial, 100, "3", 0, 4],
+      [defeat, 100, "1", 8, 5], [partial, 100, "3", 0, 4], [insertion, 100, "3", 0, 4],
     ] as const) {
       const gained = Number(target) >= active.threshold;
       const before = budget(fame), expected = budget(fame + credit);
@@ -334,15 +338,25 @@ for (const [version, suffix] of [["3.0.2.0", "30002"], ["3.1.1.0", "30101"]] as 
           after: gained ? "acquired" : "unacquired", nominal_fame: active.fame, credited_fame: credit }],
         before, expected, fame_delta: credit, earned_delta: expected.earned - before.earned,
       };
-      const selection = titleReducer(titleReducer(start, { type: "open", source: snapshot, row: active, generation: 1 }),
+      const origin = active === insertion ? { ...snapshot, titles: [event, defeat, insertion, missing] } : snapshot;
+      const selection = titleReducer(titleReducer(start, { type: "open", source: origin, row: active, generation: 1 }),
         { type: "input", target, composing: false });
       if (selection.kind !== "Draft") throw Error("Expected current draft");
-      const response = { ...snapshot, preview: projection };
+      const response = { ...origin, preview: projection };
       assert.ok(matchesPreview(selection, response));
       assert.ok(!matchesPreview(selection, { ...response, preview: { ...projection, key: missing.key } }));
       assert.ok(!matchesPreview(selection, { ...response, titles: [missing] }));
       assert.ok(!matchesPreview(selection, { ...response, preview: { ...projection, current: "1" } }));
       const preview = titleReducer(selection, { type: "preview", selection });
+      if (active === insertion) {
+        const refreshed = { ...snapshot, preview: projection };
+        assert.ok(!matchesPreview(selection, refreshed));
+        const stale = titleReducer(preview, { type: "reply", selection, response: refreshed });
+        if (stale.kind !== "Draft") throw Error("Expected stale draft");
+        assert.ok(stale.error);
+        assert.equal(stale.plan, undefined);
+        assert.equal(titleReducer(stale, { type: "review" }), stale);
+      }
       const review = titleReducer(titleReducer(preview, { type: "reply", selection, response }), { type: "review" });
       assert.equal(predictedAward(projection), gained);
       assert.equal(canSubmit(review), !gained);

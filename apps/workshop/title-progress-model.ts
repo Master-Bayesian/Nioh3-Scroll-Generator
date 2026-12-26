@@ -29,14 +29,20 @@ export function assertNever(value: never): never {
   throw new Error("Unexpected title progress state: " + String(value));
 }
 
+export function effectiveCurrent(row: ActiveRow): string {
+  if (row.kind === 2 && row.availability === "absent" && row.count === null && row.editable === true) return "0";
+  if (row.count === null) throw new Error("Missing current count for editable title");
+  return row.count;
+}
+
 export function validTarget(text: string, row: ActiveRow) {
   if (!/^[1-9][0-9]{0,7}$/.test(text)) return false;
-  const target = BigInt(text), current = BigInt(row.count);
+  const target = BigInt(text), current = BigInt(effectiveCurrent(row));
   return target > current && target <= BigInt(row.max_target) && target - current <= BigInt(row.max_delta);
 }
 
 export function shortcut(row: ActiveRow, siblings: Enhanced["titles"]) {
-  const current = BigInt(row.count);
+  const current = BigInt(effectiveCurrent(row));
   const higher = siblings.filter(s => BigInt(s.threshold) > current && s.acquisition !== "acquired");
   const tier = BigInt(row.threshold) > current ? row.threshold : Math.min(...higher.map(s => s.threshold));
   if (!Number.isFinite(tier)) return null;
@@ -98,10 +104,11 @@ export function matchesPreview(selection: Selection, response: Enhanced, plan = 
     response.process_birth !== source.process_birth || response.owner_binding !== source.owner_binding ||
     response.snapshot_id !== source.snapshot_id || response.prestige_snapshot_id !== source.prestige_snapshot_id ||
     plan.category_id !== row.category_id || plan.kind !== row.kind || plan.key !== row.key ||
-    plan.current !== row.count || plan.target !== target || plan.before.spent !== plan.expected.spent) return false;
+    plan.current !== effectiveCurrent(row) || plan.target !== target || plan.before.spent !== plan.expected.spent) return false;
   const active = response.titles.find(t => t.id === row.id);
   if (!active?.editable || active.key !== row.key || active.kind !== row.kind || active.category_id !== row.category_id ||
-    active.count !== row.count || active.max_target !== row.max_target || active.max_delta !== row.max_delta) return false;
+    active.availability !== row.availability || active.count !== row.count ||
+    active.max_target !== row.max_target || active.max_delta !== row.max_delta) return false;
   const siblings = group(selection);
   return siblings.length === plan.siblings.length && siblings.every(t =>
     t.category_id === row.category_id && plan.siblings.some(s =>

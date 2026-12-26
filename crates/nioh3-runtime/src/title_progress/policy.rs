@@ -27,6 +27,9 @@ pub enum WriterCapability {
     Ordinary,
     OrdinaryAndExistingDefeat,
     OrdinaryExistingDefeatAndEvent,
+    /// Requests the optional miss proof. Never sufficient without the
+    /// build-specific insertion pins and a validated writable table.
+    OrdinaryDefeatInsertionAndEvent,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reason {
@@ -68,26 +71,27 @@ struct DispatchBudget<'a> {
     indexes: &'a TitleIndexes,
     claims: &'a projection::ClaimReview,
     world_checks: usize,
-    insertion_cost: Option<usize>,
+    cached: &'a dyn InventoryMemory,
+    insertion_cost: std::cell::OnceCell<Option<usize>>,
+    absent: Option<&'a DefeatTable>,
 }
 
 impl<'a> DispatchBudget<'a> {
     fn new(
         memory: &'a dyn ResourceWriteView,
-        cached: &dyn InventoryMemory,
+        cached: &'a dyn InventoryMemory,
         indexes: &'a TitleIndexes,
         claims: &'a projection::ClaimReview,
         world_checks: usize,
     ) -> Self {
-        let insertion_cost = (claims.can_insert(1)
-            && indexes.check_insertion(memory, cached).is_ok())
-        .then(|| indexes.claim_map.insertion_cost());
         Self {
             memory,
             indexes,
             claims,
             world_checks,
-            insertion_cost,
+            cached,
+            insertion_cost: std::cell::OnceCell::new(),
+            absent: None,
         }
     }
 }
@@ -96,7 +100,7 @@ impl<'a> DispatchBudget<'a> {
 struct TitleEditPolicy<'a> {
     build: PlayerBuild,
     rows: Vec<&'a Title>,
-    current: u64,
+    origin: CounterOrigin,
     limit: u64,
     before: Budget,
 }
@@ -117,17 +121,21 @@ impl<'a> TitleEditPolicy<'a> {
         match first.kind {
             1 if first.key < EVENT_FLAG_COUNT as u32 => (),
             0 if SIDE_KEYS.contains(&first.key) => return Err(Reason::SidePath),
-            2 if first.availability == Availability::Absent => return Err(Reason::Absent),
             0 if first.key < 900 => (),
             2 if first.key > 0 => (),
             _ => return Err(Reason::Counter),
         }
-        let current = first.count.ok_or(Reason::Counter)?;
+        let origin = CounterOrigin::read(first).ok_or(Reason::Counter)?;
+        if origin == CounterOrigin::AbsentDefeat
+            && (!build.is_pc3() || writer != WriterCapability::OrdinaryDefeatInsertionAndEvent)
+        {
+            return Err(Reason::Absent);
+        }
+        let current = origin.current();
         let mut ids = BTreeSet::new();
         if rows.len() > 4
             || rows.iter().any(|s| {
-                s.count != Some(current)
-                    || s.availability != Availability::Present
+                CounterOrigin::read(s) != Some(origin)
                     || s.acquisition == Acquisition::Unknown
                     || (s.kind, s.key, s.category_id) != (first.kind, first.key, first.category_id)
                     || !ids.insert(s.id)
@@ -186,20 +194,12 @@ impl<'a> TitleEditPolicy<'a> {
                 break;
             }
         }
-        let writer_allowed = match first.kind {
-            0 => matches!(
-                writer,
-                WriterCapability::Ordinary
-                    | WriterCapability::OrdinaryAndExistingDefeat
-                    | WriterCapability::OrdinaryExistingDefeatAndEvent
-            ),
-            1 => matches!(writer, WriterCapability::OrdinaryExistingDefeatAndEvent),
-            2 => matches!(
-                writer,
-                WriterCapability::OrdinaryAndExistingDefeat
-                    | WriterCapability::OrdinaryExistingDefeatAndEvent
-            ),
-            _ => false,
+        let writer_allowed = match writer {
+            WriterCapability::Unavailable => false,
+            WriterCapability::Ordinary => first.kind == 0,
+            WriterCapability::OrdinaryAndExistingDefeat => matches!(first.kind, 0 | 2),
+            WriterCapability::OrdinaryExistingDefeatAndEvent => true,
+            WriterCapability::OrdinaryDefeatInsertionAndEvent => build.is_pc3(),
         };
         if !writer_allowed {
             return Err(Reason::Writer);
@@ -207,7 +207,7 @@ impl<'a> TitleEditPolicy<'a> {
         Ok(Self {
             build,
             rows,
-            current,
+            origin,
             limit,
             before,
         })
@@ -215,7 +215,11 @@ impl<'a> TitleEditPolicy<'a> {
     fn with_dispatch_limits(mut self, budget: &DispatchBudget<'_>) -> Result<Self, Reason> {
         let row = self.rows[0];
         let mut fixed = budget.world_checks;
-        if row.kind == 2 {
+        if self.origin == CounterOrigin::AbsentDefeat {
+            let table = budget.absent.ok_or(Reason::Absent)?;
+            table.miss(budget.indexes, row.key).ok_or(Reason::Absent)?;
+            fixed += table.cost();
+        } else if row.kind == 2 {
             let node = budget
                 .indexes
                 .defeats
@@ -228,7 +232,7 @@ impl<'a> TitleEditPolicy<'a> {
         // A plan always proves the world, the selected defeat (if any) and
         // every already-acquired sibling. Include overdue awards in the first
         // legal step. Between thresholds the witness costs do not change.
-        let first = self.current + 1;
+        let first = self.origin.current() + 1;
         let targets = self
             .rows
             .iter()
@@ -274,8 +278,14 @@ impl<'a> TitleEditPolicy<'a> {
         }
         let map = if insertions == 0 {
             MAP_HEADER_GUARDS
-        } else if budget.claims.can_insert(insertions) {
-            budget.insertion_cost?
+        } else if budget.claims.can_insert(budget.cached, insertions) {
+            (*budget.insertion_cost.get_or_init(|| {
+                budget
+                    .indexes
+                    .check_insertion(budget.memory, budget.cached)
+                    .ok()?;
+                Some(budget.indexes.claim_map.insertion_cost())
+            }))?
         } else {
             return None;
         };
@@ -283,14 +293,20 @@ impl<'a> TitleEditPolicy<'a> {
     }
 
     fn plan(&self, target: u64) -> Result<Value, ReviewError> {
-        if target <= self.current {
+        if target <= self.origin.current() {
             return Err(ReviewError::NotIncreasing);
         }
         if target > self.limit {
             return Err(ReviewError::TargetLimit);
         }
-        project(self.build, &self.rows, self.current, target, self.before)
-            .ok_or(ReviewError::RewardInvalid)
+        project(
+            self.build,
+            &self.rows,
+            self.origin.current(),
+            target,
+            self.before,
+        )
+        .ok_or(ReviewError::RewardInvalid)
     }
 }
 
@@ -321,6 +337,13 @@ impl Review {
         self.world.as_ref().map(|w| w.binding.as_str())
     }
 
+    pub fn insertion(&self) -> Option<&InsertionObservation> {
+        match self.defeat.as_ref()? {
+            DefeatWitness::Absent { observation, .. } => Some(observation),
+            DefeatWitness::Existing { .. } => None,
+        }
+    }
+
     pub fn plan(&self) -> &Value {
         &self.response["title_progress_review"]["preview"]
     }
@@ -340,9 +363,69 @@ pub fn inspect_for_build(
     selection: Option<&Selection>,
     writer: WriterCapability,
 ) -> Result<Review, ReviewError> {
+    inspect_twice(m, build, prestige_id, selection, writer, None)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Observation<'a> {
+    pub(super) proof: &'a InsertionObservation,
+    pub(super) before: &'a str,
+    pub(super) expected: &'a str,
+}
+
+/// The receipt reader has no selection and never calls an inserting getter.
+/// Each fresh pass validates the actual map against the matching image.
+pub fn observe_insertion_for_build(
+    m: &dyn ResourceWriteView,
+    build: PlayerBuild,
+    proof: &InsertionObservation,
+    before: &str,
+    expected: &str,
+) -> Result<Review, ReviewError> {
+    if proof.build != build || before == expected {
+        return Err(ReviewError::Stale);
+    }
+    inspect_twice(
+        m,
+        build,
+        None,
+        None,
+        WriterCapability::OrdinaryDefeatInsertionAndEvent,
+        Some(Observation {
+            proof,
+            before,
+            expected,
+        }),
+    )
+}
+
+fn inspect_twice(
+    m: &dyn ResourceWriteView,
+    build: PlayerBuild,
+    prestige_id: Option<&str>,
+    selection: Option<&Selection>,
+    writer: WriterCapability,
+    observation: Option<Observation<'_>>,
+) -> Result<Review, ReviewError> {
     let profile = catalog_for_build(build)?;
-    let a = once(m, build, prestige_id, selection, writer, profile)?;
-    let b = once(m, build, prestige_id, selection, writer, profile)?;
+    let a = once(
+        m,
+        build,
+        prestige_id,
+        selection,
+        writer,
+        profile,
+        observation,
+    )?;
+    let b = once(
+        m,
+        build,
+        prestige_id,
+        selection,
+        writer,
+        profile,
+        observation,
+    )?;
     if a != b {
         return Err(ReviewError::Stale);
     }
@@ -355,6 +438,7 @@ pub(super) fn once(
     selection: Option<&Selection>,
     writer: WriterCapability,
     profile: &Profile30002,
+    observation: Option<Observation<'_>>,
 ) -> Result<Review, ReviewError> {
     let layout = build_layout(build)?;
     let base = checked_pointer(m.module_base())?;
@@ -392,8 +476,6 @@ pub(super) fn once(
     {
         return Err(ReviewError::Stale);
     }
-    let (image, claim_review) = Image::read(&cache, &s, &p)?;
-    let before = image.digest();
     let wrapper = read_ptr(m, base + build.wrapper_rva())?;
     if read_ptr(m, wrapper)? != s.owner {
         return Err(ReviewError::Stale);
@@ -407,8 +489,35 @@ pub(super) fn once(
     } else {
         WriterCapability::Unavailable
     };
+    let wants_miss = writer == WriterCapability::OrdinaryDefeatInsertionAndEvent
+        && (observation.is_some()
+            || s.rows.iter().any(|r| {
+                CounterOrigin::read(r) == Some(CounterOrigin::AbsentDefeat)
+                    && selection.is_none_or(|v| (v.kind, v.key) == (r.kind, r.key))
+            }));
+    let table = if wants_miss && sites::verify_absent_defeat_sites(m, build).is_ok() {
+        DefeatTable::read(m, &cache, s.body + DEFEAT_MAP_OFFSET, &indexes)
+            .and_then(|table| {
+                table.check_prestige(&cache, &s, &p)?;
+                Ok(table)
+            })
+            .ok()
+    } else {
+        None
+    };
+    let observed = match observation {
+        Some(obs) => Some((obs, table.as_ref().ok_or(ReviewError::Stale)?, &indexes)),
+        None => None,
+    };
+    let (image, claim_review) = Image::read(&cache, &s, &p, observed)?;
+    let before = image.digest();
+    let writer = if writer == WriterCapability::OrdinaryDefeatInsertionAndEvent && table.is_none() {
+        WriterCapability::OrdinaryExistingDefeatAndEvent
+    } else {
+        writer
+    };
     let gates = eligibility::decode(&cache, build).ok();
-    let world = gates.as_ref().map(|g| {
+    let mut world = gates.as_ref().map(|g| {
         let identity = json!([
             "nioh3/title-world/v1",
             base,
@@ -421,10 +530,13 @@ pub(super) fn once(
             checks: g.checks.clone(),
         }
     });
-    let dispatch = world
+    let mut dispatch = world
         .as_ref()
         .filter(|_| writer != WriterCapability::Unavailable)
         .map(|w| DispatchBudget::new(m, &cache, &indexes, &claim_review, w.checks.len()));
+    if let Some(budget) = &mut dispatch {
+        budget.absent = table.as_ref();
+    }
     let empty = BTreeSet::new();
     let mut groups = BTreeMap::new();
     for (i, row) in s.rows.iter().enumerate() {
@@ -447,10 +559,19 @@ pub(super) fn once(
             return Err(ReviewError::Unavailable);
         }
         let rows = members.iter().map(|&(_, s)| s).collect::<Vec<_>>();
-        let order = gates
-            .is_some()
-            .then(|| eligibility::order(&cache, &rows, build).ok())
-            .flatten();
+        let mut order_checks = Vec::new();
+        let order = gates.as_ref().and_then(|_| {
+            if writer == WriterCapability::OrdinaryDefeatInsertionAndEvent
+                && CounterOrigin::read(row) == Some(CounterOrigin::AbsentDefeat)
+            {
+                eligibility::insertion_order(&cache, &rows, build, &s, &p, &mut order_checks).ok()
+            } else {
+                eligibility::order(&cache, &rows, build).ok()
+            }
+        });
+        if let Some(budget) = &mut dispatch {
+            budget.world_checks = gates.as_ref().map_or(0, |g| g.checks.len()) + order_checks.len();
+        }
         let budget = p
             .categories
             .iter()
@@ -476,7 +597,7 @@ pub(super) fn once(
             r["max_delta"] = json!(policy
                 .as_ref()
                 .ok()
-                .map(|p| (p.limit - p.current).to_string()));
+                .map(|p| (p.limit - p.origin.current()).to_string()));
         }
         if let Some(v) = selection.filter(|v| (v.kind, v.key) == (kind, key)) {
             let policy = policy.map_err(|e| match e {
@@ -494,7 +615,7 @@ pub(super) fn once(
             })?;
             let mut plan = policy.plan(v.target)?;
             let after = image
-                .expected(row, v.target, &plan)
+                .expected(row, policy.origin, v.target, &plan)
                 .ok_or(ReviewError::RewardInvalid)?;
             let claim_proof = claim_review
                 .witness(&cache, &plan)
@@ -508,33 +629,52 @@ pub(super) fn once(
                         .map_err(|_| ReviewError::GateUnverified)?;
                 }
             }
-            let world_proof = world.as_ref().ok_or(ReviewError::GateUnverified)?;
+            let world_proof = world.as_mut().ok_or(ReviewError::GateUnverified)?;
             if kind == 2 {
-                let at = s.body + DEFEAT_MAP_OFFSET;
-                let map = TitleMap::read(&cache, at, DEFEAT_MAP_MAX)?;
-                let proof = map.defeat_witness(&cache, at, key)?;
-                if indexes.defeats.get(&key).map(|node| node.address) != Some(proof.node) {
-                    return Err(ReviewError::Stale);
-                }
-                defeat = Some(proof);
+                defeat = Some(match policy.origin {
+                    CounterOrigin::Existing { .. } => {
+                        let at = s.body + DEFEAT_MAP_OFFSET;
+                        let map = TitleMap::read(&cache, at, DEFEAT_MAP_MAX)?;
+                        let proof = map.defeat_witness(&cache, at, key)?;
+                        if !matches!(&proof, DefeatWitness::Existing { node, .. }
+                            if indexes.defeats.get(&key).map(|n| n.address) == Some(*node))
+                        {
+                            return Err(ReviewError::Stale);
+                        }
+                        proof
+                    }
+                    CounterOrigin::AbsentDefeat => {
+                        world_proof.checks.extend(order_checks);
+                        table
+                            .as_ref()
+                            .and_then(|t| t.witness(build, &indexes, key))
+                            .ok_or(ReviewError::GateUnverified)?
+                    }
+                });
             }
             if world_proof.checks.len()
                 + claim_proof.checks.len()
-                + defeat.as_ref().map_or(0, |d| d.checks.len())
+                + defeat.as_ref().map_or(0, |d| d.checks().len())
                 > MAX_DISPATCH_GUARDS
             {
                 return Err(ReviewError::GateUnverified);
             }
             let inputs = json!([
-                "nioh3/title-review/v2",
+                if policy.origin == CounterOrigin::AbsentDefeat {
+                    "nioh3/title-review/v3"
+                } else {
+                    "nioh3/title-review/v2"
+                },
                 base,
                 roots,
-                world_proof.binding,
+                if policy.origin == CounterOrigin::AbsentDefeat {
+                    json!([world_proof.binding, guard_digest(&world_proof.checks)])
+                } else {
+                    json!(world_proof.binding)
+                },
                 claim_proof.insertions,
                 guard_digest(&claim_proof.checks),
-                defeat
-                    .as_ref()
-                    .map(|d| (d.key, d.bucket, d.node, guard_digest(&d.checks))),
+                defeat.as_ref().map(DefeatWitness::binding),
                 s.pid,
                 s.birth,
                 s.owner_binding(),
@@ -582,8 +722,8 @@ pub fn valid_plan_for_build(build: PlayerBuild, plan: &Value) -> bool {
         let parse = |k: &str| u32::try_from(p[k].as_u64()?).ok();
         let key = parse("key")?;
         let kind = u8::try_from(parse("kind")?).ok()?;
-        let current = p["current"].as_str()?.parse::<u64>().ok()?;
-        let target = p["target"].as_str()?.parse::<u64>().ok()?;
+        let current = canonical_count(&p["current"])?;
+        let target = canonical_count(&p["target"])?;
         let read = |k: &str| u32::try_from(p["before"][k].as_u64()?).ok();
         let b = Budget {
             fame: read("fame")?,

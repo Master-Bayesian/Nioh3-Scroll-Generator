@@ -32,16 +32,27 @@ fn loadout_eligibility_precedes_assignment_and_revalidation() -> Result<()> {
             }
         };
         let rec = recipe(&local(good).payload, role)?;
-        let (edges, inactive, repaired) = candidates(&rec, role, &[local(bad)], None)?;
-        assert!(inactive && edges.is_empty() && !repaired);
-        assert!(resolve(&[edges], &[(0, 0)]).is_err());
+        let bad_only = candidates(&rec, role, &[local(bad)], None)?;
+        assert!(bad_only.ineligible && bad_only.targets.is_empty() && !bad_only.repaired);
+        assert!(resolve(&[bad_only.targets], &[(0, 0)]).is_err());
+        let exact_count = usize::from(role == ItemRole::Scroll);
         assert_eq!(
             candidates(&rec, role, &[local(bad), local(good)], None)?,
-            (vec![1], true, false)
+            Candidates {
+                targets: vec![1],
+                exact_count,
+                ineligible: true,
+                repaired: false
+            }
         );
         assert_eq!(
             candidates(&rec, role, &[local(good)], None)?,
-            (vec![0], false, false)
+            Candidates {
+                targets: vec![0],
+                exact_count,
+                ineligible: false,
+                repaired: false
+            }
         );
         assert!(local(bad).payload.eligible(ItemRole::SoulCore));
     }
@@ -219,6 +230,138 @@ fn loadout_disposable_copy_and_shrine_projection(
     Ok(())
 }
 
+// Same 232-byte source as scroll_completion's feedback-627 parity test.
+fn feedback_627() -> Result<ScrollBytes> {
+    let record = crate::scroll_completion::decode_record_hex(concat!(
+        "04e610010100b400b400000000000001b700b700415bf3118000800f1ed60000",
+        "efc74f0f00000000612c26000000000004040003c5ec000013b6000096000000",
+        "574d0400000000000000000011370000f0df000096000000570d040000000000",
+        "00000000804c000047460000120000006403000000000000000000005bbe0000",
+        "53ea00000f00000064110000000000000000000053a900007a3e000050000000",
+        "6417000000000000000000000000000068ce000000000000000c020000000000",
+        "0000000000000000ffffffff0000000000000000000000000000000000000000",
+        "0000000000000000",
+    ))?;
+    Ok(*record.as_bytes())
+}
+
+fn completed_scroll() -> Result<Payload> {
+    let mut bytes = feedback_627()?;
+    bytes[27] |= 16;
+    bytes[12..14].copy_from_slice(&1u16.to_le_bytes());
+    Ok(Payload(bytes))
+}
+
+#[test]
+fn loadout_feedback_627_keeps_dormant_grace_and_repairs_live_prefixes(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let source = feedback_627()?;
+    let row = recipe(&Payload(source), ItemRole::Scroll)?;
+    let effects = row["effects"].as_array().ok_or("effects")?;
+    assert_eq!(
+        effects.iter().filter(|e| occupied_scroll_effect(e)).count(),
+        5
+    );
+    assert_eq!(effects[5]["group"], 0);
+    assert_eq!(effects[5]["effect_id"], 52840);
+    assert_eq!(effects[5]["role"], 0);
+    let mut empty = row.clone();
+    empty["effects"][5] = Value::Null;
+    assert!(equivalent(&row, &empty));
+    assert!(!exact_scroll(&row, &empty));
+    let mut active = source;
+    active[172..174].copy_from_slice(&0xA953u16.to_le_bytes());
+    let sixth = recipe(&Payload(active), ItemRole::Scroll)?;
+    assert!(!equivalent(&row, &sixth));
+    assert!(!same_slot(&slots(&source)[5], &slots(&active)[5]));
+    if std::env::var_os("NIOH3_PC30001_EXECUTABLE").is_none() {
+        return Ok(());
+    }
+    let r = &crate::pc30001::installed()?.r;
+    let rebuilt = direct_scroll(r, [0; RECORD_BYTES], &row, 1).map_err(|e| e.as_str())?;
+    assert_eq!(
+        crate::scroll_completion::validate_scroll_state(r, &rebuilt, false)?.occupied,
+        5
+    );
+    let residual = &slots(&rebuilt)[5];
+    assert_eq!(word(residual, 0), 0);
+    assert_eq!(long(residual, 4), 52840);
+    assert_eq!(residual[12], slots(&source)[5][12]);
+    assert_eq!(residual[14] & 2, 0);
+    assert_eq!(word(&slots(&rebuilt)[2], 0), 0xB6A5);
+    let round_trip = recipe(&Payload(rebuilt), ItemRole::Scroll)?;
+    assert!(equivalent(&row, &round_trip));
+    assert!(!equivalent(&sixth, &round_trip));
+    let clean = direct_scroll(r, [0; RECORD_BYTES], &empty, 1).map_err(|e| e.as_str())?;
+    let audit = assess_direct(r, &rebuilt, &row, false);
+    let control = assess_direct(r, &clean, &empty, false);
+    assert_eq!(audit.legality, control.legality);
+    assert_eq!(audit.reasons, control.reasons);
+    Ok(())
+}
+
+#[test]
+fn loadout_competing_scroll_refs_keep_fallback_in_both_orders() -> Result<()> {
+    use nioh3_domain::loadout::{Local, SCROLL_EQUIPPABLE_FLAG};
+    let make_local = |index: usize| -> Result<Local> {
+        let mut raw = feedback_627()?;
+        u32_at(&mut raw, 24, SCROLL_EQUIPPABLE_FLAG);
+        u32_at(&mut raw, 32, 42 + index as u32);
+        u32_at(&mut raw, 40, 100 + index as u32);
+        Ok(Local {
+            bank: Bank::ScrollMain,
+            index,
+            payload: Payload(raw),
+            worn: None,
+        })
+    };
+    let locals = [make_local(0)?, make_local(1)?];
+    let mut edges = Vec::new();
+    let mut exact = Vec::new();
+    for name in ["r01", "r02"] {
+        let mut row = recipe(&locals[0].payload, ItemRole::Scroll)?;
+        row["ref"] = json!(name);
+        let found = candidates(&row, ItemRole::Scroll, &locals, None)?;
+        assert_eq!(found.targets, [0, 1]);
+        edges.push(found.targets);
+        exact.push(found.exact_count);
+    }
+    assert_eq!(
+        resolve_candidates(&edges, &exact, &[])?,
+        [Demand::Available(vec![0, 1]), Demand::Available(vec![0, 1])]
+    );
+    for first in 0..2 {
+        for local in 0..2 {
+            let assignment = resolve_candidates(&edges, &exact, &[(first, local)])?;
+            assert_eq!(assignment[first], Demand::Assigned(local));
+            assert_eq!(assignment[1 - first], Demand::Assigned(1 - local));
+            assert_eq!(
+                resolve_candidates(&edges, &exact, &[(1 - first, 1 - local), (first, local)])?,
+                assignment
+            );
+        }
+    }
+    assert!(resolve_candidates(&edges, &exact, &[(0, 0), (1, 0)]).is_err());
+    // Both style positions sharing one reference consume just one target.
+    assert_eq!(
+        resolve_candidates(&edges[..1], &exact[..1], &[])?,
+        [Demand::Assigned(0)]
+    );
+    Ok(())
+}
+
+fn assert_creatable_scroll(row: &Value) {
+    assert_eq!(row["status"], "missing", "{row}");
+    assert_eq!(row["eligible"], "scroll", "{row}");
+    assert_eq!(row["exclusion"], Value::Null, "{row}");
+    assert_eq!(row["legality"], "unknown_legality", "{row}");
+    assert_eq!(
+        row["legality_reasons"],
+        json!(["scroll_legality_unverifiable"]),
+        "{row}"
+    );
+}
+
 fn u32_at(b: &mut [u8], at: usize, v: u32) {
     b[at..at + 4].copy_from_slice(&v.to_le_bytes())
 }
@@ -372,6 +515,131 @@ fn loadout_synthetic_framing() -> std::result::Result<(), Box<dyn std::error::Er
             .coverage,
         Coverage::Partial
     );
+    Ok(())
+}
+
+#[test]
+fn loadout_scroll_format_and_finalized_r4_repeat_review_prepare(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use nioh3_save::transaction::ProductPlanData;
+    let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+        return Ok(());
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tmp = std::env::temp_dir().join(format!("loadout-repeat-{}", new_snapshot_id()));
+    let path = tmp.join("123/SAVEDATA00/SAVEDATA.BIN");
+    fs::create_dir_all(path.parent().ok_or("directory")?)?;
+    let mut plain = synthetic()?;
+    fs::write(&path, nioh3_save::crypto::encrypt_container(&plain)?)?;
+    let mut app = SaveApplication::from_pc30001_with_contract(
+        tmp.join("state"),
+        &root.join("data"),
+        exe.clone().into(),
+        installed_version(&exe),
+        &root.join("packages/contracts"),
+        None,
+    )?;
+    let id = "e".repeat(32);
+    app.saves.insert(id.clone(), path.clone());
+    let (hash, inventory) = app.current_inventory(&id)?;
+    let mut view = inspect(&plain, SourceSelection::Active).map_err(decode_error)?;
+    let SaveSource::Pc30001(installed) = &mut app.source else {
+        return Err("engine".into());
+    };
+    let pc = installed.equipment;
+    let recommended = pc.r.scroll_math.min_level as u16;
+    // The worker's R4 seed-42 control has distinct stage-one and finalized effects.
+    let tx = installed.preview(&json!({"revision":2,"playthrough":4,"level":200,
+        "rarity":4,"calamity_extra":false,"seed":42}))?;
+    assert_ne!(tx["effects"], tx["stage_one_effects"]);
+    let (stage, _) = installed.install(&inventory, &tx, recommended, 0)?;
+    let mut root_record = nioh3_save::codec::write_post_insertion_state(&stage)?;
+    pc30001::Installed::write_effects(&mut root_record, &tx["effects"])?;
+    let plan = crate::scroll_completion::evaluate_step(
+        &pc.r,
+        None,
+        &root_record,
+        crate::scroll_route::DEFAULT_PRESERVATION_THRESHOLD,
+    )?;
+    let replayed = plan.branches.first().ok_or("keep branch")?.record;
+    view.active.positions[10] = Some(Payload(replayed));
+    let package = project(
+        &view,
+        &json!({"save_id":id,"snapshot_ref":hash,"selection":{"kind":"active"}}),
+        &hash,
+        Some(&hash),
+        pc,
+        Path::new(&exe),
+    )?["loadout_detail"]["package"]
+        .take();
+    let review = |pkg: &Value| {
+        json!({"save_id":id,"source_sha256":hash,
+        "scope":"all","choices":[],"package":pkg.to_string()})
+    };
+    let prepare = |receipt: &Value| {
+        json!({"save_id":id,"source_sha256":hash,
+        "review_ref":receipt["loadout_review"]["review_ref"],"selected_refs":["r01"],"family":"scroll"})
+    };
+    let mut custom = package.clone();
+    custom["records"][0]["fields"]["completion_salt"] = json!(30);
+    custom["records"][0]["effects"][0]["value"] = json!(i32::MAX);
+    for field in ["revision", "rarity"] {
+        let mut invalid = custom.clone();
+        invalid["records"][0]["fields"][field] = json!(255);
+        let receipt = app.dispatch("loadout_review", review(&invalid))?;
+        let row = &receipt["loadout_review"]["rows"][0];
+        assert_eq!(row["eligible"], Value::Null, "{field}: {row}");
+        assert_eq!(row["exclusion"], "unsupported_item", "{field}: {row}");
+        assert_eq!(
+            app.dispatch("prepare_loadout_items", prepare(&receipt)),
+            Err(unsupported())
+        );
+    }
+    let receipt = app.dispatch("loadout_review", review(&custom))?;
+    let row = &receipt["loadout_review"]["rows"][0];
+    assert_eq!(row["eligible"], "scroll", "{row}");
+    assert_eq!(row["legality"], "illegal_modded", "{row}");
+    assert!(row["legality_reasons"]
+        .as_array()
+        .ok_or("reasons")?
+        .contains(&json!("scroll_value_out_of_range")));
+    app.dispatch("prepare_loadout_items", prepare(&receipt))?;
+
+    let mut previous = None;
+    for _ in 0..2 {
+        let receipt = app.dispatch("loadout_review", review(&package))?;
+        let rows = &receipt["loadout_review"]["rows"];
+        assert_eq!(rows[0]["legality"], "verified_native", "{rows}");
+        assert_eq!(rows[0]["legality_reasons"], json!([]));
+        let prepared = app.dispatch("prepare_loadout_items", prepare(&receipt))?;
+        let product = app
+            .plans
+            .remove(prepared["plan_id"].as_str().ok_or("plan")?)
+            .ok_or("stored plan")?
+            .save_plan
+            .product
+            .ok_or("product")?;
+        let ProductPlanData::InstallMany { requests } = product else {
+            return Err("wrong plan".into());
+        };
+        assert_eq!(requests.len(), 1);
+        assert_eq!(slots(&requests[0].candidate_record), slots(&replayed));
+        let current = (rows.clone(), requests);
+        if let Some(prior) = &previous {
+            assert_eq!(&current, prior);
+        }
+        previous = Some(current);
+    }
+    let receipt = app.dispatch("loadout_review", review(&package))?;
+    assert_eq!(sha256_file(&path)?, hash);
+    u32_at(&mut plain, UserLayout::Pc30001.scroll_start() + 40, 101);
+    nioh3_save::patch_user_checksum(&mut plain)?;
+    fs::write(&path, nioh3_save::crypto::encrypt_container(&plain)?)?;
+    assert_eq!(
+        app.dispatch("prepare_loadout_items", prepare(&receipt)),
+        Err(stale())
+    );
+    fs::remove_dir_all(tmp)?;
     Ok(())
 }
 
@@ -862,17 +1130,7 @@ fn loadout_build_relevant_matching_and_closed_exclusion_reasons(
     record[20..24].copy_from_slice(&999u32.to_le_bytes());
     record[34..36].copy_from_slice(&55555u16.to_le_bytes());
     view.active.positions[0] = Some(Payload(record[..232].try_into()?));
-    // Also put a completed/modified scroll in slot 10 so review classifies it as scroll_modified_from_drop.
-    let mut completed_scroll = view
-        .inventory
-        .iter()
-        .find(|r| r.bank == Bank::ScrollMain)
-        .ok_or("scroll")?
-        .payload
-        .clone();
-    completed_scroll.0[27] |= 16; // finished = true
-    u32_at(&mut completed_scroll.0, 40, 999); // completion_salt != 0
-    view.active.positions[10] = Some(completed_scroll);
+    view.active.positions[10] = Some(completed_scroll()?);
 
     let donor = project(
         &view,
@@ -898,15 +1156,12 @@ fn loadout_build_relevant_matching_and_closed_exclusion_reasons(
     // r01 (weapon with perturbed instance history) is eligible via build-relevant equivalence.
     assert_eq!(rows[0]["eligible"], json!("equipment"), "{reviewed}");
     assert_eq!(rows[0]["exclusion"], Value::Null, "{reviewed}");
-    // r02 (completed scroll) is rejected with closed reason scroll_modified_from_drop.
-    assert_eq!(rows[1]["eligible"], Value::Null, "{reviewed}");
-    assert_eq!(
-        rows[1]["exclusion"],
-        json!("scroll_modified_from_drop"),
-        "{reviewed}"
-    );
+    assert_creatable_scroll(&rows[1]);
+    let readiness = &reviewed["loadout_review"]["write_readiness"];
+    assert_eq!(readiness["preset_blockers"], json!(["missing_items"]));
+    assert_eq!(readiness["equip_blockers"], json!(["missing_items"]));
 
-    // Invalid equipment recipe (level 201 > 200 cap) yields closed reason equipment_builder_rejected.
+    // The stored level fits the record even though it exceeds the natural cap.
     let mut bad_pkg = pkg.clone();
     bad_pkg["records"][0]["fields"]["level"] = json!(201);
     let bad_params = json!({
@@ -918,10 +1173,16 @@ fn loadout_build_relevant_matching_and_closed_exclusion_reasons(
     });
     let bad_reviewed = app.dispatch("loadout_review", bad_params.clone())?;
     check(&c, "save.loadout_review", &bad_params, &bad_reviewed);
-    assert_eq!(
-        bad_reviewed["loadout_review"]["rows"][0]["exclusion"],
-        json!("equipment_builder_rejected"),
-        "{bad_reviewed}"
+    let custom = &bad_reviewed["loadout_review"]["rows"][0];
+    assert_eq!(custom["eligible"], "equipment", "{custom}");
+    assert_eq!(custom["exclusion"], Value::Null);
+    assert_eq!(custom["legality"], "illegal_modded");
+    assert!(
+        custom["legality_reasons"]
+            .as_array()
+            .ok_or("reasons")?
+            .contains(&json!("equipment_field_out_of_range")),
+        "{custom}"
     );
 
     fs::remove_dir_all(tmp)?;
@@ -1699,8 +1960,12 @@ fn loadout_candidates_unify_soul_core_and_scroll_preset_eligibility() -> Result<
         let rec = recipe(&purified.payload, role)?;
 
         // Unpurified + purified duplicate resolves unambiguously to the purified copy.
-        let (edges, inactive, repaired) =
-            candidates(&rec, role, &[unpurified.clone(), purified.clone()], None)?;
+        let Candidates {
+            targets: edges,
+            ineligible: inactive,
+            repaired,
+            ..
+        } = candidates(&rec, role, &[unpurified.clone(), purified.clone()], None)?;
         assert_eq!(edges, vec![1]);
         assert!(inactive);
         assert!(!repaired);
@@ -1708,11 +1973,10 @@ fn loadout_candidates_unify_soul_core_and_scroll_preset_eligibility() -> Result<
         assert_eq!(assigned, vec![Demand::Assigned(1)]);
 
         // Unpurified alone is classified ineligible (never equivalent_local_recipe).
-        let (only_bad_edges, only_bad_inactive, only_bad_repaired) =
-            candidates(&rec, role, &[unpurified], None)?;
-        assert!(only_bad_edges.is_empty());
-        assert!(only_bad_inactive);
-        assert!(!only_bad_repaired);
+        let only_bad = candidates(&rec, role, &[unpurified], None)?;
+        assert!(only_bad.targets.is_empty());
+        assert!(only_bad.ineligible);
+        assert!(!only_bad.repaired);
     }
     Ok(())
 }
@@ -1850,14 +2114,20 @@ fn loadout_review_unpurified_soul_core_matches_preset_eligibility(
     let mut plain_both = synthetic()?;
     let h0 = layout.equipment(0).ok_or("h0")?;
     let h1 = layout.equipment(1).ok_or("h1")?;
+    let core = crate::equipment_rules::new_equipment_for(
+        &root.join("data"),
+        &json!({"item_id":48491,"level":150,"rarity":4,"plus":0,"effects":[]}),
+        Some(pc),
+    )?;
     for (off, flags, key, id64) in [
         (h0, 0x0000_0480u32, 41u32, 7001u32),
         (h1, 0x0000_0080, 42, 7002),
     ] {
-        plain_both[off..off + 2].copy_from_slice(&48491u16.to_le_bytes());
+        let mut record = build_equipment_record(&[0; 240], &core, key, id64)?;
+        // Use an explicit custom level to make the legality finding deterministic.
+        record[6..8].copy_from_slice(&201u16.to_le_bytes());
+        plain_both[off..off + 240].copy_from_slice(&record);
         u32_at(&mut plain_both, off + 0x18, flags);
-        u32_at(&mut plain_both, off + 0x1c, key);
-        u32_at(&mut plain_both, off + 0x28, id64);
         u32_at(&mut plain_both, off + 0xe8, 17);
         u32_at(&mut plain_both, off + 0xec, 17);
     }
@@ -1943,7 +2213,7 @@ fn loadout_review_unpurified_soul_core_matches_preset_eligibility(
         json!([])
     );
 
-    // Case 2: Only unpurified Soul Core -> ineligible (NOT equivalent_local_recipe), blocks preset with ineligible_items.
+    // A clean copy can be created, but the local core still cannot be bound.
     let hash_only = sha256_file(&path_only_unpurified)?;
     let rev_only = app.dispatch(
         "loadout_review",
@@ -1956,14 +2226,18 @@ fn loadout_review_unpurified_soul_core_matches_preset_eligibility(
         }),
     )?;
     assert_eq!(rev_only["loadout_review"]["counts"]["matched"], json!(0));
-    assert_eq!(
-        rev_only["loadout_review"]["rows"][0]["status"],
-        json!("unsupported")
-    );
-    assert_eq!(
-        rev_only["loadout_review"]["rows"][0]["exclusion"],
-        json!("ineligible")
-    );
+    let row = &rev_only["loadout_review"]["rows"][0];
+    assert_eq!(row["status"], "missing", "{row}");
+    assert_eq!(row["eligible"], "equipment", "{row}");
+    assert_eq!(row["exclusion"], Value::Null);
+    assert_eq!(row["legality"], "illegal_modded");
+    let reasons = row["legality_reasons"].as_array().ok_or("reasons")?;
+    assert!(reasons.contains(&json!("equipment_field_out_of_range")));
+    assert!(reasons.contains(&json!("local_unpurified_skipped")));
+    let readiness = &rev_only["loadout_review"]["write_readiness"];
+    assert_eq!(readiness["equip_all_ready"], false);
+    assert_eq!(readiness["equip_all_blockers"], json!(["ineligible_items"]));
+    assert_eq!(readiness["equip_blockers"], json!(["missing_items"]));
     assert_eq!(
         rev_only["loadout_review"]["write_readiness"]["preset_ready"],
         json!(false)
@@ -2597,20 +2871,11 @@ fn loadout_dirty_marker_accessory_clean_rebuild_and_preset_chain(
         rev_bad_eff["loadout_review"]["rows"][0]["markers_repaired"],
         json!(false)
     );
-    // (c) Modified scroll still fails closed with scroll_modified_from_drop & markers_repaired=false.
+    // (c) A completed scroll remains creatable with an explicit history assessment.
     let mut scroll_view =
         inspect(after_preset.as_bytes(), SourceSelection::Active).map_err(decode_error)?;
-    let mut mod_scroll = scroll_view
-        .inventory
-        .iter()
-        .find(|r| r.bank == Bank::ScrollMain)
-        .ok_or("scroll")?
-        .payload
-        .clone();
-    mod_scroll.0[27] |= 16;
-    u32_at(&mut mod_scroll.0, 40, 999);
     scroll_view.active.positions = Default::default();
-    scroll_view.active.positions[10] = Some(mod_scroll);
+    scroll_view.active.positions[10] = Some(completed_scroll()?);
     let scroll_pkg = project(
         &scroll_view,
         &json!({"save_id": id, "snapshot_ref": snap, "selection": {"kind": "active"}}),
@@ -2630,10 +2895,7 @@ fn loadout_dirty_marker_accessory_clean_rebuild_and_preset_chain(
             "package": scroll_pkg.to_string(),
         }),
     )?;
-    assert_eq!(
-        rev_scroll["loadout_review"]["rows"][0]["exclusion"],
-        json!("scroll_modified_from_drop")
-    );
+    assert_creatable_scroll(&rev_scroll["loadout_review"]["rows"][0]);
     assert_eq!(
         rev_scroll["loadout_review"]["rows"][0]["markers_repaired"],
         json!(false)

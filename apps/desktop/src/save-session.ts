@@ -115,7 +115,7 @@ export function matchesInstalledSave(receipt: OperationReceipt, inventory: ViewS
 }
 
 type ChangeRange = { min: number; max: number };
-export type ReviewedEquipCounts = { positions: number; equipment: ChangeRange; scrolls: ChangeRange };
+export type ReviewedEquipCounts = { positions: number; equipment: ChangeRange; scrolls: ChangeRange; cores?: ChangeRange };
 
 function inRange(count: number, range: ChangeRange) {
   return Number.isSafeInteger(count) && count >= range.min && count <= range.max;
@@ -296,14 +296,23 @@ export class SaveSession {
       params: { ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256 },
     }), view, candidate => {
       const preview = candidate.preview?.loadout_equip as import('../../../packages/contracts/loadout').LoadoutEquipPreview | undefined;
-      return !!preview &&
-        preview.positions_written === expected.positions &&
-        inRange(preview.equipment_changed, expected.equipment) &&
+      if (!preview) return false;
+      const full = draft.equip_scope === 'equipment_scrolls_and_cores';
+      if (full && !expected.cores) return false;
+      if (preview.soul_cores_untouched === true) {
+        if (preview.positions_written !== expected.positions || (full && expected.cores?.min) ||
+            preview.equipment_changed + preview.scrolls_changed <= 0) return false;
+      } else {
+        if (!full || !expected.cores || preview.soul_cores_untouched !== false ||
+            preview.positions_written !== expected.equipment.max + expected.scrolls.max + expected.cores.max ||
+            !inRange(preview.soul_cores_changed, expected.cores) || preview.soul_cores_changed < 1 ||
+            ![preview.prepared_onmyo_written, preview.serials_consumed, preview.seen_items_updated]
+              .every(count => inRange(count, { min: 0, max: 8 }))) return false;
+      }
+      return inRange(preview.equipment_changed, expected.equipment) &&
         inRange(preview.scrolls_changed, expected.scrolls) &&
-        preview.equipment_changed + preview.scrolls_changed > 0 &&
         inRange(preview.hell_bindings_updated, { min: 0, max: 5888 }) &&
-        typeof preview.active_melee_clamped === 'boolean' &&
-        preview.soul_cores_untouched === true;
+        typeof preview.active_melee_clamped === 'boolean';
     });
     return plan as import('../../../packages/contracts/loadout').LoadoutEquipPlan;
   }

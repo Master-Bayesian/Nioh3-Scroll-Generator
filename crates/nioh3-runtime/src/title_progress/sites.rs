@@ -210,6 +210,80 @@ pub(super) fn verify(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<(), 
     Ok(())
 }
 
+// Supplemental miss and rehash windows. In particular, the original
+// 64-byte link helper stays part of the ordinary writer's identity.
+type DefeatPin = (u64, usize, &'static str);
+#[rustfmt::skip]
+const PC30002_ABSENT: &[DefeatPin; 21] = &[
+    (0x862fb4, 48, "ba4fdf4074eb31ca3f7e99b5c8cb51441733031c6f0ec31bef4670d74cbd15a9"), // D01
+    (0x23c665c, 38, "4ea1700f4d65accba71df4a5f69fa7ad8cb217604207929acf045839e44127a7"), // D02
+    (0x23c1a60, 29, "de7b632d9aea9981d83352a8d5ae7359d4bc97661c42e46d4b9695e54c9a0935"), // D03
+    (0x23e51d4, 54, "dec45ca7ae4402a0c627b1301b5eccf9cf4c6b74c9f951a86bec14f97ad957f0"), // D04
+    (0xa48ca4, 21, "01e2602fa1ae5017ec02dab7199f22936ae0b8a53d6b437e0ee0ef44dddfb9f8"), // D05
+    (0x23c72cc, 96, "c50637fb8e7b900914fd49ef7a03f9bee924ad6ed5b4f27c45ad549b1f6df28c"), // D06
+    (0x23d280c, 79, "549613ad96d82cf8469c1499e541925a483f0b80c5cffaa45c34d20846c4bbad"), // D07
+    (0x23d61a4, 37, "ab26ad1b332ad375b2009eee0c37ffab8b34a6765eeba1ecc93713c076a2726d"), // V01
+    (0x23c88d0, 68, "50da0edb2b058923e26995113a2e24ecec7c90821f5f540a80926c205c988302"), // V02
+    (0x23d4384, 99, "6c3f8a8c9ed73abecbdcc95695fa3ee6971a5b5e4fa8413e06fc826ff81bc7b7"), // V03
+    (0x1abef44, 135, "cb016a352cdcc0e669cda5996dbf6ee7c35dca6af5c8a7561c9d16a3302448a9"), // V04
+    (0x23cb958, 355, "9567944c2b924f591ad97473516bcd384cf0f765d5801f2e10b80c641c7e8f24"), // V05
+    (0x23c29ec, 137, "260b11b18f01992b634456304b311d3ed6e01fa4b3e9e5a73b4a378ff7cbba79"), // V06
+    (0x23e61e0, 65, "4b4526edcdef73630007538b2dccee86f256cb529516ef35722668a2c8a431c4"), // V07
+    (0x23f2828, 32, "c9764a694f27c0090faba0f3c55a2abcbc01b2d386c8b7dc50518c5b816069bf"), // V08
+    (0x23a9c84, 18, "b855923e59101fb94688dcc5bdcfd435bf38027c100783f15b733edf9cc5e5ea"), // V09
+    (0x23a2ba8, 110, "ef84861a8186eabd33fecb7a38191fd2ad9e40b144f5d0746d16536dfc620948"), // V10
+    (0x862f4c, 78, "d7610cc477774fe8077507957b139a35ab6f182e0f2529f4abf3bb5b8e82613e"), // V11
+    (0x1c0cd84, 13, "404811dd5309c16f8ab971224fc87de033e357b87878669a42e0adad8403cf3f"), // V12
+    (0x3ef617c, 4, "e00e5eb9444182f352323374ef4e08ebcb784725fdd4fd612d7730540b3e0c8c"), // V13
+    (0x3ef6708, 4, "b894454077582b5d5aad1f58872264afc2ddb8d95683fb8c005e3f98c2aa26f8"), // V14
+];
+#[rustfmt::skip]
+const PC30101_ABSENT: &[DefeatPin; 21] = &[
+    (0x864c94, 48, "ba4fdf4074eb31ca3f7e99b5c8cb51441733031c6f0ec31bef4670d74cbd15a9"), // D01
+    (0x23ca230, 38, "823e2d18c59b544a808aab5d59947297f551d6f6f4f0e080b4175ae2c87961ce"), // D02
+    (0x23c5634, 29, "22f65a086263d566ecd82ee663638fd0f4266ed145fdb22e7884c88541087448"), // D03
+    (0x23e8dd0, 54, "d48807a318785b522d5a1cb90879960580d3baab3fd1d1612e3a07278b0bca52"), // D04
+    (0xa4a9a4, 21, "1df4277816520267dd22f55f66551799e9d63ee308223779b1e9af01d190d0a2"), // D05
+    (0x23caea0, 96, "c50637fb8e7b900914fd49ef7a03f9bee924ad6ed5b4f27c45ad549b1f6df28c"), // D06
+    (0x23d63e0, 79, "549613ad96d82cf8469c1499e541925a483f0b80c5cffaa45c34d20846c4bbad"), // D07
+    (0x23d9d78, 37, "ab26ad1b332ad375b2009eee0c37ffab8b34a6765eeba1ecc93713c076a2726d"), // V01
+    (0x23cc4a4, 68, "50da0edb2b058923e26995113a2e24ecec7c90821f5f540a80926c205c988302"), // V02
+    (0x23d7f58, 99, "2e9a904aedfea5c4808515fe2a198e010b3abb114fbd352c0165100e25f8928b"), // V03
+    (0x1ac3204, 135, "d888f067635c9b1f5ee33fc0c61e4a7dc21afed37be992f7f663396dcf9c19a6"), // V04
+    (0x23cf52c, 355, "292d055651fe818527151390dd447e564ff7fcfc2c070dfd8fe457cf5cecc89c"), // V05
+    (0x23c65c0, 137, "6b4582409af5c059ab17b3ca875adaf34748ab7fb329870406a10909c6ab6f0f"), // V06
+    (0x23e9ddc, 65, "8fa13d05d65475469a96d06f49e0afd5f6c08945c5d3e5a11a0c3911d8d5cd1a"), // V07
+    (0x23f6428, 32, "3419762ea848383b49dec9ea076f7ed9ffcb433977d7d41a2746bc09526dade7"), // V08
+    (0x23ad848, 18, "b855923e59101fb94688dcc5bdcfd435bf38027c100783f15b733edf9cc5e5ea"), // V09
+    (0x23a676c, 110, "ef84861a8186eabd33fecb7a38191fd2ad9e40b144f5d0746d16536dfc620948"), // V10
+    (0x864c2c, 78, "f8dad8bc6da1c33df479873e3d8e6ee783af94d89b3d58e6f1d0da23881435c7"), // V11
+    (0x1c11204, 13, "4b47d33760eb0d688c1f97465b6fb9a941400a2be14107ad7fcda3c47f16db95"), // V12
+    (0x3efb19c, 4, "e00e5eb9444182f352323374ef4e08ebcb784725fdd4fd612d7730540b3e0c8c"), // V13
+    (0x3efb728, 4, "b894454077582b5d5aad1f58872264afc2ddb8d95683fb8c005e3f98c2aa26f8"), // V14
+];
+
+fn absent_pins(build: PlayerBuild) -> Result<&'static [DefeatPin; 21], RuntimeError> {
+    match build {
+        PlayerBuild::Pc30002 => Ok(PC30002_ABSENT),
+        PlayerBuild::Pc30101 => Ok(PC30101_ABSENT),
+        PlayerBuild::Pc202 => Err(invalid("Unsupported defeat insertion build")),
+    }
+}
+
+pub(super) fn verify_absent_defeat_sites(
+    m: &dyn InventoryMemory,
+    build: PlayerBuild,
+) -> Result<(), RuntimeError> {
+    let base = checked_pointer(m.module_base())?;
+    for &(rva, len, expected) in absent_pins(build)? {
+        let bytes = read_bytes(m, checked_add(base, rva, "defeat site")?, len)?;
+        if format!("{:x}", Sha256::digest(bytes)) != expected {
+            return Err(invalid("Defeat insertion signature mismatch"));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -381,6 +455,75 @@ mod tests {
                     verify_profile(&fixture, catalog_30101().unwrap())
                 };
                 assert!(result.is_err(), "{rv:x}+{i}");
+            }
+        }
+    }
+
+    #[test]
+    fn insertion_pins_cover_link_tail_and_constants_without_expanding_ordinary_routes() {
+        assert!(absent_pins(PlayerBuild::Pc202).is_err());
+        for (build, version, data_start) in [
+            (PlayerBuild::Pc30002, "3.0.2.0", 0x3bf0000),
+            (PlayerBuild::Pc30101, "3.1.1.0", 0x3bf5000),
+        ] {
+            let pins = absent_pins(build).unwrap();
+            assert_eq!(pins[..7].iter().map(|p| p.1).sum::<usize>(), 365);
+            assert_eq!(pins[7..].iter().map(|p| p.1).sum::<usize>(), 1155);
+            assert_eq!(pins[6].1, 79);
+            assert!(pins[19..].iter().all(|p| p.0 >= data_start && p.1 == 4));
+            let mut fixture = Fixture {
+                blocks: BTreeMap::new(),
+                flip: None,
+            };
+            assert!(verify_absent_defeat_sites(&fixture, build).is_err());
+            let Some(dir) = std::env::var_os("NIOH3_TITLE_SECTIONS") else {
+                continue;
+            };
+            let path = std::path::PathBuf::from(dir);
+            let file = |name: &str| path.join(format!("Nioh3_v{version}.{name}.bin"));
+            if !file("text").is_file() || !file("rdata").is_file() {
+                continue;
+            }
+            let text = std::fs::read(file("text")).unwrap();
+            let data = std::fs::read(file("rdata")).unwrap();
+            let basic = pins_for(build).unwrap();
+            let profile = catalog_for_build(build).unwrap();
+            for (rva, len) in pins
+                .iter()
+                .map(|&(a, n, _)| (a, n))
+                .chain(basic.windows.iter().map(|&(a, s)| (a, s.len() / 2)))
+                .chain(
+                    basic
+                        .helpers
+                        .iter()
+                        .map(|&(a, n)| (u64::from(a), n as usize)),
+                )
+                .chain(profile.sites.iter().map(|s| (s.rva, s.length)))
+            {
+                let (section, start) = if rva >= data_start {
+                    (&data, data_start)
+                } else {
+                    (&text, 4096)
+                };
+                let i = (rva - start) as usize;
+                let entry = fixture.blocks.entry(rva).or_default();
+                if entry.len() < len {
+                    *entry = section[i..i + len].to_vec();
+                }
+            }
+            verify_absent_defeat_sites(&fixture, build).unwrap();
+            for &(at, n, _) in pins {
+                for byte in 0..n {
+                    fixture.flip = Some(at + byte as u64);
+                    assert!(
+                        verify_absent_defeat_sites(&fixture, build).is_err(),
+                        "{version} {at:x}+{byte}"
+                    );
+                    if at == pins[6].0 && byte >= 64 {
+                        verify(&fixture, build).unwrap();
+                        verify_profile(&fixture, profile).unwrap();
+                    }
+                }
             }
         }
     }

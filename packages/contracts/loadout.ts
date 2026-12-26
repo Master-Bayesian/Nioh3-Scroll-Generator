@@ -20,6 +20,28 @@ export type LoadoutExclusion =
   | "equipment_equivalence_mismatch"
   | "unsupported_item";
 export type Binding = "same_source_identity" | "equivalent_local_recipe" | "ambiguous" | "storage_only" | "missing" | "unverified_coverage" | "unsupported";
+/** Evidence for the resolved item or proposed addition, independent of eligibility. */
+export type LoadoutLegality = "verified_native" | "verified_rules" | "unknown_legality" | "illegal_modded";
+/** Ordered and unique, up to eight. The last two codes are informational. */
+export type LoadoutLegalityReason =
+  | "scroll_reroll_impossible"
+  | "scroll_reroll_unexhausted"
+  | "scroll_effect_pool_invalid"
+  | "scroll_conflict_group"
+  | "scroll_value_out_of_range"
+  | "scroll_fixed_slot_mismatch"
+  | "scroll_field_out_of_range"
+  | "scroll_legality_unverifiable"
+  | "equipment_hell_ineligible"
+  | "equipment_hell_skill_invalid"
+  | "equipment_enhanced_skill_invalid"
+  | "equipment_set_bonus_plus_invalid"
+  | "equipment_rarity_slot_invalid"
+  | "equipment_field_out_of_range"
+  | "equipment_effect_illegal"
+  | "equipment_unverified_route"
+  | "markers_repaired"
+  | "local_unpurified_skipped";
 type Audit = "modded" | "replayed" | "unverified" | "natural" | "unnatural" | "unknown";
 type Seven<T> = [T, T, T, T, T, T, T];
 type Eight<T> = [...Seven<T>, T];
@@ -78,7 +100,9 @@ export type LoadoutCapability =
   | "review"
   | "prepare_items"
   | "prepare_preset"
-  | "prepare_equip";
+  | "prepare_equip"
+  | "prepare_equip_with_cores";
+export type LoadoutEquipScope = "equipment_and_scrolls" | "equipment_scrolls_and_cores";
 export type LoadoutPresetBlocker =
   | "coverage_incomplete"
   | "ambiguous_matches"
@@ -97,6 +121,22 @@ export type LoadoutEquipBlocker =
   | "equip_incompatible"
   | "no_changes"
   | "unsupported_feature";
+export type LoadoutCoreEquipBlocker =
+  | LoadoutEquipBlocker
+  | "unsupported_revision"
+  | "unsupported_tables"
+  | "malformed_layout"
+  | "duplicate_identity"
+  | "unpurified_core"
+  | "invalid_core"
+  | "insufficient_magic"
+  | "zero_output"
+  | "unknown_passive_state"
+  | "contested_cap"
+  | "seen_capacity_full"
+  | "serial_conflict"
+  | "serial_overflow"
+  | "stale_review";
 export type LoadoutWriteReadiness = {
   empty_preset_slots: number[];
   occupied_positions_count: number;
@@ -109,6 +149,8 @@ export type LoadoutWriteReadiness = {
   preset_blockers: LoadoutPresetBlocker[];
   equip_ready: boolean;
   equip_blockers: LoadoutEquipBlocker[];
+  equip_all_ready: boolean;
+  equip_all_blockers: LoadoutCoreEquipBlocker[];
 };
 export type LoadoutPresetPreview = {
   preset_index: number;
@@ -126,14 +168,23 @@ export type LoadoutPresetPlan = Omit<SavePlan, "kind" | "preview"> & {
   kind: "edit";
   preview: { loadout_preset: LoadoutPresetPreview };
 };
-export type LoadoutEquipPreview = {
+type LoadoutEquipCounts = {
   positions_written: number;
   equipment_changed: number;
   scrolls_changed: number;
   hell_bindings_updated: number;
   active_melee_clamped: boolean;
-  soul_cores_untouched: true;
 };
+export type LoadoutEquipPreview = LoadoutEquipCounts & (
+  | { soul_cores_untouched: true }
+  | {
+      soul_cores_untouched: false;
+      soul_cores_changed: number;
+      prepared_onmyo_written: number;
+      serials_consumed: number;
+      seen_items_updated: number;
+    }
+);
 export type LoadoutEquipPlan = Omit<SavePlan, "kind" | "preview"> & {
   kind: "edit";
   preview: { loadout_equip: LoadoutEquipPreview };
@@ -149,7 +200,7 @@ export type LoadoutIndex = {
       source_kind: "runtime";
       source_sha256: null;
       // Callers may query the full vocabulary without advertising a save-only operation.
-      capabilities: Exclude<LoadoutCapability, "prepare_equip">[] & Pick<LoadoutCapability[], "includes">;
+      capabilities: Exclude<LoadoutCapability, "prepare_equip" | "prepare_equip_with_cores">[] & Pick<LoadoutCapability[], "includes">;
     }
 );
 export type LoadoutDetail = Pick<LoadoutV1, "styles" | "cores" | "coverage"> & {
@@ -161,7 +212,7 @@ export type LoadoutDetail = Pick<LoadoutV1, "styles" | "cores" | "coverage"> & {
 };
 export type LoadoutReview = {
   review_ref: string; expires_in_seconds: number;
-  rows: { ref: LocalId; status: Binding; exclusion: LoadoutExclusion | null; eligible: Family | null; choices: string[]; audit: Audit; markers_repaired?: boolean }[];
+  rows: { ref: LocalId; status: Binding; exclusion: LoadoutExclusion | null; eligible: Family | null; choices: string[]; audit: Audit; legality: LoadoutLegality; legality_reasons: LoadoutLegalityReason[]; markers_repaired?: boolean }[];
   counts: { matched: number; missing: number; storage: number; ambiguous: number; eligible: number };
   blocked: boolean; unsupported: LocalId[]; unchanged: LocalId[]; eligible_families: Family[];
   write_readiness: LoadoutWriteReadiness;
@@ -185,6 +236,7 @@ export type LoadoutParams = {
   };
   "save.prepare_loadout_equip": Target & {
     review_ref: string;
+    equip_scope?: LoadoutEquipScope;
   };
 };
 export type LoadoutMethod = keyof LoadoutParams;

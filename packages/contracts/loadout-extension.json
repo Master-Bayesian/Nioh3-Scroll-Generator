@@ -465,6 +465,13 @@
               "type": "string",
               "pattern": "^[a-fA-F0-9]{64}$",
               "maxLength": 64
+            },
+            "equip_scope": {
+              "enum": [
+                "equipment_and_scrolls",
+                "equipment_scrolls_and_cores"
+              ],
+              "default": "equipment_and_scrolls"
             }
           },
           "required": [
@@ -617,11 +624,12 @@
                   "review",
                   "prepare_items",
                   "prepare_preset",
-                  "prepare_equip"
+                  "prepare_equip",
+                  "prepare_equip_with_cores"
                 ]
               },
               "minItems": 1,
-              "maxItems": 6
+              "maxItems": 7
             }
           },
           "required": [
@@ -649,7 +657,10 @@
               "capabilities": {
                 "items": {
                   "not": {
-                    "const": "prepare_equip"
+                    "enum": [
+                      "prepare_equip",
+                      "prepare_equip_with_cores"
+                    ]
                   }
                 }
               }
@@ -1758,6 +1769,43 @@
                       "unknown"
                     ]
                   },
+                  "legality": {
+                    "description": "Evidence for the resolved local item or proposed addition. Independent of creation eligibility and the legacy audit label.",
+                    "enum": [
+                      "verified_native",
+                      "verified_rules",
+                      "unknown_legality",
+                      "illegal_modded"
+                    ]
+                  },
+                  "legality_reasons": {
+                    "description": "Ordered findings and informational notes. Marker repair and skipped unpurified copies do not lower legality.",
+                    "type": "array",
+                    "items": {
+                      "enum": [
+                        "scroll_reroll_impossible",
+                        "scroll_reroll_unexhausted",
+                        "scroll_effect_pool_invalid",
+                        "scroll_conflict_group",
+                        "scroll_value_out_of_range",
+                        "scroll_fixed_slot_mismatch",
+                        "scroll_field_out_of_range",
+                        "scroll_legality_unverifiable",
+                        "equipment_hell_ineligible",
+                        "equipment_hell_skill_invalid",
+                        "equipment_enhanced_skill_invalid",
+                        "equipment_set_bonus_plus_invalid",
+                        "equipment_rarity_slot_invalid",
+                        "equipment_field_out_of_range",
+                        "equipment_effect_illegal",
+                        "equipment_unverified_route",
+                        "markers_repaired",
+                        "local_unpurified_skipped"
+                      ]
+                    },
+                    "uniqueItems": true,
+                    "maxItems": 8
+                  },
                   "markers_repaired": {
                     "type": "boolean"
                   }
@@ -1768,7 +1816,9 @@
                   "eligible",
                   "exclusion",
                   "choices",
-                  "audit"
+                  "audit",
+                  "legality",
+                  "legality_reasons"
                 ]
               },
               "minItems": 0,
@@ -1932,6 +1982,41 @@
                   "minItems": 0,
                   "maxItems": 8,
                   "uniqueItems": true
+                },
+                "equip_all_ready": {
+                  "type": "boolean"
+                },
+                "equip_all_blockers": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "coverage_incomplete",
+                      "ambiguous_matches",
+                      "missing_items",
+                      "ineligible_items",
+                      "items_in_storage",
+                      "equip_incompatible",
+                      "no_changes",
+                      "unsupported_feature",
+                      "unsupported_revision",
+                      "unsupported_tables",
+                      "malformed_layout",
+                      "duplicate_identity",
+                      "unpurified_core",
+                      "invalid_core",
+                      "insufficient_magic",
+                      "zero_output",
+                      "unknown_passive_state",
+                      "contested_cap",
+                      "seen_capacity_full",
+                      "serial_conflict",
+                      "serial_overflow",
+                      "stale_review"
+                    ]
+                  },
+                  "minItems": 0,
+                  "maxItems": 22,
+                  "uniqueItems": true
                 }
               },
               "required": [
@@ -1945,7 +2030,9 @@
                 "preset_ready",
                 "preset_blockers",
                 "equip_ready",
-                "equip_blockers"
+                "equip_blockers",
+                "equip_all_ready",
+                "equip_all_blockers"
               ]
             }
           },
@@ -2266,43 +2353,111 @@
           "additionalProperties": false,
           "properties": {
             "loadout_equip": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "positions_written": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 22
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "positions_written": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 22
+                    },
+                    "equipment_changed": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 20
+                    },
+                    "scrolls_changed": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2
+                    },
+                    "hell_bindings_updated": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 5888
+                    },
+                    "active_melee_clamped": {
+                      "type": "boolean"
+                    },
+                    "soul_cores_untouched": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "positions_written",
+                    "equipment_changed",
+                    "scrolls_changed",
+                    "hell_bindings_updated",
+                    "active_melee_clamped",
+                    "soul_cores_untouched"
+                  ]
                 },
-                "equipment_changed": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 20
-                },
-                "scrolls_changed": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 2
-                },
-                "hell_bindings_updated": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 5888
-                },
-                "active_melee_clamped": {
-                  "type": "boolean"
-                },
-                "soul_cores_untouched": {
-                  "const": true
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "positions_written": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 30
+                    },
+                    "equipment_changed": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 20
+                    },
+                    "scrolls_changed": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2
+                    },
+                    "hell_bindings_updated": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 5888
+                    },
+                    "active_melee_clamped": {
+                      "type": "boolean"
+                    },
+                    "soul_cores_untouched": {
+                      "const": false
+                    },
+                    "soul_cores_changed": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 8
+                    },
+                    "prepared_onmyo_written": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 8
+                    },
+                    "serials_consumed": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 8
+                    },
+                    "seen_items_updated": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 8
+                    }
+                  },
+                  "required": [
+                    "positions_written",
+                    "equipment_changed",
+                    "scrolls_changed",
+                    "hell_bindings_updated",
+                    "active_melee_clamped",
+                    "soul_cores_untouched",
+                    "soul_cores_changed",
+                    "prepared_onmyo_written",
+                    "serials_consumed",
+                    "seen_items_updated"
+                  ]
                 }
-              },
-              "required": [
-                "positions_written",
-                "equipment_changed",
-                "scrolls_changed",
-                "hell_bindings_updated",
-                "active_melee_clamped",
-                "soul_cores_untouched"
               ]
             }
           },

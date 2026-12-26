@@ -10,6 +10,7 @@ import { localize, localizeFormat } from "./presentation";
 import { loadoutError } from "./public-errors";
 import { saveSession, saveObserver } from "./save-workspace";
 import {
+  legalityLabels, legalityReasons, coreBlockers, equipScope,
   audits, bindings, byteLimit, canPrepare, canPrepareEquip, canPreparePreset, coreLabel,
   coverageText, directEquipCounts, eligible, equipBlockerText, equipPrepareParams, equipReviewBlockers,
   exclusionReasonText, markerRepairedText, parseLoadoutPackage, presetBlockerText, presetNameIssueText,
@@ -22,6 +23,8 @@ type Props = {
   allowPrepare: boolean;
   allowPreparePreset: boolean;
   allowPrepareEquip: boolean;
+  allowPrepareEquipWithCores: boolean;
+  singleItemImport: boolean;
   file: File;
   target: ViewSnapshot;
   active: LoadoutDetail;
@@ -40,10 +43,11 @@ function item(pkg: LoadoutV1, ref: LocalId | null) {
 }
 
 export function LoadoutReview({
-  effects, allowPrepare, allowPreparePreset, allowPrepareEquip, file, target, active, slot, close,
+  effects, allowPrepare, allowPreparePreset, allowPrepareEquip, allowPrepareEquipWithCores, singleItemImport, file, target, active, slot, close,
 }: Props) {
   const session = saveSession!;
   const dialog = useRef<HTMLDialogElement>(null);
+  const appliedCores = useRef(false);
   const owner = useRef<string | null>(null);
   const discarding = useRef<Promise<void>>(Promise.resolve());
   const discardingId = useRef<string | null>(null);
@@ -54,13 +58,14 @@ export function LoadoutReview({
   const [activeTarget, setActiveTarget] = useState<ViewSnapshot>(target);
   const [activeDetail, setActiveDetail] = useState<LoadoutDetail>(active);
   const [canPrepareItems, setCanPrepareItems] = useState(allowPrepare);
-  const [canPresetCap, setCanPresetCap] = useState(allowPreparePreset);
-  const [canEquipCap, setCanEquipCap] = useState(allowPrepareEquip);
+  const [canPresetCap, setCanPresetCap] = useState(!singleItemImport && allowPreparePreset);
+  const [canEquipCap, setCanEquipCap] = useState(!singleItemImport && allowPrepareEquip);
+  const [coreCap, setCoreCap] = useState(!singleItemImport && allowPrepareEquipWithCores);
   const [state, dispatch] = useReducer(reduceLoadout, {
     phase: "checking",
     generation: 0,
-    allowPreset: allowPreparePreset,
-    allowEquip: allowPrepareEquip,
+    allowPreset: canPresetCap,
+    allowEquip: canEquipCap,
   } as State);
   const [now, tick] = useState(Date.now);
   const [problem, setProblem] = useState("");
@@ -69,7 +74,7 @@ export function LoadoutReview({
   const reviewed = "result" in state ? state : null;
   const expired = reviewed && now >= reviewed.expires;
   const editable = canPrepareItems && state.phase === "reviewed" && !expired;
-  const allowAnyPrepare = canPrepareItems || canPresetCap || canEquipCap;
+  const allowAnyPrepare = canPrepareItems || canPresetCap || canEquipCap || coreCap;
 
   async function discard() {
     await discarding.current;
@@ -119,6 +124,7 @@ export function LoadoutReview({
     reviewTarget: ViewSnapshot = activeTarget,
     presetCap: boolean = canPresetCap,
     equipCap: boolean = canEquipCap,
+    allCap: boolean = coreCap,
   ) {
     const request = ++current.current;
     try {
@@ -144,7 +150,8 @@ export function LoadoutReview({
         result: reply.loadout_review,
         now: Date.now(),
         allowPreset: presetCap,
-        allowEquip: equipCap,
+        allowEquip: !singleItemImport && equipCap,
+        coreCap: !singleItemImport && allCap,
       });
     } catch (error) {
       if (mounted.current && request === current.current) {
@@ -180,6 +187,17 @@ export function LoadoutReview({
     const generation = state.generation + 1;
     dispatch({ type: "check", generation, family });
     void check(generation, choices.current, scope);
+  }
+
+  function changeEquipScope(includeCores: boolean) {
+    if (singleItemImport || !coreCap || busy || expired ||
+        (state.phase !== "reviewed" && state.phase !== "prepared") || state.mode !== "equip" ||
+        (includeCores && !state.result.write_readiness.equip_all_ready)) return;
+    if (state.phase === "prepared") discardInBackground();
+    setProblem("");
+    const generation = state.generation + 1;
+    dispatch({ type: "check", generation, family: state.family, includeCores });
+    void check(generation, choices.current, "all");
   }
 
   function switchMode(mode: WriteMode) {
@@ -234,6 +252,7 @@ export function LoadoutReview({
   async function prepareItems() {
     const started = Date.now();
     if (!canPrepareItems || state.phase !== "reviewed" || !canPrepare(state, started)) return;
+    if (singleItemImport && (state.refs.length !== 1 || state.refs[0] !== pkg?.records[0]?.ref)) return;
     dispatch({ type: "prepare", now: started, kind: "items" });
     try {
       let reviewRef = state.result.review_ref;
@@ -272,6 +291,7 @@ export function LoadoutReview({
   }
 
   async function preparePreset() {
+    if (singleItemImport) return;
     const started = Date.now();
     if (!canPresetCap || state.phase !== "reviewed" || !canPreparePreset(state, started)) return;
     dispatch({ type: "prepare", now: started, kind: "preset" });
@@ -317,24 +337,24 @@ export function LoadoutReview({
 
   async function prepareEquip() {
     const started = Date.now();
-    if (!canEquipCap || !equipCounts || state.phase !== "reviewed" || !canPrepareEquip(state, started)) return;
+    if (singleItemImport || !equipCounts || state.phase !== "reviewed" || !canPrepareEquip(state, started)) return;
     dispatch({ type: "prepare", now: started, kind: "equip" });
     try {
       let reviewRef = state.result.review_ref;
       if (state.reviewConsumed) {
         const fresh = await freshReviewForPrepare("all");
         if (!mounted.current) return;
-        if (!fresh.write_readiness.equip_ready) {
+        if (state.withCores ? !fresh.write_readiness.equip_all_ready : !fresh.write_readiness.equip_ready) {
           throw Error("LOADOUT_STALE");
         }
         reviewRef = fresh.review_ref;
       }
-      const request = equipPrepareParams(reviewRef);
+      const request = equipPrepareParams(reviewRef, equipScope(state.result, state.withCores));
       const plan = await session.prepareLoadoutEquip(activeTarget, request, equipCounts);
       owner.current = plan.plan_id;
       if (!mounted.current) { await discard(); return; }
       const preview = plan.preview.loadout_equip;
-      if (plan.kind !== "edit" || !preview || preview.soul_cores_untouched !== true) {
+      if (plan.kind !== "edit" || !preview || (!state.withCores && preview.soul_cores_untouched !== true)) {
         await discard();
         throw Error("LOADOUT_STALE");
       }
@@ -365,6 +385,7 @@ export function LoadoutReview({
         : state.phase === "uncertain"
           ? (state.priorPreset?.presetIndex ?? 0) + 1
           : 1;
+    if (state.phase === "prepared") appliedCores.current = state.prepared.kind === "equip" && !state.prepared.preview.soul_cores_untouched;
     dispatch(recovery ? { type: "recover" } : { type: "commit", now: started });
     try {
       const receipt = state.phase === "prepared" ? await session.commit(state.planId) : await session.recoverReceipt();
@@ -395,12 +416,12 @@ export function LoadoutReview({
         message = commitKind === "preset"
           ? localizeFormat("已写入神社战斗准备 {slot}。请进入游戏在神社应用此预设。", { slot: presetSlot })
           : commitKind === "equip"
-            ? "已直接应用装备与绘卷到当前穿戴。请重新载入存档确认效果。"
+            ? appliedCores.current ? "已应用配装，请重新载入存档确认效果。" : "已直接应用装备与绘卷到当前穿戴。请重新载入存档确认效果。"
             : "已添加物品。请在游戏内装备。";
       }
       const canChainAfterItems = commitKind === "items" && installed && !session.getSnapshot().uncertainOperationId;
       const canChainPreset = canChainAfterItems && canPresetCap;
-      const canChainEquip = canChainAfterItems && canEquipCap;
+      const canChainEquip = canChainAfterItems && (canEquipCap || coreCap);
       dispatch({ type: "done", generation: state.generation, message, canChainPreset, canChainEquip });
     } catch (error) {
       if (!mounted.current) return;
@@ -460,8 +481,10 @@ export function LoadoutReview({
       setActiveDetail(detailReply.loadout_detail);
       setCanPrepareItems(nextItemsCap);
       setCanPresetCap(nextPresetCap);
+      const nextCoreCap = index.capabilities.includes("prepare_equip_with_cores");
+      setCoreCap(nextCoreCap);
       setCanEquipCap(nextEquipCap);
-      await check(generation, [], "all", freshTarget, nextPresetCap, nextEquipCap);
+      await check(generation, [], "all", freshTarget, nextPresetCap, nextEquipCap, nextCoreCap);
     } catch (error) {
       if (mounted.current && request === current.current) {
         dispatch({ type: "failed", generation, message: loadoutError(error) });
@@ -471,7 +494,7 @@ export function LoadoutReview({
 
   const seen = new Set<LocalId>();
   function difference(style: string, title: React.ReactNode, before: LocalId | null, ref: LocalId | null, index: number, showCreateControls: boolean) {
-    if (!pkg || !reviewed || (!before && !ref)) return null;
+    if (!pkg || !reviewed || (!before && !ref) || (singleItemImport && !ref)) return null;
     const { result, refs, family } = reviewed;
     const row = result.rows.find(r => r.ref === ref);
     const first = ref && !seen.has(ref);
@@ -485,7 +508,7 @@ export function LoadoutReview({
     const canChooseAmbiguous = state.phase === "reviewed" && !expired;
     return <div className="lo-diff" key={index}>
       <span id={id + "-slot"}>{title}</span>
-      <span>{item(activeDetail.package, before)} → <span id={id + "-item"}>{item(pkg, ref)}</span>
+      <span>{!singleItemImport && <>{item(activeDetail.package, before)} → </>}<span id={id + "-item"}>{item(pkg, ref)}</span>
         {record && record.effects.some(Boolean) && <details className="lo-recipe">
           <summary>查看词条详情</summary>
           {record.effects.map((effect, i) => {
@@ -497,6 +520,10 @@ export function LoadoutReview({
       </span>
       <span>
         {row && bindings[row.status]} {row && <small className="lo-badge">{manual ? "手动构造" : audits[row.audit]}</small>}
+        {row && <small className="lo-badge" data-legality={row.legality} style={{
+          color: { verified_native: "green", verified_rules: "teal", unknown_legality: "darkgoldenrod", illegal_modded: "crimson" }[row.legality],
+        }}>{localize(legalityLabels[row.legality])}</small>}
+        {row?.legality_reasons.map(reason => <small key={reason} style={{ display: "block" }}>{localize(legalityReasons[reason])}</small>)}
         {row?.markers_repaired && (
           <small className="lo-marker-warn" data-markers-repaired="true">
             {markerRepairedText(row.status)}
@@ -534,7 +561,14 @@ export function LoadoutReview({
 
   const result = reviewed?.result;
   const readiness = result?.write_readiness;
-  const equipCounts = pkg && result ? directEquipCounts(pkg, result.rows, activeDetail) : null;
+  const full = reviewed?.withCores;
+  const equipCounts = pkg && result ? {
+    ...directEquipCounts(pkg, result.rows, activeDetail),
+    cores: {
+      min: pkg.cores.filter((c, i) => Boolean(c.ref) !== Boolean(activeDetail.cores[i].ref)).length,
+      max: pkg.cores.filter((c, i) => c.ref || activeDetail.cores[i].ref).length,
+    },
+  } : null;
   const equipIssues = readiness && equipCounts ? equipReviewBlockers(readiness.equip_blockers, equipCounts) : [];
   const clearAll = equipCounts?.positions === 0 && equipCounts.cleared > 0;
   const totals = reviewed && reviewTotals(reviewed.result, reviewed);
@@ -546,7 +580,7 @@ export function LoadoutReview({
     isPresetView || ("commitKind" in state && state.commitKind === "preset")
       ? "仅写入空的神社战斗准备栏位，不覆盖已有预设。"
       : isEquipView || ("commitKind" in state && state.commitKind === "equip")
-        ? "仅直接应用装备与绘卷到当前穿戴，魂核保持不变。"
+        ? (full ?? appliedCores.current) ? "直接应用全部 30 栏" : "仅直接应用装备与绘卷到当前穿戴，魂核保持不变。"
         : "仅补齐物品，需在游戏内装备。";
 
   return <dialog className="lo-dialog" ref={dialog} aria-labelledby="lo-heading" onCancel={e => { e.preventDefault(); void cancel(); }}
@@ -758,7 +792,19 @@ export function LoadoutReview({
           </div>
         ) : isEquipView && equipCounts ? (
           <div id="lo-panel-equip" role="tabpanel" aria-labelledby="lo-tab-equip" className="lo-preset-panel">
-            {!readiness.equip_ready && (
+            {coreCap && !singleItemImport && <label>
+              <input type="checkbox" data-include-cores checked={!!full}
+                disabled={busy || !!expired || !readiness.equip_all_ready}
+                onChange={event => changeEquipScope(event.currentTarget.checked)} />
+              同时穿戴魂核并重建备战阴阳术
+            </label>}
+            {!readiness.equip_all_ready && coreCap && readiness.equip_all_blockers.length > 0 && <div className="lo-preset-blockers" data-core-blockers>
+              <strong>{localize("仅应用装备和绘卷，魂核未应用的原因")}</strong>
+              <ul>{readiness.equip_all_blockers.map(code => <li key={code}>{localize(
+                code in coreBlockers ? coreBlockers[code as keyof typeof coreBlockers] : equipBlockerText(code as Parameters<typeof equipBlockerText>[0]),
+              )}</li>)}</ul>
+            </div>}
+            {!full && !readiness.equip_ready && (
               <div className="lo-preset-blockers" role="alert">
                 <strong>当前尚无法直接应用到当前穿戴：</strong>
                 <ul>
@@ -793,7 +839,7 @@ export function LoadoutReview({
                 <strong>直接应用计划已就绪</strong>
                 <p data-equip-changes>
                   {localizeFormat(
-                    "共变更 {changed} 个栏位（装备 {equip}、绘卷 {scrolls}），其中清空 {cleared} 个。地狱武技绑定更新 {hell} 处。",
+                    full ? "装备与绘卷变更 {changed} 栏（装备 {equip}、绘卷 {scrolls}），清空 {cleared} 栏，地狱武技绑定更新 {hell} 处。" : "共变更 {changed} 个栏位（装备 {equip}、绘卷 {scrolls}），其中清空 {cleared} 个。地狱武技绑定更新 {hell} 处。",
                     {
                       changed: state.prepared.preview.equipment_changed + state.prepared.preview.scrolls_changed,
                       cleared: equipCounts.cleared,
@@ -806,7 +852,14 @@ export function LoadoutReview({
                 {state.prepared.preview.active_melee_clamped && (
                   <p>已自动切换当前近战武器栏位以避免空手。</p>
                 )}
-                {state.prepared.preview.soul_cores_untouched && (
+                {!state.prepared.preview.soul_cores_untouched && <p data-core-preview>
+                  {localizeFormat("魂核变更 {cores}，阴阳术写入 {magic}，消耗序号 {serials}，发现记录更新 {seen}。", {
+                    cores: state.prepared.preview.soul_cores_changed, magic: state.prepared.preview.prepared_onmyo_written,
+                    serials: state.prepared.preview.serials_consumed, seen: state.prepared.preview.seen_items_updated,
+                  })}
+                </p>}
+                {full && state.prepared.preview.soul_cores_untouched && <p>{localize("魂核与阴阳术无需变更。")}</p>}
+                {!full && state.prepared.preview.soul_cores_untouched && (
                   <p className="lo-write-scope">
                     本次仅直接应用装备与绘卷；魂核保持不变，如需同步魂核请改用“写入空神社预设”。
                   </p>
@@ -816,20 +869,25 @@ export function LoadoutReview({
 
             <div className="lo-write-card">
               <div className="lo-stats lo-write-stats">
+                {full && <span>{localizeFormat("魂核占用 {occupied} 栏，卸下 {cleared} 栏", {
+                  occupied: pkg.cores.filter(c => c.ref).length,
+                  cleared: pkg.cores.filter((c, i) => !c.ref && activeDetail.cores[i].ref).length,
+                })}</span>}
                 {equipCounts.cleared > 0 && <span>将清空栏位 <b data-equip-cleared>{equipCounts.cleared}</b></span>}
                 {!clearAll && <>
-                  <span>应用后占用栏位 <b data-equip-occupied>{equipCounts.positions}</b></span>
+                  <span>应用后占用栏位 <b data-equip-occupied>{equipCounts.positions + (full ? pkg.cores.filter(c => c.ref).length : 0)}</b></span>
                   <span>背包 <b>{equipCounts.held}</b></span>
                   <span>{localizeFormat("仓库{suffix}", { suffix: "" })} <b>{equipCounts.storage}</b></span>
                   <span>绘卷 <b>{equipCounts.scroll}</b></span>
                 </>}
               </div>
+              {full ? <p>{localize("同步全部 30 个栏位，含魂核与阴阳术。空栏位会卸下对应物品。")}</p> : <>
               <p>
                 仅直接更新武士与忍者的当前装备、绘卷及地狱武技绑定，不移动仓库物品，也不修改锁定状态。
               </p>
               <p className="lo-write-scope">
                 魂核与阴阳术配装保持不变；如需应用完整魂核配置，请使用“写入空神社预设”并在神社切换。
-              </p>
+              </p></>}
             </div>
 
             {pkg.coverage.map(code => <small key={code}>{coverageText[code]} </small>)}
@@ -849,21 +907,22 @@ export function LoadoutReview({
               <span>有歧义 <b>{totals.ambiguous}</b></span><span>不可用 <b>{totals.excluded}</b></span>
               <span>不变 <b>{totals.unchanged}</b></span>
             </div>
+            {singleItemImport && <p data-single-item>{localize("单件码只向库存添加这一件物品，其他 29 个栏位保持不变。")}</p>}
             <p>装备状态、角色进度与其他设置不变。仓库物品不会移出。</p>
             {pkg.coverage.map(code => <small key={code}>{coverageText[code]} </small>)}
-            {!!result.eligible_families.length && <div className="lo-actions">
+            {!singleItemImport && !!result.eligible_families.length && <div className="lo-actions">
               <select aria-label="创建类别" value={reviewed.family} disabled={!editable} onChange={e => {
                 const family = e.target.value === "scroll" ? "scroll" : "equipment";
                 recheck(family);
               }}>{result.eligible_families.map(f => <option key={f} value={f}>{f === "equipment" ? "装备与魂核" : "绘卷"}</option>)}</select>
               <small>最多选择 16 件同类物品。</small>
             </div>}
-            <b>当前 → 请求</b>
-            {pkg.styles.map((style, i) => <section key={i}>
+            {!singleItemImport && <b>当前 → 请求</b>}
+            {pkg.styles.map((style, i) => singleItemImport && !style.positions.some(p => p.ref) ? null : <section key={i}>
               <h3 id={"lo-style-" + i}>{i === 0 ? localizeFormat("武士{suffix}", { suffix: "" }) : "忍者"}</h3>
               {style.positions.map((p, j) => difference(String(i), localize(slotLabels[j]), activeDetail.styles[i].positions[j].ref, p.ref, j, true))}
             </section>)}
-            <h3 id="lo-style-cores">共用魂核</h3>
+            {(!singleItemImport || pkg.cores.some(c => c.ref)) && <h3 id="lo-style-cores">共用魂核</h3>}
             {pkg.cores.map((c, i) => difference("cores", <span>{coreLabel(i)} {i < 2 ? i + 1 : i - 1}</span>, activeDetail.cores[i].ref, c.ref, i, true))}
           </div>
         )}
@@ -879,7 +938,7 @@ export function LoadoutReview({
             {state.prepared.kind === "preset"
               ? localizeFormat("备份并写入预设 {slot}", { slot: state.prepared.preview.preset_index + 1 })
               : state.prepared.kind === "equip"
-                ? clearAll
+                ? full ? localize("备份并应用全部 30 栏") : clearAll
                   ? localizeFormat("备份并清空 {count} 个栏位", { count: equipCounts.cleared })
                   : "备份并直接应用装备"
                 : state.prepared.refs.length === 1
@@ -903,7 +962,7 @@ export function LoadoutReview({
           </button>
         </> : isEquipView && state.phase === "reviewed" && readiness ? <>
           <span>
-            {!readiness.equip_ready
+            {full ? localize("直接应用全部 30 栏") : !readiness.equip_ready
               ? equipIssues.length === 1 && equipIssues[0] === "no_changes"
                 ? equipBlockerText("no_changes")
                 : "满足上方条件后即可直接应用。"

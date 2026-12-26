@@ -303,6 +303,53 @@ pub(super) fn order(
     rows: &[&Title],
     build: PlayerBuild,
 ) -> Result<Vec<u32>> {
+    ordered(m, rows, build, |_| {})
+}
+
+// Only the inserting route consumes extra guard budget for the exact
+// evaluator path and the category that may receive the award.
+pub(super) fn insertion_order(
+    m: &dyn InventoryMemory,
+    rows: &[&Title],
+    build: PlayerBuild,
+    snapshot: &Snapshot,
+    prestige: &crate::prestige::Snapshot,
+    checks: &mut Vec<Guard>,
+) -> Result<Vec<u32>> {
+    let row = rows
+        .first()
+        .ok_or_else(|| invalid("Missing defeat group"))?;
+    let category = prestige
+        .categories
+        .iter()
+        .find(|c| c.id == row.category_id)
+        .ok_or_else(|| invalid("Unknown defeat category"))?;
+    let node = category
+        .node
+        .ok_or_else(|| invalid("Missing defeat category"))?;
+    let at = snapshot.owner + build.prestige_maps().0;
+    let map = TitleMap::read(m, at, 9)?;
+    checks.extend(map.header(at));
+    map.lookup_path(m, category.id, node, checks)?;
+    for (address, value) in [
+        (node + 0x14, category.rank),
+        (node + 0x18, category.fame),
+        (node + 0x1c, category.earned),
+    ] {
+        if read_word(m, address)? != value {
+            return Err(invalid("Changed defeat category"));
+        }
+        checks.push(Guard::Dword(address, value));
+    }
+    ordered(m, rows, build, |g| checks.push(g))
+}
+
+fn ordered(
+    m: &dyn InventoryMemory,
+    rows: &[&Title],
+    build: PlayerBuild,
+    mut record: impl FnMut(Guard),
+) -> Result<Vec<u32>> {
     let layout = build_layout(build)?;
     let first = rows.first().ok_or_else(|| invalid("Missing group"))?;
     let tree_offset = match first.kind {
@@ -317,6 +364,9 @@ pub(super) fn order(
         return Err(invalid("Missing index sentinel"));
     }
     let mut at = read_ptr(m, head + 8)?;
+    record(Guard::Qword(slot, head));
+    record(Guard::Byte(head + 0x19, 1));
+    record(Guard::Qword(head + 8, at));
     let mut seen = BTreeSet::new();
     let (mut low, mut high) = (i64::MIN, i64::MAX);
     let key = i64::from(first.key);
@@ -333,19 +383,27 @@ pub(super) fn order(
             2 => i64::from(read_word(m, at + 32)? as i32),
             _ => return Err(invalid("Unknown counter")),
         };
+        record(Guard::Byte(at + 0x19, 0));
+        record(if first.kind == 2 {
+            Guard::Dword(at + 32, value as u32)
+        } else {
+            Guard::Word(at + 32, value as u16)
+        });
         if value <= low || value >= high {
             return Err(invalid("Invalid evaluator tree ordering"));
         }
-        if key <= value {
+        let link = if key <= value {
             if key == value {
                 candidate = Some(at);
             }
             high = value;
-            at = read_ptr(m, at)?;
+            at
         } else {
             low = value;
-            at = read_ptr(m, at + 16)?;
-        }
+            at + 16
+        };
+        at = read_ptr(m, link)?;
+        record(Guard::Qword(link, at));
     }
     let node = candidate.ok_or_else(|| invalid("Missing evaluator group"))?;
     let start = read_ptr(m, node + 40)?;
@@ -353,11 +411,16 @@ pub(super) fn order(
     if !(1..=4).contains(&rows.len()) || end != start + 4 * rows.len() as u64 {
         return Err(invalid("Invalid evaluator vector size"));
     }
+    record(Guard::Qword(node + 40, start));
+    record(Guard::Qword(node + 48, end));
     let ids = (0..rows.len())
         .map(|i| read_word(m, start + i as u64 * 4))
         .collect::<Result<Vec<_>>>()?;
     if !rows.iter().all(|r| ids.contains(&r.id)) {
         return Err(invalid("Unverified evaluator group"));
+    }
+    for (i, &id) in ids.iter().enumerate() {
+        record(Guard::Dword(start + 4 * i as u64, id));
     }
     Ok(ids)
 }

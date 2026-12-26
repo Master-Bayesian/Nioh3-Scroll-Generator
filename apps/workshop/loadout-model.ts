@@ -1,9 +1,69 @@
 import type {
+  LoadoutLegality, LoadoutLegalityReason, LoadoutCoreEquipBlocker, LoadoutEquipScope,
   Binding, Coverage, Family, LoadoutDetail, LoadoutEquipBlocker, LoadoutEquipPreview,
   LoadoutExclusion, LoadoutParams, LoadoutPresetBlocker, LoadoutPresetPreview, LoadoutReview,
   LoadoutV1, LocalId,
 } from "../../packages/contracts/loadout";
+import type { ShareCodeErrorCode } from "../desktop/src/loadout-share-code";
+import bonuses from "./set-bonuses.json";
+import itemSets from "./item-sets.json";
 import schema from "../../packages/contracts/loadout-package-v1.schema.json";
+
+export const legalityLabels: Record<LoadoutLegality, string> = {
+  verified_native: "原生验证",
+  verified_rules: "规则验证",
+  unknown_legality: "合法性待确认",
+  illegal_modded: "非法或魔改",
+};
+
+export const legalityReasons: Record<LoadoutLegalityReason, string> = {
+  scroll_reroll_impossible: "绘卷无法这样重绘",
+  scroll_reroll_unexhausted: "重绘组合尚未查完",
+  scroll_effect_pool_invalid: "词条不在绘卷候选池中",
+  scroll_conflict_group: "绘卷词条冲突",
+  scroll_value_out_of_range: "绘卷词条数值越界",
+  scroll_fixed_slot_mismatch: "绘卷固定栏位不符",
+  scroll_field_out_of_range: "绘卷字段越界",
+  scroll_legality_unverifiable: "无法核实绘卷合法性",
+  equipment_hell_ineligible: "不符合地狱装备条件",
+  equipment_hell_skill_invalid: "地狱武技无效",
+  equipment_enhanced_skill_invalid: "强化武技无效",
+  equipment_set_bonus_plus_invalid: "套装强化标记无效",
+  equipment_rarity_slot_invalid: "稀有度与栏位不符",
+  equipment_field_out_of_range: "装备字段越界",
+  equipment_effect_illegal: "装备词条不合法",
+  equipment_unverified_route: "装备获取途径未核实",
+  markers_repaired: "已修复物品标记",
+  local_unpurified_skipped: "已跳过本地未净化物品",
+};
+
+export const shareErrors: Record<ShareCodeErrorCode, string> = {
+  MISSING_END_MARKER: "分享码缺少结束标记。",
+  MISSING_START_MARKER: "分享码缺少起始标记。",
+  MIXED_MARKERS: "分享码标记不匹配，请一次粘贴一个。",
+  INVALID_ENCODING: "分享码编码无效。",
+  UNSUPPORTED_VERSION: "不支持此分享码版本。",
+  CHECKSUM_MISMATCH: "分享码校验失败，请重新复制。",
+  DECOMPRESS_FAILED: "无法解压分享码。",
+  INVALID_PAYLOAD: "分享码内容无效。",
+};
+
+export const coreBlockers: Record<Exclude<LoadoutCoreEquipBlocker, LoadoutEquipBlocker>, string> = {
+  unsupported_revision: "不支持此魂核数据版本",
+  unsupported_tables: "不支持此魂核数据表",
+  malformed_layout: "魂核栏位结构异常",
+  duplicate_identity: "魂核重复",
+  unpurified_core: "魂核尚未净化",
+  invalid_core: "魂核无效",
+  insufficient_magic: "咒力不足",
+  zero_output: "无法生成阴阳术",
+  unknown_passive_state: "被动效果状态未知",
+  contested_cap: "阴阳术上限冲突",
+  seen_capacity_full: "发现记录已满",
+  serial_conflict: "物品序号冲突",
+  serial_overflow: "物品序号已用尽",
+  stale_review: "检查结果已过期",
+};
 
 export const bindings: Record<Binding,string> = {
   same_source_identity: "原物品", equivalent_local_recipe: "等效物品", ambiguous: "有歧义",
@@ -311,11 +371,35 @@ export function equipReviewBlockers(blockers: LoadoutEquipBlocker[], counts: Ret
   return [...new Set(blockers.map(code => code === "missing_items" ? "no_changes" as const : code))];
 }
 
-/** Build Module B Scope 1 direct-equip prepare params. */
+export async function copyShareFrame(frame: string, clipboard: Pick<Clipboard, "writeText"> | undefined) {
+  try {
+    if (clipboard) {
+      await clipboard.writeText(frame);
+      return { kind: "copied" } as const;
+    }
+  } catch {
+    // Clipboard exceptions can contain the frame. Keep them out of diagnostics.
+  }
+  return { kind: "manual", frame } as const;
+}
+
+export function equipScope(review: LoadoutReview, withCores = false): LoadoutEquipScope {
+  return withCores && review.write_readiness.equip_all_ready ? "equipment_scrolls_and_cores" : "equipment_and_scrolls";
+}
+
+export function importPermissions(singleItem: boolean, capabilities: readonly string[]) {
+  return {
+    allowPrepare: capabilities.includes("prepare_items"),
+    allowPreparePreset: !singleItem && capabilities.includes("prepare_preset"),
+    allowPrepareEquip: !singleItem && capabilities.includes("prepare_equip"),
+    allowPrepareEquipWithCores: !singleItem && capabilities.includes("prepare_equip_with_cores"),
+  };
+}
+
 export function equipPrepareParams(
-  reviewRef: string,
+  reviewRef: string, equip_scope?: LoadoutEquipScope,
 ): Omit<LoadoutParams["save.prepare_loadout_equip"], "save_id" | "source_sha256"> {
-  return { review_ref: reviewRef };
+  return equip_scope ? { review_ref: reviewRef, equip_scope } : { review_ref: reviewRef };
 }
 
 // Read the closed v1 shape without runtime code generation (WebView CSP).
@@ -449,12 +533,13 @@ type Reviewed = {
   mode: WriteMode;
   allowPreset: boolean;
   allowEquip: boolean;
+  withCores: boolean;
   preset: PresetDraft;
   reviewConsumed?: boolean;
 } & SelectionState;
 
 export type State = { generation: number } & (
-  | { phase: "checking"; prior?: SelectionState; priorMode?: WriteMode; priorPreset?: PresetDraft; allowPreset?: boolean; allowEquip?: boolean }
+  | { phase: "checking"; prior?: SelectionState; priorMode?: WriteMode; includeCores?: boolean; priorPreset?: PresetDraft; allowPreset?: boolean; allowEquip?: boolean }
   | ({ phase: "reviewed" } & Reviewed)
   | ({ phase: "preparing"; targetKind: WriteMode } & Reviewed)
   | ({ phase: "prepared"; planId: string; acknowledged: boolean; prepared: PreparedTarget } & Reviewed)
@@ -463,9 +548,9 @@ export type State = { generation: number } & (
   | { phase: "done"; message: string; commitKind?: WriteMode; canChainPreset?: boolean; canChainEquip?: boolean; allowPreset?: boolean; allowEquip?: boolean; priorPreset?: PresetDraft }
 );
 export type Event =
-  | { type: "check"; generation: number; family: Family }
+  | { type: "check"; generation: number; family: Family; includeCores?: boolean }
   | { type: "chain"; generation: number; allowPreset: boolean; allowEquip?: boolean }
-  | { type: "review"; generation: number; result: LoadoutReview; now: number; allowPreset?: boolean; allowEquip?: boolean }
+  | { type: "review"; generation: number; result: LoadoutReview; now: number; coreCap?: boolean; allowPreset?: boolean; allowEquip?: boolean }
   | { type: "mode"; mode: WriteMode }
   | { type: "select"; family: Family; refs: LocalId[] }
   | { type: "preset"; presetIndex?: number | null; presetName?: string }
@@ -505,7 +590,7 @@ export function canPreparePreset(state: State, now: number) {
 }
 export function canPrepareEquip(state: State, now: number) {
   if (state.phase !== "reviewed" || !state.allowEquip || state.expires <= now) return false;
-  return state.result.write_readiness.equip_ready;
+  return state.withCores ? state.result.write_readiness.equip_all_ready : state.result.write_readiness.equip_ready;
 }
 function reviewedSlice(state: Reviewed): Reviewed {
   return {
@@ -514,6 +599,7 @@ function reviewedSlice(state: Reviewed): Reviewed {
     mode: state.mode,
     allowPreset: state.allowPreset,
     allowEquip: state.allowEquip,
+    withCores: state.withCores,
     preset: state.preset,
     family: state.family,
     refs: state.refs,
@@ -523,7 +609,7 @@ function reviewedSlice(state: Reviewed): Reviewed {
 export function reduceLoadout(state: State, event: Event): State {
   const {generation} = state;
   if (event.type === "check") {
-    if (event.generation <= generation || state.phase !== "reviewed") return state;
+    if (event.generation <= generation || (state.phase !== "reviewed" && !(state.phase === "prepared" && state.mode === "equip" && event.includeCores !== undefined))) return state;
     const prior: SelectionState = {
       family: event.family,
       refs: event.family === state.family ? state.refs : [],
@@ -534,6 +620,7 @@ export function reduceLoadout(state: State, event: Event): State {
           generation: event.generation,
           prior,
           priorMode: state.mode,
+          includeCores: event.includeCores ?? state.withCores,
           priorPreset: state.preset,
           allowPreset: state.allowPreset,
           allowEquip: state.allowEquip,
@@ -576,6 +663,7 @@ export function reduceLoadout(state: State, event: Event): State {
         mode,
         allowPreset,
         allowEquip,
+        withCores: Boolean(allowEquip && state.includeCores && event.coreCap && event.result.write_readiness.equip_all_ready),
         preset,
         expires: event.now + event.result.expires_in_seconds * 1000,
       };
@@ -688,4 +776,72 @@ export function reduceLoadout(state: State, event: Event): State {
     case "failed":
       return ["uncertain","done","failed"].includes(state.phase) ? state : {phase:"failed",generation,message:event.message};
   }
+}
+
+type BonusSet = (typeof bonuses.sets)[keyof typeof bonuses.sets];
+type Reward = (typeof bonuses.reward_groups)[keyof typeof bonuses.reward_groups];
+export const bonusSets: Record<number, BonusSet> = bonuses.sets;
+export const rewardGroups: Record<number, Reward> = bonuses.reward_groups;
+const fixedItems: Record<number, number> = itemSets.items;
+const aliases = new Map<number, number>();
+for (const [id, group] of Object.entries(rewardGroups)) {
+  for (const effect of group.effect_ids as number[]) aliases.set(effect, -Number(id));
+}
+
+// Negative keys keep groups distinct from raw effect IDs and migrate legacy pins.
+export function effectKey(id: number) { return aliases.get(id) ?? id; }
+export function combineRaw(key: number, previous: number, value: number) {
+  return rewardGroups[-key]?.max_mode_bit ? Math.max(previous, value) : previous + value;
+}
+
+type Gear = LoadoutV1["records"][number];
+export function setMarker(record: Gear) {
+  if (record.kind !== "equipment") return;
+  for (const effect of record.effects) {
+    if (!effect || !bonusSets[effect.effect_id]) continue;
+    const id = effect.effect_id;
+    return bonusSets[id].kind === "grace" || fixedItems[record.item_id] === id ? id : undefined;
+  }
+}
+
+export function reducesRequirement(id: number, name = "") {
+  return id === 39430 || id === 21460 || /组合效果的所需装备数|所需装备数|Set Bonus Requirements|揃え効果の必要装備品数/i.test(name);
+}
+
+type Member = { item: number; level: number; plus: boolean };
+export function collectSets(records: Gear[], effects: Map<number, string>) {
+  const banks = new Map<number, Member[]>();
+  const reduction = Number(records.some(record => record.effects.some(e =>
+    e && reducesRequirement(e.effect_id, effects.get(e.effect_id)))));
+  for (const record of records) {
+    const id = setMarker(record);
+    const level = Math.min(record.fields.level, 200);
+    if (!id || level <= 0) continue;
+    const members = banks.get(id) ?? [];
+    const grace = bonusSets[id].kind === "grace";
+    const plus = !grace && "set_bonus_plus" in record.fields && record.fields.set_bonus_plus;
+    const duplicate = !grace && members.find(m => m.item === record.item_id);
+    if (duplicate) {
+      if (level <= duplicate.level) continue;
+      duplicate.level = level;
+      duplicate.plus ||= plus;
+    } else {
+      if (members.length === 7) members.pop();
+      members.push({ item: record.item_id, level, plus });
+    }
+    members.sort((a, b) => b.level - a.level);
+    banks.set(id, members);
+  }
+  return [...banks].map(([id, members]) => {
+    const total = members.length;
+    const plusCount = members.filter(m => m.plus).length;
+    const rewards = bonusSets[id].tiers.flatMap(tier => {
+      if (total + reduction <= 1 || (tier.plus_only ? plusCount : total) + reduction < tier.pieces) return [];
+      const n = Math.max(1, tier.pieces - reduction);
+      const mean = Math.floor(members.slice(0, n).reduce((sum, m) => sum + m.level, 0) / n);
+      const value = tier.base_value + Math.trunc(bonuses.level_table[Math.min(mean, 500)][tier.level_column] * tier.scale_per_1000 / 1000);
+      return [{ ...tier, value }];
+    });
+    return { id, total, plusCount, displayCount: total + reduction, rewards };
+  });
 }

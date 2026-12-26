@@ -7,8 +7,8 @@ import { build } from "esbuild";
 import { chromium } from "playwright";
 import { installLoadoutFixture } from "./loadout-fixture.mjs";
 
-const {values} = parseArgs({options:{"out-dir":{type:"string"}}});
-const out = resolve(values["out-dir"] || join(process.env.NIOH3_BUILD_ROOT || "D:/Nioh3_v080_deliverables","deliverables/v0827-loadout-equip-ui"));
+const {values} = parseArgs({options:{"out-dir":{type:"string"},locale:{type:"string"}}});
+const out = resolve(values["out-dir"] || join(process.env.NIOH3_BUILD_ROOT || "D:/Nioh3_v080_deliverables","deliverables/v0828-loadout-ui"));
 await mkdir(out,{recursive:true});
 const compiled = await build({
   stdin:{contents:"import {markUnavailable} from './apps/tauri/pc30001-data'; require('./apps/workshop/main'); markUnavailable('');",
@@ -22,7 +22,7 @@ const asset = suffix => compiled.outputFiles.find(f=>f.path.endsWith(suffix)).te
 const html = '<!doctype html><html><head><meta charset="UTF-8"><style>'+asset(".css")+
   '</style></head><body><div id="root"></div><script>'+asset(".js").replaceAll("</script","<\\/script")+'</script></body></html>';
 const browser = await chromium.launch();
-const report = {boundary:"Scripted Chromium, production Workshop components, synthetic PC 3.0.2.0/3.1.1.0 bridge only (PR #78 3-column UI + Module A + Module B Scope 1 Direct Equip UI)",
+const report = {boundary:"Scripted Chromium, production Workshop components, synthetic PC 3.0.2.0/3.1.1.0 bridge only (loadout sharing, legality, rewards and both equip scopes)",
   cases:[],errors:[],screenshots:[],passed:false};
 let page;
 const shot = async name => {
@@ -143,7 +143,10 @@ const setTwoPieceCopy = {
 };
 
 try {
-  for (const locale of ["zh-CN","en-US","ja-JP"]) {
+  const languages = ["zh-CN","en-US","ja-JP"];
+  if (values.locale) assert.ok(languages.includes(values.locale));
+  const selected = values.locale ? [values.locale] : languages;
+  for (const locale of selected) {
     for (const [width,height] of [[1280,720],[820,850],[1366,768],[1920,1080]]) {
       for (const scale of (width===820 ? [100,150] : [100,80,125,150])) {
         const id = [locale,width,height,scale].join("-");
@@ -156,6 +159,61 @@ try {
         await page.route("**/*",route=>route.fulfill({contentType:"text/html",body:html}));
         await page.addInitScript(installLoadoutFixture,{locale,scale});
         await page.goto("http://workshop.test/");
+        await page.evaluate(() => {
+          window.setClipboard = mode => Object.defineProperty(navigator, "clipboard", {configurable:true,
+            value:mode==="missing" ? undefined : {writeText:async text=>{
+              if (mode==="rejected") throw new Error("Denied");
+              window.copiedCode=text;
+            }}});
+          window.setClipboard("ready");
+          for (const pkg of [window.importFixture,window.equipFixture,window.clearFixture]) pkg.build = "3.1.1.0";
+          window.emptyCoresFixture = structuredClone(window.equipFixture);
+          window.emptyCoresFixture.cores.forEach(c=>{c.ref=null;});
+          window.emptyCoresFixture.records = window.emptyCoresFixture.records.filter(r=>r.kind!=="soul_core");
+          const execute = window.operations.execute;
+          window.operations.execute = async command => {
+            const reply = await execute(command);
+            const result = reply.result;
+            if (result?.loadout_index) result.loadout_index.build = "3.1.1.0";
+            if (result?.loadout_detail) result.loadout_detail.package.build = "3.1.1.0";
+            if (window.lastActiveDetail) window.lastActiveDetail.build = "3.1.1.0";
+            if (command.method==="save.loadout_index") result.loadout_index.capabilities.push("prepare_equip_with_cores");
+            if (result?.loadout_detail) {
+              // The original fixture only assigns catalog IDs. Supply actual marker effects.
+              const records = structuredClone(result.loadout_detail.package.records);
+              for (const [i,id] of [[0,52840],[1,38383]]) {
+                const record = i ? records.find(r=>r.item_id===364) : records[0];
+                if (record?.kind==="equipment") record.effects[2] = {...record.effects[0],effect_id:id,value:0};
+              }
+              const first = records[0];
+              if (first?.kind === "equipment") {
+                first.effects[3] = {...first.effects[0],effect_id:31480,value:12};
+                const yang = records.find(r=>r.kind==="soul_core");
+                if (yang) yang.effects[3] = {...yang.effects[0],effect_id:65407,value:4};
+              }
+              result.loadout_detail.package = {...result.loadout_detail.package,records};
+            }
+            if (result?.loadout_review) {
+              const {rows,write_readiness} = result.loadout_review;
+              rows.forEach((row,i)=>{
+                row.legality = ["verified_native","verified_rules","unknown_legality","illegal_modded"][i%4];
+                row.legality_reasons = i===2 ? ["equipment_unverified_route"] : i===3 ? ["equipment_effect_illegal"] : [];
+              });
+              const ready = window.__loadoutScenario==="all_ready";
+              write_readiness.equip_all_ready = ready;
+              write_readiness.equip_all_blockers = ready ? [] : ["insufficient_magic"];
+            }
+            if (command.method==="save.prepare_loadout_equip") {
+              window.lastScope = command.params.equip_scope;
+              if (window.lastScope==="equipment_scrolls_and_cores") {
+                const preview = result.preview.loadout_equip;
+                Object.assign(preview,{soul_cores_untouched:false,soul_cores_changed:4,prepared_onmyo_written:0,
+                  serials_consumed:0,seen_items_updated:0,positions_written:preview.positions_written+1+4});
+              }
+            }
+            return reply;
+          };
+        });
         await page.locator("nav.nav > button").nth(4).click();
         const tabs = page.locator(".character-sections>button");
         await tabs.nth(2).waitFor();
@@ -259,7 +317,10 @@ try {
         await effectsDlg.waitFor();
         await measure(record,"effects_modal");
         if (width===1280 && scale===100) await shot(locale+"-effects-modal");
-        await effectsDlg.locator(".lo-dlg-row input[type=checkbox]").first().check();
+        const life = effectsDlg.locator('[data-effect-key="-45494"]');
+        assert.equal(await life.locator(".lo-dlg-row-val").innerText(),"356");
+        assert.ok((await life.locator(".lo-dlg-row-src").innerText()).includes(setTwoPieceCopy[locale]));
+        await life.locator("input").check();
         await effectsDlg.locator("footer button.primary").click();
         await effectsDlg.waitFor({state:"detached"});
         assert.equal(await page.locator(".lo-kw-list .lo-kw-row").count(), 1);
@@ -350,6 +411,9 @@ try {
         const dialog = page.locator(".lo-dialog[open]");
         const action = dialog.locator("footer button.primary");
         // Verify Module A + Module B Scope 1 mode strip exposes 3 tabs (items + preset + equip)
+        for (const legality of ["verified_native","verified_rules","unknown_legality","illegal_modded"]) {
+          assert.ok(await dialog.locator('[data-legality="'+legality+'"]').first().innerText());
+        }
         const modeTabs = dialog.locator(".lo-mode-tabs [role=tab]");
         assert.equal(await modeTabs.count(),3);
         assert.equal(await dialog.locator("#lo-tab-items").getAttribute("aria-selected"),"true");
@@ -601,6 +665,33 @@ try {
             await dialog.locator("footer input[type=checkbox]").check();
             await action.click();
           };
+          await setScenario("all_ready");
+          await importFile("#lo-tab-equip","emptyCoresFixture");
+          await dialog.locator("#lo-tab-equip").click();
+          await action.click();
+          const include = dialog.locator("[data-include-cores]");
+          await dialog.locator("footer input[type=checkbox]").waitFor();
+          assert.equal(await include.isChecked(),false);
+          assert.equal(await page.evaluate(()=>window.lastScope),"equipment_and_scrolls");
+          const beforeToggle = (await calls()).length;
+          await include.check();
+          await dialog.locator("[data-include-cores]:checked").waitFor();
+          assert.deepEqual((await calls()).slice(beforeToggle).filter(m=>["save.discard","save.loadout_review"].includes(m)),
+            ["save.discard","save.loadout_review"]);
+          assert.equal(await dialog.locator("footer input[type=checkbox]").count(),0);
+          await action.click();
+          assert.equal(await dialog.locator("[data-core-preview]").innerText(),uiCopy(locale,
+            "魂核变更 {cores}，阴阳术写入 {magic}，消耗序号 {serials}，发现记录更新 {seen}。",
+            {cores:4,magic:0,serials:0,seen:0}));
+          assert.equal(await page.evaluate(()=>window.lastScope),"equipment_scrolls_and_cores");
+          await measure(record,"full_scope");
+          await shot(id+"-core-preview");
+          await include.uncheck();
+          await dialog.locator("[data-include-cores]:not(:checked)").waitFor();
+          await action.click();
+          await dialog.locator("footer input[type=checkbox]").waitFor();
+          assert.equal(await page.evaluate(()=>window.lastScope),"equipment_and_scrolls");
+          await closeReview();
           // 7) A storage match can be cleared and replaced without reimporting the file.
           await setScenario("equip_choice","bad_echo");
           await importFile("#lo-tab-equip","equipFixture");
@@ -685,6 +776,8 @@ try {
           assert.ok(await action.isDisabled());
           assert.ok(!(await dialog.locator("footer input").isChecked()));
           if (locale === "en-US") assert.doesNotMatch(await dialog.innerText(), /[\u4e00-\u9fff]/);
+          assert.equal(await page.evaluate(()=>window.lastScope),"equipment_and_scrolls");
+          assert.ok(await dialog.locator("[data-core-blockers]").isVisible());
           await measure(record,"equip_prepared");
           await shot(id+"-equip-prepared");
           await dialog.locator("footer input[type=checkbox]").check();
@@ -768,6 +861,76 @@ try {
           await page.locator('[data-loadout-source="active"]').click();
           await page.locator('[data-loadout-review-trigger="direct"]').waitFor();
 
+          await page.locator('[data-loadout-source="draft:recoverable"]').click();
+          const copy = async pos => {
+            await page.evaluate(()=>{window.copiedCode=null;});
+            await page.locator('[data-copy-position="'+pos+'"]').click();
+            await page.waitForFunction(()=>window.copiedCode);
+            return page.evaluate(()=>window.copiedCode);
+          };
+          const loadoutCode = await copy(-1);
+          assert.match(loadoutCode,/^N3L1-START:.*:N3L1-END$/);
+          const itemCode = await copy(0);
+          assert.match(itemCode,/^N3I1-START:.*:N3I1-END$/);
+          for (const pos of [10,22,24]) assert.match(await copy(pos),/^N3I1-START:/);
+          for (const mode of ["missing","rejected"]) for (const [pos,frame] of [[-1,loadoutCode],[0,itemCode]]) {
+            await page.evaluate(mode=>{window.setClipboard(mode);window.copiedCode=null;},mode);
+            await page.locator('[data-copy-position="'+pos+'"]').click();
+            const manual = page.locator("[data-manual-copy][open]");
+            const area = manual.locator("textarea");
+            await area.waitFor();
+            assert.ok(await area.evaluate(el=>el.readOnly));
+            assert.ok(await area.inputValue()===frame,"Manual copy changed the frame");
+            await manual.locator("button").first().click();
+            assert.ok(await area.evaluate(el=>el.selectionStart===0 && el.selectionEnd===el.value.length));
+            await page.evaluate(()=>{window.setClipboard("ready");});
+            if (mode==="rejected") {
+              await manual.locator("button").nth(1).click();
+              await page.waitForFunction(()=>window.copiedCode);
+              assert.ok(await page.evaluate(()=>window.copiedCode)===frame);
+            } else await manual.locator("button").last().click();
+            await manual.waitFor({state:"detached"});
+          }
+          const paste = async code => {
+            await page.locator("[data-share-import]").first().click();
+            await page.locator(".lo-paste-area").fill(code.startsWith("{") ? code : "Chat "+code+" end");
+            await page.locator(".lo-import-dialog footer button.primary").click();
+            await page.locator(".lo-import-dialog[open]").waitFor({state:"hidden"});
+          };
+          await styleButtons.nth(1).click();
+          assert.match(await copy(11),/^N3I1-START:/);
+          await styleButtons.nth(0).click();
+          await paste(loadoutCode);
+          assert.equal(await page.locator(".lo-equip-grid details").count(),10);
+          await setScenario("items_to_equip");
+          await paste(itemCode);
+          await dialog.locator("[data-single-item]").waitFor();
+          assert.equal(await dialog.locator("#lo-tab-preset,#lo-tab-equip").count(),0);
+          assert.equal(await dialog.locator("[data-legality]").count(),1);
+          assert.equal(await dialog.locator(".lo-diff").count(),1);
+          await measure(record,"single_item");
+          await shot(id+"-single-item");
+          await action.click();
+          await dialog.locator("footer input[type=checkbox]").waitFor();
+          assert.equal((await calls()).at(-1),"save.prepare_loadout_items");
+          await closeReview();
+          const rewards = await page.evaluate(()=>{
+            const pkg=structuredClone(window.importFixture);
+            const gear=pkg.records.filter(r=>r.kind==="equipment").slice(0,9);
+            gear.forEach((r,i)=>{
+              if(i<3) r.item_id=[9407,22256,22732][i];
+              r.effects[2]={...r.effects[0],effect_id:i<3?61003:44545,value:0};
+            });
+            return JSON.stringify(pkg);
+          });
+          await paste(rewards);
+          await page.locator(".lo-kw-manage-btn").click();
+          await effectsDlg.waitFor();
+          const names=await effectsDlg.locator(".lo-dlg-row-name").allTextContents();
+          for (const label of {"zh-CN":["冬月伤害","阴阳术发动动作加快"],"en-US":["Frost Moon Damage","Faster Onmyo Magic"],
+            "ja-JP":["冬月のダメージ","陰陽術発動動作短縮"]}[locale]) assert.ok(names.includes(label),JSON.stringify(names));
+          await effectsDlg.locator("footer button.primary").click();
+          record.shareAndCoreFlowPassed = true;
           record.moduleAFlowPassed = true;
           record.moduleBFlowPassed = true;
           record.equipChanges = {occupied:17,changed:3,cleared:1,clearAll:17,activeDetailVerified:true};
@@ -808,8 +971,9 @@ try {
       }
     }
   }
-  assert.equal(report.cases.filter(c=>c.moduleBFlowPassed && c.equipChanges?.activeDetailVerified).length,6);
-  assert.equal(report.screenshots.length,168);
+  assert.equal(report.cases.filter(c=>c.moduleBFlowPassed && c.equipChanges?.activeDetailVerified).length,selected.length*2);
+  assert.equal(report.cases.filter(c=>c.shareAndCoreFlowPassed).length,selected.length*2);
+  assert.equal(report.screenshots.length,selected.length*60);
   report.passed = true;
 } catch (error) {
   report.errors.push(String(error));

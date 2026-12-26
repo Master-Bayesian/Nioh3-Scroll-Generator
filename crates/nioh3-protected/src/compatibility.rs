@@ -150,8 +150,8 @@ fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 14] {
 /// (`PlayerBuild::Pc30101`, `V30101_SHA256`), backed by NtContinue DR7
 /// resurrection prevention and Stage 3A/3B reload verification.
 /// All other versions and hash mismatches fail closed with
-/// `TITLE_PROGRESS_UNSUPPORTED`; excluded side-path keys and absent defeat
-/// rows remain fail-closed read-only in policy.
+/// `TITLE_PROGRESS_UNSUPPORTED`; the runtime must additionally verify the
+/// optional insertion windows and table before admitting a missing key.
 #[cfg(windows)]
 pub(crate) fn title_writer(
     identity: &ExecutableIdentity,
@@ -162,7 +162,7 @@ pub(crate) fn title_writer(
             "Verified PC 3.0.2.0 or 3.1.1.0 required",
         )
     })?;
-    Ok(nioh3_runtime::title_progress::WriterCapability::OrdinaryExistingDefeatAndEvent)
+    Ok(nioh3_runtime::title_progress::WriterCapability::OrdinaryDefeatInsertionAndEvent)
 }
 
 fn operation_scoped(feature: &str) -> bool {
@@ -845,7 +845,7 @@ fn skill_capacity_markers_require_the_exact_pc302_reference() {
 
 #[cfg(windows)]
 #[test]
-fn title_writer_enables_ordinary_and_existing_defeat_only_for_verified_pc30002() {
+fn title_writer_allows_optional_defeat_proof_only_for_verified_pc3_builds() {
     for (version, sha256) in [
         ("3.0.2.0", nioh3_runtime::pc30001::V30002_SHA256),
         ("3.1.1.0", nioh3_runtime::pc30001::V30101_SHA256),
@@ -859,7 +859,7 @@ fn title_writer_enables_ordinary_and_existing_defeat_only_for_verified_pc30002()
         };
         assert_eq!(
             title_writer(&verified),
-            Ok(nioh3_runtime::title_progress::WriterCapability::OrdinaryExistingDefeatAndEvent),
+            Ok(nioh3_runtime::title_progress::WriterCapability::OrdinaryDefeatInsertionAndEvent),
             "{version}"
         );
     }

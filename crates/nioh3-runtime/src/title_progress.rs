@@ -1,5 +1,8 @@
 //! PC 3.0.2.0 and PC 3.1.1.0 title inspection. The legacy viewer never grants write authority.
+mod absent;
 mod eligibility;
+use absent::DefeatTable;
+pub use absent::InsertionObservation;
 mod policy;
 mod projection;
 mod sites;
@@ -10,8 +13,8 @@ use crate::player_build::PlayerBuild;
 use crate::player_resources::ResourceWriteView;
 use crate::RuntimeError;
 pub use policy::{
-    inspect, inspect_for_build, valid_plan, valid_plan_for_build, Review, ReviewError, Selection,
-    WriterCapability,
+    inspect, inspect_for_build, observe_insertion_for_build, valid_plan, valid_plan_for_build,
+    Review, ReviewError, Selection, WriterCapability,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -111,6 +114,18 @@ fn invalid(detail: impl Into<String>) -> RuntimeError {
 fn checked_add(base: u64, offset: u64, context: &str) -> Result<u64, RuntimeError> {
     base.checked_add(offset)
         .ok_or_else(|| invalid(format!("title progress address overflow at {context}")))
+}
+
+pub(crate) fn canonical_count(value: &Value) -> Option<u64> {
+    let digits = value.as_str()?;
+    if digits.is_empty()
+        || digits.len() > 20
+        || (digits.starts_with('0') && digits != "0")
+        || !digits.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 fn checked_pointer(p: u64) -> Result<u64, RuntimeError> {
@@ -259,11 +274,42 @@ fn guard_digest(checks: &[Guard]) -> String {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DefeatWitness {
-    pub key: u32,
-    pub bucket: u64,
-    pub node: u64,
-    pub checks: Vec<Guard>,
+pub(crate) enum DefeatWitness {
+    Existing {
+        key: u32,
+        bucket: u64,
+        node: u64,
+        checks: Vec<Guard>,
+    },
+    Absent {
+        observation: InsertionObservation,
+        sentinel: u64,
+        checks: Vec<Guard>,
+    },
+}
+
+impl DefeatWitness {
+    pub(crate) fn checks(&self) -> &[Guard] {
+        match self {
+            Self::Existing { checks, .. } | Self::Absent { checks, .. } => checks,
+        }
+    }
+
+    fn binding(&self) -> Value {
+        match self {
+            Self::Existing {
+                key,
+                bucket,
+                node,
+                checks,
+            } => json!([key, bucket, node, guard_digest(checks)]),
+            Self::Absent {
+                observation,
+                checks,
+                ..
+            } => json!(["absent_defeat", observation.json(), guard_digest(checks)]),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -349,6 +395,21 @@ impl TitleIndexes {
             m.check_private_data(node.address, 24)?;
         }
         Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum NodeLayout {
+    Claim,
+    Defeat,
+}
+
+impl NodeLayout {
+    fn size(self) -> u64 {
+        match self {
+            Self::Claim => 24,
+            Self::Defeat => 48,
+        }
     }
 }
 
@@ -494,7 +555,7 @@ impl TitleMap {
             .ok_or_else(|| invalid("Absent defeat"))?;
         let mut checks = self.header(at);
         self.lookup_path(m, key, node, &mut checks)?;
-        Ok(DefeatWitness {
+        Ok(DefeatWitness::Existing {
             key,
             bucket: map_bucket(key, self.mask),
             node,
@@ -505,7 +566,11 @@ impl TitleMap {
     fn insertion_cost(&self) -> usize {
         // Four header and four vector/load guards, two sentinel links, both
         // endpoints per bucket, and the key and both links of every live node.
-        MAP_HEADER_GUARDS + 6 + 2 * (self.mask + 1) as usize + 3 * self.count as usize
+        Self::guard_count(self.mask + 1, self.count)
+    }
+
+    fn guard_count(buckets: u64, count: u64) -> usize {
+        MAP_HEADER_GUARDS + 6 + 2 * buckets as usize + 3 * count as usize
     }
 
     // Inline counters need no node. A new award can allocate a 24-byte claim
@@ -516,7 +581,23 @@ impl TitleMap {
         m: &dyn InventoryMemory,
         at: u64,
         index: &BTreeMap<u32, u64>,
-    ) -> Result<ClaimInsertion, RuntimeError> {
+    ) -> Result<MapProof, RuntimeError> {
+        if self.insertion_cost() > MAX_DISPATCH_GUARDS {
+            return Err(invalid("Claim insertion exceeds dispatch budget"));
+        }
+        self.structural_checks(m, at, index, NodeLayout::Claim)
+    }
+
+    // Both maps use reverse bucket lookup but rehash follows the forward
+    // list. Observation of a grown vector is independent of dispatch cost.
+    fn structural_checks(
+        &self,
+        m: &dyn InventoryMemory,
+        at: u64,
+        index: &BTreeMap<u32, u64>,
+        layout: NodeLayout,
+    ) -> Result<MapProof, RuntimeError> {
+        checked_pointer(at)?;
         let load_bits = read_word(m, at)?;
         let max_load = f32::from_bits(load_bits);
         let end = read_ptr(m, at + 0x20)?;
@@ -531,9 +612,8 @@ impl TitleMap {
             || max_load <= 0.0
             || self.count as f32 / capacity as f32 > max_load
             || index.len() as u64 != self.count
-            || self.insertion_cost() > MAX_DISPATCH_GUARDS
         {
-            return Err(invalid("Unverified claim bucket vector or load policy"));
+            return Err(invalid("Unverified title bucket vector or load policy"));
         }
         let mut checks = self.header(at);
         checks.extend([
@@ -545,16 +625,16 @@ impl TitleMap {
         let mut ranges = vec![
             (at, at + 64),
             (self.buckets, storage),
-            (self.sentinel, self.sentinel + 24),
+            (self.sentinel, self.sentinel + layout.size()),
         ];
         for &node in index.values() {
-            ranges.push((node, node + 24));
+            ranges.push((checked_pointer(node)?, node + layout.size()));
         }
         ranges.sort_unstable();
         if ranges.windows(2).any(|r| r[0].1 > r[1].0)
             || ranges.iter().any(|&(_, end)| end > 0x8000_0000_0000)
         {
-            return Err(invalid("Overlapping claim map storage"));
+            return Err(invalid("Overlapping title map storage"));
         }
 
         let mut seen = BTreeSet::new();
@@ -566,15 +646,15 @@ impl TitleMap {
         while node != self.sentinel {
             if seen.len() >= index.len() || !seen.insert(node) || read_ptr(m, node + 8)? != previous
             {
-                return Err(invalid("Broken claim list predecessor"));
+                return Err(invalid("Broken title list predecessor"));
             }
             let key = read_word(m, node + 16)?;
             if index.get(&key) != Some(&node) {
-                return Err(invalid("Claim list differs from buckets"));
+                return Err(invalid("Title list differs from buckets"));
             }
             let bucket = map_bucket(key, self.mask);
             if previous_bucket != Some(bucket) && bounds.contains_key(&bucket) {
-                return Err(invalid("Split claim bucket chain"));
+                return Err(invalid("Split title bucket chain"));
             }
             bounds.entry(bucket).or_insert((node, node)).1 = node;
             previous_bucket = Some(bucket);
@@ -588,7 +668,7 @@ impl TitleMap {
             node = next;
         }
         if seen.len() != index.len() || read_ptr(m, self.sentinel + 8)? != previous {
-            return Err(invalid("Broken claim sentinel or list length"));
+            return Err(invalid("Broken title sentinel or list length"));
         }
         checks.push(Guard::Qword(self.sentinel + 8, previous));
         for i in 0..capacity {
@@ -598,11 +678,14 @@ impl TitleMap {
                 .copied()
                 .unwrap_or((self.sentinel, self.sentinel));
             if read_ptr(m, slot)? != first || read_ptr(m, slot + 8)? != last {
-                return Err(invalid("Claim bucket endpoints differ from list"));
+                return Err(invalid("Title bucket endpoints differ from list"));
             }
             checks.extend([Guard::Qword(slot, first), Guard::Qword(slot + 8, last)]);
         }
-        Ok(ClaimInsertion {
+        Ok(MapProof {
+            vector_end: end,
+            storage_end: storage,
+            ranges,
             count: self.count,
             max_load,
             checks,
@@ -610,13 +693,16 @@ impl TitleMap {
     }
 }
 
-struct ClaimInsertion {
+struct MapProof {
+    vector_end: u64,
+    storage_end: u64,
+    ranges: Vec<(u64, u64)>,
     count: u64,
     max_load: f32,
     checks: Vec<Guard>,
 }
 
-impl ClaimInsertion {
+impl MapProof {
     fn supports(&self, additional: usize) -> bool {
         // Native rehash may grow a full map. Require enough room for the
         // entire projection under the verified, bounded power-of-two policy.
@@ -630,6 +716,28 @@ pub enum Availability {
     Present,
     Absent,
     Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CounterOrigin {
+    Existing { current: u64 },
+    AbsentDefeat,
+}
+
+impl CounterOrigin {
+    fn read(row: &Title) -> Option<Self> {
+        match (row.kind, row.availability, row.count) {
+            (0..=2, Availability::Present, Some(current)) => Some(Self::Existing { current }),
+            (2, Availability::Absent, None) if row.key > 0 => Some(Self::AbsentDefeat),
+            _ => None,
+        }
+    }
+    fn current(self) -> u64 {
+        match self {
+            Self::Existing { current } => current,
+            Self::AbsentDefeat => 0,
+        }
+    }
 }
 
 impl Availability {
@@ -1273,6 +1381,9 @@ pub fn snapshot(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Snapshot,
 pub fn snapshot_30002(m: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
     snapshot(m, PlayerBuild::Pc30002)
 }
+
+#[cfg(test)]
+pub(crate) use tests::insertion_fixture;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]

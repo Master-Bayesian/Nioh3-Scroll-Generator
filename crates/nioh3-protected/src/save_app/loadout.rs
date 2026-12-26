@@ -2,19 +2,23 @@
 //! target and reconstruct every selected addition before admitting one plan.
 use super::*;
 use crate::loadout::{
-    audit, decode_error, equip_preview_json, equivalent, equivalent_build, fail, fits, invalid,
-    ordinal, parse, preset_preview_json, project_for_build, recipe, record_markers_clean,
-    references, role, selection, stale, status, unsupported, write_error, write_readiness_json,
+    advertise_core_equip, decode_error, equip_preview_json, equivalent, equivalent_build,
+    exact_scroll, fail, fits, invalid, occupied_scroll_effect, ordinal, parse, preset_preview_json,
+    project_for_build, recipe, record_markers_clean, references, role, selection, stale, status,
+    unsupported, write_error, write_readiness_json,
 };
+use crate::pc30001::{long, word};
 use nioh3_domain::loadout::{
-    encode_preset_name_utf16, resolve, Bank, Binding, Coverage, Demand, EquipBlocker, Payload,
-    PresetBlocker, PresetIndex, ReadOnlySnapshot, Role as ItemRole, WriteError, WriteReadiness,
-    BUILD, BUILD_30101, MAX_RECORDS,
+    encode_preset_name_utf16, resolve, Bank, Binding, CoreEquipBlocker, Coverage, Demand,
+    EquipBlocker, Payload, PresetBlocker, PresetIndex, ReadOnlySnapshot, Role as ItemRole,
+    WriteError, WriteReadiness, BUILD, BUILD_30101, MAX_RECORDS,
 };
+use nioh3_pc30001::{scroll_engine as sc, Resources};
 use nioh3_save::loadout::{
-    empty_preset_slots, prepare_loadout_equip, prepare_loadout_preset, tag_ranges,
-    validate_equip_layout, validate_hell_destinations, LoadoutPresetWritePlan, LocalBank,
-    ResolvedLocalRef, VerifiedEquipTables, EQUIP_POSITIONS_COUNT,
+    empty_preset_slots, prepare_loadout_preset, prepare_reviewed_loadout_equip, tag_ranges,
+    validate_core_equip, validate_core_layout, validate_equip_layout, validate_hell_destinations,
+    EquipScope, LoadoutPresetWritePlan, LocalBank, ResolvedLocalRef, VerifiedEquipTables,
+    EQUIP_POSITIONS_COUNT,
 };
 use nioh3_save::transform::SaveTransformHost;
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,6 +27,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 type Result<T> = std::result::Result<T, HostError>;
 pub(super) struct Review {
     token: String,
+    resource_digest: String,
     expires: Instant,
     params: Value,
     package: Value,
@@ -35,8 +40,6 @@ fn capacity() -> HostError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CreateExclusion {
     CapacityFull,
-    ScrollModifiedFromDrop,
-    ScrollPreviewFailed,
     ScrollInstallMismatch,
     EquipmentBuilderRejected,
     EquipmentEquivalenceMismatch,
@@ -47,8 +50,6 @@ impl CreateExclusion {
     const fn as_str(self) -> &'static str {
         match self {
             Self::CapacityFull => "capacity_full",
-            Self::ScrollModifiedFromDrop => "scroll_modified_from_drop",
-            Self::ScrollPreviewFailed => "scroll_preview_failed",
             Self::ScrollInstallMismatch => "scroll_install_mismatch",
             Self::EquipmentBuilderRejected => "equipment_builder_rejected",
             Self::EquipmentEquivalenceMismatch => "equipment_equivalence_mismatch",
@@ -59,9 +60,7 @@ impl CreateExclusion {
     fn into_host_error(self) -> HostError {
         match self {
             Self::CapacityFull => capacity(),
-            Self::ScrollModifiedFromDrop
-            | Self::ScrollPreviewFailed
-            | Self::ScrollInstallMismatch
+            Self::ScrollInstallMismatch
             | Self::EquipmentBuilderRejected
             | Self::EquipmentEquivalenceMismatch
             | Self::UnsupportedItem => unsupported(),
@@ -148,28 +147,131 @@ fn initial_equip_blockers(plain: &[u8], coverage: Coverage) -> BTreeSet<EquipBlo
     blockers
 }
 
+fn equip_scope(params: &Value) -> Result<EquipScope> {
+    match params.get("equip_scope") {
+        None => Ok(EquipScope::EquipmentAndScrolls),
+        Some(scope) if scope == "equipment_and_scrolls" => Ok(EquipScope::EquipmentAndScrolls),
+        Some(scope) if scope == "equipment_scrolls_and_cores" => {
+            Ok(EquipScope::EquipmentScrollsAndCores)
+        }
+        Some(_) => Err(invalid()),
+    }
+}
+
+fn admit_equip(readiness: &WriteReadiness, scope: EquipScope) -> Result<()> {
+    let (ready, blockers) = match scope {
+        EquipScope::EquipmentAndScrolls => (
+            readiness.equip_ready,
+            readiness
+                .equip_blockers
+                .iter()
+                .copied()
+                .map(CoreEquipBlocker::Equipment)
+                .collect::<Vec<_>>(),
+        ),
+        EquipScope::EquipmentScrollsAndCores => (
+            readiness.equip_all_ready,
+            readiness.equip_all_blockers.clone(),
+        ),
+    };
+    // Preserve the legacy refusal precedence when several positions fail.
+    for reason in [
+        EquipBlocker::CoverageIncomplete,
+        EquipBlocker::AmbiguousMatches,
+        EquipBlocker::ItemsInStorage,
+        EquipBlocker::EquipIncompatible,
+        EquipBlocker::MissingItems,
+        EquipBlocker::IneligibleItems,
+        EquipBlocker::NoChanges,
+        EquipBlocker::UnsupportedFeature,
+    ] {
+        let blocker = CoreEquipBlocker::Equipment(reason);
+        if blockers.contains(&blocker) {
+            return Err(write_error(blocker.write_error()));
+        }
+    }
+    if let Some(reason) = blockers.first() {
+        return Err(write_error(reason.write_error()));
+    }
+    if !ready {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn finish_equip_readiness(
+    gear: &mut BTreeSet<EquipBlocker>,
+    all: &mut BTreeSet<CoreEquipBlocker>,
+    both_gear_sets_empty: bool,
+    gear_unchanged: bool,
+    check_cores: impl FnOnce() -> std::result::Result<bool, CoreEquipBlocker>,
+) {
+    // Snapshot actual gear failures before adding Scope 1's empty/no-op
+    // outcomes. An unresolved core must never be projected as a clear.
+    all.extend(gear.iter().copied().map(CoreEquipBlocker::Equipment));
+    if all.is_empty() {
+        match check_cores() {
+            Err(reason) => {
+                all.insert(reason);
+            }
+            Ok(false) if gear_unchanged => {
+                all.insert(CoreEquipBlocker::Equipment(EquipBlocker::NoChanges));
+            }
+            Ok(_) => {}
+        }
+    }
+    if both_gear_sets_empty {
+        gear.insert(EquipBlocker::MissingItems);
+    } else if gear.is_empty() && gear_unchanged {
+        gear.insert(EquipBlocker::NoChanges);
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Candidates {
+    targets: Vec<usize>,
+    exact_count: usize,
+    ineligible: bool,
+    repaired: bool,
+}
+
 fn candidates(
     rec: &Value,
     role: ItemRole,
     inventory: &[nioh3_domain::loadout::Local],
     pc: Option<&crate::pc30001::Equipment>,
-) -> Result<(Vec<usize>, bool, bool)> {
+) -> Result<Candidates> {
     let mut targets = Vec::new();
+    let mut exact = Vec::new();
     let mut ineligible = false;
     for (j, local) in inventory.iter().enumerate() {
         if (local.bank == Bank::ScrollMain) == (role == ItemRole::Scroll)
             && rec["item_id"] == local.payload.id()
-            && equivalent(rec, &recipe(&local.payload, role)?)
         {
+            let local_recipe = recipe(&local.payload, role)?;
+            if !equivalent(rec, &local_recipe) {
+                continue;
+            }
             if local.payload.preset_eligible(role) {
-                targets.push(j)
+                if role == ItemRole::Scroll && exact_scroll(rec, &local_recipe) {
+                    exact.push(j);
+                } else {
+                    targets.push(j);
+                }
             } else {
                 ineligible = true;
             }
         }
     }
-    if !targets.is_empty() {
-        return Ok((targets, ineligible, false));
+    if !exact.is_empty() || !targets.is_empty() {
+        let exact_count = exact.len();
+        exact.extend(targets);
+        return Ok(Candidates {
+            targets: exact,
+            exact_count,
+            ineligible,
+            repaired: false,
+        });
     }
     if role != ItemRole::Scroll {
         if let Some(pc) = pc.filter(|pc| !record_markers_clean(pc, rec)) {
@@ -189,11 +291,48 @@ fn candidates(
                 }
             }
             if !clean_targets.is_empty() {
-                return Ok((clean_targets, ineligible, true));
+                return Ok(Candidates {
+                    targets: clean_targets,
+                    ineligible,
+                    repaired: true,
+                    ..Default::default()
+                });
             }
         }
     }
-    Ok((targets, ineligible, false))
+    Ok(Candidates {
+        ineligible,
+        ..Default::default()
+    })
+}
+
+/// Exact scroll matches lead each row. Reserve only uncontested unique
+/// preferences after explicit choices, keeping every fallback edge available.
+fn resolve_candidates(
+    edges: &[Vec<usize>],
+    exact_counts: &[usize],
+    chosen: &[(usize, usize)],
+) -> Result<Vec<Demand>> {
+    let mut choices = chosen.to_vec();
+    let reserved: BTreeSet<_> = chosen.iter().map(|&(_, j)| j).collect();
+    let mut claims = BTreeMap::<usize, Vec<usize>>::new();
+    for (i, row) in edges.iter().enumerate() {
+        if chosen.iter().any(|&(k, _)| k == i) {
+            continue;
+        }
+        let mut exact = row[..exact_counts[i]]
+            .iter()
+            .filter(|j| !reserved.contains(*j));
+        if let (Some(&j), None) = (exact.next(), exact.next()) {
+            claims.entry(j).or_default().push(i);
+        }
+    }
+    for (j, rows) in claims {
+        if let [i] = rows.as_slice() {
+            choices.push((*i, j));
+        }
+    }
+    resolve(edges, &choices).map_err(decode_error)
 }
 
 fn admit_review(review: &Value, scope: &Value, family: Family) -> Result<()> {
@@ -206,12 +345,551 @@ fn admit_review(review: &Value, scope: &Value, family: Family) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Legality {
+    Native,
+    Rules,
+    Unknown,
+    Illegal,
+}
+impl Legality {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Native => "verified_native",
+            Self::Rules => "verified_rules",
+            Self::Unknown => "unknown_legality",
+            Self::Illegal => "illegal_modded",
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Assessment {
+    audit: &'static str,
+    legality: Legality,
+    reasons: Vec<&'static str>,
+}
+
+impl Assessment {
+    fn new(audit: &'static str, legality: Legality) -> Self {
+        Self {
+            audit,
+            legality,
+            reasons: Vec::new(),
+        }
+    }
+
+    fn note(&mut self, code: &'static str) {
+        if !self.reasons.contains(&code) && self.reasons.len() < 8 {
+            self.reasons.push(code);
+        }
+    }
+
+    fn add_notes(&mut self, repaired: bool, skipped: bool) {
+        // Reserve space for both non-verdict notes before applying the wire cap.
+        self.reasons
+            .truncate(8 - usize::from(repaired) - usize::from(skipped));
+        if repaired {
+            self.note("markers_repaired");
+        }
+        if skipped {
+            self.note("local_unpurified_skipped");
+        }
+    }
+
+    fn violation(&mut self, code: &'static str) {
+        self.legality = Legality::Illegal;
+        self.note(code);
+    }
+
+    fn equipment(
+        report: &Value,
+        creation: Option<&'static str>,
+        violations: &[&'static str],
+    ) -> Self {
+        let audit = creation.unwrap_or_else(|| crate::loadout::audit_label(report));
+        let mut result = Self::new(audit, Legality::Unknown);
+        for &reason in violations {
+            result.violation(reason);
+        }
+        for finding in report["findings"].as_array().into_iter().flatten() {
+            result.violation(match finding["code"].as_str() {
+                Some("invalid_hell_skill") if violations.contains(&"equipment_hell_ineligible") => {
+                    "equipment_hell_ineligible"
+                }
+                Some("invalid_hell_skill") => "equipment_hell_skill_invalid",
+                Some("invalid_enhanced_skill") => "equipment_enhanced_skill_invalid",
+                Some("invalid_set_bonus_plus" | "set_bonus_plus_missing") => {
+                    "equipment_set_bonus_plus_invalid"
+                }
+                Some("unsupported_rarity" | "effect_count") => "equipment_rarity_slot_invalid",
+                Some("invalid_level" | "invalid_plus" | "invalid_familiarity") => {
+                    "equipment_field_out_of_range"
+                }
+                _ => "equipment_effect_illegal",
+            });
+        }
+        if result.legality != Legality::Illegal {
+            if report["verdict"] == "unnatural" {
+                result.violation("equipment_effect_illegal");
+            } else if creation == Some("replayed")
+                && report["affixes_replayed"] == true
+                && report["unverified"].as_array().is_some_and(|issues| {
+                    issues
+                        .iter()
+                        .all(|issue| issue["code"] == "unverified_acquisition")
+                })
+            {
+                // PC3 flags acquisition as unknown even when its generator
+                // replayed every affix. Native evidence concerns the build.
+                result.legality = Legality::Native;
+            } else if report["natural"] == true
+                && report["unverified"].as_array().is_some_and(Vec::is_empty)
+            {
+                result.legality = if creation == Some("replayed") {
+                    Legality::Native
+                } else {
+                    Legality::Rules
+                };
+            } else {
+                result.note("equipment_unverified_route");
+            }
+        }
+        result
+    }
+}
+
+type ScrollBytes = [u8; RECORD_BYTES];
+type Creation<T> = std::result::Result<T, CreateExclusion>;
+
+/// The portable format deliberately omits tails. Rebuild them from the
+/// installed effect table, never from a donor or an imported group marker.
+fn direct_scroll(
+    r: &Resources,
+    mut bytes: ScrollBytes,
+    row: &Value,
+    serial: u32,
+) -> Creation<ScrollBytes> {
+    let bad = CreateExclusion::UnsupportedItem;
+    let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or(bad);
+    let item = u16::try_from(number(&row["item_id"])?).map_err(|_| bad)?;
+    let f = &row["fields"];
+    let revision = u8::try_from(number(&f["revision"])?).map_err(|_| bad)?;
+    let grade = u8::try_from(number(&f["rarity"])?).map_err(|_| bad)?;
+    nioh3_pc30001::Revision::read(revision).map_err(|_| bad)?;
+    sc::ScrollContext::new(item, grade).map_err(|_| bad)?;
+    r.item(item).map_err(|_| bad)?;
+    let level = number(&f["level"])? as u16;
+    let recommended = number(&f["recommended_level"])? as u16;
+    for (at, value) in [
+        (0, item),
+        (6, level),
+        (8, level),
+        (12, number(&f["completion_salt"])? as u16),
+        (16, recommended),
+        (18, recommended),
+    ] {
+        bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    for (at, value) in [
+        (32, number(&f["seed"])?),
+        (40, serial),
+        (44, 0),
+        (220, number(&f["transfer_count"])?),
+    ] {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[14] = 0;
+    bytes[15] = revision;
+    bytes[48] = grade;
+    bytes[49] = number(&f["mirror_rarity"])? as u8;
+    bytes[51] = number(&f["attempts"])? as u8;
+    let effects = row["effects"]
+        .as_array()
+        .filter(|a| a.len() == 7 && occupied_scroll_effect(&a[0]))
+        .ok_or(bad)?;
+    let mut empty = false;
+    for (slot, effect) in bytes[52..220]
+        .as_chunks_mut::<24>()
+        .0
+        .iter_mut()
+        .zip(effects)
+    {
+        slot.fill(0);
+        if effect.is_null() {
+            empty = true;
+            slot[4..8].fill(255);
+            continue;
+        }
+        let id = u16::try_from(number(&effect["effect_id"])?).map_err(|_| bad)?;
+        if id == 0 || (empty && occupied_scroll_effect(effect)) {
+            return Err(bad);
+        }
+        let def = r.effect(id).map_err(|_| bad)?;
+        slot[4..6].copy_from_slice(&id.to_le_bytes());
+        slot[12] = number(&effect["roll"])? as u8;
+        if !occupied_scroll_effect(effect) {
+            empty = true;
+            continue;
+        }
+        let group = word(def, 2);
+        let category = word(r.group(group).map_err(|_| bad)?, 36);
+        slot[..2].copy_from_slice(&group.to_le_bytes());
+        slot[8..12].copy_from_slice(&number(&effect["value"])?.to_le_bytes());
+        slot[13] = (category as u8 & 63) | (u8::from(effect["fixed"] == true) << 6);
+        slot[14] = if id == 1 {
+            0x80
+        } else {
+            (long(def, 28) & 2) as u8
+        } | (u8::from(effect["star"] == true) << 2);
+        if item == sc::CALAMITY && long(def, 28) & 0x400 != 0 {
+            slot[20..24].copy_from_slice(&sc::SPECIAL_POOL_TAIL_BIT.to_le_bytes());
+        }
+    }
+    nioh3_save::codec::write_post_insertion_state(&bytes).map_err(scroll_install_exclusion)
+}
+
+fn slots(bytes: &ScrollBytes) -> &[[u8; 24]] {
+    bytes[52..220].as_chunks::<24>().0
+}
+
+fn same_slot(a: &[u8; 24], b: &[u8; 24]) -> bool {
+    if word(a, 0) == 0 || word(b, 0) == 0 {
+        // A native replay must also reproduce dormant reroll inputs.
+        return word(a, 0) == word(b, 0) && a[4..8] == b[4..8] && a[12] == b[12];
+    }
+    a[4..12] == b[4..12] && a[13] & 64 == b[13] & 64 && a[14] & 4 == b[14] & 4
+}
+
+fn fixed(slot: &[u8; 24]) -> bool {
+    word(slot, 0) != 0 && (slot[13] & 64 != 0 || slot[14] & 2 != 0 || long(slot, 4) == 1)
+}
+
+// Preferred Grace and masterpiece drop context are absent from the package.
+// Ordinary clears can move these occupants but cannot change their IDs.
+fn reserved_effects(record: &ScrollBytes) -> impl Iterator<Item = u32> + '_ {
+    slots(record)
+        .iter()
+        .filter(|s| word(*s, 0) != 0 && (s[14] & 2 != 0 || long(*s, 4) == 1))
+        .map(|s| long(s, 4))
+}
+
+enum Reachability {
+    Found(Box<ScrollBytes>),
+    Exhausted,
+    StateLimit,
+    Unverifiable,
+}
+
+/// A painting can add a seventh effect and reorder the whole prefix in the
+/// same clear. Before that exchange, only count occupants absent everywhere
+/// in the target. Afterwards every mismatching physical slot costs a clear.
+fn minimum_changes(r: &Resources, current: &ScrollBytes, goal: &ScrollBytes) -> usize {
+    let source = slots(current);
+    let target = slots(goal);
+    let n = source.iter().take_while(|s| word(*s, 0) != 0).count();
+    let can_paint = n < 7 && current[27] & 32 == 0 && r.painting_eligible(current[48], n);
+    if can_paint {
+        return source[..n]
+            .iter()
+            .filter(|s| !fixed(s) && !target.iter().any(|t| same_slot(s, t)))
+            .count();
+    }
+    source
+        .iter()
+        .zip(target)
+        .filter(|(s, t)| !fixed(s) && !same_slot(s, t))
+        .count()
+}
+
+fn reach_scroll(r: &Resources, root: ScrollBytes, goal: &ScrollBytes, depth: u16) -> Reachability {
+    use crate::scroll_completion::{evaluate_checked_step, validate_scroll_state, PoolIndex};
+    use crate::scroll_route::DEFAULT_PRESERVATION_THRESHOLD;
+    use std::collections::{HashSet, VecDeque};
+    debug_assert!((1..=8).contains(&depth));
+    // The same decision is recomputed during review, re-review and prepare.
+    const STATE_LIMIT: usize = 8_000;
+    let Ok(header) = validate_scroll_state(r, &root, false) else {
+        return Reachability::Unverifiable;
+    };
+    let Ok(pool) = PoolIndex::build(r, header.ctx, header.mode) else {
+        return Reachability::Unverifiable;
+    };
+    let mut seen = HashSet::from([root]);
+    let mut queue = VecDeque::from([(root, depth)]);
+    let mut incomplete = false;
+    while let Some((current, left)) = queue.pop_front() {
+        if minimum_changes(r, &current, goal) > usize::from(left) {
+            continue;
+        }
+        // Attempt preservation and replenishment are not in the portable
+        // history. Running out of attempts cannot prove an impossible build.
+        if current[51] == 0 {
+            incomplete = true;
+            continue;
+        }
+        let Ok(plan) =
+            evaluate_checked_step(r, Some(&pool), &current, DEFAULT_PRESERVATION_THRESHOLD)
+        else {
+            incomplete = true;
+            continue;
+        };
+        for branch in plan.branches {
+            if minimum_changes(r, &branch.record, goal) >= usize::from(left)
+                || seen.contains(&branch.record)
+            {
+                continue;
+            }
+            if seen.len() >= STATE_LIMIT {
+                return Reachability::StateLimit;
+            }
+            seen.insert(branch.record);
+            if left > 1 {
+                queue.push_back((branch.record, left - 1));
+            } else if slots(&branch.record)
+                .iter()
+                .zip(slots(goal))
+                .all(|(s, t)| same_slot(s, t))
+            {
+                return Reachability::Found(Box::new(branch.record));
+            }
+        }
+    }
+    if incomplete {
+        Reachability::Unverifiable
+    } else {
+        Reachability::Exhausted
+    }
+}
+
+/// The stage block draws from column 59 at stored level. Replacements
+/// use the reveal/painting columns and the grade-adjusted value level.
+fn scroll_rules(
+    r: &Resources,
+    record: &ScrollBytes,
+    out: &mut Assessment,
+) -> std::result::Result<(), String> {
+    use crate::scroll_completion::PoolIndex;
+    let item = word(record, 0);
+    let level = word(record, 6);
+    let seed = long(record, 32);
+    let ctx = sc::ScrollContext::new(item, record[48])?;
+    let revision = nioh3_pc30001::Revision::read(record[15])?;
+    let (mode, _) = r
+        .scroll_math
+        .mode_terrain(revision, sc::playthrough(item)?, seed)?;
+    let pool = PoolIndex::build(r, ctx, mode)?;
+    let caps = r.capacities(ctx.grade);
+    let mut used = [0u8; 32];
+    let mut groups = Vec::new();
+    let mut path_count = 0;
+    let mut reserved = 0;
+    let stage_count = r.stage_count(ctx.grade)?;
+    let occupied = slots(record)
+        .iter()
+        .take_while(|s| word(*s, 0) != 0)
+        .count();
+    if slots(record)[occupied..].iter().any(|s| word(s, 0) != 0) {
+        return Err("occupied slot after empty slot".into());
+    }
+    if !(stage_count..=stage_count + 1).contains(&occupied) {
+        out.violation("scroll_field_out_of_range");
+    }
+    for (index, slot) in slots(record)[..occupied].iter().enumerate() {
+        let id = word(slot, 4);
+        let def = r.effect(id)?;
+        let group = word(def, 2);
+        let g = r.group(group)?;
+        let (a, b) = (long(g, 84), long(g, 88));
+        if groups
+            .iter()
+            .any(|&(other, x, y)| other == group || x & a != 0 || y & b != 0)
+        {
+            out.violation("scroll_conflict_group");
+        }
+        groups.push((group, a, b));
+        let flags = long(def, 28);
+        let special = flags & 0x400 != 0;
+        let star = def[32] & 8 != 0;
+        let grace = flags & 2 != 0;
+        if (slot[13] & 64 != 0) != (index == 0) || (slot[14] & 2 != 0) != grace {
+            out.violation("scroll_fixed_slot_mismatch");
+        }
+        if special {
+            path_count += 1;
+        }
+        if (slot[20] & 1 != 0) != special
+            || (special && item != sc::CALAMITY)
+            || (slot[14] & 4 != 0) != star
+        {
+            out.violation("scroll_effect_pool_invalid");
+        }
+        if id == 1 || grace {
+            reserved += 1;
+            if grace
+                && !r
+                    .grace_pool(ctx.weight()?, sc::grace_mask(item, seed), u32::MAX, false)?
+                    .iter()
+                    .any(|&(key, _)| key == id)
+            {
+                out.violation("scroll_effect_pool_invalid");
+            }
+            if index == 0 || reserved > 1 {
+                out.violation("scroll_fixed_slot_mismatch");
+            }
+        } else {
+            let category = usize::from(word(g, 36));
+            let count = used.get_mut(category).ok_or("unmapped category")?;
+            *count += 1;
+            if *count > caps[category] {
+                out.violation("scroll_conflict_group");
+            }
+            let stage = r
+                .candidates(
+                    ctx,
+                    sc::CandidateFilter {
+                        column: 59,
+                        old: None,
+                        prior_groups: &[],
+                        caps: &caps,
+                        slot: sc::CandidateSlot::Stage(sc::SlotRequest {
+                            special,
+                            bonus: star,
+                        }),
+                    },
+                )?
+                .iter()
+                .any(|&(key, _)| key == id);
+            let replacement = index != 0
+                && [false, true].iter().any(|&reveal| {
+                    pool.bucket(reveal, special)
+                        .iter()
+                        .any(|entry| entry.id == id)
+                });
+            if !stage && !replacement {
+                out.violation("scroll_effect_pool_invalid");
+            }
+        }
+        let mut valid = false;
+        for value_level in [level, ctx.grade.value_level(level)] {
+            for roll in 0..=100 {
+                if r.normalize_slot(id, roll, value_level, false, false)?.value as u32
+                    == long(slot, 8)
+                {
+                    valid = true;
+                    break;
+                }
+            }
+            if valid {
+                break;
+            }
+        }
+        if !valid {
+            out.violation("scroll_value_out_of_range");
+        }
+    }
+    if path_count != usize::from(item == sc::CALAMITY)
+        || (item == sc::CALAMITY && slots(record)[1][20] & 1 == 0)
+    {
+        out.violation("scroll_effect_pool_invalid");
+    }
+    Ok(())
+}
+
+fn assess_direct(
+    r: &Resources,
+    record: &ScrollBytes,
+    row: &Value,
+    unexhausted: bool,
+) -> Assessment {
+    let mut out = Assessment::new("modded", Legality::Rules);
+    let math = &r.scroll_math;
+    let item = word(record, 0);
+    if !(1..=200).contains(&word(record, 6))
+        || !(3..=5).contains(&record[48])
+        || !(3..=5).contains(&record[49])
+        || !matches!(record[15], 1 | 2)
+        || !(math.min_level..=math.max_level).contains(&i32::from(word(record, 16)))
+        || row["fields"]["playthrough"] != json!(nioh3_save::UserLayout::Pc30001.difficulty(item))
+        || (item != sc::CALAMITY && long(record, 32) & 0x3000_0000 != 0)
+        || slots(record).iter().any(|s| word(s, 0) != 0 && s[12] > 100)
+    {
+        out.violation("scroll_field_out_of_range");
+    }
+    let checked = scroll_rules(r, record, &mut out);
+    if out.legality != Legality::Illegal {
+        if checked.is_err() {
+            out.legality = Legality::Unknown;
+            out.note("scroll_legality_unverifiable");
+        } else if unexhausted {
+            out.note("scroll_reroll_unexhausted");
+        }
+    }
+    out
+}
+
+fn select_scroll(
+    r: &Resources,
+    row: &Value,
+    direct: ScrollBytes,
+    replay_root: Option<ScrollBytes>,
+) -> (ScrollBytes, Assessment) {
+    let depth = word(&direct, 12);
+    let native = || Assessment::new("replayed", Legality::Native);
+    let finished = row["fields"]["finished"] == true;
+    let held = pc30001::HeldScrollState::classify_with_finished(&direct, finished);
+    // Merge, Eye, legacy shapes and dormant seed inputs have no exhaustive
+    // history in the ordinary clear enumerator. Never infer impossibility here.
+    if (1..=8).contains(&depth)
+        && (held.is_history_dependent()
+            || finished
+            || direct[49] != direct[48]
+            || slots(&direct)
+                .iter()
+                .any(|s| word(s, 0) == 0 && long(s, 4) != u32::MAX))
+    {
+        let mut result = Assessment::new("modded", Legality::Unknown);
+        result.note("scroll_legality_unverifiable");
+        return (direct, result);
+    }
+    if let Some(root) = replay_root {
+        if depth == 0
+            && row["fields"]["finished"] == false
+            && direct[49] == direct[48]
+            && recipe(&Payload(root), ItemRole::Scroll).is_ok_and(|drop| exact_scroll(row, &drop))
+        {
+            return (root, native());
+        }
+        if (1..=8).contains(&depth)
+            && root[..2] == direct[..2]
+            && root[15] == direct[15]
+            && root[32..36] == direct[32..36]
+            && root[48] == direct[48]
+            && root[6..8] == direct[6..8]
+            && reserved_effects(&root).eq(reserved_effects(&direct))
+            && row["fields"]["playthrough"]
+                == json!(nioh3_save::UserLayout::Pc30001.difficulty(word(&root, 0)))
+        {
+            match reach_scroll(r, root, &direct, depth) {
+                Reachability::Found(record) => return (*record, native()),
+                Reachability::Exhausted => {
+                    let mut result = Assessment::new("modded", Legality::Illegal);
+                    result.note("scroll_reroll_impossible");
+                    return (direct, result);
+                }
+                Reachability::StateLimit | Reachability::Unverifiable => {}
+            }
+        }
+    }
+    (direct, assess_direct(r, &direct, row, depth > 0))
+}
+
 impl Target<'_> {
     fn equipment(
         &self,
         row: &Value,
         taken: &[usize],
-    ) -> std::result::Result<(CharacterEdit, &'static str, bool), CreateExclusion> {
+    ) -> Creation<(CharacterEdit, Assessment, bool)> {
         let pc = self.installed.equipment;
         let plain = self.inventory.decrypted().as_bytes();
         let (key, serial) =
@@ -289,10 +967,10 @@ impl Target<'_> {
             )?;
             Ok(record)
         };
-        let (record, verdict, markers_repaired) = if let Some(record) =
+        let (record, verdict, markers_repaired, violations) = if let Some(record) =
             seeded().ok().filter(|r| evaluate(r) == Ok((true, false)))
         {
-            (record, "replayed", false)
+            (record, "replayed", false, Vec::new())
         } else {
             request
                 .as_object_mut()
@@ -313,16 +991,26 @@ impl Target<'_> {
                         })
                         .collect(),
                 );
-            let new = crate::equipment_rules::new_equipment_for(self.data, &request, Some(pc))
+            let (new, violations) =
+                crate::equipment_rules::new_equipment_for_loadout(self.data, &request, pc)
+                    .map_err(|_| CreateExclusion::EquipmentBuilderRejected)?;
+            let mut record = build_equipment_record(free, &new, key, serial)
                 .map_err(|_| CreateExclusion::EquipmentBuilderRejected)?;
-            let record = build_equipment_record(free, &new, key, serial)
-                .map_err(|_| CreateExclusion::EquipmentBuilderRejected)?;
+            // The manual writer clears the inactive skill lane. Both words
+            // are independently serialized in the portable equipment recipe.
+            record[16..18].copy_from_slice(&new.hell_skill.to_le_bytes());
+            record[18..20].copy_from_slice(&new.enhanced_skill.unwrap_or_default().to_le_bytes());
             let (ok, repaired) = evaluate(&record)?;
             if !ok {
                 return Err(CreateExclusion::EquipmentEquivalenceMismatch);
             }
-            (record, "modded", repaired)
+            (record, "modded", repaired, violations)
         };
+        let assessment = Assessment::equipment(
+            &pc.audit(&record, verdict == "replayed"),
+            Some(verdict),
+            &violations,
+        );
         Ok((
             CharacterEdit::AddEquipment {
                 slot_index,
@@ -331,75 +1019,86 @@ impl Target<'_> {
                 key,
                 serial,
             },
-            verdict,
+            assessment,
             markers_repaired,
         ))
     }
 
-    fn scroll(&mut self, row: &Value) -> std::result::Result<InstallRequest, CreateExclusion> {
+    fn scroll(&mut self, row: &Value) -> Creation<(InstallRequest, Assessment)> {
+        let pc = self.installed.equipment;
         let f = &row["fields"];
         let seed = param_u64(f, "seed").map_err(|_| CreateExclusion::UnsupportedItem)?;
-        let modified_markers = f["finished"] == true
-            || f["completion_salt"].as_u64().is_some_and(|salt| salt != 0)
-            || f["mirror_rarity"] != f["rarity"];
-        let params = json!({
-            "record_type": row["item_id"], "revision": f["revision"], "rarity": f["rarity"],
-            "level": f["level"], "seed": seed, "playthrough": f["playthrough"],
-            "calamity_extra": f["playthrough"]==5 && seed & 0x2000_0000!=0
-        });
-        let candidate = match self.installed.preview(&params) {
-            Ok(candidate) if candidate["installable"] == true => candidate,
-            _ => {
-                return Err(if modified_markers {
-                    CreateExclusion::ScrollModifiedFromDrop
-                } else {
-                    CreateExclusion::ScrollPreviewFailed
-                });
-            }
-        };
-        let transfer_count =
-            param_u64(f, "transfer_count").map_err(|_| CreateExclusion::UnsupportedItem)? as u32;
-        let recommended_level =
-            param_u64(f, "recommended_level").map_err(|_| CreateExclusion::UnsupportedItem)? as u16;
-        let (candidate_record, _) = self
-            .installed
-            .install(
-                self.inventory,
-                &candidate,
-                recommended_level,
-                transfer_count,
-            )
-            .map_err(|_| {
-                if modified_markers {
-                    CreateExclusion::ScrollModifiedFromDrop
-                } else {
-                    CreateExclusion::ScrollInstallMismatch
-                }
-            })?;
-        let p = Payload(
-            nioh3_save::codec::write_post_insertion_state(&candidate_record)
-                .map_err(|_| CreateExclusion::ScrollInstallMismatch)?,
-        );
-        let fresh =
-            recipe(&p, ItemRole::Scroll).map_err(|_| CreateExclusion::ScrollInstallMismatch)?;
-        if !equivalent(row, &fresh) {
-            let modified = modified_markers
-                || f["attempts"] != fresh["fields"]["attempts"]
-                || f["recommended_level"] != fresh["fields"]["recommended_level"]
-                || row["effects"] != fresh["effects"];
-            return Err(if modified {
-                CreateExclusion::ScrollModifiedFromDrop
-            } else {
-                CreateExclusion::ScrollInstallMismatch
-            });
-        }
-        if p.0[24] & 4 != 0 || p.identity().0 > u64::from(u32::MAX) {
+        let item = param_u64(row, "item_id")
+            .ok()
+            .and_then(|n| u16::try_from(n).ok())
+            .ok_or(CreateExclusion::UnsupportedItem)?;
+        let ng =
+            nioh3_save::inventory::mapped_category(item).ok_or(CreateExclusion::UnsupportedItem)?;
+        let template = self
+            .inventory
+            .template_record_for_playthrough(ng)
+            .ok()
+            .or_else(|| self.inventory.template_record.clone())
+            .ok_or(CreateExclusion::ScrollInstallMismatch)?;
+        if nioh3_save::inventory::account_id_from_record(&template) != self.inventory.account_id {
             return Err(CreateExclusion::ScrollInstallMismatch);
         }
-        Ok(InstallRequest {
-            candidate_record,
-            transfer_count,
-        })
+        let serial = self.inventory.next_generation_serial();
+        let direct = direct_scroll(&pc.r, template.into_bytes(), row, serial)?;
+        let transfer_count = long(&direct, 220);
+        let params = json!({
+            "record_type": item, "revision": f["revision"], "rarity": f["rarity"],
+            "level": f["level"], "seed": seed, "playthrough": ng,
+            "calamity_extra": item == sc::CALAMITY && seed & 0x2000_0000!=0
+        });
+        let drop_record = (word(&direct, 12) <= 8)
+            .then(|| {
+                let candidate = self.installed.preview(&params).ok()?;
+                if candidate["installable"] != true {
+                    return None;
+                }
+                let (mut record, _) = self
+                    .installed
+                    .install(
+                        self.inventory,
+                        &candidate,
+                        word(&direct, 16),
+                        transfer_count,
+                    )
+                    .ok()?;
+                // Installation needs R4 stage one. Ordinary clears start from
+                // the worker's finalized first-clear effects, at counter zero.
+                if word(&direct, 12) > 0 && record[48] == 4 {
+                    pc30001::Installed::write_effects(&mut record, &candidate["effects"]).ok()?;
+                }
+                record[44..48].fill(0);
+                Some(record)
+            })
+            .flatten();
+        let replay_root = drop_record
+            .and_then(|record| nioh3_save::codec::write_post_insertion_state(&record).ok());
+        let (selected, assessment) = select_scroll(&pc.r, row, direct, replay_root);
+        // Keep the original stage-one install request for a fresh replay.
+        let candidate_record =
+            if assessment.legality == Legality::Native && word(&selected, 12) == 0 {
+                drop_record.ok_or(CreateExclusion::ScrollInstallMismatch)?
+            } else {
+                selected
+            };
+        let p = Payload(
+            nioh3_save::codec::write_post_insertion_state(&candidate_record)
+                .map_err(scroll_install_exclusion)?,
+        );
+        if p.0[24] & 4 != 0 || p.identity().0 == 0 || p.identity().0 > u64::from(u32::MAX) {
+            return Err(CreateExclusion::ScrollInstallMismatch);
+        }
+        Ok((
+            InstallRequest {
+                candidate_record,
+                transfer_count,
+            },
+            assessment,
+        ))
     }
 
     fn validate_scrolls(
@@ -489,12 +1188,32 @@ impl Target<'_> {
             }
         }
         let mut edges = Vec::new();
+        let mut exact_counts = Vec::new();
         let mut ineligible = Vec::new();
         let mut candidate_repaired = Vec::new();
+        let mut unrevealed = Vec::new();
         for rec in records {
-            let (targets, inactive, repaired) =
-                candidates(rec, role(rec)?, &self.view.inventory, Some(pc))?;
+            let Candidates {
+                targets,
+                exact_count,
+                ineligible: inactive,
+                repaired,
+            } = candidates(rec, role(rec)?, &self.view.inventory, Some(pc))?;
+            // A newly inserted scroll is unrevealed. Keep it reserved to
+            // avoid creating another copy on every re-import.
+            let pending = inactive
+                && targets.is_empty()
+                && role(rec)? == ItemRole::Scroll
+                && self.view.inventory.iter().any(|local| {
+                    local.bank == Bank::ScrollMain
+                        && rec["item_id"] == local.payload.id()
+                        && long(&local.payload.0, 24) & nioh3_domain::loadout::UNPURIFIED_FLAG == 0
+                        && recipe(&local.payload, ItemRole::Scroll)
+                            .is_ok_and(|slot| equivalent(rec, &slot))
+                });
+            unrevealed.push(pending);
             edges.push(targets);
+            exact_counts.push(exact_count);
             ineligible.push(inactive);
             candidate_repaired.push(repaired);
         }
@@ -522,7 +1241,7 @@ impl Target<'_> {
                 .ok_or_else(stale)?;
             chosen.push((i, *j));
         }
-        let assigned = resolve(&edges, &chosen).map_err(decode_error)?;
+        let assigned = resolve_candidates(&edges, &exact_counts, &chosen)?;
         // Manual additions derive their seed from the assigned serial. Simulate
         // the canonical batch in reference order and re-check the chosen subset.
         let mut inactive = 0;
@@ -535,14 +1254,40 @@ impl Target<'_> {
         for (i, rec) in records.iter().enumerate() {
             let r = role(rec)?;
             let family = Family::of(r);
-            let mut verdict = "unverified";
+            let mut assessment = Assessment::new("unverified", Legality::Unknown);
             let mut create = None;
             let mut choices = Vec::new();
             let mut exclusion = None;
             let mut markers_repaired = false;
             let binding = if let Demand::Assigned(j) = assigned[i] {
                 let local = &self.view.inventory[j];
-                verdict = audit(pc, &local.payload, r);
+                assessment = if r == ItemRole::Scroll {
+                    let local_row = recipe(&local.payload, r)?;
+                    let mut result = assess_direct(
+                        &pc.r,
+                        &local.payload.0,
+                        &local_row,
+                        word(&local.payload.0, 12) > 0,
+                    );
+                    result.audit = "unverified";
+                    result
+                } else {
+                    let payload = &local.payload;
+                    let ineligible = payload.is_hell()
+                        && pc.r.item(payload.id()).is_ok_and(|item| {
+                            !nioh3_pc30001::equipment_rules::hell_eligible(
+                                item,
+                                long(&payload.0, 24),
+                                true,
+                            )
+                        });
+                    let violations: &[&str] = if ineligible {
+                        &["equipment_hell_ineligible"]
+                    } else {
+                        &[]
+                    };
+                    Assessment::equipment(&pc.audit(&payload.0, false), None, violations)
+                };
                 markers_repaired = candidate_repaired[i];
                 if local.bank == Bank::Storage {
                     storage += 1;
@@ -556,7 +1301,7 @@ impl Target<'_> {
                 markers_repaired = candidate_repaired[i];
                 choices = left.iter().map(|&j| choice(i, j)).collect();
                 Binding::Ambiguous
-            } else if assigned[i] == Demand::Exhausted || ineligible[i] {
+            } else if assigned[i] == Demand::Exhausted || unrevealed[i] {
                 exclusion = Some(if assigned[i] == Demand::Exhausted {
                     "reserved"
                 } else {
@@ -600,14 +1345,14 @@ impl Target<'_> {
                                     .map(|(_, label, repaired)| (label, repaired))
                             }
                         }
-                        Family::Scroll => self
-                            .scroll(rec)
-                            .and_then(|req| self.validate_scrolls(&[req]))
-                            .map(|()| ("replayed", false)),
+                        Family::Scroll => self.scroll(rec).and_then(|(req, report)| {
+                            self.validate_scrolls(&[req])?;
+                            Ok((report, false))
+                        }),
                     };
                     match result {
                         Ok((label, repaired)) => {
-                            verdict = label;
+                            assessment = label;
                             markers_repaired = repaired;
                             families.insert(family.name());
                             if params["scope"] == "all" || params["scope"] == family.name() {
@@ -634,8 +1379,13 @@ impl Target<'_> {
                     excluded.push(id.clone())
                 }
             }
+            assessment.add_notes(
+                markers_repaired,
+                binding == Binding::Missing && ineligible[i],
+            );
             rows.push(json!({
-                "ref": id, "status": status(binding), "audit": verdict,
+                "ref": id, "status": status(binding), "audit": assessment.audit,
+                "legality": assessment.legality.label(), "legality_reasons": assessment.reasons,
                 "exclusion": exclusion, "eligible": create, "choices": choices,
                 "markers_repaired": markers_repaired
             }));
@@ -687,6 +1437,7 @@ impl Target<'_> {
 
         let mut blockers: BTreeSet<PresetBlocker> = BTreeSet::new();
         let mut equip_blockers = initial_equip_blockers(plain, self.view.coverage);
+        let mut equip_all_blockers = BTreeSet::new();
         if self.view.coverage != Coverage::Complete {
             blockers.insert(PresetBlocker::CoverageIncomplete);
         }
@@ -719,45 +1470,40 @@ impl Target<'_> {
             }
             occupied_positions_count += 1;
             let is_equip_pos = pos < EQUIP_POSITIONS_COUNT;
+            let mut unresolved = |reason| {
+                if is_equip_pos {
+                    equip_blockers.insert(reason);
+                } else {
+                    equip_all_blockers.insert(CoreEquipBlocker::Equipment(reason));
+                }
+            };
             if is_equip_pos {
                 equip_occupied_count += 1;
             }
             let Some(rec_idx) = records.iter().position(|r| r["ref"] == *id) else {
                 blockers.insert(PresetBlocker::MissingItems);
-                if is_equip_pos {
-                    equip_blockers.insert(EquipBlocker::MissingItems);
-                }
+                unresolved(EquipBlocker::MissingItems);
                 continue;
             };
             match &assigned[rec_idx] {
                 Demand::Available(_) => {
                     blockers.insert(PresetBlocker::AmbiguousMatches);
-                    if is_equip_pos {
-                        equip_blockers.insert(EquipBlocker::AmbiguousMatches);
-                    }
+                    unresolved(EquipBlocker::AmbiguousMatches);
                 }
                 Demand::Exhausted => {
                     blockers.insert(PresetBlocker::MissingItems);
-                    if is_equip_pos {
-                        equip_blockers.insert(EquipBlocker::MissingItems);
-                    }
+                    unresolved(EquipBlocker::MissingItems);
                 }
                 Demand::Absent => {
                     if ineligible[rec_idx] {
                         blockers.insert(PresetBlocker::IneligibleItems);
-                        if is_equip_pos {
-                            equip_blockers.insert(EquipBlocker::IneligibleItems);
-                        }
+                        unresolved(EquipBlocker::IneligibleItems);
                     } else if self.view.coverage == Coverage::Complete {
                         blockers.insert(PresetBlocker::MissingItems);
-                        if is_equip_pos {
-                            equip_blockers.insert(EquipBlocker::MissingItems);
-                        }
+                        unresolved(EquipBlocker::MissingItems);
                     } else {
                         blockers.insert(PresetBlocker::CoverageIncomplete);
-                        if is_equip_pos {
-                            equip_blockers.insert(EquipBlocker::CoverageIncomplete);
-                        }
+                        unresolved(EquipBlocker::CoverageIncomplete);
                     }
                 }
                 Demand::Assigned(local_idx) => {
@@ -824,6 +1570,24 @@ impl Target<'_> {
                         }
                     }
 
+                    if !is_equip_pos {
+                        if local.bank == Bank::Storage {
+                            equip_all_blockers
+                                .insert(CoreEquipBlocker::Equipment(EquipBlocker::ItemsInStorage));
+                        }
+                        if !bank_ok || !slot_style_ok {
+                            equip_all_blockers.insert(CoreEquipBlocker::InvalidCore);
+                        }
+                        if !flag_ok {
+                            equip_all_blockers.insert(CoreEquipBlocker::UnpurifiedCore);
+                        }
+                        if !magic_ok {
+                            equip_all_blockers.insert(CoreEquipBlocker::InsufficientMagic);
+                        }
+                        if !core_unique_ok || !id_owner_ok {
+                            equip_all_blockers.insert(CoreEquipBlocker::DuplicateIdentity);
+                        }
+                    }
                     if !bank_ok
                         || !flag_ok
                         || !slot_style_ok
@@ -853,6 +1617,8 @@ impl Target<'_> {
                         blockers.insert(PresetBlocker::CoverageIncomplete);
                         if is_equip_pos {
                             equip_blockers.insert(EquipBlocker::CoverageIncomplete);
+                        } else {
+                            equip_all_blockers.insert(CoreEquipBlocker::MalformedLayout);
                         }
                         continue;
                     };
@@ -873,26 +1639,33 @@ impl Target<'_> {
         if occupied_positions_count == 0 {
             blockers.insert(PresetBlocker::EmptyLoadout);
         }
-        if equip_occupied_count == 0
+        let both_gear_sets_empty = equip_occupied_count == 0
             && (0..EQUIP_POSITIONS_COUNT).all(|pos| {
                 let code = nioh3_domain::loadout::CODES[pos % 11] as usize;
                 self.view.equipment[pos / 11][code] == nioh3_domain::loadout::EMPTY
-            })
-        {
-            equip_blockers.insert(EquipBlocker::MissingItems);
-        }
-        if equip_blockers.is_empty()
-            && (0..EQUIP_POSITIONS_COUNT).all(|pos| {
-                let code = nioh3_domain::loadout::CODES[pos % 11] as usize;
-                let target = resolved_positions[pos]
-                    .as_ref()
-                    .map(|r| r.slot_index as u32)
-                    .unwrap_or(nioh3_domain::loadout::EMPTY);
-                target == self.view.equipment[pos / 11][code]
-            })
-        {
-            equip_blockers.insert(EquipBlocker::NoChanges);
-        }
+            });
+        let gear_unchanged = (0..EQUIP_POSITIONS_COUNT).all(|pos| {
+            let code = nioh3_domain::loadout::CODES[pos % 11] as usize;
+            let target = resolved_positions[pos]
+                .as_ref()
+                .map(|r| r.slot_index as u32)
+                .unwrap_or(nioh3_domain::loadout::EMPTY);
+            target == self.view.equipment[pos / 11][code]
+        });
+        finish_equip_readiness(
+            &mut equip_blockers,
+            &mut equip_all_blockers,
+            both_gear_sets_empty,
+            gear_unchanged,
+            || {
+                let tables =
+                    pc.r.verified_core_tables()
+                        .ok_or(CoreEquipBlocker::UnsupportedTables)?;
+                let cores =
+                    std::array::from_fn(|i| resolved_positions[EQUIP_POSITIONS_COUNT + i].clone());
+                validate_core_equip(plain, &cores, tables)
+            },
+        );
 
         let resolved_held_count = distinct_resolved
             .keys()
@@ -936,6 +1709,8 @@ impl Target<'_> {
                 preset_blockers,
                 equip_ready,
                 equip_blockers,
+                equip_all_ready: equip_all_blockers.is_empty(),
+                equip_all_blockers: equip_all_blockers.into_iter().collect(),
             },
             resolved_positions,
         ))
@@ -968,7 +1743,15 @@ impl SaveApplication {
             .map_err(decode_error)?;
         if matches!(op, "loadout_index" | "loadout_detail") {
             let snapshot = sha256_bytes(format!("{build}/{id}/{hash}").as_bytes());
-            return project_for_build(&view, params, &snapshot, Some(&hash), pc, &exe, build);
+            let mut result =
+                project_for_build(&view, params, &snapshot, Some(&hash), pc, &exe, build)?;
+            if op == "loadout_index"
+                && pc.r.verified_core_tables().is_some()
+                && validate_core_layout(decrypted.as_bytes()).is_ok()
+            {
+                advertise_core_equip(&mut result)?;
+            }
+            return Ok(result);
         }
         let previous = self.loadout_review.take();
         // Only the source hash is case-insensitive. Preserve review and
@@ -1006,10 +1789,17 @@ impl SaveApplication {
             let mut params = params.clone();
             params["source_sha256"] = json!(source);
             let mut result = target.review(&params, &package)?;
-            let token =
-                sha256_bytes(format!("{build}/{}/{params}/{result}", new_snapshot_id()).as_bytes());
+            let resource_digest = pc.r.parameter_digest().to_owned();
+            let token = sha256_bytes(
+                format!(
+                    "{build}/{resource_digest}/{}/{params}/{result}",
+                    new_snapshot_id()
+                )
+                .as_bytes(),
+            );
             self.loadout_review = Some(Review {
                 token: token.clone(),
+                resource_digest,
                 expires: Instant::now() + PLAN_TTL,
                 params,
                 package,
@@ -1022,6 +1812,7 @@ impl SaveApplication {
         let review = previous
             .filter(|r| {
                 r.token == params["review_ref"]
+                    && r.resource_digest == pc.r.parameter_digest()
                     && Instant::now() < r.expires
                     && r.params["save_id"] == id
                     && r.params["source_sha256"] == source
@@ -1132,53 +1923,27 @@ impl SaveApplication {
             if fresh_review != review.result {
                 return Err(stale());
             }
-            if readiness
-                .equip_blockers
-                .contains(&EquipBlocker::CoverageIncomplete)
-            {
-                return Err(write_error(WriteError::CoverageIncomplete));
-            }
-            if readiness
-                .equip_blockers
-                .contains(&EquipBlocker::AmbiguousMatches)
-            {
-                return Err(write_error(WriteError::Ambiguous));
-            }
-            if readiness
-                .equip_blockers
-                .contains(&EquipBlocker::ItemsInStorage)
-            {
-                return Err(write_error(WriteError::ItemsInStorage));
-            }
-            if readiness
-                .equip_blockers
-                .contains(&EquipBlocker::EquipIncompatible)
-            {
-                return Err(write_error(WriteError::EquipIncompatible));
-            }
-            if readiness
-                .equip_blockers
-                .contains(&EquipBlocker::MissingItems)
-                || readiness
-                    .equip_blockers
-                    .contains(&EquipBlocker::IneligibleItems)
-            {
-                return Err(write_error(WriteError::MissingItems));
-            }
-            if readiness.equip_blockers.contains(&EquipBlocker::NoChanges) {
-                return Err(write_error(WriteError::NoChanges));
-            }
-            if !readiness.equip_ready {
-                return Err(write_error(WriteError::Unsupported));
-            }
-
+            let scope = equip_scope(params)?;
+            admit_equip(&readiness, scope)?;
             let plain = inventory.decrypted().as_bytes();
-            let equipment_positions: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] =
-                std::array::from_fn(|i| resolved_positions[i].clone());
+            let review_sha256 = sha256_bytes(
+                json!([
+                    scope,
+                    id,
+                    hash,
+                    build,
+                    save_revision,
+                    review.token,
+                    review.resource_digest,
+                    fresh_review["write_readiness"]
+                ])
+                .to_string()
+                .as_bytes(),
+            );
             let all_hell_bindings = pc.r.hell_skill_binding_map();
             let mut hell_skill_bindings = BTreeMap::new();
             for pos in [0usize, 1, 11, 12] {
-                if let Some(r) = &equipment_positions[pos] {
+                if let Some(r) = &resolved_positions[pos] {
                     if let Some(local) = view
                         .inventory
                         .iter()
@@ -1203,9 +1968,16 @@ impl SaveApplication {
                 pc.r.skill_commands.rows(),
             )
             .map_err(write_error)?;
-            let (frozen_plan, preview) =
-                prepare_loadout_equip(plain, equipment_positions, hell_skill_bindings, &tables)
-                    .map_err(write_error)?;
+            let (frozen_plan, preview) = prepare_reviewed_loadout_equip(
+                plain,
+                &resolved_positions,
+                hell_skill_bindings,
+                &tables,
+                scope,
+                pc.r.verified_core_tables(),
+                review_sha256,
+            )
+            .map_err(write_error)?;
             let save_plan = host
                 .plan_loadout_equip(path, &hash, frozen_plan)
                 .map_err(|err| {
@@ -1264,7 +2036,8 @@ impl SaveApplication {
                     let CharacterEdit::AddEquipment { slot_index, .. } = &edit else {
                         return Err(unsupported());
                     };
-                    if review.result["rows"][i]["audit"] != label
+                    if review.result["rows"][i]["audit"] != label.audit
+                        || review.result["rows"][i]["legality"] != label.legality.label()
                         || review.result["rows"][i]["markers_repaired"] != repaired
                     {
                         return Err(stale());
@@ -1278,9 +2051,15 @@ impl SaveApplication {
                 let requests = indices
                     .into_iter()
                     .map(|i| {
-                        target
+                        let (request, assessment) = target
                             .scroll(&records[i])
-                            .map_err(CreateExclusion::into_host_error)
+                            .map_err(CreateExclusion::into_host_error)?;
+                        if review.result["rows"][i]["audit"] != assessment.audit
+                            || review.result["rows"][i]["legality"] != assessment.legality.label()
+                        {
+                            return Err(stale());
+                        }
+                        Ok(request)
                     })
                     .collect::<Result<Vec<_>>>()?;
                 target
@@ -1299,3 +2078,488 @@ impl SaveApplication {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod service_tests {
+    use super::*;
+    use nioh3_domain::loadout::{Local, EMPTY, SCROLL_EQUIPPABLE_FLAG, UNPURIFIED_FLAG};
+
+    #[test]
+    fn scroll_exact_recipe_wins_over_build_equivalent_history() -> Result<()> {
+        let mut p = Payload([0; RECORD_BYTES]);
+        p.0[..2].copy_from_slice(&0xe604u16.to_le_bytes());
+        p.0[24..28].copy_from_slice(&SCROLL_EQUIPPABLE_FLAG.to_le_bytes());
+        let row = recipe(&p, ItemRole::Scroll)?;
+        let local = |index, seed: u32| {
+            let mut payload = p.clone();
+            payload.0[32..36].copy_from_slice(&seed.to_le_bytes());
+            Local {
+                bank: Bank::ScrollMain,
+                index,
+                payload,
+                worn: None,
+            }
+        };
+        let list = [local(0, 42), local(1, 0), local(2, 81)];
+        let found = candidates(&row, ItemRole::Scroll, &list, None)?;
+        assert_eq!(found.targets, vec![1, 0, 2]);
+        assert_eq!(
+            resolve_candidates(&[found.targets], &[found.exact_count], &[])?,
+            [Demand::Assigned(1)]
+        );
+        assert_eq!(
+            candidates(&row, ItemRole::Scroll, &list[..1], None)?.targets,
+            vec![0]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn loadout_audit_distinguishes_replay_rules_unknown_and_findings() {
+        let clean = json!({"natural":true,"verdict":"natural","findings":[],"unverified":[]});
+        assert_eq!(
+            Assessment::equipment(&clean, None, &[]).legality,
+            Legality::Rules
+        );
+        assert_eq!(
+            Assessment::equipment(&clean, Some("replayed"), &[]).legality,
+            Legality::Native
+        );
+        let uncertain = json!({"verdict":"unverified","unverified":[{"code":"unverified_route"}]});
+        let result = Assessment::equipment(&uncertain, None, &[]);
+        assert_eq!(result.legality, Legality::Unknown);
+        assert_eq!(result.reasons, ["equipment_unverified_route"]);
+        let illegal = json!({"verdict":"unnatural","findings":[{"code":"not_in_pool"},{"code":"value_not_natural"}]});
+        let report = Assessment::equipment(&illegal, None, &[]);
+        assert_eq!(report.legality, Legality::Illegal);
+        assert_eq!(report.reasons, ["equipment_effect_illegal"]);
+        assert_eq!(report.audit, "unnatural");
+    }
+
+    #[test]
+    fn loadout_builder_keeps_non_natural_combinations_and_rejects_unknown_ids(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        if std::env::var_os("NIOH3_PC30001_EXECUTABLE").is_none() {
+            return Ok(());
+        }
+        let pc = crate::pc30001::installed()?;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let base = json!({"item_id":0xd7a6,"rarity":4,"level":189,"effects":[]});
+        for (field, value, reason) in [
+            ("hell", json!(true), "equipment_hell_ineligible"),
+            ("hell_skill", json!(1), "equipment_hell_skill_invalid"),
+            (
+                "enhanced_skill",
+                json!(1),
+                "equipment_enhanced_skill_invalid",
+            ),
+            (
+                "set_bonus_plus",
+                json!(true),
+                "equipment_set_bonus_plus_invalid",
+            ),
+        ] {
+            let mut request = base.clone();
+            request[field] = value;
+            assert!(crate::equipment_rules::new_equipment_for(&root, &request, Some(pc)).is_err());
+            let (item, reasons) =
+                crate::equipment_rules::new_equipment_for_loadout(&root, &request, pc)?;
+            assert!(reasons.contains(&reason), "{reasons:?}");
+            let record = build_equipment_record(&[0; 240], &item, 1, 2)?;
+            assert_eq!(record.len(), 240);
+            let report = Assessment::equipment(&pc.audit(&record, false), Some("modded"), &reasons);
+            assert_eq!(report.legality, Legality::Illegal);
+            assert_eq!(report.audit, "modded");
+            assert!(report.reasons.contains(&reason));
+        }
+        let mut beyond_cap = base.clone();
+        let innate = nioh3_pc30001::equipment_rules::innate(pc.r.item(0xd7a6)?)[0];
+        beyond_cap["effects"] = json!([{"index":6,"effect_id":innate,"value":1}]);
+        let (item, reasons) =
+            crate::equipment_rules::new_equipment_for_loadout(&root, &beyond_cap, pc)?;
+        assert!(reasons.contains(&"equipment_rarity_slot_invalid"));
+        assert!(item.effects[6].is_some());
+        let mut bad = base.clone();
+        bad["effects"] = json!([{"effect_id":0,"value":0}]);
+        assert!(crate::equipment_rules::new_equipment_for_loadout(&root, &bad, pc).is_err());
+        for (field, value) in [("item_id", 0), ("rarity", 6)] {
+            bad = base.clone();
+            bad[field] = json!(value);
+            assert!(crate::equipment_rules::new_equipment_for_loadout(&root, &bad, pc).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn loadout_reroll_exact_depth_rules_path_and_clean_replacement(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+            return Ok(());
+        };
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dir = std::env::temp_dir().join(format!("loadout-service-{}", new_snapshot_id()));
+        let path = dir.join("123/SAVEDATA00/SAVEDATA.BIN");
+        std::fs::create_dir_all(path.parent().ok_or("save directory")?)?;
+        let mut plain = pc30001::loadout_fixture();
+        let start = nioh3_save::UserLayout::Pc30001.scroll_start();
+        for i in 0..5 {
+            let at = start + i * RECORD_BYTES + 40;
+            plain[at..at + 4].copy_from_slice(&(i as u32 + 1).to_le_bytes());
+        }
+        nioh3_save::patch_user_checksum(&mut plain)?;
+        let encrypted = nioh3_save::encrypt_container(&plain)?;
+        std::fs::write(&path, &encrypted)?;
+        let inv = SaveInventory::load(&path, DecryptedSave::new(plain)?, false)?;
+        let (a, b, c, d) = nioh3_runtime::file_version(exe.to_str().ok_or("executable")?)
+            .map_err(|e| e.to_string())?
+            .tuple();
+        let mut app = SaveApplication::from_pc30001_with_contract(
+            dir.join("state"),
+            &repo.join("data"),
+            exe.into(),
+            GameFileVersion(a, b, c, d),
+            &repo.join("packages/contracts"),
+            None,
+        )?;
+        let SaveSource::Pc30001(installed) = &mut app.source else {
+            return Err("engine".into());
+        };
+        let pc = installed.equipment;
+        let mut view = ReadOnlySnapshot {
+            headers: Vec::new(),
+            active: Default::default(),
+            selected: None,
+            inventory: Vec::new(),
+            coverage: Coverage::Complete,
+            equipment: [[EMPTY; 17]; 2],
+            cores: [EMPTY; 10],
+            current_style: 0,
+        };
+        let data = repo.join("data");
+        let mut drop = None;
+        for seed in 0..64 {
+            let tx = installed.preview(
+                &json!({"seed":seed,"playthrough":5,"revision":2,"rarity":5,"level":200}),
+            )?;
+            let (candidate, _) =
+                installed.install(&inv, &tx, pc.r.scroll_math.min_level as u16, 0)?;
+            if candidate[51] >= 3 && slots(&candidate).iter().all(|slot| long(slot, 4) != 1) {
+                drop = Some(nioh3_save::codec::write_post_insertion_state(&candidate)?);
+                break;
+            }
+        }
+        let root = drop.ok_or("three-attempt Calamity fixture")?;
+        let mut target = Target {
+            inventory: &inv,
+            view: &view,
+            data: &data,
+            installed,
+            build: BUILD,
+        };
+        let mut current = root;
+        let mut requests = Vec::new();
+        for k in 0..=3 {
+            if k != 0 {
+                let plan = crate::scroll_completion::evaluate_step(&pc.r, None, &current, 0)?;
+                current = plan
+                    .branches
+                    .iter()
+                    .find(|b| b.choice.is_some())
+                    .ok_or("offer")?
+                    .record;
+            }
+            if k == 2 {
+                continue;
+            }
+            let row = recipe(&Payload(current), ItemRole::Scroll)?;
+            let (request, result) = target.scroll(&row).map_err(|e| e.as_str())?;
+            assert_eq!(result.legality, Legality::Native, "k={k}: {result:?}");
+            assert_eq!(result.audit, "replayed");
+            assert!(result.reasons.is_empty());
+            assert_eq!(word(&request.candidate_record, 12), k);
+            assert!(equivalent(
+                &row,
+                &recipe(&Payload(request.candidate_record), ItemRole::Scroll)?
+            ));
+            requests.push(request);
+        }
+        let mut row = recipe(&Payload(root), ItemRole::Scroll)?;
+        row["fields"]["completion_salt"] = json!(1);
+        for (revision, grade, finished, expected) in [
+            (2, 5, false, pc30001::HeldScrollState::CarriedUnfinishedR5),
+            (1, 4, true, pc30001::HeldScrollState::Rev1EyeDemotedR4),
+        ] {
+            let mut historical = row.clone();
+            historical["fields"]["revision"] = json!(revision);
+            historical["fields"]["rarity"] = json!(grade);
+            historical["fields"]["finished"] = json!(finished);
+            if !finished {
+                historical["effects"][2]["effect_id"] = json!(1);
+            }
+            let (request, assessment) = target.scroll(&historical).map_err(|e| e.as_str())?;
+            assert_eq!(
+                pc30001::HeldScrollState::classify_with_finished(
+                    &request.candidate_record,
+                    finished
+                ),
+                expected
+            );
+            assert_eq!(assessment.legality, Legality::Unknown);
+            assert_eq!(assessment.reasons, ["scroll_legality_unverifiable"]);
+            assert_eq!(request.candidate_record[49], 5);
+        }
+        // The same depth on an ordinary fresh root can be disproven exhaustively.
+        row["effects"][0]["value"] = json!(i32::MAX);
+        let (request, result) = target.scroll(&row).map_err(|e| e.as_str())?;
+        assert_eq!(result.legality, Legality::Illegal);
+        assert_eq!(result.reasons, ["scroll_reroll_impossible"]);
+        requests.push(request);
+        row["fields"]["completion_salt"] = json!(30);
+        let (_, result) = target.scroll(&row).map_err(|e| e.as_str())?;
+        assert_eq!(result.legality, Legality::Illegal);
+        assert!(result.reasons.contains(&"scroll_value_out_of_range"));
+        row["effects"][0]["value"] = json!(long(&root, 60));
+        let (request, result) = target.scroll(&row).map_err(|e| e.as_str())?;
+        assert_eq!(result.legality, Legality::Rules, "{result:?}");
+        assert_eq!(result.audit, "modded");
+        assert_eq!(result.reasons, ["scroll_reroll_unexhausted"]);
+        assert_eq!(slots(&request.candidate_record)[1][20] & 1, 1);
+        requests.push(request);
+        let mut conflict = row.clone();
+        conflict["effects"][2] = row["effects"][1].clone();
+        let (_, result) = target.scroll(&conflict).map_err(|e| e.as_str())?;
+        assert_eq!(result.legality, Legality::Illegal);
+        assert!(result.reasons.contains(&"scroll_conflict_group"));
+        assert!(result.reasons.contains(&"scroll_effect_pool_invalid"));
+        let mut unlocked = row.clone();
+        unlocked["effects"][0]["fixed"] = json!(false);
+        let (_, result) = target.scroll(&unlocked).map_err(|e| e.as_str())?;
+        assert!(result.reasons.contains(&"scroll_fixed_slot_mismatch"));
+        target.validate_scrolls(&requests).map_err(|e| e.as_str())?;
+        for ptr in ["/item_id", "/effects/0/effect_id"] {
+            let mut invalid = row.clone();
+            *invalid.pointer_mut(ptr).ok_or("field")? = json!(0);
+            assert!(target.scroll(&invalid).is_err());
+        }
+        let mut unpurified = Payload(root);
+        // Mirror an already-present save slot serial instead of colliding with
+        // the next free serial (`6`) allocated by `install_many`.
+        unpurified.0[40..44].copy_from_slice(&1u32.to_le_bytes());
+        unpurified.0[24..28]
+            .copy_from_slice(&(SCROLL_EQUIPPABLE_FLAG | UNPURIFIED_FLAG).to_le_bytes());
+        view.inventory.push(Local {
+            bank: Bank::ScrollMain,
+            index: 0,
+            payload: unpurified,
+            worn: None,
+        });
+        let Candidates {
+            targets: edges,
+            ineligible: inactive,
+            ..
+        } = candidates(&row, ItemRole::Scroll, &view.inventory, Some(pc))?;
+        assert!(edges.is_empty() && inactive);
+        let assigned = resolve(&[edges], &[]).map_err(decode_error)?;
+        assert_eq!(assigned, [Demand::Absent]);
+        let mut target = Target {
+            inventory: &inv,
+            view: &view,
+            data: &data,
+            installed,
+            build: BUILD,
+        };
+        let (clean, mut report) = target.scroll(&row).map_err(|e| e.as_str())?;
+        report.add_notes(false, inactive && assigned[0] == Demand::Absent);
+        assert!(report.reasons.contains(&"local_unpurified_skipped"));
+        assert_eq!(long(&clean.candidate_record, 24) & UNPURIFIED_FLAG, 0);
+        target.validate_scrolls(&[clean]).map_err(|e| e.as_str())?;
+        assert_eq!(std::fs::read(&path)?, encrypted);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod core_scope_tests {
+    use super::*;
+    use nioh3_domain::loadout::EquipWritePreview;
+
+    #[test]
+    fn only_effective_scope_changes_control_noop_and_preparation() -> Result<()> {
+        for empty in [false, true] {
+            for (gear_unchanged, core_changed) in
+                [(true, true), (true, false), (false, true), (false, false)]
+            {
+                if empty && !gear_unchanged {
+                    continue;
+                }
+                let mut gear = BTreeSet::new();
+                let mut all = BTreeSet::new();
+                finish_equip_readiness(&mut gear, &mut all, empty, gear_unchanged, || {
+                    Ok(core_changed)
+                });
+                assert_eq!(gear.is_empty(), !gear_unchanged);
+                assert_eq!(all.is_empty(), !gear_unchanged || core_changed);
+                if empty {
+                    assert_eq!(gear, BTreeSet::from([EquipBlocker::MissingItems]));
+                } else if gear_unchanged {
+                    assert_eq!(gear, BTreeSet::from([EquipBlocker::NoChanges]));
+                }
+                let readiness = WriteReadiness {
+                    empty_preset_slots: vec![],
+                    occupied_positions_count: 1,
+                    resolved_held_count: 1,
+                    resolved_storage_count: 0,
+                    resolved_scroll_count: 0,
+                    already_locked_count: 0,
+                    to_lock_count: 1,
+                    preset_ready: false,
+                    preset_blockers: vec![PresetBlocker::NoEmptyPresetSlot],
+                    equip_ready: gear.is_empty(),
+                    equip_blockers: gear.into_iter().collect(),
+                    equip_all_ready: all.is_empty(),
+                    equip_all_blockers: all.into_iter().collect(),
+                };
+                let wire = write_readiness_json(&readiness);
+                for (params, expected) in [
+                    (json!({}), !gear_unchanged),
+                    (
+                        json!({"equip_scope":"equipment_and_scrolls"}),
+                        !gear_unchanged,
+                    ),
+                    (
+                        json!({"equip_scope":"equipment_scrolls_and_cores"}),
+                        !gear_unchanged || core_changed,
+                    ),
+                ] {
+                    assert_eq!(
+                        admit_equip(&readiness, equip_scope(&params)?).is_ok(),
+                        expected
+                    );
+                }
+                assert_eq!(wire["equip_all_ready"], !gear_unchanged || core_changed);
+                assert_eq!(wire["equip_ready"], !gear_unchanged);
+                assert_eq!(
+                    wire["equip_all_blockers"],
+                    if gear_unchanged && !core_changed {
+                        json!(["no_changes"])
+                    } else {
+                        json!([])
+                    }
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ambiguous_or_stored_core_never_becomes_a_clear_or_blocks_gear() {
+        for reason in [
+            EquipBlocker::AmbiguousMatches,
+            EquipBlocker::MissingItems,
+            EquipBlocker::IneligibleItems,
+            EquipBlocker::ItemsInStorage,
+        ] {
+            let mut gear = BTreeSet::new();
+            let blocker = CoreEquipBlocker::Equipment(reason);
+            let mut all = BTreeSet::from([blocker]);
+            let mut called = false;
+            finish_equip_readiness(&mut gear, &mut all, false, false, || {
+                called = true;
+                Ok(true)
+            });
+            assert!(!called);
+            assert!(gear.is_empty());
+            assert_eq!(all, BTreeSet::from([blocker]));
+        }
+        for reason in [
+            CoreEquipBlocker::UnknownPassiveState,
+            CoreEquipBlocker::ContestedCap,
+            CoreEquipBlocker::SeenCapacityFull,
+        ] {
+            let mut gear = BTreeSet::new();
+            let mut all = BTreeSet::new();
+            finish_equip_readiness(&mut gear, &mut all, false, false, || Err(reason));
+            assert!(gear.is_empty());
+            assert_eq!(all, BTreeSet::from([reason]));
+        }
+    }
+
+    #[test]
+    fn equip_scope_is_closed_and_both_preview_variants_validate() -> std::result::Result<(), String>
+    {
+        let mut contract = crate::Contract::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts"),
+        )?;
+        contract.enable_pc30001()?;
+        assert_eq!(
+            contract.digest(),
+            "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+        );
+        let mut request = json!({"protocol":1,"id":"q","method":"save.prepare_loadout_equip",
+            "params":{"save_id":"save","review_ref":"b".repeat(64),"source_sha256":"a".repeat(64)}});
+        assert!(contract.request_valid(&request));
+        for scope in [
+            json!("equipment_and_scrolls"),
+            json!("equipment_scrolls_and_cores"),
+            json!("cores"),
+            Value::Null,
+            json!(false),
+        ] {
+            request["params"]["equip_scope"] = scope.clone();
+            let valid = matches!(
+                scope.as_str(),
+                Some("equipment_and_scrolls" | "equipment_scrolls_and_cores")
+            );
+            assert_eq!(contract.request_valid(&request), valid);
+            assert_eq!(equip_scope(&request["params"]).is_ok(), valid);
+        }
+        let mut preview = EquipWritePreview {
+            positions_written: 22,
+            equipment_changed: 1,
+            scrolls_changed: 0,
+            hell_bindings_updated: 0,
+            active_melee_clamped: false,
+            soul_cores_untouched: true,
+            soul_cores_changed: 0,
+            prepared_onmyo_written: 0,
+            serials_consumed: 0,
+            seen_items_updated: 0,
+        };
+        let mut response = json!({"protocol":1,"id":"q","ok":true,"result":{"plan_id":"opaque","save_id":"save",
+            "kind":"edit","source_sha256":"a".repeat(64),"expires_in_seconds":60,"preview":equip_preview_json(&preview)}});
+        assert!(contract.response_valid(&response));
+        response["result"]["preview"]["loadout_equip"]["soul_cores_changed"] = json!(1);
+        assert!(!contract.response_valid(&response));
+        preview.soul_cores_untouched = false;
+        preview.soul_cores_changed = 8;
+        preview.positions_written = 30;
+        response["result"]["preview"] = equip_preview_json(&preview);
+        assert!(contract.response_valid(&response));
+        for (key, value) in [
+            ("positions_written", 0),
+            ("positions_written", 31),
+            ("soul_cores_changed", 0),
+            ("soul_cores_changed", 9),
+            ("prepared_onmyo_written", 9),
+            ("serials_consumed", 9),
+            ("seen_items_updated", 9),
+            ("identity64", 1),
+        ] {
+            let mut invalid = response.clone();
+            invalid["result"]["preview"]["loadout_equip"][key] = json!(value);
+            assert!(!contract.response_valid(&invalid), "{key}={value}");
+        }
+        let mut runtime =
+            json!({"loadout_index":{"source_kind":"runtime","capabilities":["inspect","export"]}});
+        assert!(advertise_core_equip(&mut runtime).is_err());
+        let mut save =
+            json!({"loadout_index":{"source_kind":"save","capabilities":["prepare_equip"]}});
+        assert!(advertise_core_equip(&mut save).is_ok());
+        assert_eq!(
+            save["loadout_index"]["capabilities"],
+            json!(["prepare_equip", "prepare_equip_with_cores"])
+        );
+        Ok(())
+    }
+}

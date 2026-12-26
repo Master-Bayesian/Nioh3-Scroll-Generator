@@ -6,14 +6,16 @@ import { currentLocale, localizeFormat, loadoutDate, localize, useUiLocale } fro
 import { loadoutError } from "./public-errors";
 import { itemCatalog, nameLabel } from "./equipment-facets";
 import {
-  audits, bindings, byteLimit, coreLabel, coverageText, parseLoadoutPackage, portableText,
+  bonusSets, copyShareFrame, collectSets, combineRaw, effectKey, reducesRequirement, rewardGroups, setMarker,
+  importPermissions, shareErrors, audits, bindings, byteLimit, coreLabel, coverageText, parseLoadoutPackage, portableText,
   readCachedDrafts, slotLabels, suggestedExportName, type CachedDraft,
 } from "./loadout-model";
+import {
+  decodeShareCode, encodeLoadoutShareCode, encodeSingleItemShareCode, ShareCodeError, singleItemToLoadoutPackage,
+} from "../desktop/src/loadout-share-code";
 import { LoadoutReview } from "./LoadoutReview";
 import guardians from "./loadout-guardians.json";
-import itemSets from "./item-sets.json";
 import soulCoreOnmyo from "./soul-core-onmyo.json";
-import catalogData from "./catalog.json";
 import "./loadout.css";
 
 type Props = { mode: "live" | "save"; save: SaveSessionState | null; effects: Map<number, string> };
@@ -22,6 +24,8 @@ type Import = {
   allowPrepare: boolean;
   allowPreparePreset: boolean;
   allowPrepareEquip: boolean;
+  allowPrepareEquipWithCores: boolean;
+  singleItemImport: boolean;
   file: File;
   target: ViewSnapshot;
   active: LoadoutDetail;
@@ -32,15 +36,6 @@ type PanelModal = { kind: "none" } | { kind: "effects" } | { kind: "import" };
 type StyleIdx = 0 | 1;
 
 type WorkingStats = { level: number; attributes: number[] };
-
-type SetSummary = {
-  id: string;
-  name: string;
-  kind: "set" | "grace";
-  count: number;
-  displayCount: number;
-  plus: boolean;
-};
 
 type AggregatedEffect = {
   effectId: number;
@@ -69,18 +64,8 @@ const DRAFTS_STORAGE_KEY = "nioh3-workshop-cached-loadouts-v1";
 const PINNED_STORAGE_KEY = "nioh3-workshop-pinned-effects-v1";
 const COMMON_STORAGE_KEY = "nioh3-workshop-common-effects-v1";
 
-const ITEM_SETS_MAP = itemSets.items as Record<string, number>;
 const SOUL_CORE_YIN_MAP = soulCoreOnmyo.cores as Record<string, { yin_item_id: number; yang_item_id: number }>;
 const GUARDIAN_MAP = guardians as Record<string, string[]>;
-
-const GRACE_EFFECT_IDS: Set<number> = (() => {
-  const ids = new Set<number>();
-  const contexts = (catalogData as { contexts?: Record<string, { graces?: { id: string }[] }> }).contexts ?? {};
-  for (const ctx of Object.values(contexts)) {
-    for (const g of ctx.graces ?? []) ids.add(Number(g.id));
-  }
-  return ids;
-})();
 
 function loadJsonStorage<T>(key: string, fallback: T): T {
   try {
@@ -121,7 +106,7 @@ function downloadText(text: string, filename: string) {
 }
 
 function effectIds(value: unknown): number[] {
-  return Array.isArray(value) ? value.filter(Number.isSafeInteger) : [];
+  return Array.isArray(value) ? [...new Set(value.filter(Number.isSafeInteger).map(effectKey))] : [];
 }
 
 function readPinnedEffects(): Record<string, number[]> {
@@ -130,81 +115,23 @@ function readPinnedEffects(): Record<string, number[]> {
   return Object.fromEntries(Object.entries(value).map(([key, ids]) => [key, effectIds(ids)]));
 }
 
-const GRACE_NAME_PATTERN = /恩宠|Grace|恩寵/;
-const MINUS_ONE_NAME_PATTERN = /组合效果的所需装备数|所需装备数|Set Bonus Requirements|揃え効果の必要装備品数/;
-
-function isGraceEffect(effectId: number, effectName: string | undefined): boolean {
-  if (GRACE_EFFECT_IDS.has(effectId)) return true;
-  if (!effectName) return false;
-  return GRACE_NAME_PATTERN.test(effectName);
+function setLabel(id: number) {
+  return bonusSets[id][currentLocale()];
 }
 
-function isMinusOneEffect(effectName: string | undefined): boolean {
-  if (!effectName) return false;
-  return MINUS_ONE_NAME_PATTERN.test(effectName);
+function getRecordSetTag(record: RecordV1) {
+  const id = setMarker(record);
+  if (!id) return null;
+  const kind = bonusSets[id].kind;
+  return { name: setLabel(id), kind, plus: kind === "set" && "set_bonus_plus" in record.fields && record.fields.set_bonus_plus };
 }
 
-function getRecordSetTag(
-  record: RecordV1,
-  effects: Map<number, string>,
-): { id: string; name: string; kind: "set" | "grace"; plus: boolean } | null {
-  const plus = "set_bonus_plus" in record.fields && Boolean(record.fields.set_bonus_plus);
-  const fixedSetId = ITEM_SETS_MAP[String(record.item_id)];
-  if (fixedSetId != null) {
-    const rawName = effects.get(fixedSetId);
-    const label = rawName ? localize(rawName) : localize("不可用（缺少名称）");
-    return { id: `set:${fixedSetId}`, name: label, kind: "set", plus };
-  }
-  for (const ef of record.effects) {
-    if (!ef) continue;
-    const rawName = effects.get(ef.effect_id);
-    if (isGraceEffect(ef.effect_id, rawName)) {
-      return {
-        id: `grace:${ef.effect_id}`,
-        name: rawName ? localize(rawName) : localize("不可用（缺少名称）"),
-        kind: "grace",
-        plus: false,
-      };
-    }
-  }
-  return null;
-}
-
-function computeStyleSets(
-  pkg: LoadoutV1,
-  styleIdx: StyleIdx,
-  effects: Map<number, string>,
-): SetSummary[] {
-  const styleObj = pkg.styles[styleIdx];
-  if (!styleObj) return [];
-  const recMap = new Map(pkg.records.map(r => [r.ref, r]));
-  let hasMinusOne = false;
-  const counts = new Map<string, { id: string; name: string; kind: "set" | "grace"; count: number; plus: boolean }>();
-
-  for (const pos of styleObj.positions) {
-    if (!pos.ref) continue;
-    const rec = recMap.get(pos.ref);
-    if (!rec) continue;
-    for (const ef of rec.effects) {
-      if (!ef) continue;
-      if (isMinusOneEffect(effects.get(ef.effect_id))) hasMinusOne = true;
-    }
-    const tag = getRecordSetTag(rec, effects);
-    if (!tag) continue;
-    const prev = counts.get(tag.id) ?? { ...tag, count: 0 };
-    prev.count += 1;
-    if (tag.plus) prev.plus = true;
-    counts.set(tag.id, prev);
-  }
-
-  const sortLocale = currentLocale();
-  return [...counts.values()]
-    .map(item => ({
-      ...item,
-      // Matches native game behavior: -1 Set Bonus Requirements adds +1 to every equipped set/grace with count >= 1.
-      displayCount: hasMinusOne && item.count >= 1 ? item.count + 1 : item.count,
-    }))
-    .sort((a, b) => b.displayCount - a.displayCount || a.name.localeCompare(b.name, sortLocale));
+function computeStyleSets(pkg: LoadoutV1, styleIdx: StyleIdx, effects: Map<number, string>) {
+  const records = new Map(pkg.records.map(r => [r.ref, r]));
+  const gear = pkg.styles[styleIdx].positions.flatMap(pos => pos.ref && records.has(pos.ref) ? [records.get(pos.ref)!] : []);
+  return collectSets(gear, effects)
+    .map(bank => ({ ...bank, name: setLabel(bank.id), kind: bonusSets[bank.id].kind }))
+    .sort((a, b) => b.displayCount - a.displayCount || a.name.localeCompare(b.name, currentLocale()));
 }
 
 function aggregateStyleEffects(
@@ -231,8 +158,14 @@ function aggregateStyleEffects(
   });
 
   const map = new Map<number, AggregatedEffect>();
+  function add(effectId: number, name: string, slot: string, itemName: string, value: number) {
+    const entry: AggregatedEffect = map.get(effectId) ?? { effectId, name, sum: 0, hasValue: false, sources: [] };
+    entry.sum = combineRaw(effectId, entry.sum, value);
+    entry.hasValue ||= value !== 0;
+    entry.sources.push({ slot, itemName, value });
+    map.set(effectId, entry);
+  }
   for (const { slot, record } of items) {
-    const fixedSetId = ITEM_SETS_MAP[String(record.item_id)];
     const rawItemName = itemCatalog[record.item_id]?.[0];
     const itemName = rawItemName
       ? localize(rawItemName)
@@ -240,20 +173,24 @@ function aggregateStyleEffects(
 
     for (const ef of record.effects) {
       if (!ef) continue;
-      if (ef.effect_id === fixedSetId) continue;
       const rawName = effects.get(ef.effect_id);
-      if (isGraceEffect(ef.effect_id, rawName) || isMinusOneEffect(rawName)) continue;
-      const label = rawName ? localize(rawName) : localize("不可用（缺少名称）");
-      let entry = map.get(ef.effect_id);
-      if (!entry) {
-        entry = { effectId: ef.effect_id, name: label, sum: 0, hasValue: false, sources: [] };
-        map.set(ef.effect_id, entry);
+      if (bonusSets[ef.effect_id] || reducesRequirement(ef.effect_id, rawName)) continue;
+      const key = effectKey(ef.effect_id);
+      add(key, rewardGroups[-key]?.[currentLocale()] ?? localize(rawName ?? "不可用（缺少名称）"), slot, itemName, ef.value);
+    }
+  }
+
+  for (const bank of [styleIdx, styleIdx === 0 ? 1 : 0] as const) {
+    for (const set of computeStyleSets(pkg, bank, effects)) {
+      for (const tier of set.rewards) {
+        if (bank !== styleIdx && !tier.cross_style) continue;
+        const group = rewardGroups[tier.reward_group_id];
+        const name = group[currentLocale()];
+        const pieces = localizeFormat("{count}件", { count: tier.pieces });
+        const source = set.name + " (" + pieces + (tier.plus_only ? "+" : "") + ")";
+        const style = bank === 0 ? localizeFormat("武士{suffix}", { suffix: "" }) : localize("忍者");
+        add(-tier.reward_group_id, name, source, style + " · " + source, tier.value);
       }
-      if (ef.value !== 0) {
-        entry.hasValue = true;
-        entry.sum += ef.value;
-      }
-      entry.sources.push({ slot, itemName, value: ef.value });
     }
   }
 
@@ -443,7 +380,17 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
     setRenamingId(null);
   }
 
-  function importRawIntoDraft(rawText: string, fileName?: string) {
+  async function importRawIntoDraft(rawText: string, fileName?: string) {
+    if (!rawText.trimStart().startsWith("{") || /N3[LI]\d+-START:|:N3[LI]\d+-END/.test(rawText)) {
+      const decoded = await decodeShareCode(rawText);
+      if (decoded.kind === "item") {
+        if (!canReview) throw Error("LOADOUT_UNSUPPORTED");
+        const item = singleItemToLoadoutPackage(decoded);
+        openReviewForFile(new File([JSON.stringify(item)], "item.json"), true);
+        return;
+      }
+      rawText = JSON.stringify(decoded.package);
+    }
     const pkg = parseLoadoutPackage(rawText);
     const cleanName = fileName ? fileName.replace(/\.json$/i, "") : "";
     const activeDraftId = selectedKey.startsWith("draft:") ? selectedKey.slice("draft:".length) : null;
@@ -477,9 +424,9 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
     try {
       if (chosen.size > byteLimit) throw Error("LOADOUT_PACKAGE");
       const text = new TextDecoder("utf-8", { fatal: true }).decode(await chosen.arrayBuffer());
-      importRawIntoDraft(text, chosen.name);
+      await importRawIntoDraft(text, chosen.name);
     } catch (error) {
-      setImportErr(loadoutError(error));
+      setImportErr(error instanceof ShareCodeError ? localize(shareErrors[error.code]) : loadoutError(error));
     }
   }
 
@@ -556,7 +503,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
 
   function applyCommonEffects() {
     const avail = new Set(allEffects.map(e => e.effectId));
-    const matched = commonEffects.filter(id => avail.has(id));
+    const matched = commonEffects.filter(id => avail.has(id) && !pinnedIdSet.has(id));
     setPinnedForCurrent([...pinnedIds, ...matched]);
   }
 
@@ -581,7 +528,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
   const canReview = !live && !!target && !save?.plan && !blocked && !!source?.index.capabilities.includes("review");
   const canSupplementDraft = canReview && !!currentDraft?.rawJson && !!source && !!save?.selected;
 
-  function openReviewForFile(chosen: File) {
+  function openReviewForFile(chosen: File, singleItemImport = false) {
     if (!canReview || !target || !source || !save?.selected) return;
     if (saveSession?.getSnapshot().inventory !== target) return;
     setPanelModal({ kind: "none" });
@@ -590,9 +537,8 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
       target,
       active: source.active,
       slot: save.selected.save_slot + 1,
-      allowPrepare: source.index.capabilities.includes("prepare_items"),
-      allowPreparePreset: source.index.capabilities.includes("prepare_preset"),
-      allowPrepareEquip: source.index.capabilities.includes("prepare_equip"),
+      singleItemImport,
+      ...importPermissions(singleItemImport, source.index.capabilities),
     });
   }
 
@@ -644,7 +590,68 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
     }
   }
 
-  function renderItemCard(slotTitle: string, ref: RecordV1["ref"] | null, key: React.Key) {
+  const [copied, setCopied] = useState<number | "failed" | null>(null);
+  useEffect(() => {
+    if (copied === null) return;
+    const timer = window.setTimeout(() => setCopied(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  const [manual, setManual] = useState<{ frame: string; position: number } | null>(null);
+  const copyRequest = useRef(0);
+  const manualDialog = useRef<HTMLDialogElement>(null);
+  const manualText = useRef<HTMLTextAreaElement>(null);
+  React.useLayoutEffect(() => {
+    setManual(null);
+    setCopied(null);
+    return () => { ++copyRequest.current; };
+  }, [selectedKey, activePkg, source, mode]);
+
+  React.useLayoutEffect(() => {
+    if (!manual) return;
+    manualDialog.current?.showModal();
+    manualText.current?.select();
+  }, [manual]);
+
+  function dismissManual() {
+    ++copyRequest.current;
+    setManual(null);
+  }
+
+  async function copyFrame(frame: string, position: number, request: number) {
+    if (request !== copyRequest.current) return;
+    const result = await copyShareFrame(frame, navigator.clipboard);
+    if (request !== copyRequest.current) return;
+    setProblem("");
+    if (result.kind === "manual") {
+      setCopied(null);
+      setManual({ frame: result.frame, position });
+    } else {
+      setManual(null);
+      setCopied(position);
+    }
+  }
+
+  function copyButton(position = -1, record?: RecordV1) {
+    if (!activePkg) return null;
+    const pkg = activePkg;
+    return <button type="button" data-copy-position={position}
+      style={{ fontSize: "0.75rem", padding: "0.15rem 0.4rem", maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere" }}
+      onClick={async event => {
+        event.preventDefault();
+        const request = ++copyRequest.current;
+        try {
+          const code = await (record ? encodeSingleItemShareCode({ build: pkg.build, position, record }) : encodeLoadoutShareCode(pkg));
+          await copyFrame(code, position, request);
+        } catch (error) {
+          if (request !== copyRequest.current) return;
+          if (error instanceof ShareCodeError) setProblem(localize(shareErrors[error.code]));
+          else setCopied("failed");
+        }
+      }}>{localize(copied === position ? "已复制" : record ? "复制单件码" : "复制配装码")}</button>;
+  }
+
+  function renderItemCard(slotTitle: string, ref: RecordV1["ref"] | null, key: React.Key, position: number) {
     const record = activePkg?.records.find(r => r.ref === ref);
     if (!record) {
       return (
@@ -666,7 +673,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
     const displayNameText = rawName ? localize(rawName) : record.kind === "scroll" ? localize("绘卷") : localize("不可用（缺少名称）");
     const binding = activeDetail?.bindings.find(b => b.ref === ref);
     const audit = activeDetail?.audits.find(a => a.ref === ref);
-    const setTag = getRecordSetTag(record, effects);
+    const setTag = getRecordSetTag(record);
     const starEffects = record.effects.filter((ef): ef is NonNullable<typeof ef> => Boolean(ef && ef.star));
     const rarity = Math.min(5, Math.max(0, record.fields.rarity ?? 0));
     const plusText = "plus" in record.fields && record.fields.plus > 0 ? ` +${record.fields.plus}` : "";
@@ -676,6 +683,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
         <summary className="lo-item-summary">
           <div className="lo-item-top">
             <span className="lo-slot-name">{slotTitle}</span>
+            {copyButton(position, record)}
             <div className="lo-item-badges">
               {binding && binding.status !== "same_source_identity" && (
                 <span className="lo-tag status">{binding.drift ? localize("物品已变化") : localize(bindings[binding.status])}</span>
@@ -926,11 +934,24 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
                 </span>
               )}
 
+              {canExport && copyButton()}
+              {manual && <dialog ref={manualDialog} className="lo-dialog lo-import-dialog" data-manual-copy
+                aria-labelledby="lo-manual-title" onCancel={dismissManual}>
+                <h3 id="lo-manual-title">剪贴板不可用，请手动复制分享码</h3>
+                <textarea ref={manualText} className="lo-paste-area" aria-labelledby="lo-manual-title"
+                  readOnly spellCheck={false} value={manual.frame} />
+                <footer>
+                  <button type="button" onClick={() => manualText.current?.select()}>全选分享码</button>
+                  <button type="button" onClick={() => void copyFrame(manual.frame, manual.position, ++copyRequest.current)}>重试复制</button>
+                  <button type="button" onClick={dismissManual}>关闭</button>
+                </footer>
+              </dialog>}
+              {copied === "failed" && <small role="alert">{localize("复制失败，请检查剪贴板权限。")}</small>}
+              <button type="button" data-share-import onClick={openImportModal}>
+                导入配装或单件
+              </button>
               {currentDraft ? (
                 <>
-                  <button type="button" onClick={openImportModal}>
-                    导入 JSON
-                  </button>
                   {canSupplementDraft && (
                     <button
                       ref={trigger}
@@ -984,8 +1005,8 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
                   <button type="button" className="primary" onClick={() => draftFileInput.current?.click()}>
                     选择 JSON 文件导入
                   </button>
-                  <button type="button" onClick={openImportModal}>
-                    粘贴 JSON 导入
+                  <button type="button" data-share-import onClick={openImportModal}>
+                    导入配装或单件
                   </button>
                 </div>
                 {importErr && <p role="alert">{importErr}</p>}
@@ -1002,7 +1023,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
                   {EQUIP_GRID_SLOTS.map((slotIdx, gridIdx) => {
                     if (slotIdx === null) return <div className="lo-slot-spacer" key={`sp-${gridIdx}`} aria-hidden="true" />;
                     const pos = currentStyleObj?.positions[slotIdx];
-                    return renderItemCard(localize(slotLabels[slotIdx]), pos?.ref ?? null, `slot-${slotIdx}`);
+                    return renderItemCard(localize(slotLabels[slotIdx]), pos?.ref ?? null, `slot-${slotIdx}`, styleIdx * 11 + slotIdx);
                   })}
                 </div>
               </section>
@@ -1014,7 +1035,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
                 </div>
                 <div className="lo-yang-grid">
                   {activePkg.cores.slice(0, 2).map((core, idx) =>
-                    renderItemCard(`${localize(coreLabel(idx))} ${idx + 1}`, core.ref, `yang-${idx}`),
+                    renderItemCard(`${localize(coreLabel(idx))} ${idx + 1}`, core.ref, `yang-${idx}`, 22 + idx),
                   )}
                 </div>
               </section>
@@ -1039,6 +1060,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
                           <span>{localize(coreLabel(idx + 2))} {idx + 1}</span>
                           <span>阴阳术</span>
                         </div>
+                        {rec && copyButton(24 + idx, rec)}
                         <div className="lo-onmyo-name">{yinName}</div>
                         <div className="lo-onmyo-source" title={coreNameText}>{coreNameNode}</div>
                       </div>
@@ -1105,8 +1127,8 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
                       <span className={`lo-set-dot ${s.kind}`} />
                       {React.createElement(
                         "span",
-                        { className: "lo-set-name", title: `${s.name}${s.plus ? "+" : ""}` },
-                        `${s.name}${s.plus ? "+" : ""}`,
+                        { className: "lo-set-name", title: `${s.name}${s.plusCount ? " · " + localizeFormat("强化 {count} 件", { count: s.plusCount }) : ""}` },
+                        `${s.name}${s.plusCount ? " · " + localizeFormat("强化 {count} 件", { count: s.plusCount }) : ""}`,
                       )}
                     </span>
                     {React.createElement(
@@ -1149,7 +1171,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
                           "span",
                           { className: "lo-kw-src" },
                           ef.sources.length > 1
-                            ? localizeFormat("{count}件叠加", { count: ef.sources.length })
+                            ? localizeFormat(rewardGroups[-ef.effectId]?.max_mode_bit ? "{count} 个来源，取最高值" : "{count}件叠加", { count: ef.sources.length })
                             : ef.sources[0].slot,
                         )}
                       </div>
@@ -1275,7 +1297,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
               const checked = pinnedIdSet.has(ef.effectId);
               const srcSummary = ef.sources.map(s => `${s.itemName}${s.value ? ` ${s.value}` : ""}`).join(" · ");
               return (
-                <label key={ef.effectId} className={`lo-dlg-row ${checked ? "checked" : ""}`}>
+                <label key={ef.effectId} data-effect-key={ef.effectId} className={`lo-dlg-row ${checked ? "checked" : ""}`}>
                   <input type="checkbox" checked={checked} onChange={() => togglePinned(ef.effectId)} />
                   <span className="lo-dlg-row-info">
                     {React.createElement("span", { className: "lo-dlg-row-name" }, ef.name)}
@@ -1315,12 +1337,12 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
       <dialog
         ref={importDialogRef}
         className="lo-dialog lo-import-dialog"
-        aria-label="导入配装 JSON"
+        aria-label="导入配装或单件"
         onClose={() => setPanelModal(prev => prev.kind === "import" ? { kind: "none" } : prev)}
         onClick={e => { if (e.target === e.currentTarget) setPanelModal({ kind: "none" }); }}
       >
         <header>
-          <h2>导入配装 JSON</h2>
+          <h2>导入配装或单件</h2>
           <button type="button" className="lo-mini-icon" onClick={() => setPanelModal({ kind: "none" })}>✕</button>
         </header>
         <div className="lo-scroll lo-import-body">
@@ -1332,7 +1354,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
           <textarea
             rows={10}
             className="lo-paste-area"
-            placeholder="或直接粘贴 nioh3-loadout-v1.json 内容到此处…"
+            placeholder="粘贴配装 JSON、配装码或单件码，可包含聊天文字。"
             value={pasteText}
             onChange={e => setPasteText(e.target.value)}
           />
@@ -1343,11 +1365,11 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
           <button
             type="button"
             className="primary"
-            onClick={() => {
+            onClick={async () => {
               try {
-                importRawIntoDraft(pasteText);
+                await importRawIntoDraft(pasteText);
               } catch (error) {
-                setImportErr(loadoutError(error));
+                setImportErr(error instanceof ShareCodeError ? localize(shareErrors[error.code]) : loadoutError(error));
               }
             }}
           >

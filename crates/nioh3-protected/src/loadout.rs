@@ -62,6 +62,8 @@ pub fn write_readiness_json(r: &WriteReadiness) -> Value {
         "preset_blockers": r.preset_blockers.iter().map(|b| b.as_str()).collect::<Vec<_>>(),
         "equip_ready": r.equip_ready,
         "equip_blockers": r.equip_blockers.iter().map(|b| b.as_str()).collect::<Vec<_>>(),
+        "equip_all_ready": r.equip_all_ready,
+        "equip_all_blockers": r.equip_all_blockers.iter().map(|b| b.as_str()).collect::<Vec<_>>(),
     })
 }
 pub fn preset_preview_json(p: &PresetWritePreview) -> Value {
@@ -81,16 +83,35 @@ pub fn preset_preview_json(p: &PresetWritePreview) -> Value {
     })
 }
 pub fn equip_preview_json(p: &EquipWritePreview) -> Value {
-    json!({
-        "loadout_equip": {
+    let mut preview = json!({
             "positions_written": p.positions_written,
             "equipment_changed": p.equipment_changed,
             "scrolls_changed": p.scrolls_changed,
             "hell_bindings_updated": p.hell_bindings_updated,
             "active_melee_clamped": p.active_melee_clamped,
             "soul_cores_untouched": p.soul_cores_untouched,
-        }
-    })
+    });
+    if !p.soul_cores_untouched {
+        preview["soul_cores_changed"] = json!(p.soul_cores_changed);
+        preview["prepared_onmyo_written"] = json!(p.prepared_onmyo_written);
+        preview["serials_consumed"] = json!(p.serials_consumed);
+        preview["seen_items_updated"] = json!(p.seen_items_updated);
+    }
+    json!({"loadout_equip":preview})
+}
+
+/// The runtime index and saves without the extra core maps keep their
+/// existing capability sets.
+pub fn advertise_core_equip(index: &mut Value) -> Result<()> {
+    let save = &mut index["loadout_index"];
+    if save["source_kind"] != "save" {
+        return Err(unsupported());
+    }
+    let capabilities = save["capabilities"]
+        .as_array_mut()
+        .ok_or_else(unsupported)?;
+    capabilities.push(json!("prepare_equip_with_cores"));
+    Ok(())
 }
 pub fn selection(p: &Value) -> Result<SourceSelection> {
     match p["selection"]["kind"].as_str() {
@@ -189,19 +210,39 @@ pub fn recipe(p: &Payload, r: Role) -> Result<Value> {
     let mut effects = Vec::new();
     for i in 0..7 {
         let e = record.slot(i).map_err(|_| unsupported())?;
-        effects.push(if e.is_empty() {
-            Value::Null
-        } else {
-            json!({
-                "effect_id": e.raw_id, "group": e.prefix_id(), "value": e.value as u32,
-                "roll": e.roll_percent, "category": e.category(), "role": e.effect_flags & 3,
-                "fixed": e.category_and_flags & 64 != 0, "star": e.effect_flags & 4 != 0,
-                "skill": e.effect_flags & 64 != 0, "familiarity": e.effect_flags & 16 != 0
-            })
-        });
+        // A zero prefix is dormant even with a physical ID. Carry the ID and
+        // roll for reroll seeding, without advertising any active effect flags.
+        effects.push(
+            if r == Role::Scroll && e.prefix_id() == 0 && !e.is_empty() && e.raw_id != 0 {
+                json!({
+                    "effect_id": e.raw_id, "group": 0, "value": 0,
+                    "roll": e.roll_percent, "category": 0, "role": 0,
+                    "fixed": false, "star": false, "skill": false, "familiarity": false
+                })
+            } else if e.is_empty() || (r == Role::Scroll && e.prefix_id() == 0) {
+                Value::Null
+            } else {
+                json!({
+                    "effect_id": e.raw_id, "group": e.prefix_id(), "value": e.value as u32,
+                    "roll": e.roll_percent, "category": e.category(), "role": e.effect_flags & 3,
+                    "fixed": e.category_and_flags & 64 != 0, "star": e.effect_flags & 4 != 0,
+                    "skill": e.effect_flags & 64 != 0, "familiarity": e.effect_flags & 16 != 0
+                })
+            },
+        );
     }
     Ok(json!({"kind":kind(r),"item_id":p.id(),"fields":fields,"effects":effects}))
 }
+pub(crate) fn occupied_scroll_effect(effect: &Value) -> bool {
+    !effect.is_null() && effect["group"] != 0
+}
+
+pub(crate) fn exact_scroll(a: &Value, b: &Value) -> bool {
+    ["kind", "item_id", "fields", "effects"]
+        .iter()
+        .all(|k| a[*k] == b[*k])
+}
+
 /// Compare two portable recipes for build-relevant equivalence.
 ///
 /// For equipment and Soul Cores, playable build identity (`kind`, `item_id`,
@@ -210,7 +251,7 @@ pub fn recipe(p: &Payload, r: Role) -> Result<Value> {
 /// `category`, `value`, `star`, `role`) must match, while instance history
 /// (`seed`, `familiarity`, `appearance_id`, `level_before_forge`, `quantity`,
 /// hidden `roll`, `fixed`, `skill`, and `familiarity` slot flags) is ignored.
-/// Scrolls retain exact recipe equivalence.
+/// Scrolls compare the played build. History and table markers only break ties.
 pub fn equivalent(a: &Value, b: &Value) -> bool {
     equivalent_inner(a, b, true)
 }
@@ -221,7 +262,7 @@ pub fn equivalent(a: &Value, b: &Value) -> bool {
 /// Used alongside `record_markers_clean` so dirty-marker equipment/Soul Cores
 /// (for example unmarked Grace `role=0` or stale `group` from `ReplacedEffect`)
 /// can be cleanly rebuilt or matched to a clean local item without relaxing
-/// `effect_id`, `value`, `star`, header fields, slot layout, or scroll exactness.
+/// `effect_id`, `value`, `star`, header fields, slot layout, or scroll build identity.
 pub fn equivalent_build(a: &Value, b: &Value) -> bool {
     equivalent_inner(a, b, false)
 }
@@ -266,13 +307,32 @@ fn equivalent_inner(a: &Value, b: &Value, check_markers: bool) -> bool {
                 _ => false,
             })
         }
-        _ => ["fields", "effects"].iter().all(|k| a[*k] == b[*k]),
+        Some("scroll") => {
+            let (Some(ae), Some(be)) = (a["effects"].as_array(), b["effects"].as_array()) else {
+                return false;
+            };
+            ["rarity", "level", "playthrough"]
+                .iter()
+                .all(|k| a["fields"][*k] == b["fields"][*k])
+                && ae.len() == 7
+                && be.len() == 7
+                && ae.iter().zip(be).all(|(x, y)| {
+                    match (occupied_scroll_effect(x), occupied_scroll_effect(y)) {
+                        (false, false) => true,
+                        (true, true) => ["effect_id", "value", "star", "fixed"]
+                            .iter()
+                            .all(|k| x[*k] == y[*k]),
+                        (true, false) | (false, true) => false,
+                    }
+                })
+        }
+        _ => false,
     }
 }
 
 /// Verify that an equipment or Soul Core portable recipe carries clean,
 /// table-derived internal `(group, category, role)` markers for every occupied
-/// effect slot. Scrolls return `false` (strict exact matching only).
+/// effect slot. Scrolls use separate pool checks.
 pub fn record_markers_clean(pc: &Equipment, row: &Value) -> bool {
     if !matches!(row["kind"].as_str(), Some("equipment" | "soul_core")) {
         return false;
@@ -324,7 +384,9 @@ pub fn audit(pc: &'static Equipment, p: &Payload, r: Role) -> &'static str {
     if r == Role::Scroll {
         return "unverified";
     }
-    let a = pc.audit(&p.0, false);
+    audit_label(&pc.audit(&p.0, false))
+}
+pub(crate) fn audit_label(a: &Value) -> &'static str {
     match a["verdict"].as_str() {
         Some("natural") if a["natural"] == true => "natural",
         Some("unnatural") => "unnatural",
@@ -436,7 +498,14 @@ pub fn project_for_build(
         let index = portable.records.len();
         if p.identity().0 != 0 {
             if let Some(&(j, key)) = seen.get(&p.identity()) {
-                if key != p.key() || !equivalent(&portable.records[j], &row) {
+                // Repeated references to the same local identity must still
+                // agree on scroll history. Build matching is import-only.
+                let same = if r == Role::Scroll {
+                    exact_scroll(&portable.records[j], &row)
+                } else {
+                    equivalent(&portable.records[j], &row)
+                };
+                if key != p.key() || !same {
                     return Err(fail("LOADOUT_AMBIGUOUS"));
                 }
                 portable.positions[i] = Some(j);
@@ -771,7 +840,7 @@ mod tests {
             assert!(equivalent_build(&core_a, &dirty_core));
         }
 
-        // Scrolls keep exact equivalence including seed / completion_salt / attempts / markers.
+        // Scroll history is not build identity.
         let scroll = json!({
             "kind": "scroll", "item_id": 0xe604,
             "fields": {"seed": 1, "revision": 2, "rarity": 4, "level": 200, "playthrough": 3, "recommended_level": 100, "completion_salt": 0, "transfer_count": 2, "attempts": 3, "finished": false, "mirror_rarity": 4},
@@ -782,12 +851,35 @@ mod tests {
         });
         let mut scroll2 = scroll.clone();
         scroll2["fields"]["seed"] = json!(2);
-        assert!(!equivalent(&scroll, &scroll2));
-        assert!(!equivalent_build(&scroll, &scroll2));
-        let mut scroll_dirty_marker = scroll.clone();
-        scroll_dirty_marker["effects"][0]["group"] = json!(99);
-        assert!(!equivalent(&scroll, &scroll_dirty_marker));
-        assert!(!equivalent_build(&scroll, &scroll_dirty_marker));
+        for key in [
+            "completion_salt",
+            "attempts",
+            "recommended_level",
+            "revision",
+            "mirror_rarity",
+            "transfer_count",
+        ] {
+            scroll2["fields"][key] = json!(7);
+        }
+        scroll2["fields"]["finished"] = json!(true);
+        scroll2["effects"][0]["roll"] = json!(3);
+        scroll2["effects"][0]["group"] = json!(99);
+        assert!(equivalent(&scroll, &scroll2));
+        assert!(equivalent_build(&scroll, &scroll2));
+        for (path, value) in [
+            ("/fields/playthrough", json!(2)),
+            ("/fields/level", json!(199)),
+            ("/fields/rarity", json!(3)),
+            ("/effects/0/effect_id", json!(101)),
+            ("/effects/0/value", json!(54)),
+            ("/effects/0/fixed", json!(false)),
+            ("/effects/0/star", json!(true)),
+            ("/effects/0", Value::Null),
+        ] {
+            let mut changed = scroll2.clone();
+            *changed.pointer_mut(path).ok_or_else(invalid)? = value;
+            assert!(!equivalent(&scroll, &changed), "{path}");
+        }
 
         // FB-07 coverage distinguishes runtime active (no shortcut items) from sources that carry item_ids without counts.
         let detail_no_counts = Detail {

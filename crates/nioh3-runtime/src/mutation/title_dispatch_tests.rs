@@ -12,7 +12,7 @@ fn input() -> Input {
         build: PlayerBuild::Pc30002,
         base: M,
         roots: [0x400000, 0x410000, 0x420000, 0x430000],
-        map: Some(DefeatWitness {
+        map: Some(DefeatWitness::Existing {
             key: 38347,
             bucket: 5,
             node: 0x530000,
@@ -547,6 +547,9 @@ fn title_dispatch_checks_review_before_gate_writes_and_defeat_evaluation() {
             let mut i = input();
             i.build = build;
             i.call = call;
+            if !matches!(call, TitleCall::ExistingDefeat { .. }) {
+                i.map = None;
+            }
             i.checks.push(Guard::Word(0x550010, 2));
             let bytes = image(&i).unwrap();
             let main = &bytes[..0x800];
@@ -570,7 +573,7 @@ fn title_dispatch_checks_review_before_gate_writes_and_defeat_evaluation() {
             match call {
                 TitleCall::Ordinary { .. } => calls.extend(offsets(main, M + t.ordinary_fn_rva)),
                 TitleCall::Event { .. } => calls.extend(offsets(main, M + t.event_fn_rva)),
-                TitleCall::ExistingDefeat { .. } => {
+                TitleCall::ExistingDefeat { .. } | TitleCall::AbsentDefeat { .. } => {
                     calls.extend(offsets(main, M + t.defeat_fn_rva));
                     calls.extend(offsets(main, M + t.eval_fn_rva));
                     for addr in [0x520050, 0x520058, 0x530010] {
@@ -654,6 +657,7 @@ fn title_dispatch_offline_images() {
                 key: 805,
                 target: 30,
             };
+            i.map = None;
             i.current = 5
         } else {
             i.call = TitleCall::ExistingDefeat {
@@ -778,6 +782,7 @@ fn title_dispatch_event_and_zero_count_defeat_trampolines_and_reviewed_input() {
     let zero_defeat_review = Review {
         response: serde_json::json!({
             "title_progress_review": {
+                "titles":[{"kind":2,"key":38347,"count":"0","availability":"present","editable":true,"max_target":"3","max_delta":"3"}],
                 "preview": {
                     "kind": 2,
                     "key": 38347,
@@ -821,7 +826,7 @@ fn title_dispatch_event_and_zero_count_defeat_trampolines_and_reviewed_input() {
             delta: 1
         }
     ));
-    // Absent defeat (defeat == None) is still strictly refused by Input::reviewed.
+    // Missing proof is never implicit insertion authority.
     let mut absent_defeat_review = zero_defeat_review;
     absent_defeat_review.defeat = None;
     assert!(Input::reviewed(&absent_defeat_review, 99).is_none());
@@ -1789,4 +1794,371 @@ fn title_dispatch_adopts_without_arming_new_threads_after_entry_latched() {
     assert!(report.thread_accounting.is_complete());
     assert_eq!(report.thread_accounting.armed_tids, vec![(1, 1), (2, 2)]);
     assert_eq!(report.thread_accounting.restored_tids, vec![(1, 1), (2, 2)]);
+}
+
+fn insertion_review(build: PlayerBuild, count: u32, delta: u32) -> Review {
+    use serde_json::json;
+    let budget = json!({"fame":0,"rank":0,"earned":0,"spent":0,"available":0});
+    Review {
+        response: json!({"title_progress_review":{
+            "titles":[{"id":17017,"kind":2,"key":61450,"count":null,"availability":"absent","editable":true,
+                "max_target":"3","max_delta":"3"}],
+            "preview":{"kind":2,"key":61450,"current":"0","target":delta.to_string(),
+            "category_id":29207,"review_id":"d".repeat(64),"before":budget,"expected":budget,
+            "fame_delta":0,"earned_delta":0,"siblings":[{"id":17017,"threshold":10,
+            "before":"absent","after":"absent","nominal_fame":24,"credited_fame":0}]}}}),
+        before: "b".repeat(64),
+        expected: Some("c".repeat(64)),
+        sites_verified: true,
+        build,
+        base: M,
+        roots: [0x400000, 0x410000, 0x420000, 0x200300000],
+        defeat: Some(crate::title_progress::insertion_fixture(build, count)),
+        world: Some(crate::title_progress::WorldWitness {
+            binding: "a".repeat(64),
+            checks: input().checks,
+        }),
+        claims: Some(crate::title_progress::ClaimWitness {
+            insertions: Vec::new(),
+            checks: vec![Guard::Qword(0x405ea0, 0)],
+        }),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InsertFault {
+    None,
+    Block,
+    Before,
+    AfterGate,
+    Null,
+    Misaligned,
+    Noncanonical,
+    WrongPointer,
+    BadKey,
+    BadCount,
+    BadTail,
+    BadSize,
+    BadMask,
+    BadBuckets,
+    BadHead,
+    ChangedRoot,
+    BeforeEvaluation,
+}
+
+// Only interpret the instructions emitted by this fixed title path. No
+// process handles or executable pages. Calls to the three game functions
+// are modeled by the fixture, while local calls follow real rel32 fixups.
+fn run_insertion(input: &Input, code: &[u8], fault: InsertFault) -> (Vec<u8>, u32, u32) {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    use InsertFault::*;
+    let t = targets_for(input.build).unwrap();
+    let Some(DefeatWitness::Absent { observation, .. }) = &input.map else {
+        unreachable!()
+    };
+    let map = input.roots[3] + crate::title_progress::DEFEAT_MAP_OFFSET;
+    let payload = 0x400040018u64;
+    let mut data = ByteMemory::default();
+    for check in review_checks(input, t).unwrap() {
+        match check {
+            Guard::Byte(a, n) => data.write(a, &[n]),
+            Guard::Word(a, n) => data.write(a, &n.to_le_bytes()),
+            Guard::Dword(a, n) => data.write(a, &n.to_le_bytes()),
+            Guard::Qword(a, n) => data.write(a, &n.to_le_bytes()),
+        }
+    }
+    if fault == Before {
+        data.write(map + 0x28, &[1]);
+    }
+    let mut marker = vec![0; 32];
+    let (mut rax, mut rcx, mut rdx, mut r10, mut r11, mut slot) =
+        (0u64, 0u64, 0u32, 0u64, 0u64, 0u64);
+    let mut returns = Vec::new();
+    let mut flags = Equal;
+    let (mut gates, mut calls, mut evals) = (0u32, 0u32, 0u32);
+    // Skip saved registers, six XMMs and MXCSR, verified separately.
+    assert_eq!(&code[15..19], &0x98u32.to_le_bytes());
+    let mut pc = 19 + 6 * 6 + 8;
+    for _ in 0..20000 {
+        let bytes = &code[pc..];
+        let dword = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+        let qword = |i: usize| u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
+        let branch = |i: usize| {
+            (pc + i + 4)
+                .checked_add_signed(dword(i) as i32 as isize)
+                .unwrap()
+        };
+        let read = |address: u64, size: usize| {
+            if calls > 0 {
+                assert!(
+                    !(0x400000000..0x400000080).contains(&address),
+                    "retired bucket read"
+                );
+            }
+            let mut n = [0; 8];
+            n[..size].copy_from_slice(&data.read(address, size).unwrap());
+            u64::from_le_bytes(n)
+        };
+        pc = match bytes {
+            [0xe8, ..] => {
+                returns.push(pc + 5);
+                branch(1)
+            }
+            [0xe9, ..] => branch(1),
+            [0xc3, ..] => returns.pop().unwrap(),
+            [0x0f, op @ (0x82 | 0x84 | 0x85 | 0x87), ..] => {
+                let take = match *op {
+                    0x82 => flags == Less,
+                    0x84 => flags == Equal,
+                    0x85 => flags != Equal,
+                    0x87 => flags == Greater,
+                    _ => unreachable!(),
+                };
+                if take {
+                    branch(2)
+                } else {
+                    pc + 6
+                }
+            }
+            [0x49, 0xba, ..] => {
+                r10 = qword(2);
+                pc + 10
+            }
+            [0x49, 0xbb, ..] => {
+                r11 = qword(2);
+                pc + 10
+            }
+            [0x4d, 0x39, 0x1a, ..] => {
+                flags = read(r10, 8).cmp(&r11);
+                pc + 3
+            }
+            [0x41, 0x81, 0x3a, ..] => {
+                flags = read(r10, 4).cmp(&u64::from(dword(3)));
+                pc + 7
+            }
+            [0x41, 0x80, 0x3a, n, ..] => {
+                flags = read(r10, 1).cmp(&u64::from(*n));
+                pc + 4
+            }
+            [0x48, 0xb9, ..] => {
+                rcx = qword(2);
+                pc + 10
+            }
+            [0xba, ..] => {
+                rdx = dword(1);
+                pc + 5
+            }
+            [0x48, 0xb8, ..] => {
+                rax = qword(2);
+                pc + 10
+            }
+            [0x84, 0xc0, ..] => {
+                flags = (rax as u8).cmp(&0);
+                pc + 2
+            }
+            [0x48, 0x3d, ..] => {
+                flags = rax.cmp(&u64::from(dword(2)));
+                pc + 6
+            }
+            [0x4c, 0x39, 0xd0, ..] => {
+                flags = rax.cmp(&r10);
+                pc + 3
+            }
+            [0xa8, 7, ..] => {
+                flags = (rax & 7).cmp(&0);
+                pc + 2
+            }
+            [0x48, op @ (0x89 | 0x8b | 0x3b), 0x84, 0x24, 0x88, 0, 0, 0, ..] => {
+                match *op {
+                    0x89 => slot = rax,
+                    0x8b => rax = slot,
+                    0x3b => flags = rax.cmp(&slot),
+                    _ => unreachable!(),
+                }
+                pc + 8
+            }
+            [0x81, 0x78, 0xf8, ..] => {
+                flags = read(rax - 8, 4).cmp(&u64::from(dword(3)));
+                pc + 7
+            }
+            [0x83, 0x78, 4, 0, ..] => {
+                flags = read(rax + 4, 4).cmp(&0);
+                pc + 4
+            }
+            [0x48, 0x83, 0x78, off, 0, ..] => {
+                flags = read(rax + u64::from(*off), 8).cmp(&0);
+                pc + 5
+            }
+            [0x81, 0x38, ..] => {
+                flags = read(rax, 4).cmp(&u64::from(dword(2)));
+                pc + 6
+            }
+            [0xc7, 0x05, ..] => {
+                let at = branch(2) + 4 - 0x800;
+                marker[at..at + 4].copy_from_slice(&bytes[6..10]);
+                if fault == BeforeEvaluation && at == 8 && calls == input.increments() {
+                    data.write(payload, &[0]);
+                }
+                if at == 0 {
+                    assert!(returns.is_empty());
+                    assert!(gates <= 1);
+                    return (marker, calls, evals);
+                }
+                pc + 10
+            }
+            [0x48, 0x89, 0x05, ..] => {
+                assert_eq!(branch(3), 0x818);
+                marker[24..].copy_from_slice(&rax.to_le_bytes());
+                pc + 7
+            }
+            [0xff, 0xd0, ..] => {
+                if rax == M + t.gate_fn_rva {
+                    gates += 1;
+                    rax = u64::from(fault != Block);
+                    if fault == AfterGate {
+                        data.write(0x400000000, &[1]);
+                    }
+                } else if rax == M + t.defeat_fn_rva {
+                    assert_eq!((gates, rcx, rdx), (1, input.roots[2], 61450));
+                    calls += 1;
+                    rax = payload;
+                    if calls == 1 {
+                        let b = observation.b_after;
+                        let f = if b == 8 { 0x400000000u64 } else { 0x410000000 };
+                        data.write(map + 16, &(observation.n_before + 1).to_le_bytes());
+                        data.write(map + 24, &f.to_le_bytes());
+                        data.write(map + 32, &(f + 16 * b).to_le_bytes());
+                        data.write(map + 40, &(f + 16 * b).to_le_bytes());
+                        data.write(map + 48, &(b - 1).to_le_bytes());
+                        data.write(map + 56, &b.to_le_bytes());
+                        data.write(payload - 8, &rdx.to_le_bytes());
+                        data.write(payload - 4, &[0xfe; 4]);
+                        data.write(payload, &[0; 24]);
+                        match fault {
+                            Null => rax = 0,
+                            Misaligned => rax += 1,
+                            Noncanonical => rax = 0x800000000000,
+                            BadKey => data.write(payload - 8, &[0]),
+                            BadTail => data.write(payload + 23, &[1]),
+                            BadSize => data.write(map + 16, &[0]),
+                            BadMask => data.write(map + 48, &[0]),
+                            BadBuckets => data.write(map + 56, &[0]),
+                            BadHead => data.write(map + 8, &[1]),
+                            ChangedRoot => data.write(input.roots[2], &[1]),
+                            None | Block | Before | AfterGate | WrongPointer | BadCount
+                            | BeforeEvaluation => {}
+                        }
+                    } else if fault == WrongPointer {
+                        rax += 64;
+                    }
+                    data.write(
+                        payload,
+                        &(calls + u32::from(fault == BadCount)).to_le_bytes(),
+                    );
+                } else {
+                    assert_eq!(
+                        (rax, rcx, rdx, calls),
+                        (
+                            M + t.eval_fn_rva,
+                            M + t.expected_eval_owner_rva,
+                            61450,
+                            input.increments()
+                        )
+                    );
+                    evals += 1;
+                }
+                pc + 2
+            }
+            _ => unreachable!("unexpected instruction at {pc:x}"),
+        };
+    }
+    unreachable!("unbounded fixture control flow")
+}
+
+#[test]
+fn title_dispatch_absent_defeat_runs_guarded_first_insert_and_evaluation_in_memory() {
+    use InsertFault::*;
+    for build in [PlayerBuild::Pc30002, PlayerBuild::Pc30101] {
+        for count in [0, 8] {
+            for delta in 1..=3 {
+                let mut review = insertion_review(build, count, delta);
+                let i = Input::reviewed(&review, input().nonce).unwrap();
+                assert!(
+                    matches!(i.call, TitleCall::AbsentDefeat { key:61450, delta:d } if d==delta)
+                );
+                let bytes = image(&i).unwrap();
+                assert_eq!(&bytes[0x800..0x820], &[0; 32]);
+                if let Some(dir) = std::env::var_os("NIOH3_TITLE_EVIDENCE") {
+                    std::fs::write(
+                        std::path::PathBuf::from(dir)
+                            .join(format!("absent-{build:?}-{count}-{delta}.bin")),
+                        &bytes,
+                    )
+                    .unwrap();
+                }
+                for fault in [
+                    None,
+                    Block,
+                    Before,
+                    AfterGate,
+                    Null,
+                    Misaligned,
+                    Noncanonical,
+                    WrongPointer,
+                    BadKey,
+                    BadCount,
+                    BadTail,
+                    BadSize,
+                    BadMask,
+                    BadBuckets,
+                    BadHead,
+                    ChangedRoot,
+                    BeforeEvaluation,
+                ] {
+                    let (marker, calls, evals) = run_insertion(&i, &bytes, fault);
+                    let (expected, updates, evaluations) = match fault {
+                        None => (result(3, delta, 1, 1), delta, 1),
+                        Block => (result(1, 0, 0, 0), 0, 0),
+                        Before | AfterGate => {
+                            (result(2, 0, 0, u32::from(fault == AfterGate)), 0, 0)
+                        }
+                        WrongPointer if delta == 1 => (result(3, 1, 1, 1), 1, 1),
+                        WrongPointer => (result(4, 1, 0, 1), 2, 0),
+                        BeforeEvaluation => (result(4, delta, 0, 1), delta, 0),
+                        Null | Misaligned | Noncanonical | BadKey | BadCount | BadTail
+                        | BadSize | BadMask | BadBuckets | BadHead | ChangedRoot => {
+                            (result(4, 0, 0, 1), 1, 0)
+                        }
+                    };
+                    assert_eq!(
+                        (marker.clone(), calls, evals),
+                        (expected, updates, evaluations),
+                        "{build:?} {count} {delta} {fault:?}"
+                    );
+                    assert!(decode(&marker, &i).is_some());
+                }
+                review.response["title_progress_review"]["titles"][0]["count"] =
+                    serde_json::json!("0");
+                assert!(Input::reviewed(&review, i.nonce).is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn title_dispatch_absent_rejects_mixed_proof_and_retired_vector_alias() {
+    let mut review = insertion_review(PlayerBuild::Pc30002, 8, 2);
+    let mut i = Input::reviewed(&review, 1).unwrap();
+    i.checks.push(Guard::Byte(0x40000007f, 0));
+    assert!(image(&i).is_err());
+    review.build = PlayerBuild::Pc30101;
+    assert!(Input::reviewed(&review, 1).is_none());
+    review.build = PlayerBuild::Pc30002;
+    review.defeat = Some(DefeatWitness::Existing {
+        key: 61450,
+        bucket: 0,
+        node: 0x400030000,
+        checks: input().checks,
+    });
+    assert!(Input::reviewed(&review, 1).is_none());
 }

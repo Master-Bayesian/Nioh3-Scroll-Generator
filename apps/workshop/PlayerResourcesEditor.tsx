@@ -529,7 +529,7 @@ export function PlayerResourcesEditor({
         tone="info"
         text="写入后请在游戏内核对数值，并在神社正常存档。PC 3.0.2.0 已通过实机测试；PC 3.1.1.0 与 PC 2.0.2.0 写入后请自行核对保存与重载效果。"
       />
-      {section === "glory" && <Notice text="武功余额属于账号共用数据；联网同步后的保留情况仍待验证。" />}
+      {section === "glory" && <Notice text="武功余额属于账号共用数据，随存档保存，联机同步不会覆盖或回滚。" />}
       {discovery.kind === "prestige_blocked" && <Notice text="请先到恩惠点数分区核对上次操作。" />}
       {!pending && <Notice className="player-write-result" text={writeNotice} />}
       <Notice className="player-read-result" text={message} />

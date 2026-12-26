@@ -36,16 +36,23 @@ pub(crate) enum HeldScrollState {
 
 impl HeldScrollState {
     pub(crate) fn classify(record: &[u8; RECORD_BYTES]) -> Self {
+        Self::classify_with_finished(
+            record,
+            crate::pc30001::long(record, 0x18) & EYE_FINISHED_FLAG != 0,
+        )
+    }
+
+    // Insertion normalizes the flag word. Portable imports retain the source bit separately.
+    pub(super) fn classify_with_finished(record: &[u8; RECORD_BYTES], finished: bool) -> Self {
         let revision = record[15];
         let rarity = record[48];
         let mirror_rarity = record[49];
-        let flags = crate::pc30001::long(record, 0x18);
-        let finished = flags & EYE_FINISHED_FLAG != 0;
         let slots = record[52..220].as_chunks::<24>().0;
-        let has_unfinished = slots
-            .iter()
-            .any(|slot| crate::pc30001::long(slot, 4) == UNFINISHED_MASTERPIECE_ID);
-        let slot7_occupied = crate::pc30001::long(&slots[6], 4) != u32::MAX;
+        let has_unfinished = slots.iter().any(|slot| {
+            crate::pc30001::word(slot, 0) != 0
+                && crate::pc30001::long(slot, 4) == UNFINISHED_MASTERPIECE_ID
+        });
+        let slot7_occupied = crate::pc30001::word(&slots[6], 0) != 0;
         if rarity == 5 && has_unfinished && !finished {
             Self::CarriedUnfinishedR5
         } else if rarity == 4 && slot7_occupied && has_unfinished && !finished {
@@ -409,7 +416,10 @@ impl Installed {
         Ok(record)
     }
 
-    fn write_effects(record: &mut [u8; RECORD_BYTES], effects: &Value) -> Result<(), HostError> {
+    pub(super) fn write_effects(
+        record: &mut [u8; RECORD_BYTES],
+        effects: &Value,
+    ) -> Result<(), HostError> {
         let effects = effects
             .as_array()
             .filter(|a| (1..=7).contains(&a.len()))
@@ -1030,6 +1040,7 @@ mod tests {
         for slot in r5_unfinished[52..220].as_chunks_mut::<24>().0 {
             slot[4..8].fill(0xff);
         }
+        r5_unfinished[52] = 1;
         r5_unfinished[52 + 4..52 + 8].copy_from_slice(&1u32.to_le_bytes());
         assert_eq!(
             HeldScrollState::classify(&r5_unfinished),
@@ -1060,6 +1071,7 @@ mod tests {
             .iter_mut()
             .enumerate()
         {
+            slot[0] = 1;
             slot[4..8].copy_from_slice(&(0x1000u32 + idx as u32).to_le_bytes());
         }
         assert_eq!(
@@ -1099,3 +1111,8 @@ mod tests {
 
 #[cfg(test)]
 mod installed_tests;
+
+#[cfg(test)]
+pub(super) fn loadout_fixture() -> Vec<u8> {
+    installed_tests::fixture()
+}

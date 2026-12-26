@@ -415,7 +415,11 @@ type TPRow = Omit<TitleProgressRow,"editable"> & (
   | {editable:false;read_only_reason:TPReason;max_target:null;max_delta:null}
   | ({editable:true;read_only_reason:null;max_target:string;count:string;
       availability:"present";acquisition:TPClaim} &
-      ({kind:0;max_delta:string}|{kind:1;max_delta:"1"}|{kind:2;max_delta:"1"|"2"|"3"})))
+      ({kind:0;max_delta:string}|{kind:1;max_delta:"1"}|{kind:2;max_delta:"1"|"2"|"3"}))
+  | ({editable:true;read_only_reason:null;kind:2;count:null;
+      availability:"absent";acquisition:TPClaim} &
+      ({max_target:"1";max_delta:"1"}|{max_target:"2";max_delta:"2"}|
+       {max_target:"3";max_delta:"3"})))
 type TPBudget = {fame:number;rank:number;earned:number;spent:number;available:number}
 type TPSibling = {id:number;threshold:number;before:TPClaim;after:TPClaim;
   nominal_fame:number;credited_fame:number}

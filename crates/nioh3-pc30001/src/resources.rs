@@ -6,6 +6,7 @@ use crate::{
     catalog::{long, word},
     check, verify_executable, Catalog, Locale, Result, Revision, ScrollMath,
 };
+pub use nioh3_save::loadout::VerifiedCoreTables;
 use nioh3_save::sha256_hex;
 use std::{collections::BTreeMap, path::Path};
 
@@ -309,6 +310,7 @@ pub struct Resources {
     pub optional_multiplier: Table<32>,
     pub prestige_bonuses: Table<272>,
     pub system_params: Table<12>,
+    core_tables: Option<VerifiedCoreTables>,
     pub scroll_math: ScrollMath,
     pub exact_tables_match: bool,
     parameter_digest: String,
@@ -321,6 +323,12 @@ pub struct Resources {
 }
 
 impl Resources {
+    /// Scope 2 alone needs rank effects (1094). A missing or unrecognized
+    /// member keeps this capability unavailable without disabling Scope 1.
+    pub fn verified_core_tables(&self) -> Option<&VerifiedCoreTables> {
+        self.core_tables.as_ref()
+    }
+
     /// Identity of the exact parameter archive and companions read for this snapshot.
     pub fn parameter_digest(&self) -> &str {
         &self.parameter_digest
@@ -860,7 +868,28 @@ impl Resources {
             v.sort_by_key(|r| (r[2], r[3]));
         }
         let scroll_math = ScrollMath::from_options(a, &optional_multiplier)?;
+        let core_tables = Table::<148>::read_checked(
+            a,
+            1094,
+            1191,
+            0,
+            "04873f8c9e1fa0b50b8af08fae7b8231f5e1e27e92a65e1309739435ff780baa",
+        )
+        .ok()
+        .filter(|(_, exact)| *exact)
+        .and_then(|(ranks, _)| {
+            VerifiedCoreTables::from_installed_rows(
+                item.rows(),
+                subtype.rows(),
+                system_params.rows(),
+                rarity_roll.rows(),
+                stone_table_130.rows(),
+                ranks.rows(),
+            )
+            .ok()
+        });
         let out = Self {
+            core_tables,
             authored_rewards,
             item_keys: item.index(338)?,
             effect_keys: effect.index(0)?,

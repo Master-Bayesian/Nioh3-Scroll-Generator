@@ -2521,16 +2521,17 @@ fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
             assert!(schemas.response.is_valid(&job), "{method}");
         }
         let mut reply = json!({"protocol":1,"id":"q","ok":true,"result":{"loadout_review":{"review_ref":hash,"expires_in_seconds":600,"rows":[
-            {"ref":"r01","status":"missing","eligible":null,"exclusion":"scroll_modified_from_drop","choices":[],"audit":"unverified"},
-            {"ref":"r02","status":"missing","eligible":null,"exclusion":"equipment_builder_rejected","choices":[],"audit":"unverified"},
-            {"ref":"r03","status":"missing","eligible":null,"exclusion":"equipment_equivalence_mismatch","choices":[],"audit":"unverified"},
-            {"ref":"r04","status":"unverified_coverage","eligible":null,"exclusion":"unverified_coverage","choices":[],"audit":"unverified"},
-            {"ref":"r05","status":"missing","eligible":null,"exclusion":"capacity_full","choices":[],"audit":"unverified"}
+            {"ref":"r01","status":"missing","eligible":null,"exclusion":"scroll_modified_from_drop","choices":[],"audit":"unverified","legality":"illegal_modded","legality_reasons":["scroll_reroll_impossible"]},
+            {"ref":"r02","status":"missing","eligible":null,"exclusion":"equipment_builder_rejected","choices":[],"audit":"unverified","legality":"unknown_legality","legality_reasons":[]},
+            {"ref":"r03","status":"missing","eligible":null,"exclusion":"equipment_equivalence_mismatch","choices":[],"audit":"unverified","legality":"unknown_legality","legality_reasons":[]},
+            {"ref":"r04","status":"unverified_coverage","eligible":null,"exclusion":"unverified_coverage","choices":[],"audit":"unverified","legality":"unknown_legality","legality_reasons":[]},
+            {"ref":"r05","status":"missing","eligible":null,"exclusion":"capacity_full","choices":[],"audit":"unverified","legality":"unknown_legality","legality_reasons":[]}
         ],"counts":{"matched":0,"missing":4,"storage":0,"eligible":0,"ambiguous":0},"blocked":true,"unchanged":["r01","r02","r03","r04","r05"],"unsupported":["r01","r02","r03","r04","r05"],"eligible_families":[],"write_readiness":{
             "empty_preset_slots":[0,1,2],"occupied_positions_count":5,"resolved_held_count":0,
             "resolved_storage_count":0,"resolved_scroll_count":0,"already_locked_count":0,
             "to_lock_count":0,"preset_ready":false,"preset_blockers":["missing_items"],
-            "equip_ready":false,"equip_blockers":["unsupported_feature"]
+            "equip_ready":false,"equip_blockers":["unsupported_feature"],
+            "equip_all_ready":false,"equip_all_blockers":["unsupported_feature"]
         }}}});
         assert!(schemas.response.is_valid(&reply));
         let mut bad_excl = reply.clone();
@@ -2601,6 +2602,22 @@ fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
             "cancellable":false,"progress":null,"result":equip_plan,"error":null
         }});
         assert!(schemas.response.is_valid(&equip_job));
+        assert!(schemas.request.is_valid(
+            &json!({"protocol":1,"id":"b3","method":"save.prepare_loadout_equip","params":{
+                "save_id":save,"source_sha256":hash,"review_ref":hash,"equip_scope":"equipment_scrolls_and_cores"
+            }})
+        ));
+        let equip_all_plan = json!({"plan_id":"plan-3","save_id":save,"kind":"edit","source_sha256":hash,"expires_in_seconds":600,
+        "preview":{"loadout_equip":{
+            "positions_written":15,"equipment_changed":4,"scrolls_changed":1,
+            "hell_bindings_updated":2,"active_melee_clamped":true,"soul_cores_untouched":false,
+            "soul_cores_changed":3,"prepared_onmyo_written":8,"serials_consumed":8,"seen_items_updated":1
+        }}});
+        let equip_all_job = json!({"protocol":1,"id":"e2","ok":true,"result":{
+            "job_id":"a".repeat(32),"kind":"save.prepare_loadout_equip","state":"completed","sequence":2,
+            "cancellable":false,"progress":null,"result":equip_all_plan,"error":null
+        }});
+        assert!(schemas.response.is_valid(&equip_all_job));
         let mut swapped_equip = equip_job.clone();
         swapped_equip["result"]["kind"] = json!("save.prepare_loadout_preset");
         assert!(!schemas.response.is_valid(&swapped_equip));

@@ -801,7 +801,8 @@ test("loadout methods, worker errors, locale coverage and selection bounds stay 
   assert.ok(extension.job_kinds.includes("save.prepare_loadout_equip"));
   for (const method of extension.job_kinds) assert.ok(jobs.includes("'" + method + "'"), method);
   const caps = extension.definitions.LoadoutIndex.properties.loadout_index.properties.capabilities;
-  assert.equal(caps.maxItems, 6);
+  assert.equal(caps.maxItems, 7);
+  assert.ok(caps.items.enum.includes("prepare_equip_with_cores"));
   assert.ok(caps.items.enum.includes("prepare_preset"));
   assert.ok(caps.items.enum.includes("prepare_equip"));
   const presetReq = extension.requests.find((r:{properties:{method:{const:string}}}) =>
@@ -811,6 +812,19 @@ test("loadout methods, worker errors, locale coverage and selection bounds stay 
   const equipReq = extension.requests.find((r:{properties:{method:{const:string}}}) =>
     r.properties.method.const === "save.prepare_loadout_equip");
   assert.ok(equipReq, "missing save.prepare_loadout_equip request schema");
+  assert.deepEqual(equipReq.properties.params.properties.equip_scope.enum, ["equipment_and_scrolls", "equipment_scrolls_and_cores"]);
+  const review = extension.definitions.LoadoutReview.properties.loadout_review.properties;
+  assert.ok(review.write_readiness.required.includes("equip_all_ready"));
+  assert.ok(review.write_readiness.required.includes("equip_all_blockers"));
+  assert.equal(review.rows.items.properties.legality.enum.length, 4);
+  assert.equal(review.rows.items.properties.legality_reasons.items.enum.length, 18);
+  const previews = extension.definitions.LoadoutEquipPlan.properties.preview.properties.loadout_equip.oneOf;
+  assert.deepEqual(previews.map((p: any) => p.properties.soul_cores_untouched.const), [true, false]);
+  for (const field of ["soul_cores_changed", "prepared_onmyo_written", "serials_consumed", "seen_items_updated"]) {
+    assert.ok(previews[1].required.includes(field));
+    assert.equal(previews[1].properties[field].maximum, 8);
+    assert.ok(!previews[0].properties[field]);
+  }
   const worker = ["loadout.rs", "save_app/loadout.rs"].map(path =>
     readSource("crates/nioh3-protected/src/" + path).split(/#\[cfg\(test\)\]\s*mod tests\b/)[0]).join("\n");
   assert.doesNotMatch(rustCode(worker), /\bHostError\s*::\s*(?:r#)?invalid_request\b/, "loadout business rules must never call HostError::invalid_request");
@@ -828,6 +842,13 @@ test("loadout methods, worker errors, locale coverage and selection bounds stay 
   const blockerEnum = extension.definitions.LoadoutReview.properties.loadout_review.properties.write_readiness.properties.preset_blockers.items.enum as string[];
   const equipBlockerEnum = extension.definitions.LoadoutReview.properties.loadout_review.properties.write_readiness.properties.equip_blockers.items.enum as string[];
   const modelSrc = readSource("apps/workshop/loadout-model.ts");
+  sameMembers("legality badges", review.rows.items.properties.legality.enum, Object.keys(messageTable(modelSrc, "legalityLabels")));
+  sameMembers("legality reasons", review.rows.items.properties.legality_reasons.items.enum, Object.keys(messageTable(modelSrc, "legalityReasons")));
+  sameMembers("full equip blockers", review.write_readiness.properties.equip_all_blockers.items.enum,
+    [...equipBlockerEnum, ...Object.keys(messageTable(modelSrc, "coreBlockers"))]);
+  for (const name of ["legalityLabels", "legalityReasons", "coreBlockers", "shareErrors"]) {
+    for (const key of Object.values(messageTable(modelSrc, name))) assert.equal(locale[key]?.filter(Boolean).length, 2, key);
+  }
   const contract = readSource("packages/contracts/loadout.ts");
   const domain = readSource("crates/nioh3-domain/src/loadout.rs");
   assertVocabulary("LoadoutPresetBlocker", blockerEnum, domain, contract, Object.keys(messageTable(modelSrc, "presetBlockers")));
@@ -855,11 +876,11 @@ test("loadout methods, worker errors, locale coverage and selection bounds stay 
   const source = extension.definitions.LoadoutIndex.properties.loadout_index;
   assert.equal(source.if.properties.source_kind.const, "runtime");
   assert.deepEqual(source.then.properties.source_sha256, { type: "null" });
-  assert.equal(source.then.properties.capabilities.items.not.const, "prepare_equip");
+  assert.deepEqual(source.then.properties.capabilities.items.not.enum, ["prepare_equip", "prepare_equip_with_cores"]);
   assert.deepEqual(source.else.properties.source_sha256, { type: "string" });
   const index = compact(capture(contract, /type LoadoutIndex\s*=\s*([\s\S]*?)export type LoadoutDetail/g, "loadout index"));
   assert.match(index, /source_kind:"save";source_sha256:string;capabilities:LoadoutCapability\[\]/);
-  assert.match(index, /source_kind:"runtime";source_sha256:null;capabilities:Exclude<LoadoutCapability,"prepare_equip">\[\]/);
+  assert.match(index, /source_kind:"runtime";source_sha256:null;capabilities:Exclude<LoadoutCapability,"prepare_equip"\|"prepare_equip_with_cores">\[\]/);
   assert.doesNotMatch(readSource("apps/workshop/loadout.css"), /#[0-9a-fA-F]{3,8}\b/);
 });
 

@@ -235,6 +235,10 @@ try {
                 const defeat = t.kind === 2 && [57764, 38347].includes(t.key);
                 if (!event && !defeat) return { ...locked, read_only_reason: "eligibility_unverified" };
                 const changed = window.settled && window.plan.kind === t.kind && window.plan.key === t.key;
+                if (!changed && t.id === 52438 && query.has("insert")) {
+                  return { ...t, availability: "absent", count: null, editable: true,
+                    read_only_reason: null, max_target: "3", max_delta: "3" };
+                }
                 const count = changed ? window.plan.target : "0";
                 if (Number(count) >= t.threshold) return { ...locked, count, acquisition: "acquired", read_only_reason: "already_at_cap" };
                 const max = Math.min(t.threshold, Number(count) + (event ? 1 : 3));
@@ -259,8 +263,9 @@ try {
             if (selected) {
               if (window.holdPreview) await new Promise(resolve => { window.releasePreview = resolve; });
               const rows = titles.filter(t => t.kind === selected.kind && t.key === selected.key);
+              const inserting = selected.kind === 2 && rows[0]?.editable && rows[0].availability === "absent" && rows[0].count === null;
               if (current && (selected.snapshot_id !== snapshot.snapshot_id || rows.length !== 1 ||
-                  !rows[0].editable || rows[0].count !== "0" || rows[0].availability !== "present" ||
+                  !rows[0].editable || (!inserting && (rows[0].count !== "0" || rows[0].availability !== "present")) ||
                   (selected.kind === 1 && rows[0].threshold !== 1) || selected.target !== rows[0].max_target)) {
                 throw Error("TITLE_PROGRESS_STALE");
               }
@@ -277,7 +282,7 @@ try {
               });
               const band = snapshot.ranks.findLast(r => r.fame <= score);
               const added = band.points - snapshot.ranks[rank].points;
-              enhanced.preview = {kind:selected.kind,key:selected.key,category_id:category.category_id,current:rows[0].count,
+              enhanced.preview = {kind:selected.kind,key:selected.key,category_id:category.category_id,current:inserting ? "0" : rows[0].count,
                 target:selected.target,review_id:current ? [snapshot.process_id, selected.key, fame].join("").padStart(64, "d") : "d".repeat(64),siblings,before,
                 expected:{fame:score,rank:band.level,earned:earned+added,spent,available:available+added},
                 fame_delta:score-fame,earned_delta:added};
@@ -784,11 +789,13 @@ try {
     { id:19133, kind:2, key:57764, category:60307, threshold:1, nominal:8, fame:100, target:"1", credit:8, rank:5 },
     { id:52438, kind:2, key:38347, category:29207, threshold:20, nominal:24, fame:100, target:"3", credit:0, rank:4 },
   ];
+  vectors.push({ ...vectors[3], insert: true });
   for (const build of Object.keys(currentCatalogs)) {
     for (const locale of ["zh-CN", "en-US", "ja-JP"]) {
       const copy = key => locale === "zh-CN" ? key : translations[key][locale === "en-US" ? 0 : 1];
       for (const v of vectors) {
         const params = new URLSearchParams({ build, locale, fame: String(v.fame) });
+        if (v.insert) params.set("insert", "1");
         await page.goto("http://127.0.0.1:1/?" + params);
         await page.addScriptTag({ content: js, type: "module" });
         await page.locator("[data-title-id]").first().waitFor();
@@ -801,16 +808,24 @@ try {
         }
         const row = await revealTitle(v.category, v.id);
         assert.equal(await row.getAttribute("data-title-kind"), String(v.kind));
-        assert.equal(await row.getAttribute("data-title-availability"), "present");
+        assert.equal(await row.getAttribute("data-title-availability"), v.insert ? "absent" : "present");
         assert.equal(await row.getAttribute("data-title-acquisition"), "unacquired");
         const name = titleLocales.titles[String(v.id)][locale].name;
         assert.equal(await row.locator(".prestige-title-info strong").textContent(), name);
         const progress = row.locator(".prestige-progress-text");
-        assert.equal(await progress.textContent(), v.kind === 1 ? copy("条件未达成") : "0 / " + v.threshold);
+        assert.equal(await progress.textContent(), v.insert ? copy("缺失") : v.kind === 1 ? copy("条件未达成") : "0 / " + v.threshold);
         if (v.kind === 1) assert.equal(await row.locator(".prestige-event-tag").innerText(), copy("事件条件"));
         const increase = row.locator('[data-action="edit-title"]');
         assert.equal(await increase.innerText(), copy("提高进度"));
         await increase.click();
+        const notice = row.locator("#title-insertion");
+        const creation = copy("首次提高进度时，将创建该敌人的讨伐记录，次数从 0 开始计算。");
+        if (v.insert) {
+          assert.equal(await notice.innerText(), creation);
+          assert.equal(await row.locator("#title-range").innerText(),
+            copy("当前 {current} · 目标值 {threshold} · 可输入 {min}–{max} · 关联 {count} 个称号")
+              .replace("{current}", "0").replace("{threshold}", "20").replace("{min}", "1").replace("{max}", "3").replace("{count}", "1"));
+        } else assert.equal(await notice.count(), 0);
         await shortcut.click();
         assert.equal(await target.inputValue(), v.target);
         await page.locator(".title-projection").waitFor();
@@ -841,6 +856,7 @@ try {
         if (v.fame === 1250) assert.ok(projection.includes(copy("已达名声上限")));
         await review.click();
         assert.equal(await confirm.innerText(), copy("确认提高进度"));
+        if (v.insert) assert.equal(await notice.innerText(), creation);
         assert.equal(await consent.count(), gained ? 1 : 0);
         if (gained) {
           assert.ok(await confirm.isDisabled());
@@ -879,6 +895,7 @@ try {
         await page.waitForFunction(({ key, id }) => window.recoveredReceipt && !localStorage.getItem(key) &&
           document.activeElement?.getAttribute("data-title-id") === String(id), { key: titleKey, id: v.id });
         assert.equal(await row.getAttribute("data-title-acquisition"), gained ? "acquired" : "unacquired");
+        assert.equal(await row.getAttribute("data-title-availability"), "present");
         assert.equal(await progress.textContent(), v.kind === 1 ? copy("条件达成") : v.target + " / " + v.threshold);
         assert.equal(await page.locator('[data-testid="prestige-available"]').innerText(), new Intl.NumberFormat(locale).format(earned - 50 + added));
         const done = await page.evaluate(key => ({ id: localStorage.getItem(key), calls: window.__calls,
@@ -889,12 +906,13 @@ try {
           [original.edits[0], { method: "runtime.title_progress_recover", params: { operation_id: original.id } }]);
         assert.ok(done.calls.filter(c => c.method === "runtime.title_progress_status" &&
           c.params.operation_id === original.id).length >= 2);
-        currentChecks.push({ build, locale, id: v.id, key: v.key, fame: v.fame, credit: v.credit,
+        currentChecks.push({ build, locale, insertion: !!v.insert, id: v.id, key: v.key, fame: v.fame, credit: v.credit,
           consent: gained, target: v.target, edits: 1, recoveries: 1, calls: done.calls.length });
       }
     }
   }
-  assert.equal(currentChecks.length, 24);
+  assert.equal(currentChecks.length, 30);
+  assert.equal(currentChecks.filter(c => c.insertion).length, 6);
   checks.push("both-current-catalogs-three-locales-zero-event-defeat-gap-missing-cap-lost-reply-remount");
   await page.evaluate(() => window.setLocale("zh-CN"));
   await page.goto("http://127.0.0.1:1/?save");

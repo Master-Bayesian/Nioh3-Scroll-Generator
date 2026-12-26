@@ -64,7 +64,7 @@ pub(super) struct ClaimReview {
     at: u64,
     map: TitleMap,
     index: BTreeMap<u32, u64>,
-    insertion: Option<ClaimInsertion>,
+    insertion: std::cell::OnceCell<Option<MapProof>>,
 }
 impl ClaimReview {
     pub(super) fn read(m: &dyn InventoryMemory, at: u64) -> Result<Self, RuntimeError> {
@@ -72,21 +72,22 @@ impl ClaimReview {
         let index = map.index(m)?;
         // An unavailable insertion proof does not invalidate the passive view
         // or an award updating only a pre-existing, reachable claim.
-        let insertion = map.insertion_checks(m, at, &index).ok();
         Ok(Self {
             at,
             map,
             index,
-            insertion,
+            insertion: std::cell::OnceCell::new(),
         })
     }
 
-    pub(super) fn can_insert(&self, count: usize) -> bool {
-        count == 0
-            || self
-                .insertion
-                .as_ref()
-                .is_some_and(|proof| proof.supports(count))
+    fn insertion(&self, m: &dyn InventoryMemory) -> Option<&MapProof> {
+        self.insertion
+            .get_or_init(|| self.map.insertion_checks(m, self.at, &self.index).ok())
+            .as_ref()
+    }
+
+    pub(super) fn can_insert(&self, m: &dyn InventoryMemory, count: usize) -> bool {
+        count == 0 || self.insertion(m).is_some_and(|proof| proof.supports(count))
     }
 
     pub(super) fn witness(&self, m: &dyn InventoryMemory, plan: &Value) -> Option<ClaimWitness> {
@@ -104,13 +105,13 @@ impl ClaimReview {
                 _ => return None,
             }
         }
-        if !self.can_insert(insertions.len()) {
+        if !self.can_insert(m, insertions.len()) {
             return None;
         }
         let mut checks = if insertions.is_empty() {
             self.map.header(self.at)
         } else {
-            self.insertion.as_ref()?.checks.clone()
+            self.insertion(m)?.checks.clone()
         };
         for (key, node, state) in existing {
             self.map.lookup_path(m, key, node, &mut checks).ok()?;
@@ -137,6 +138,7 @@ impl Image {
         m: &dyn InventoryMemory,
         s: &Snapshot,
         p: &prestige::Snapshot,
+        insertion: Option<(policy::Observation<'_>, &DefeatTable, &TitleIndexes)>,
     ) -> Result<(Self, ClaimReview), RuntimeError> {
         let mut kills = BTreeMap::new();
         let mut claims = BTreeMap::new();
@@ -179,26 +181,52 @@ impl Image {
                 return Err(invalid("Unstable title image"));
             }
         }
-        Ok((
-            Self {
-                cells,
-                events,
-                kills,
-                claims,
-                categories: p
-                    .categories
-                    .iter()
-                    .map(|c| (c.id, c.node.map(|_| Budget::from(c).json())))
-                    .collect(),
-                bonuses: p
-                    .bonuses
-                    .iter()
-                    .map(|&(k, node, level, allocated)| (k, (node.is_some(), level, allocated)))
-                    .collect(),
-            },
-            review,
-        ))
+        let image = Self {
+            cells,
+            events,
+            kills,
+            claims,
+            categories: p
+                .categories
+                .iter()
+                .map(|c| (c.id, c.node.map(|_| Budget::from(c).json())))
+                .collect(),
+            bonuses: p
+                .bonuses
+                .iter()
+                .map(|&(k, node, level, allocated)| (k, (node.is_some(), level, allocated)))
+                .collect(),
+        };
+        if let Some((obs, table, indexes)) = insertion {
+            // The full image digest covers all 24 bytes, every pre-existing
+            // entry, and the exact projected claims, prestige and bonuses.
+            // The independently rebuilt table additionally proves geometry.
+            let digest = image.digest();
+            let after = digest == obs.expected;
+            if (!after && digest != obs.before)
+                || !image.observes_insertion(obs.proof, after)
+                || !table.matches(obs.proof, s.build, indexes, after)
+            {
+                return Err(invalid("Defeat insertion readback mismatch"));
+            }
+        }
+        Ok((image, review))
     }
+    pub(super) fn observes_insertion(&self, proof: &InsertionObservation, after: bool) -> bool {
+        if self.kills.len() as u64 != proof.n_before + u64::from(after) {
+            return false;
+        }
+        match (after, self.kills.get(&proof.key)) {
+            (false, None) => true,
+            (true, Some(bytes)) => {
+                bytes.len() == 24
+                    && bytes[4..].iter().all(|&b| b == 0)
+                    && read_u32(bytes, 0).is_ok_and(|n| (1..=3).contains(&n))
+            }
+            _ => false,
+        }
+    }
+
     pub fn digest(&self) -> String {
         let mut h = Sha256::new();
         h.update(b"nioh3/title-image/v1");
@@ -211,7 +239,22 @@ impl Image {
         h.update(json!([self.claims, self.categories, self.bonuses]).to_string());
         format!("{:x}", h.finalize())
     }
-    pub fn expected(&self, row: &Title, target: u64, plan: &Value) -> Option<String> {
+    pub fn expected(
+        &self,
+        row: &Title,
+        origin: CounterOrigin,
+        target: u64,
+        plan: &Value,
+    ) -> Option<String> {
+        if CounterOrigin::read(row)? != origin
+            || target <= origin.current()
+            || plan["kind"] != row.kind
+            || plan["key"] != row.key
+            || canonical_count(&plan["current"]) != Some(origin.current())
+            || canonical_count(&plan["target"]) != Some(target)
+        {
+            return None;
+        }
         let mut next = self.clone();
         match row.kind {
             0 => {
@@ -226,11 +269,27 @@ impl Image {
                 }
                 *next.events.get_mut(row.key as usize)? = 1;
             }
-            2 => next
-                .kills
-                .get_mut(&row.key)?
-                .get_mut(..4)?
-                .copy_from_slice(&u32::try_from(target).ok()?.to_le_bytes()),
+            2 => {
+                use std::collections::btree_map::Entry;
+                let value = u32::try_from(target).ok()?;
+                match (origin, next.kills.entry(row.key)) {
+                    (CounterOrigin::Existing { current }, Entry::Occupied(mut slot)) => {
+                        let payload = slot.get_mut();
+                        if u64::from(read_u32(payload, 0).ok()?) != current {
+                            return None;
+                        }
+                        payload[..4].copy_from_slice(&value.to_le_bytes());
+                    }
+                    (CounterOrigin::AbsentDefeat, Entry::Vacant(slot))
+                        if (1..=3).contains(&value) =>
+                    {
+                        let mut payload = vec![0; 24];
+                        payload[..4].copy_from_slice(&value.to_le_bytes());
+                        slot.insert(payload);
+                    }
+                    _ => return None,
+                }
+            }
             _ => return None,
         }
         for s in plan["siblings"].as_array()? {

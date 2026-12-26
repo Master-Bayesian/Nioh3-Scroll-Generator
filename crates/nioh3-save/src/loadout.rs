@@ -974,6 +974,14 @@ pub fn prepare_loadout_preset(
 }
 
 pub const EQUIP_POSITIONS_COUNT: usize = 22;
+pub const CORE_POSITIONS_COUNT: usize = MAX_RECORDS - EQUIP_POSITIONS_COUNT;
+pub type CorePositions = [Option<ResolvedLocalRef>; CORE_POSITIONS_COUNT];
+mod core_tables;
+mod cores;
+use core_tables::digest;
+pub use core_tables::VerifiedCoreTables;
+use cores::CoreDirective;
+pub use cores::{validate_core_equip, validate_core_layout};
 const EQUIPMENT_NOT_WORN: u32 = 0x11;
 const HELL_BINDING_COUNT: usize = 0x1700;
 
@@ -1040,14 +1048,6 @@ impl<'a> VerifiedEquipTables<'a> {
         skills: &'a [[u8; 196]],
         commands: &'a [[u8; 20]],
     ) -> WriteResult<Self> {
-        fn digest<const N: usize>(rows: &[[u8; N]]) -> String {
-            use sha2::{Digest, Sha256};
-            let mut hash = Sha256::new();
-            hash.update([0, 34, 4, 32]);
-            hash.update((rows.len() as u32).to_le_bytes());
-            hash.update(rows.as_flattened());
-            format!("{:x}", hash.finalize())
-        }
         // Both supported item tables have the same schema. The skill and
         // command tables are byte-identical across these PC releases.
         if items.len() != 3785
@@ -1122,10 +1122,30 @@ impl<'a> VerifiedEquipTables<'a> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EquipScope {
+    EquipmentAndScrolls,
+    EquipmentScrollsAndCores,
+}
+
+/// The protected caller contributes a digest of the one-use review, target,
+/// installed archive identity and source container. The writer binds it to
+/// the selected scope, plaintext, actual revision and authenticated members.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct EquipAuthorization {
+    scope: EquipScope,
+    revision: u32,
+    review_sha256: String,
+    resources_sha256: String,
+}
+
 /// Only the verified constructor below can issue an in-memory replay plan.
 /// Deserialization would bypass the resource and slot checks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LoadoutEquipWritePlan {
+    authorization: Option<Box<EquipAuthorization>>,
+    cores: CoreDirective,
     expected_plaintext_sha256: String,
     equipment_positions: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT],
     /// Pre-verified `0xBAD30588` binding index map (`hell_skill -> indices in 0..5888`)
@@ -1146,6 +1166,19 @@ impl LoadoutEquipWritePlan {
     }
 
     pub(crate) fn validate_frozen(&self) -> WriteResult<()> {
+        if let Some(auth) = &self.authorization {
+            if !crate::transaction::is_sha256(&auth.review_sha256)
+                || !crate::transaction::is_sha256(&auth.resources_sha256)
+            {
+                return Err(WriteError::Stale);
+            }
+        }
+        if matches!(self.cores, CoreDirective::Replace(_))
+            && self.authorization.as_ref().map(|a| a.scope)
+                != Some(EquipScope::EquipmentScrollsAndCores)
+        {
+            return Err(WriteError::Stale);
+        }
         if !crate::transaction::is_sha256(&self.expected_output_plaintext_sha256)
             || !crate::transaction::is_sha256(&self.expected_plaintext_sha256)
         {
@@ -1192,13 +1225,13 @@ fn unmastered_hell_skill(
     Ok(Some(skill))
 }
 
-/// Apply one Module B Scope 1 direct active equip across the 22 Samurai + Ninja
+/// Apply one Module B direct active equip across the 22 Samurai + Ninja
 /// equipment and scroll slots (`0x6B52DB66`), maintaining exact bidirectional
 /// `Held +0xE8/+0xEC` worn-slot sync, clamping active melee slots (`0xDE252889` /
 /// `0x74A03954`) if the active melee slot becomes empty while the other melee slot
 /// is occupied, and deterministically unbinding/binding unmastered Hell weapon
-/// skills in `0xBAD30588`. Soul Cores (`0xAB0E9943`) and Prepared Onmyo (`0xBBFB81A6`)
-/// remain 0-byte diff.
+/// skills in `0xBAD30588`. Only an explicit changed core selection may modify
+/// Soul Cores and Prepared Onmyo, within the same authenticated transaction.
 pub fn apply_loadout_equip(
     plain: &[u8],
     plan: &LoadoutEquipWritePlan,
@@ -1238,6 +1271,13 @@ fn build_equip_output(
     }
 
     let ranges = tag_ranges(plain)?;
+    if plan
+        .authorization
+        .as_ref()
+        .is_some_and(|auth| auth.revision != u(plain, 8))
+    {
+        return Err(WriteError::Stale);
+    }
     let equip_tag_range = group_range(&ranges, plain, 0x6b52db66, 2, 80)?;
     for style in 0..2 {
         let row_start = equip_tag_range.start + style * 80;
@@ -1351,7 +1391,9 @@ fn build_equip_output(
             }
         }
     }
-    if equipment_changed == 0 && scrolls_changed == 0 {
+    let projection = plan.cores.project(plain, &ranges)?;
+    let gear_changed = equipment_changed != 0 || scrolls_changed != 0;
+    if !gear_changed && projection.is_none() {
         return Err(WriteError::NoChanges);
     }
 
@@ -1371,7 +1413,7 @@ fn build_equip_output(
         for &slot_code in &CODES[..10] {
             let code = slot_code as usize;
             let old_idx = old_row[code];
-            if old_idx != EMPTY {
+            if old_idx != EMPTY && old_idx != new_row[code] {
                 let off = held_range.start + (old_idx as usize) * 240 + 0xe8 + style * 4;
                 edited[off..off + 4].copy_from_slice(&EQUIPMENT_NOT_WORN.to_le_bytes());
                 allowed_worn_offsets.extend(off..off + 4);
@@ -1380,7 +1422,7 @@ fn build_equip_output(
         for &slot_code in &CODES[..10] {
             let code = slot_code as usize;
             let new_idx = new_row[code];
-            if new_idx != EMPTY {
+            if new_idx != EMPTY && new_idx != old_row[code] {
                 let off = held_range.start + (new_idx as usize) * 240 + 0xe8 + style * 4;
                 edited[off..off + 4].copy_from_slice(&(code as u32).to_le_bytes());
                 allowed_worn_offsets.extend(off..off + 4);
@@ -1392,6 +1434,9 @@ fn build_equip_output(
     for (style, new_row) in new_equipment.iter().enumerate() {
         for &slot_code in &CODES {
             let code = slot_code as usize;
+            if before.equipment[style][code] == new_row[code] {
+                continue;
+            }
             let off = equip_tag_range.start + style * 80 + 12 + code * 4;
             edited[off..off + 4].copy_from_slice(&new_row[code].to_le_bytes());
             allowed_slot_offsets.extend(off..off + 4);
@@ -1401,6 +1446,9 @@ fn build_equip_output(
     // 3. Auto-clamp active melee slot tags (0xDE252889 Samurai, 0x74A03954 Ninja).
     let mut active_melee_clamped = false;
     for (style, melee_range) in selectors.into_iter().enumerate() {
+        if !gear_changed {
+            continue;
+        }
         let current_active = u(plain, melee_range.start);
         let m0 = new_equipment[style][0] != EMPTY;
         let m1 = new_equipment[style][1] != EMPTY;
@@ -1481,6 +1529,25 @@ fn build_equip_output(
         })
         .count();
 
+    if let Some(core) = &projection {
+        core.apply(&mut edited);
+        // Full scope counts populated positions and explicit clears, even
+        // when the entire target is empty. Legacy preview counts stay intact.
+        positions_written = plan
+            .equipment_positions
+            .iter()
+            .enumerate()
+            .filter(|(i, r)| r.is_some() || before.active.positions[*i].is_some())
+            .count();
+        if let CoreDirective::Replace(target) = &plan.cores {
+            positions_written += target
+                .positions
+                .iter()
+                .enumerate()
+                .filter(|(i, r)| r.is_some() || before.cores[*i] != EMPTY)
+                .count();
+        }
+    }
     let checksum = patch_user_checksum(&mut edited).map_err(|_| WriteError::Layout)?;
     verify_user_checksum(&edited).map_err(|_| WriteError::Layout)?;
 
@@ -1494,6 +1561,9 @@ fn build_equip_output(
             || allowed_worn_offsets.contains(&offset)
             || allowed_melee_clamp_offsets.contains(&offset)
             || allowed_hell_offsets.contains(&offset)
+            || projection
+                .as_ref()
+                .is_some_and(|core| core.allows(offset, new_b))
             || checksum_range.contains(&offset)
         {
             continue;
@@ -1505,8 +1575,15 @@ fn build_equip_output(
 
     // 6. Post-write inspect() round-trip verification.
     let after = inspect(&edited, SourceSelection::Active)?;
-    if after.coverage != Coverage::Complete || after.cores != before.cores {
+    if after.coverage != Coverage::Complete || after.equipment != new_equipment {
         return Err(WriteError::Layout);
+    }
+    match (&plan.cores, &projection) {
+        (CoreDirective::Preserve, None) if after.cores == before.cores => {}
+        (CoreDirective::Replace(target), Some(core)) => {
+            core.verify(&after, &edited, &target.positions)?
+        }
+        _ => return Err(WriteError::Layout),
     }
     for (pos, expected_ref) in plan.equipment_positions.iter().enumerate() {
         match (expected_ref, &after.active.positions[pos]) {
@@ -1533,7 +1610,11 @@ fn build_equip_output(
             scrolls_changed,
             hell_bindings_updated,
             active_melee_clamped,
-            soul_cores_untouched: true,
+            soul_cores_untouched: projection.is_none(),
+            soul_cores_changed: projection.as_ref().map_or(0, |p| p.changed),
+            prepared_onmyo_written: projection.as_ref().map_or(0, |p| p.emitted),
+            serials_consumed: projection.as_ref().map_or(0, |p| p.emitted),
+            seen_items_updated: projection.as_ref().map_or(0, |p| p.discovered),
         },
     })
 }
@@ -1546,12 +1627,76 @@ pub fn prepare_loadout_equip(
     hell_skill_bindings: BTreeMap<u16, Vec<u16>>,
     tables: &VerifiedEquipTables<'_>,
 ) -> WriteResult<(LoadoutEquipWritePlan, EquipWritePreview)> {
-    let mut plan = LoadoutEquipWritePlan {
+    let plan = LoadoutEquipWritePlan {
+        authorization: None,
+        cores: CoreDirective::Preserve,
         expected_plaintext_sha256: crate::sha256_hex(plain),
         equipment_positions,
         hell_skill_bindings,
         expected_output_plaintext_sha256: String::new(),
     };
+    freeze_equip(plain, plan, tables)
+}
+
+/// A full review authorizes one final selection, never a separately supplied
+/// Prepared payload. Missing core tables cannot silently reduce the scope.
+pub fn prepare_reviewed_loadout_equip(
+    plain: &[u8],
+    positions: &[Option<ResolvedLocalRef>; MAX_RECORDS],
+    hell_skill_bindings: BTreeMap<u16, Vec<u16>>,
+    tables: &VerifiedEquipTables<'_>,
+    scope: EquipScope,
+    core_tables: Option<&VerifiedCoreTables>,
+    review_sha256: String,
+) -> WriteResult<(LoadoutEquipWritePlan, EquipWritePreview)> {
+    if !crate::transaction::is_sha256(&review_sha256) {
+        return Err(WriteError::Stale);
+    }
+    let ranges = tag_ranges(plain)?;
+    let mut resources = vec![
+        digest(tables.items),
+        digest(tables.skills),
+        digest(tables.commands),
+    ];
+    let cores = match scope {
+        EquipScope::EquipmentAndScrolls => CoreDirective::Preserve,
+        EquipScope::EquipmentScrollsAndCores => {
+            let catalog = core_tables.ok_or(WriteError::Unsupported)?;
+            if resources[0] != catalog.digests[0] || resources[1] != catalog.digests[4] {
+                return Err(WriteError::EquipIncompatible);
+            }
+            resources.extend_from_slice(&catalog.digests);
+            let target = std::array::from_fn(|i| positions[EQUIP_POSITIONS_COUNT + i].clone());
+            if cores::needs_rebuild(plain, &ranges, &target, catalog)
+                .map_err(CoreEquipBlocker::write_error)?
+            {
+                CoreDirective::replace(target, catalog)
+            } else {
+                CoreDirective::Preserve
+            }
+        }
+    };
+    let plan = LoadoutEquipWritePlan {
+        authorization: Some(Box::new(EquipAuthorization {
+            scope,
+            revision: u(plain, 8),
+            review_sha256,
+            resources_sha256: crate::sha256_hex(resources.concat().as_bytes()),
+        })),
+        cores,
+        expected_plaintext_sha256: crate::sha256_hex(plain),
+        equipment_positions: std::array::from_fn(|i| positions[i].clone()),
+        hell_skill_bindings,
+        expected_output_plaintext_sha256: String::new(),
+    };
+    freeze_equip(plain, plan, tables)
+}
+
+fn freeze_equip(
+    plain: &[u8],
+    mut plan: LoadoutEquipWritePlan,
+    tables: &VerifiedEquipTables<'_>,
+) -> WriteResult<(LoadoutEquipWritePlan, EquipWritePreview)> {
     plan.validate_bindings()?;
     let outcome = build_equip_output(plain, &plan, Some(tables))?;
     plan.expected_output_plaintext_sha256 = outcome.plaintext_sha256;
@@ -1568,6 +1713,9 @@ fn prepare_fixture_equip(
     plan.expected_output_plaintext_sha256 = outcome.plaintext_sha256;
     Ok((plan, outcome.preview))
 }
+
+#[cfg(test)]
+mod core_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1628,7 +1776,7 @@ mod tests {
         Ok(())
     }
 
-    fn u32_at(b: &mut [u8], at: usize, v: u32) {
+    pub(super) fn u32_at(b: &mut [u8], at: usize, v: u32) {
         b[at..at + 4].copy_from_slice(&v.to_le_bytes());
     }
     fn tlv_field(tag: u32, value: &[u8]) -> Vec<u8> {
@@ -1642,7 +1790,7 @@ mod tests {
     fn tlv_array(tag: u32, n: usize, rows: &[u8]) -> Vec<u8> {
         tlv_field(tag, &[&(n as u32).to_le_bytes()[..], rows].concat())
     }
-    fn tlv_rows(tag: u32, count: usize, fields_spec: &[(u32, usize)]) -> Vec<u8> {
+    pub(super) fn tlv_rows(tag: u32, count: usize, fields_spec: &[(u32, usize)]) -> Vec<u8> {
         let row: Vec<u8> = fields_spec
             .iter()
             .flat_map(|&(t, n)| tlv_field(t, &vec![0; n]))
@@ -1650,7 +1798,8 @@ mod tests {
         tlv_array(tag, count, &row.repeat(count))
     }
 
-    fn synthetic_save_with_fb0387e4() -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
+    pub(super) fn synthetic_save_with_fb0387e4(
+    ) -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
         let mut b = vec![0u8; USER_SAVE_BYTES];
         b[..6].copy_from_slice(crate::layout::USER_SAVE_MAGIC);
         for (at, v) in [
@@ -1835,7 +1984,7 @@ mod tests {
         Ok(b)
     }
 
-    fn make_ref(
+    pub(super) fn make_ref(
         plain: &[u8],
         bank: LocalBank,
         slot_index: usize,
@@ -2290,6 +2439,8 @@ mod tests {
         let (frozen, preview) = prepare_fixture_equip(
             &base,
             LoadoutEquipWritePlan {
+                authorization: None,
+                cores: CoreDirective::Preserve,
                 expected_plaintext_sha256: crate::sha256_hex(&base),
                 equipment_positions: positions,
                 hell_skill_bindings: hell_map,
@@ -2349,6 +2500,8 @@ mod tests {
         let (frozen2, prev2) = prepare_fixture_equip(
             &step1.plaintext,
             LoadoutEquipWritePlan {
+                authorization: None,
+                cores: CoreDirective::Preserve,
                 expected_plaintext_sha256: step1.plaintext_sha256.clone(),
                 equipment_positions: pos2,
                 hell_skill_bindings: BTreeMap::new(),
@@ -2372,6 +2525,8 @@ mod tests {
         let (_, prev3) = prepare_fixture_equip(
             &step2.plaintext,
             LoadoutEquipWritePlan {
+                authorization: None,
+                cores: CoreDirective::Preserve,
                 expected_plaintext_sha256: step2.plaintext_sha256.clone(),
                 equipment_positions: pos3,
                 hell_skill_bindings: BTreeMap::new(),
@@ -2399,6 +2554,8 @@ mod tests {
 
         let mk_plan = |buf: &[u8], pos: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT]| {
             LoadoutEquipWritePlan {
+                authorization: None,
+                cores: CoreDirective::Preserve,
                 expected_plaintext_sha256: crate::sha256_hex(buf),
                 equipment_positions: pos,
                 hell_skill_bindings: BTreeMap::new(),
@@ -2532,6 +2689,8 @@ mod tests {
         let mut positions = std::array::from_fn(|_| None);
         positions[0] = Some(make_ref(&plain, LocalBank::Held, 0)?);
         let draft = LoadoutEquipWritePlan {
+            authorization: None,
+            cores: CoreDirective::Preserve,
             expected_plaintext_sha256: crate::sha256_hex(&plain),
             equipment_positions: positions,
             hell_skill_bindings: BTreeMap::from([(skill, vec![0x16fe, 0x16ff])]),
@@ -2585,6 +2744,8 @@ mod tests {
         let (frozen, _) = prepare_fixture_equip(
             &plain,
             LoadoutEquipWritePlan {
+                authorization: None,
+                cores: CoreDirective::Preserve,
                 expected_plaintext_sha256: crate::sha256_hex(&plain),
                 equipment_positions: positions,
                 hell_skill_bindings: BTreeMap::new(),
@@ -2621,6 +2782,8 @@ mod tests {
         let (plan_data, preview) = prepare_fixture_equip(
             &plain,
             LoadoutEquipWritePlan {
+                authorization: None,
+                cores: CoreDirective::Preserve,
                 expected_plaintext_sha256: crate::sha256_hex(&plain),
                 equipment_positions: positions,
                 hell_skill_bindings: BTreeMap::new(),
@@ -2728,6 +2891,8 @@ mod tests {
             let (frozen, preview) = prepare_fixture_equip(
                 &plain,
                 LoadoutEquipWritePlan {
+                    authorization: None,
+                    cores: CoreDirective::Preserve,
                     expected_plaintext_sha256: crate::sha256_hex(&plain),
                     equipment_positions: positions,
                     hell_skill_bindings: BTreeMap::new(),

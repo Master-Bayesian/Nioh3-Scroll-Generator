@@ -14,7 +14,7 @@ use super::win_session::{
     DebugEvent, DebugSession, RuntimeOwnerSession, ThreadContext, ThreadRestoreAccounting,
     WindowsDebugSession, EXCEPTION_BREAKPOINT, EXCEPTION_SINGLE_STEP,
 };
-use crate::title_progress::{DefeatWitness, Guard, Review, MAX_DISPATCH_GUARDS};
+use crate::title_progress::{canonical_count, DefeatWitness, Guard, Review, MAX_DISPATCH_GUARDS};
 use crate::{pc30001, player_build::PlayerBuild, RuntimeError};
 use std::time::{Duration, Instant};
 
@@ -83,6 +83,7 @@ enum TitleCall {
     Ordinary { key: u32, target: u64 },
     Event { key: u16 },
     ExistingDefeat { key: u32, delta: u32 },
+    AbsentDefeat { key: u32, delta: u32 },
 }
 #[derive(Clone)]
 struct Input {
@@ -104,8 +105,8 @@ impl Input {
     fn reviewed(r: &Review, nonce: u64) -> Option<Self> {
         let p = r.plan();
         let key = u32::try_from(p["key"].as_u64()?).ok()?;
-        let current = p["current"].as_str()?.parse::<u64>().ok()?;
-        let target = p["target"].as_str()?.parse::<u64>().ok()?;
+        let current = canonical_count(&p["current"])?;
+        let target = canonical_count(&p["target"])?;
         if !r.sites_verified
             || !crate::title_progress::valid_plan_for_build(r.build, p)
             || current >= target
@@ -127,25 +128,78 @@ impl Input {
         }
         let mut checks = world.checks.clone();
         checks.extend_from_slice(&claims.checks);
-        let call = match p["kind"].as_u64()? {
-            0 if key < 900 && target <= 50_000_000 => TitleCall::Ordinary { key, target },
-            1 if key < 0x200 && current == 0 && target == 1 => TitleCall::Event { key: key as u16 },
-            2 if current <= 999_999_998
+        if let Some(witness) = &r.defeat {
+            let rows = r.response["title_progress_review"]["titles"].as_array()?;
+            let mut found = 0;
+            for row in rows
+                .iter()
+                .filter(|row| row["kind"] == 2 && row["key"] == key)
+            {
+                let origin_matches = match witness {
+                    DefeatWitness::Existing { .. } => {
+                        row["availability"] == "present" && row["count"] == p["current"]
+                    }
+                    DefeatWitness::Absent { .. } => {
+                        row["availability"] == "absent"
+                            && row.get("count").is_some_and(serde_json::Value::is_null)
+                            && row["max_target"] == row["max_delta"]
+                            && canonical_count(&row["max_target"])
+                                .is_some_and(|n| (target..=3).contains(&n))
+                    }
+                };
+                if row["editable"] != true || !origin_matches {
+                    return None;
+                }
+                found += 1;
+            }
+            if found == 0 || found != p["siblings"].as_array()?.len() {
+                return None;
+            }
+        }
+        let call = match (p["kind"].as_u64()?, r.defeat.as_ref()) {
+            (0, None) if key < 900 && target <= 50_000_000 => TitleCall::Ordinary { key, target },
+            (1, None) if key < 0x200 && current == 0 && target == 1 => {
+                TitleCall::Event { key: key as u16 }
+            }
+            (
+                2,
+                Some(DefeatWitness::Existing {
+                    key: found, checks, ..
+                }),
+            ) if key != 0
+                && *found == key
+                && !checks.is_empty()
                 && target <= 999_999_999
-                && target - current <= 3
-                && r.defeat
-                    .as_ref()
-                    .is_some_and(|d| d.key == key && !d.checks.is_empty()) =>
+                && target - current <= 3 =>
             {
                 TitleCall::ExistingDefeat {
                     key,
                     delta: (target - current) as u32,
                 }
             }
+            (
+                2,
+                Some(DefeatWitness::Absent {
+                    observation,
+                    sentinel,
+                    checks,
+                }),
+            ) if key != 0
+                && observation.key == key
+                && current == 0
+                && target <= 3
+                && observation.binds(r.build, r.roots[3], *sentinel, checks) =>
+            {
+                TitleCall::AbsentDefeat {
+                    key,
+                    delta: target as u32,
+                }
+            }
             _ => return None,
         };
         if targets_for(r.build).is_err()
-            || checks.len() + r.defeat.as_ref().map_or(0, |d| d.checks.len()) > MAX_DISPATCH_GUARDS
+            || checks.len() + r.defeat.as_ref().map_or(0, |d| d.checks().len())
+                > MAX_DISPATCH_GUARDS
         {
             return None;
         }
@@ -163,7 +217,9 @@ impl Input {
     fn increments(&self) -> u32 {
         match self.call {
             TitleCall::Ordinary { .. } | TitleCall::Event { .. } => 0,
-            TitleCall::ExistingDefeat { delta, .. } => delta,
+            TitleCall::ExistingDefeat { delta, .. } | TitleCall::AbsentDefeat { delta, .. } => {
+                delta
+            }
         }
     }
 }
@@ -214,13 +270,35 @@ fn review_checks(input: &Input, t: TitleDispatchTargets) -> Result<Vec<Guard>, R
         Guard::Qword(base + t.manager_ptr_rva, base + t.expected_manager_rva),
     ];
     checks.extend_from_slice(&input.checks);
-    if let TitleCall::ExistingDefeat { key, .. } = input.call {
-        let witness = input
-            .map
-            .as_ref()
-            .filter(|d| d.key == key && !d.checks.is_empty())
-            .ok_or_else(error)?;
-        checks.extend_from_slice(&witness.checks);
+    match (input.call, input.map.as_ref()) {
+        (TitleCall::Ordinary { .. } | TitleCall::Event { .. }, None) => {}
+        (
+            TitleCall::ExistingDefeat { key, delta: 1..=3 },
+            Some(DefeatWitness::Existing {
+                key: found,
+                checks: path,
+                ..
+            }),
+        ) if *found == key && !path.is_empty() => checks.extend_from_slice(path),
+        (
+            TitleCall::AbsentDefeat { key, delta: 1..=3 },
+            Some(DefeatWitness::Absent {
+                observation,
+                sentinel,
+                checks: miss,
+            }),
+        ) if input.current == 0
+            && key > 0
+            && key == observation.key
+            && !miss.is_empty()
+            && observation.binds(input.build, input.roots[3], *sentinel, miss)
+            && crate::title_progress::InsertionObservation::separates_vector(
+                body, miss, &checks,
+            ) =>
+        {
+            checks.extend_from_slice(miss)
+        }
+        _ => return Err(error()),
     }
     if checks.len() > MAX_DISPATCH_GUARDS + 7 {
         return Err(error());
@@ -228,23 +306,69 @@ fn review_checks(input: &Input, t: TitleDispatchTargets) -> Result<Vec<Guard>, R
     Ok(checks)
 }
 
-fn emit_review(c: &mut CodeBuilder, checks: &[Guard]) {
-    c.mark("review");
+fn emit_checks(c: &mut CodeBuilder, checks: &[Guard], done: &'static str) {
     for &check in checks {
         match check {
-            Guard::Qword(at, value) => check64(c, at, value, "checked"),
-            Guard::Dword(at, value) => check32(c, at, value, "checked"),
+            Guard::Qword(at, value) => check64(c, at, value, done),
+            Guard::Dword(at, value) => check32(c, at, value, done),
             Guard::Word(at, value) => {
                 c.emit_imm64(0x49, 0xba, at);
                 c.emit_hex("66 41 81 3A");
                 c.code.extend(value.to_le_bytes());
-                c.jump32("0F 85", "checked");
+                c.jump32("0F 85", done);
             }
-            Guard::Byte(at, value) => check8(c, at, value, "checked"),
+            Guard::Byte(at, value) => check8(c, at, value, done),
         }
     }
-    c.mark("checked");
+    c.mark(done);
     c.emit_hex("C3");
+}
+
+// The extra 16 bytes keep the payload at [rsp+0x88] beyond the saved
+// MXCSR and XMM area. No scratch state is written into the completion block.
+fn check_inserted(c: &mut CodeBuilder, count: u32) {
+    c.emit_hex("48 8B 84 24 88 00 00 00"); // mov rax, [rsp+0x88]
+    c.jump32("E8", "inserted");
+    c.jump32("0F 85", "mixed");
+    c.emit_hex("81 38"); // cmp dword ptr [rax], count
+    c.code.extend(count.to_le_bytes());
+    c.jump32("0F 85", "mixed");
+}
+
+fn emit_inserted(c: &mut CodeBuilder, input: &Input, key: u32) -> Result<(), RuntimeError> {
+    let Some(DefeatWitness::Absent {
+        observation,
+        sentinel,
+        ..
+    }) = &input.map
+    else {
+        return Err(error());
+    };
+    let at = input.roots[3] + crate::title_progress::DEFEAT_MAP_OFFSET;
+    c.mark("inserted");
+    // The shared prefix contains only roots, world, order and claim guards.
+    // The initial miss suffix can reference retired storage and is never
+    // executed again, even just before evaluation at delta one.
+    c.jump32("E8", "common");
+    c.jump32("0F 85", "post_checked");
+    for (offset, value) in [
+        (8, *sentinel),
+        (0x10, observation.n_before + 1),
+        (0x38, observation.b_after),
+        (0x30, observation.b_after - 1),
+    ] {
+        check64(c, at + offset, value, "post_checked");
+    }
+    c.emit_hex("81 78 F8"); // key at payload - 8, skipping opaque padding
+    c.code.extend(key.to_le_bytes());
+    c.jump32("0F 85", "post_checked");
+    for cmp in ["83 78 04 00", "48 83 78 08 00", "48 83 78 10 00"] {
+        c.emit_hex(cmp);
+        c.jump32("0F 85", "post_checked");
+    }
+    c.mark("post_checked");
+    c.emit_hex("C3");
+    Ok(())
 }
 
 fn image(input: &Input) -> Result<Vec<u8>, RuntimeError> {
@@ -254,7 +378,13 @@ fn image(input: &Input) -> Result<Vec<u8>, RuntimeError> {
     let m = input.base;
     let e = m + t.expected_eval_owner_rva;
     let mut c = CodeBuilder::default();
-    c.emit_hex("9C 50 51 52 41 50 41 51 41 52 41 53 48 81 EC 88 00 00 00");
+    let frame = if matches!(input.call, TitleCall::AbsentDefeat { .. }) {
+        0x98u32
+    } else {
+        0x88
+    };
+    c.emit_hex("9C 50 51 52 41 50 41 51 41 52 41 53 48 81 EC");
+    c.code.extend(frame.to_le_bytes());
     save_xmm(&mut c.code, 0x7f, 32);
     c.emit_hex("0F AE 9C 24 80 00 00 00");
     // The concurrency boundary is one main-loop tick on the dispatch owner:
@@ -287,7 +417,9 @@ fn image(input: &Input) -> Result<Vec<u8>, RuntimeError> {
             check8(&mut c, cell, 1, "mixed");
         }
         TitleCall::ExistingDefeat { key, delta } => {
-            let node = input.map.as_ref().ok_or_else(error)?.node;
+            let Some(DefeatWitness::Existing { node, .. }) = &input.map else {
+                return Err(error());
+            };
             let count = u32::try_from(input.current).map_err(|_| error())?;
             for i in 0..delta {
                 let failure = if i == 0 { "stale" } else { "mixed" };
@@ -302,6 +434,36 @@ fn image(input: &Input) -> Result<Vec<u8>, RuntimeError> {
             // Evaluation performs another inserting lookup, even at delta one.
             require_review(&mut c, "mixed");
             check32(&mut c, node + 24, count + delta, "mixed");
+            receiver(&mut c, e, key);
+            c.emit_call(m + t.eval_fn_rva);
+        }
+        TitleCall::AbsentDefeat { key, delta } => {
+            require_review(&mut c, "stale");
+            for i in 0..delta {
+                if i != 0 {
+                    check_inserted(&mut c, i);
+                }
+                receiver(&mut c, r, key);
+                c.emit_call(m + t.defeat_fn_rva);
+                if i == 0 {
+                    // Validate the entire 48-byte node extent before the
+                    // first key or payload load. The updater returns node+24.
+                    c.emit_hex("48 3D 18 00 01 00");
+                    c.jump32("0F 82", "mixed");
+                    c.emit_imm64(0x49, 0xba, 0x7fff_ffff_ffe8);
+                    c.emit_hex("4C 39 D0");
+                    c.jump32("0F 87", "mixed");
+                    c.emit_hex("A8 07");
+                    c.jump32("0F 85", "mixed");
+                    c.emit_hex("48 89 84 24 88 00 00 00");
+                } else {
+                    c.emit_hex("48 3B 84 24 88 00 00 00");
+                    c.jump32("0F 85", "mixed");
+                }
+                check_inserted(&mut c, i + 1);
+                marker(&mut c.code, 0x808, i + 1);
+            }
+            check_inserted(&mut c, delta);
             receiver(&mut c, e, key);
             c.emit_call(m + t.eval_fn_rva);
         }
@@ -322,7 +484,9 @@ fn image(input: &Input) -> Result<Vec<u8>, RuntimeError> {
     marker(&mut c.code, 0x800, 1);
     c.emit_hex("0F AE 94 24 80 00 00 00");
     save_xmm(&mut c.code, 0x6f, 32);
-    c.emit_hex("48 81 C4 88 00 00 00 41 5B 41 5A 41 59 41 58 5A 59 58 9D");
+    c.emit_hex("48 81 C4");
+    c.code.extend(frame.to_le_bytes());
+    c.emit_hex("41 5B 41 5A 41 59 41 58 5A 59 58 9D");
     c.code.extend(t.layout.dispatch_signature);
     c.emit_hex("FF 25 00 00 00 00");
     c.code.extend((m + t.layout.dispatch_rva + 7).to_le_bytes());
@@ -330,7 +494,18 @@ fn image(input: &Input) -> Result<Vec<u8>, RuntimeError> {
         return Err(error());
     }
     c.code.resize(0x820, 0);
-    emit_review(&mut c, &checks);
+    c.mark("review");
+    if let TitleCall::AbsentDefeat { key, .. } = input.call {
+        let (common, miss) = checks.split_at(7 + input.checks.len());
+        c.jump32("E8", "common");
+        c.jump32("0F 85", "checked");
+        emit_checks(&mut c, miss, "checked");
+        c.mark("common");
+        emit_checks(&mut c, common, "common_checked");
+        emit_inserted(&mut c, input, key)?;
+    } else {
+        emit_checks(&mut c, &checks, "checked");
+    }
     let mut bytes = c.finish()?;
     bytes.resize(bytes.len().next_multiple_of(4096), 0);
     Ok(bytes)

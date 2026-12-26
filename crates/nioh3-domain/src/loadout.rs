@@ -311,6 +311,85 @@ impl EquipBlocker {
     }
 }
 
+/// Full-loadout review includes the original equipment vocabulary. Only the
+/// combined comparison can produce NoChanges for this scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CoreEquipBlocker {
+    Equipment(EquipBlocker),
+    UnsupportedRevision,
+    UnsupportedTables,
+    MalformedLayout,
+    DuplicateIdentity,
+    UnpurifiedCore,
+    InvalidCore,
+    InsufficientMagic,
+    ZeroOutput,
+    UnknownPassiveState,
+    ContestedCap,
+    SeenCapacityFull,
+    SerialConflict,
+    SerialOverflow,
+    StaleReview,
+}
+
+impl CoreEquipBlocker {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Equipment(reason) => reason.as_str(),
+            Self::UnsupportedRevision => "unsupported_revision",
+            Self::UnsupportedTables => "unsupported_tables",
+            Self::MalformedLayout => "malformed_layout",
+            Self::DuplicateIdentity => "duplicate_identity",
+            Self::UnpurifiedCore => "unpurified_core",
+            Self::InvalidCore => "invalid_core",
+            Self::InsufficientMagic => "insufficient_magic",
+            Self::ZeroOutput => "zero_output",
+            Self::UnknownPassiveState => "unknown_passive_state",
+            Self::ContestedCap => "contested_cap",
+            Self::SeenCapacityFull => "seen_capacity_full",
+            Self::SerialConflict => "serial_conflict",
+            Self::SerialOverflow => "serial_overflow",
+            Self::StaleReview => "stale_review",
+        }
+    }
+
+    /// The closed host error vocabulary stays compatible. Review carries the
+    /// more specific reason, including each independent rebuild refusal.
+    pub const fn write_error(self) -> WriteError {
+        match self {
+            Self::Equipment(reason) => match reason {
+                EquipBlocker::CoverageIncomplete => WriteError::CoverageIncomplete,
+                EquipBlocker::AmbiguousMatches => WriteError::Ambiguous,
+                EquipBlocker::MissingItems | EquipBlocker::IneligibleItems => {
+                    WriteError::MissingItems
+                }
+                EquipBlocker::ItemsInStorage => WriteError::ItemsInStorage,
+                EquipBlocker::EquipIncompatible => WriteError::EquipIncompatible,
+                EquipBlocker::NoChanges => WriteError::NoChanges,
+                EquipBlocker::UnsupportedFeature => WriteError::Unsupported,
+            },
+            Self::UnsupportedRevision | Self::UnsupportedTables => WriteError::Unsupported,
+            Self::MalformedLayout => WriteError::Layout,
+            Self::DuplicateIdentity | Self::SerialConflict => WriteError::Ambiguous,
+            Self::UnpurifiedCore
+            | Self::InvalidCore
+            | Self::InsufficientMagic
+            | Self::ZeroOutput
+            | Self::UnknownPassiveState
+            | Self::ContestedCap => WriteError::EquipIncompatible,
+            Self::SeenCapacityFull | Self::SerialOverflow => WriteError::Capacity,
+            Self::StaleReview => WriteError::Stale,
+        }
+    }
+}
+
+impl fmt::Display for CoreEquipBlocker {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+impl std::error::Error for CoreEquipBlocker {}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WriteReadiness {
     pub empty_preset_slots: Vec<u8>,
@@ -324,6 +403,8 @@ pub struct WriteReadiness {
     pub preset_blockers: Vec<PresetBlocker>,
     pub equip_ready: bool,
     pub equip_blockers: Vec<EquipBlocker>,
+    pub equip_all_ready: bool,
+    pub equip_all_blockers: Vec<CoreEquipBlocker>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -355,6 +436,10 @@ pub struct EquipWritePreview {
     pub hell_bindings_updated: usize,
     pub active_melee_clamped: bool,
     pub soul_cores_untouched: bool,
+    pub soul_cores_changed: usize,
+    pub prepared_onmyo_written: usize,
+    pub serials_consumed: usize,
+    pub seen_items_updated: usize,
 }
 
 /// Canonical `0x34885C` empty `0xE8` equipment/scroll/core snapshot with zeroed

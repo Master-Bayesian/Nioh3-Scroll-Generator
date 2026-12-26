@@ -896,6 +896,68 @@ pub(crate) fn valid_title_receipt(value: &Value) -> bool {
         .is_some_and(|v| v.is_valid(value))
 }
 
+// A compact plan deliberately represents both origins with arithmetic
+// current "0". Resolve origin only from every matching review row.
+fn title_selection_matches(view: &Value, plan: &Value) -> bool {
+    let Some(rows) = view["titles"].as_array() else {
+        return false;
+    };
+    let Some(siblings) = plan["siblings"].as_array() else {
+        return false;
+    };
+    let decimal = |v: &Value| {
+        let s = v.as_str()?;
+        let n = s.parse::<u64>().ok()?;
+        (n.to_string() == s).then_some(n)
+    };
+    let (Some(current), Some(target)) = (decimal(&plan["current"]), decimal(&plan["target"]))
+    else {
+        return false;
+    };
+    let mut matched = std::collections::BTreeSet::new();
+    let mut origin = None;
+    for row in rows
+        .iter()
+        .filter(|r| r["kind"] == plan["kind"] && r["key"] == plan["key"])
+    {
+        let Some(id) = row["id"].as_u64() else {
+            return false;
+        };
+        let (Some(max), Some(delta)) = (decimal(&row["max_target"]), decimal(&row["max_delta"]))
+        else {
+            return false;
+        };
+        let absent = match row["availability"].as_str() {
+            Some("absent")
+                if plan["kind"] == 2
+                    && current == 0
+                    && (1..=3).contains(&max)
+                    && row.get("count").is_some_and(Value::is_null) =>
+            {
+                true
+            }
+            Some("present") if row["count"] == plan["current"] => false,
+            _ => return false,
+        };
+        if row["editable"] != true
+            || max < target
+            || max.checked_sub(current) != Some(delta)
+            || plan["category_id"] != row["category_id"]
+            || !matched.insert(id)
+            || origin.replace(absent).is_some_and(|old| old != absent)
+            || !siblings.iter().any(|s| {
+                s["id"] == id
+                    && s["before"] == row["acquisition"]
+                    && s["threshold"] == row["threshold"]
+                    && s["nominal_fame"] == row["fame"]
+            })
+        {
+            return false;
+        }
+    }
+    !matched.is_empty() && matched.len() == siblings.len()
+}
+
 /// The global response union cannot express pairing with an earlier request.
 pub(crate) fn title_reply_matches(request: &Value, reply: &Value) -> bool {
     let params = &request["params"];
@@ -933,6 +995,7 @@ pub(crate) fn title_reply_matches(request: &Value, reply: &Value) -> bool {
                             .iter()
                             .all(|k| plan[k] == selection[k])
                         && nioh3_runtime::title_progress::valid_plan(plan)
+                        && title_selection_matches(view, plan)
                 } else {
                     plan.is_null()
                 }

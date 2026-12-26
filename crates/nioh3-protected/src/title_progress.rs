@@ -55,6 +55,37 @@ fn digest(p: &Value) -> String {
     }
     format!("{:x}", h.finalize())
 }
+// Revision 1 is the original existing-row receipt. Revision 2 is the
+// not-admitted seal. Only revision 3 may carry a private insertion proof.
+fn insertion(v: &Value) -> Result<Option<tp::InsertionObservation>> {
+    match (v["revision"].as_u64(), v.get("insertion")) {
+        (Some(1), None) => Ok(None),
+        (Some(3), Some(raw)) if hash(&v["world_binding"]) => {
+            tp::InsertionObservation::decode(raw, &v["plan"])
+                .map(Some)
+                .ok_or_else(io)
+        }
+        _ => Err(io()),
+    }
+}
+
+fn request_digest(v: &Value, p: &Value) -> String {
+    if v["revision"] != 3 {
+        return digest(p);
+    }
+    // Binding both images and the descriptor here also prevents an accidental
+    // downgrade to a zero-count legacy intent when re-sealing a record.
+    let inputs = json!([
+        "runtime.title_progress_edit/insertion/v3",
+        digest(p),
+        v["world_binding"],
+        v["insertion"],
+        v["before"],
+        v["expected"]
+    ]);
+    format!("{:x}", Sha256::digest(inputs.to_string()))
+}
+
 #[derive(PartialEq, Eq, Debug, Clone, Copy)]
 enum Phase {
     Prepared,
@@ -232,9 +263,9 @@ pub(crate) fn validate(path: &Path, v: &Value) -> Result<()> {
     ];
     let ok = path.file_stem().and_then(|s| s.to_str()) == Some(id)
         && v["namespace"] == NS
-        && v["revision"] == 1
+        && insertion(v).is_ok()
         && v.as_object().is_some_and(|o| {
-            let mut expected = keys.len();
+            let mut expected = keys.len() + usize::from(v["revision"] == 3);
             let cancel_ok = match o.get("cancel_requested") {
                 Some(flag) => {
                     expected += 1;
@@ -285,7 +316,7 @@ pub(crate) fn validate(path: &Path, v: &Value) -> Result<()> {
                 && keys.iter().all(|k| o.contains_key(*k))
         })
         && v["checksum"] == checksum(v)
-        && v["request_digest"] == digest(&request(v))
+        && v["request_digest"] == request_digest(v, &request(v))
         && [
             "owner_binding",
             "snapshot_id",
@@ -425,7 +456,7 @@ pub fn status(root: &Path, p: &Value) -> Result<Value> {
 }
 pub fn replay(root: &Path, p: &Value) -> Result<Option<Value>> {
     if let Some(v) = lookup(root, p)? {
-        if v["phase"] == "not_admitted" || v["request_digest"] != digest(p) {
+        if v["phase"] == "not_admitted" || v["request_digest"] != request_digest(&v, p) {
             return Err(fail("TITLE_PROGRESS_ID_CONFLICT"));
         }
         return Ok(Some(public(&v)));
@@ -440,6 +471,7 @@ fn prepare(
     before: &str,
     expected: &str,
     world_binding: &str,
+    proof: Option<&tp::InsertionObservation>,
 ) -> Result<Value> {
     let mut v = json!({"revision":1,"namespace":NS,"request_digest":digest(p),"plan":plan,"before":before,"expected":expected,
         "attempt":null,"released":false,"ack":null,"marker":null,"observed":null,"primary_error":null,"cleanup_error":null});
@@ -454,6 +486,14 @@ fn prepare(
         v[k] = p[k].clone()
     }
     v["world_binding"] = json!(world_binding);
+    if let Some(proof) = proof {
+        v["revision"] = json!(3);
+        v["insertion"] = proof.json();
+        v["request_digest"] = json!(request_digest(&v, p));
+        if insertion(&v)?.as_ref() != Some(proof) {
+            return Err(stale());
+        }
+    }
     if !hash(&v["world_binding"]) || request(&v) != *p {
         return Err(stale());
     }
@@ -563,6 +603,13 @@ mod live {
         decode().ok_or_else(|| fail("TITLE_PROGRESS_REFUSED"))
     }
     fn inspect(id: Option<&str>, selected: Option<&tp::Selection>) -> Result<tp::Review> {
+        inspect_bound(id, selected, None)
+    }
+    fn inspect_bound(
+        id: Option<&str>,
+        selected: Option<&tp::Selection>,
+        receipt: Option<&Value>,
+    ) -> Result<tp::Review> {
         let identity = compatibility::running_identity()?;
         let capability = compatibility::title_writer(&identity)?;
         let build = identity
@@ -584,18 +631,37 @@ mod live {
         }
         // The same validated read handle also queries mutable data protection,
         // including on the stopped owner's final review before dispatch.
-        let review =
-            tp::inspect_for_build(&process, build, id, selected, capability).map_err(|e| {
-                fail(match e {
-                    tp::ReviewError::Unavailable => "TITLE_PROGRESS_UNAVAILABLE",
-                    tp::ReviewError::ReadOnly => "TITLE_PROGRESS_READ_ONLY",
-                    tp::ReviewError::Stale => "TITLE_PROGRESS_STALE",
-                    tp::ReviewError::TargetLimit => "TITLE_PROGRESS_TARGET_LIMIT",
-                    tp::ReviewError::NotIncreasing => "TITLE_PROGRESS_NOT_INCREASING",
-                    tp::ReviewError::GateUnverified => "TITLE_PROGRESS_GATE_UNVERIFIED",
-                    tp::ReviewError::RewardInvalid => "TITLE_PROGRESS_REWARD_INVALID",
-                })
-            })?;
+        let review = if let Some(v) = receipt {
+            match insertion(v)? {
+                Some(proof) => tp::observe_insertion_for_build(
+                    &process,
+                    build,
+                    &proof,
+                    v["before"].as_str().ok_or_else(io)?,
+                    v["expected"].as_str().ok_or_else(io)?,
+                ),
+                None => tp::inspect_for_build(
+                    &process,
+                    build,
+                    None,
+                    None,
+                    tp::WriterCapability::OrdinaryExistingDefeatAndEvent,
+                ),
+            }
+        } else {
+            tp::inspect_for_build(&process, build, id, selected, capability)
+        }
+        .map_err(|e| {
+            fail(match e {
+                tp::ReviewError::Unavailable => "TITLE_PROGRESS_UNAVAILABLE",
+                tp::ReviewError::ReadOnly => "TITLE_PROGRESS_READ_ONLY",
+                tp::ReviewError::Stale => "TITLE_PROGRESS_STALE",
+                tp::ReviewError::TargetLimit => "TITLE_PROGRESS_TARGET_LIMIT",
+                tp::ReviewError::NotIncreasing => "TITLE_PROGRESS_NOT_INCREASING",
+                tp::ReviewError::GateUnverified => "TITLE_PROGRESS_GATE_UNVERIFIED",
+                tp::ReviewError::RewardInvalid => "TITLE_PROGRESS_REWARD_INVALID",
+            })
+        })?;
         if compatibility::running_identity()? != identity {
             return Err(stale());
         }
@@ -609,7 +675,7 @@ mod live {
         Ok(inspect(p["prestige_snapshot_id"].as_str(), selected.as_ref())?.response)
     }
     fn observe(v: &Value) -> Result<String> {
-        let r = inspect(None, None)?;
+        let r = inspect_bound(None, None, Some(v))?;
         let actual = &r.response["title_progress_review"];
         bound_observation(v, actual, r.sites_verified, r.world_binding(), &r.before)
     }
@@ -625,7 +691,10 @@ mod live {
                 self.record["prestige_snapshot_id"].as_str(),
                 Some(&self.selection),
             )
-            .is_ok_and(|r| r == self.review)
+            .is_ok_and(|r| {
+                r == self.review
+                    && insertion(&self.record).is_ok_and(|proof| proof.as_ref() == r.insertion())
+            })
         }
         fn persist(&mut self, a: native::Attempt) -> bool {
             if !self.record["attempt"].is_null() {
@@ -835,7 +904,7 @@ mod live {
             Ok(started) => started,
             Err(native::NotStarted::InvalidReview | native::NotStarted::SpawnFailed) => {
                 let mut v = lookup(root, p)?.ok_or_else(io)?;
-                if v["request_digest"] != digest(p)
+                if v["request_digest"] != request_digest(&v, p)
                     || v["phase"] != "prepared"
                     || !v["attempt"].is_null()
                     || retained.is_some()
@@ -917,6 +986,7 @@ mod live {
             &r.before,
             r.expected.as_deref().ok_or_else(stale)?,
             r.world_binding().ok_or_else(stale)?,
+            r.insertion(),
         )?;
         let hooks = Hooks {
             root: root.to_owned(),
@@ -961,6 +1031,7 @@ mod tests {
             &"e".repeat(64),
             &"f".repeat(64),
             &"9".repeat(64),
+            None,
         )
         .unwrap();
         (root, p, record)
@@ -1486,6 +1557,7 @@ mod tests {
             &"e".repeat(64),
             &"f".repeat(64),
             &"9".repeat(64),
+            None,
         )
         .unwrap();
         v_ev["released"] = json!(true);
@@ -1547,6 +1619,7 @@ mod tests {
             &"e".repeat(64),
             &"f".repeat(64),
             &"9".repeat(64),
+            None,
         )
         .unwrap();
         v_zd["released"] = json!(true);
@@ -1567,5 +1640,217 @@ mod tests {
         assert_eq!(loaded_zd["state"], "verified");
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn absent_defeat_insertion_receipt_rechecks_world_geometry_and_ack_on_recovery() {
+        use nioh3_runtime::mutation::title_dispatch::{Completion, Report};
+        for version in ["3.0.2.0", "3.1.1.0"] {
+            for recover in [false, true] {
+                let root = std::env::temp_dir().join(format!(
+                    "title-insert-{}-{version}-{recover}",
+                    std::process::id()
+                ));
+                let p = json!({"operation_id":"12345678-1234-4321-1234-0123456789ab","kind":2,
+                    "key":61450,"target":"3","process_id":42,"process_birth":"77","confirmed":true,
+                    "owner_binding":"a".repeat(64),"snapshot_id":"b".repeat(64),"prestige_snapshot_id":"c".repeat(64),
+                    "review_id":"d".repeat(64)});
+                let budget = json!({"fame":0,"rank":0,"earned":0,"spent":0,"available":0});
+                let plan = json!({"kind":2,"key":61450,"current":"0","target":"3",
+                    "category_id":29207,"review_id":p["review_id"],"before":budget,"expected":budget,
+                    "fame_delta":0,"earned_delta":0,"siblings":[{"id":17017,"threshold":10,
+                    "before":"absent","after":"absent","nominal_fame":24,"credited_fame":0}]});
+                let raw = json!({"build":version,"key":61450,"n_before":8,"b_before":8,"b_after":64,
+                    "load_bits":1.0f32.to_bits(),"head_digest":"7".repeat(64),"initial_geometry_digest":"8".repeat(64)});
+                let proof = tp::InsertionObservation::decode(&raw, &plan).unwrap();
+                let (before, after, world) = ("e".repeat(64), "f".repeat(64), "9".repeat(64));
+                let mut v =
+                    prepare(&root, &p, &plan, &before, &after, &world, Some(&proof)).unwrap();
+                assert_eq!(v["revision"], 3);
+                assert_eq!(insertion(&v).unwrap().as_ref(), Some(&proof));
+                assert!(public(&v)["title_progress_edit"].get("insertion").is_none());
+                assert_eq!(lookup(&root, &p).unwrap().unwrap(), v);
+                let path = root
+                    .join(NS)
+                    .join(format!("{}.json", p["operation_id"].as_str().unwrap()));
+                for (key, value) in [
+                    ("build", json!("2.0.2.0")),
+                    ("key", json!(0)),
+                    ("n_before", json!(16384)),
+                    ("b_before", json!(6)),
+                    ("b_after", json!(8)),
+                    ("load_bits", json!(0)),
+                    ("address", json!(1234)),
+                    ("head_digest", json!("6".repeat(64))),
+                    ("initial_geometry_digest", json!("a".repeat(64))),
+                ] {
+                    let mut broken = v.clone();
+                    broken["insertion"][key] = value;
+                    broken["checksum"] = json!(checksum(&broken));
+                    assert!(validate(&path, &broken).is_err(), "{key}");
+                }
+                for revision in [1, 3] {
+                    let mut broken = v.clone();
+                    broken.as_object_mut().unwrap().remove("insertion");
+                    broken["revision"] = json!(revision);
+                    broken["checksum"] = json!(checksum(&broken));
+                    assert!(validate(&path, &broken).is_err());
+                }
+                let mut stale_request = p.clone();
+                stale_request["snapshot_id"] = json!("2".repeat(64));
+                assert!(replay(&root, &stale_request).is_err());
+                v["attempt"] = json!({"tid":1,"instance":2,"stack":3,"allocation":4,"nonce":5});
+                Phase::Attempted.apply(&mut v, None);
+                save(&root, &mut v).unwrap();
+                let observe = |record: &Value| {
+                    assert_eq!(insertion(record)?.as_ref(), Some(&proof));
+                    bound_observation(record, &p, true, Some(&world), &after)
+                };
+                // Stopped observation must agree before Returned can be acknowledged.
+                assert_eq!(observe(&v).unwrap(), after);
+                let mut marker = [0u8; 32];
+                for (offset, value) in [(0, 1), (4, 3), (8, 3), (12, 1), (16, 1), (24, 5)] {
+                    marker[offset] = value;
+                }
+                let report = Report {
+                    cancelled: false,
+                    completion: Completion::Returned,
+                    released: true,
+                    acknowledged: true,
+                    attempted: true,
+                    marker: Some(marker),
+                    thread_accounting: Default::default(),
+                    diagnostics: Default::default(),
+                };
+                live::settle_report(&mut v, &report, |r| {
+                    if recover {
+                        Err(stale())
+                    } else {
+                        observe(r)
+                    }
+                });
+                save(&root, &mut v).unwrap();
+                if recover {
+                    assert!(receipts::assert_no_pending(&root).is_err());
+                    assert!(reconcile(
+                        &root,
+                        &p,
+                        |_, _| Ok(false),
+                        |record| bound_observation(record, &p, true, Some(&before), &after)
+                    )
+                    .is_err());
+                    let result = reconcile(&root, &p, |_, _| Ok(false), observe).unwrap();
+                    assert_eq!(result["title_progress_edit"]["state"], "recovered");
+                } else {
+                    assert_eq!(v["phase"], "verified");
+                }
+                let final_receipt = super::status(&root, &p).unwrap();
+                assert_eq!(final_receipt["title_progress_edit"]["outcome"], "applied");
+                assert_eq!(replay(&root, &p).unwrap(), Some(final_receipt));
+                receipts::assert_no_pending(&root).unwrap();
+                std::fs::remove_dir_all(root).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn title_progress_five_strict_review_arms_and_absent_selection_binding() {
+        let ext: Value = serde_json::from_str(include_str!(
+            "../../../packages/contracts/player-editor-extension.json"
+        ))
+        .unwrap();
+        let items = &ext["definitions"]["TitleProgressReview"]["properties"]
+            ["title_progress_review"]["properties"]["titles"]["items"];
+        assert_eq!(items["oneOf"].as_array().unwrap().len(), 5);
+        let schema = jsonschema::validator_for(items).unwrap();
+        let missing = json!({"id":17017,"category_id":29207,"kind":2,"key":61450,"count":null,
+            "availability":"absent","threshold":10,"fame":24,"acquisition":"absent","editable":true,
+            "read_only_reason":null,"max_target":"3","max_delta":"3"});
+        let mut locked = missing.clone();
+        locked["editable"] = json!(false);
+        locked["read_only_reason"] = json!("absent_defeat_entry_unverified");
+        locked["max_target"] = Value::Null;
+        locked["max_delta"] = Value::Null;
+        let mut all = vec![locked, missing.clone()];
+        for (kind, key) in [(0, 805), (1, 101), (2, 61450)] {
+            let mut row = missing.clone();
+            row["availability"] = json!("present");
+            row["kind"] = json!(kind);
+            row["key"] = json!(key);
+            row["count"] = json!("0");
+            row["max_target"] = json!("1");
+            row["max_delta"] = json!("1");
+            all.push(row);
+        }
+        for mut row in all {
+            assert!(schema.is_valid(&row), "{row}");
+            row["unexpected"] = json!(true);
+            assert!(!schema.is_valid(&row));
+            row.as_object_mut().unwrap().remove("unexpected");
+            row.as_object_mut().unwrap().remove("count");
+            assert!(!schema.is_valid(&row));
+        }
+        for target in ["1", "2", "3", "4"] {
+            for delta in ["1", "2", "3", "4"] {
+                for kind in 0..=2 {
+                    for count in [Value::Null, json!("0"), json!("1")] {
+                        for state in ["absent", "unknown"] {
+                            let mut row = missing.clone();
+                            row["kind"] = json!(kind);
+                            row["key"] = json!(42);
+                            row["count"] = count.clone();
+                            row["availability"] = json!(state);
+                            row["max_target"] = json!(target);
+                            row["max_delta"] = json!(delta);
+                            assert_eq!(
+                                schema.is_valid(&row),
+                                state == "absent"
+                                    && kind == 2
+                                    && count.is_null()
+                                    && target == delta
+                                    && target != "4"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        for (field, bad) in [
+            ("key", json!(0)),
+            ("threshold", json!(0)),
+            ("fame", json!(-1)),
+            ("category_id", json!(1)),
+            ("acquisition", json!("unknown")),
+            ("max_delta", json!("03")),
+        ] {
+            let mut row = missing.clone();
+            row[field] = bad;
+            assert!(!schema.is_valid(&row));
+        }
+        let budget = json!({"fame":0,"rank":0,"earned":0,"spent":0,"available":0});
+        let request = json!({"method":"runtime.title_progress_snapshot","params":{"edit_version":1,
+            "prestige_snapshot_id":"a".repeat(64),"review":{"kind":2,"key":61450,"target":"3","snapshot_id":"b".repeat(64)}}});
+        let mut reply = json!({"title_progress_review":{"edit_version":1,"snapshot_id":"b".repeat(64),
+            "prestige_snapshot_id":"a".repeat(64),"titles":[missing],"preview":{"kind":2,"key":61450,
+            "current":"0","target":"3","category_id":29207,"review_id":"d".repeat(64),
+            "before":budget,"expected":budget,"fame_delta":0,"earned_delta":0,
+            "siblings":[{"id":17017,"threshold":10,"nominal_fame":24,"credited_fame":0,
+            "before":"absent","after":"absent"}]}}});
+        assert!(crate::contract::title_reply_matches(&request, &reply));
+        for (field, bad) in [
+            ("count", json!("0")),
+            ("availability", json!("present")),
+            ("max_target", json!("2")),
+            ("max_delta", json!("2")),
+            ("editable", json!(false)),
+        ] {
+            let mut broken = reply.clone();
+            broken["title_progress_review"]["titles"][0][field] = bad;
+            assert!(!crate::contract::title_reply_matches(&request, &broken));
+        }
+        reply["title_progress_review"]["titles"][0]["availability"] = json!("present");
+        reply["title_progress_review"]["titles"][0]["count"] = json!("0");
+        assert!(crate::contract::title_reply_matches(&request, &reply));
     }
 }

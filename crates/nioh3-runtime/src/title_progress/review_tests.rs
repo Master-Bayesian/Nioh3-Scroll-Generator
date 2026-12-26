@@ -110,7 +110,7 @@ fn writable_claim_backing_covers_empty_maps_and_every_splice_during_forced_rehas
             let plan = json!({"siblings":[{"id":27265,"before":"absent","after":"acquired"}]});
             let proof = claims.witness(&m, &plan).unwrap();
             assert_eq!(proof.checks.len(), map.insertion_cost());
-            assert!(claims.can_insert(1));
+            assert!(claims.can_insert(&m, 1));
             assert_eq!(map.count + 1 > map.mask + 1, count == 8);
             indexes.check_insertion(&m, &m).unwrap();
             let defeat = indexes.defeats[&38347];
@@ -167,8 +167,7 @@ fn hash_rows(m: &mut SparseMemory, handle: u64, arena: u64, entries: Vec<(u32, u
             .collect::<Vec<_>>(),
     );
 }
-#[test]
-fn title_progress_enhanced_pair_and_native_order() {
+fn enhanced_fixture() -> (Paired, Profile30002) {
     let (mut m, mut profile) = build_valid_fixture();
     let p = m.base + EXPECTED_MANAGER_RVA;
     let eval = m.base + EXPECTED_EVAL_OWNER_RVA;
@@ -265,6 +264,12 @@ fn title_progress_enhanced_pair_and_native_order() {
             profile.sites = catalog_30002().unwrap().sites.clone();
         }
     }
+    (pair, profile)
+}
+
+#[test]
+fn title_progress_enhanced_pair_and_native_order() {
+    let (pair, profile) = enhanced_fixture();
     let locked = policy::once(
         &pair,
         PlayerBuild::Pc30002,
@@ -272,6 +277,7 @@ fn title_progress_enhanced_pair_and_native_order() {
         None,
         WriterCapability::Unavailable,
         &profile,
+        None,
     )
     .unwrap();
     let response = &locked.response["title_progress_review"];
@@ -295,6 +301,7 @@ fn title_progress_enhanced_pair_and_native_order() {
                 Some(&select),
                 WriterCapability::Ordinary,
                 &profile,
+                None,
             )
             .unwrap()
         };
@@ -571,23 +578,29 @@ fn defeat_witness_rejects_same_header_replacement_erasure_rehash_and_chain_chang
     write_hash_map(&mut m, at, buckets, head, 7, &[(key, node, &[0; 8])]);
     let map = read(&m);
     let witness = map.defeat_witness(&m, at, key).unwrap();
-    assert_eq!(witness.bucket, 5);
-    assert_eq!(witness.node, node);
-    assert!(guards_match(&m, &witness.checks));
+    let DefeatWitness::Existing {
+        bucket,
+        node: found,
+        ..
+    } = witness
+    else {
+        unreachable!()
+    };
+    assert_eq!(bucket, 5);
+    assert_eq!(found, node);
+    assert!(guards_match(&m, witness.checks()));
     write_hash_map(&mut m, at, buckets, head, 7, &[(other, node + 64, &[0; 8])]);
     assert_eq!(read(&m), map);
     assert_eq!(read_word(&m, node + 16).unwrap(), key);
     assert_eq!(read_word(&m, node + 24).unwrap(), 0);
-    assert!(!guards_match(&m, &witness.checks));
+    assert!(!guards_match(&m, witness.checks()));
     assert!(read(&m).defeat_witness(&m, at, key).is_err());
     write_hash_map(&mut m, at, buckets, head, 7, &[]);
-    assert!(!guards_match(&m, &witness.checks));
+    assert!(!guards_match(&m, witness.checks()));
     write_hash_map(&mut m, at, buckets, head, 15, &[(key, node, &[0; 8])]);
-    assert!(!guards_match(&m, &witness.checks));
+    assert!(!guards_match(&m, witness.checks()));
 
-    let collision = (1..key)
-        .find(|&k| map_bucket(k, 7) == witness.bucket)
-        .unwrap();
+    let collision = (1..key).find(|&k| map_bucket(k, 7) == bucket).unwrap();
     let tail = node + 128;
     write_hash_map(
         &mut m,
@@ -598,12 +611,12 @@ fn defeat_witness_rejects_same_header_replacement_erasure_rehash_and_chain_chang
         &[(key, node, &[0; 8]), (collision, tail, &[0; 8])],
     );
     let chained = read(&m).defeat_witness(&m, at, key).unwrap();
-    assert!(guards_match(&m, &chained.checks));
+    assert!(guards_match(&m, chained.checks()));
     m.write_u64(tail + 8, head);
-    assert!(!guards_match(&m, &chained.checks));
+    assert!(!guards_match(&m, chained.checks()));
     m.write_u64(tail + 8, node);
     m.write_u32(tail + 16, key);
-    assert!(!guards_match(&m, &chained.checks));
+    assert!(!guards_match(&m, chained.checks()));
 }
 
 #[test]
@@ -680,4 +693,336 @@ fn evaluator_lower_bound_checks_the_suffix_after_equality_for_every_kind() {
         }
         assert!(order(&m).is_err());
     }
+}
+
+const DEFEAT_AT: u64 = 0x200300000 + DEFEAT_MAP_OFFSET;
+
+#[test]
+fn msvc_defeat_growth_uses_f32_and_strict_load_comparison() {
+    use absent::{growth, Growth::*};
+    for n in [0, 5, 7] {
+        assert_eq!(growth(n, 8, 1.0), Some(Stable(8)));
+    }
+    for (b, after) in [(8, 64), (64, 512), (256, 2048), (512, 1024), (1024, 2048)] {
+        assert_eq!(growth(b, b, 1.0), Some(Relocated(after)));
+    }
+    assert_eq!(growth(4, 8, 0.5), Some(Relocated(64)));
+    assert_eq!(growth(3, 8, 0.5), Some(Stable(8)));
+    assert_eq!(growth(0, 8, 1.0 / 128.0), Some(Relocated(128)));
+    for load in [
+        0.0,
+        -1.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::from_bits(1),
+        f32::MIN_POSITIVE,
+    ] {
+        assert_eq!(growth(0, 8, load), None);
+    }
+    for (n, b) in [
+        (0, 4),
+        (0, 9),
+        (0, 131072),
+        (9, 8),
+        (16384, 32768),
+        (u64::MAX, 8),
+    ] {
+        assert!(growth(n, b, 1.0).is_none());
+    }
+}
+
+#[test]
+fn defeat_table_proves_miss_extents_links_runs_and_writable_backing() {
+    let at = DEFEAT_AT;
+    let f = 0x400000000;
+    let head = f + 0x20000;
+    let node = f + 0x30000;
+    let key = 61450;
+    for build in [PlayerBuild::Pc30002, PlayerBuild::Pc30101] {
+        let (mut m, index, _) = map_fixture(build, 8, &[], &[]);
+        let empty = DefeatTable::read(&m, &m, at, &index).unwrap();
+        assert_eq!(empty.cost(), 26);
+        assert!(empty.miss(&index, key).is_some());
+        assert!(empty.miss(&index, 0).is_none());
+        m.write_u64(head + 8, node);
+        assert!(DefeatTable::read(&m, &m, at, &index).is_err());
+        let collision = (1..key)
+            .find(|&k| map_bucket(k, 7) == map_bucket(key, 7))
+            .unwrap();
+        let other = (1..key)
+            .find(|&k| map_bucket(k, 7) != map_bucket(key, 7))
+            .unwrap();
+        for old in [collision, other] {
+            let (mut m, index, _) = map_fixture(build, 8, &[], &[old]);
+            m.write_u32(at + 4, u32::MAX);
+            m.write_u32(node + 0x14, u32::MAX);
+            let table = DefeatTable::read(&m, &m, at, &index).unwrap();
+            assert!(table.miss(&index, key).is_some());
+            assert!(table.miss(&index, old).is_none());
+            let witness = table.witness(build, &index, key).unwrap();
+            m.write_u32(at + 4, 7);
+            m.write_u32(node + 0x14, 13);
+            assert!(guards_match(&m, witness.checks()));
+            for field in [at + 63, f + 127, head + 47, node + 47] {
+                m.read_only = Some(field);
+                assert!(DefeatTable::read(&m, &m, at, &index).is_err());
+            }
+        }
+        for (where_, value) in [
+            (at + 8, 0),
+            (at + 0x10, 16384),
+            (at + 0x18, f + 1),
+            (at + 0x20, f + 112),
+            (at + 0x28, f + 112),
+            (at + 0x28, f + 16 * 65537),
+            (at + 0x28, f + 132),
+            (at + 0x30, 15),
+            (at + 0x38, 16),
+            (at + 0x38, 3),
+            (head, node + 64),
+            (head + 8, head),
+            (node + 8, node),
+            (node, node),
+            (node, 0x8000_0000_0000),
+            (f + 16 * map_bucket(other, 7), node),
+        ] {
+            let (mut m, index, _) = map_fixture(build, 8, &[], &[collision]);
+            m.write_u64(where_, value);
+            assert!(
+                DefeatTable::read(&m, &m, at, &index).is_err(),
+                "{where_:x} {value:x}"
+            );
+        }
+        let (mut m, mut index, _) = map_fixture(build, 8, &[123], &[collision, other, key]);
+        index.claims.get_mut(&123).unwrap().address = node + 32;
+        assert!(DefeatTable::read(&m, &m, at, &index).is_err());
+        index.claims.get_mut(&123).unwrap().address = 0x300030000;
+        // Same bucket on either side of a foreign run, with reciprocal links.
+        let sequence = [head, node, node + 64, node + 128, head];
+        for link in sequence.windows(2) {
+            m.write_u64(link[0], link[1]);
+            m.write_u64(link[1] + 8, link[0]);
+        }
+        assert!(DefeatTable::read(&m, &m, at, &index).is_err());
+    }
+}
+
+#[test]
+fn defeat_miss_and_future_hit_must_both_fit_64_comparisons() {
+    let key = 61450;
+    for build in [PlayerBuild::Pc30002, PlayerBuild::Pc30101] {
+        for (depth, capacity, allowed) in [
+            (63, 128, true),
+            (64, 128, false),
+            (64, 64, true),
+            (65, 128, false),
+        ] {
+            let keys = (1..key)
+                .filter(|&k| map_bucket(k, capacity - 1) == map_bucket(key, capacity - 1))
+                .take(depth)
+                .collect::<Vec<_>>();
+            let (m, index, _) = map_fixture(build, capacity, &[], &keys);
+            let table = DefeatTable::read(&m, &m, DEFEAT_AT, &index).unwrap();
+            assert_eq!(table.miss(&index, key).is_some(), allowed);
+        }
+    }
+}
+
+fn write_defeats(m: &mut SparseMemory, buckets: u64, size: u64, target: Option<u32>) {
+    let mut added = [0u8; 28];
+    let mut entries = Vec::new();
+    if let Some(count) = target {
+        added[..4].copy_from_slice(&0xdeadbeefu32.to_le_bytes());
+        added[4..8].copy_from_slice(&count.to_le_bytes());
+        entries.push((61450, 0x410040000, &added[..]));
+    }
+    for i in 0..8 {
+        entries.push((100000 + i, 0x410030000 + u64::from(i) * 64, &[0x51; 28][..]));
+    }
+    write_hash_map(m, DEFEAT_AT, buckets, 0x410020000, size - 1, &entries);
+}
+
+#[test]
+fn absent_projection_rechecks_fresh_relocated_storage_and_rejects_zero_race() {
+    use projection::Image;
+    let build = PlayerBuild::Pc30002;
+    let (mut pair, profile) = enhanced_fixture();
+    let key = 61450;
+    let first = 0x410000000;
+    let next = first + 0x10000;
+    write_defeats(&mut pair.titles, first, 8, None);
+    let head = 0x620000000;
+    pair.titles
+        .write_u64(pair.titles.base + EXPECTED_EVAL_OWNER_RVA + 0x20, head);
+    pair.titles.write(head + 25, &[1]);
+    let root = head + 256;
+    pair.titles.write_u64(head + 8, root);
+    pair.titles.write_u64(root, head);
+    pair.titles.write(root + 25, &[0]);
+    pair.titles.write_u32(root + 32, key);
+    pair.titles.write_u64(root + 40, root + 128);
+    pair.titles.write_u64(root + 48, root + 132);
+    pair.titles.write_u32(root + 128, 17017);
+    let read = |m: &Paired| {
+        let cache = ReadPageCache::new(m);
+        let (s, indexes) = indexed_rows(m, build, &profile, &cache).unwrap();
+        let p = crate::prestige::snapshot(m, build).unwrap();
+        let (image, _) = Image::read(&cache, &s, &p, None).unwrap();
+        (s, indexes, p, image)
+    };
+    let (s, index, p, image) = read(&pair);
+    let table = DefeatTable::read(&pair, &pair, DEFEAT_AT, &index).unwrap();
+    table.check_prestige(&pair, &s, &p).unwrap();
+    let DefeatWitness::Absent {
+        observation: proof, ..
+    } = table.witness(build, &index, key).unwrap()
+    else {
+        unreachable!()
+    };
+    assert_eq!(proof.b_after, 64);
+    assert!(table.matches(&proof, build, &index, false));
+    let row = s.rows.iter().find(|r| r.kind == 2 && r.key == key).unwrap();
+    let budget = projection::Budget::from(
+        p.categories
+            .iter()
+            .find(|c| c.id == row.category_id)
+            .unwrap(),
+    );
+    let plan = projection::project(build, &[row], 0, 3, budget).unwrap();
+    let expected = image
+        .expected(row, CounterOrigin::AbsentDefeat, 3, &plan)
+        .unwrap();
+    assert!(image
+        .expected(row, CounterOrigin::Existing { current: 0 }, 3, &plan)
+        .is_none());
+    let selection = Selection {
+        kind: 2,
+        key,
+        target: 3,
+        snapshot_id: s.id(),
+    };
+    let inspect = |m: &Paired| {
+        policy::once(
+            m,
+            build,
+            None,
+            Some(&selection),
+            WriterCapability::OrdinaryDefeatInsertionAndEvent,
+            &profile,
+            None,
+        )
+    };
+    if !pair.text.is_empty() {
+        let review = inspect(&pair).unwrap();
+        assert!(review == inspect(&pair).unwrap());
+        assert_eq!(review.insertion(), Some(&proof));
+        assert_eq!(review.expected.as_ref(), Some(&expected));
+        let wire = &review.response["title_progress_review"];
+        let absent = wire["titles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == 17017)
+            .unwrap();
+        assert_eq!(absent["editable"], true);
+        assert_eq!(absent["availability"], "absent");
+        assert!(absent["count"].is_null());
+        assert_eq!(absent["max_delta"], "3");
+        assert_eq!(review.plan()["current"], "0");
+    }
+    pair.titles.regions.remove(&first);
+    write_defeats(&mut pair.titles, next, 64, Some(0));
+    assert!(matches!(inspect(&pair), Err(ReviewError::Stale)));
+    let (zero, _, _, present) = read(&pair);
+    assert_ne!(zero.id(), s.id());
+    assert!(present
+        .expected(row, CounterOrigin::AbsentDefeat, 3, &plan)
+        .is_none());
+    write_defeats(&mut pair.titles, next, 64, Some(3));
+    let (updated_snapshot, updated, updated_prestige, after) = read(&pair);
+    let fresh = DefeatTable::read(&pair, &pair, DEFEAT_AT, &updated).unwrap();
+    assert!(fresh.matches(&proof, build, &updated, true));
+    assert!(after.observes_insertion(&proof, true));
+    assert_eq!(after.digest(), expected);
+    let observation = policy::Observation {
+        proof: &proof,
+        before: &image.digest(),
+        expected: &expected,
+    };
+    let observe = |m: &Paired| {
+        let cache = ReadPageCache::new(m);
+        let table = DefeatTable::read(m, &cache, DEFEAT_AT, &updated)?;
+        Image::read(
+            &cache,
+            &updated_snapshot,
+            &updated_prestige,
+            Some((observation, &table, &updated)),
+        )
+    };
+    assert!(observe(&pair).is_ok());
+    if !pair.text.is_empty() {
+        let observed = policy::once(
+            &pair,
+            build,
+            None,
+            None,
+            WriterCapability::OrdinaryDefeatInsertionAndEvent,
+            &profile,
+            Some(observation),
+        )
+        .unwrap();
+        assert_eq!(observed.before, expected);
+    }
+    for at in [0x410040000 + 47, 0x410030000 + 30] {
+        pair.titles.write(at, &[0xef]);
+        assert_ne!(read(&pair).3.digest(), expected);
+        assert!(observe(&pair).is_err());
+        pair.titles.regions.remove(&at);
+    }
+    pair.titles.write_u64(0x410040000 + 8, 0x410040000);
+    assert!(observe(&pair).is_err());
+}
+
+// Use the real proof builder for the dispatch tests, including every
+// endpoint and both links of each synthetic collision run.
+pub(crate) fn insertion_fixture(build: PlayerBuild, count: u32) -> DefeatWitness {
+    let (m, index, _) = map_fixture(build, 8, &[], &(1..=count).collect::<Vec<_>>());
+    DefeatTable::read(&m, &m, DEFEAT_AT, &index)
+        .unwrap()
+        .witness(build, &index, 61450)
+        .unwrap()
+}
+
+#[test]
+fn observed_growth_is_not_limited_by_the_next_dispatch_budget() {
+    // A tiny normal load factor takes one entry directly to 4096 buckets.
+    // Reading those 8192 endpoints is required even though another
+    // insertion would already exceed the guard budget.
+    let build = PlayerBuild::Pc30101;
+    let load = (1.0f32 / 4096.0).to_bits();
+    let (mut m, mut index, _) = map_fixture(build, 8, &[], &[]);
+    m.write_u32(DEFEAT_AT, load);
+    let before = DefeatTable::read(&m, &m, DEFEAT_AT, &index).unwrap();
+    let DefeatWitness::Absent { observation, .. } = before.witness(build, &index, 61450).unwrap()
+    else {
+        unreachable!()
+    };
+    assert_eq!(observation.b_after, 4096);
+    m.regions.remove(&0x400000000);
+    write_hash_map(
+        &mut m,
+        DEFEAT_AT,
+        0x410000000,
+        0x400020000,
+        4095,
+        &[(61450, 0x400030000, &[0; 28])],
+    );
+    m.write_u32(DEFEAT_AT, load);
+    m.write_u32(0x400030018, 1);
+    let map = TitleMap::read(&m, DEFEAT_AT, DEFEAT_MAP_MAX).unwrap();
+    index.defeats = map.index_with(&m, std::convert::identity).unwrap();
+    let observed = DefeatTable::read(&m, &m, DEFEAT_AT, &index).unwrap();
+    assert!(observed.cost() > MAX_DISPATCH_GUARDS);
+    assert!(observed.matches(&observation, build, &index, true));
+    assert!(observed.miss(&index, 41535).is_none());
 }

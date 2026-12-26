@@ -559,10 +559,52 @@ pub(crate) fn new_equipment_for(
     params: &Value,
     pc: Option<&'static crate::pc30001::Equipment>,
 ) -> Result<nioh3_save::character::NewEquipment, HostError> {
+    build_equipment(data_root, params, pc, BuildPolicy::Manual).map(|(item, _)| item)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BuildPolicy {
+    Manual,
+    Loadout,
+}
+
+type EquipmentBuild = (nioh3_save::character::NewEquipment, Vec<&'static str>);
+
+/// Only import may keep a known but non-natural combination. Both paths use
+/// the same item index, slot markers, value normalization and binary writer.
+pub(crate) fn new_equipment_for_loadout(
+    data_root: &Path,
+    params: &Value,
+    pc: &'static crate::pc30001::Equipment,
+) -> Result<EquipmentBuild, HostError> {
+    build_equipment(data_root, params, Some(pc), BuildPolicy::Loadout)
+}
+
+fn build_equipment(
+    data_root: &Path,
+    params: &Value,
+    pc: Option<&'static crate::pc30001::Equipment>,
+    policy: BuildPolicy,
+) -> Result<EquipmentBuild, HostError> {
+    let mut violations = Vec::new();
+    let mut report = |code: &'static str, check: Result<(), HostError>| -> Result<(), HostError> {
+        if let Err(error) = check {
+            if policy == BuildPolicy::Manual {
+                return Err(error);
+            }
+            if !violations.contains(&code) {
+                violations.push(code);
+            }
+        }
+        Ok(())
+    };
     use nioh3_save::character::{NewEntryRole, NewEquipment, NewEquipmentEffect, EMPTY_EFFECT_ID};
     let rules = match pc {
         Some(e) => {
-            crate::pc30001::validate(params)?;
+            report(
+                "equipment_field_out_of_range",
+                crate::pc30001::validate(params),
+            )?;
             e.rules()
         }
         None => loaded(data_root)?,
@@ -594,22 +636,51 @@ pub(crate) fn new_equipment_for(
         HostError::rejected("This item cannot be added: it is not in the equipment tables")
     })?;
     if hell && !item.hell_capable() {
-        return Err(HostError::rejected(
-            "This item cannot be added as a hell weapon",
-        ));
+        report(
+            "equipment_hell_ineligible",
+            Err(HostError::rejected(
+                "This item cannot be added as a hell weapon",
+            )),
+        )?;
     }
     if let Some(e) = pc {
-        e.check_hell(item_id, level, hell, hell_skill, 0)?;
-        e.check_enhanced_skill(item_id, rarity, hell, enhanced_skill.unwrap_or(0), 0)?;
+        let ineligible = hell
+            && (!item.hell_capable()
+                || !nioh3_pc30001::equipment_rules::hell_eligible(
+                    e.r.item(item_id).map_err(HostError::rejected)?,
+                    0,
+                    true,
+                ));
+        report(
+            if ineligible {
+                "equipment_hell_ineligible"
+            } else {
+                "equipment_hell_skill_invalid"
+            },
+            e.check_hell(item_id, level, hell, hell_skill, 0),
+        )?;
+        report(
+            "equipment_enhanced_skill_invalid",
+            e.check_enhanced_skill(item_id, rarity, hell, enhanced_skill.unwrap_or(0), 0),
+        )?;
     } else if enhanced_skill.unwrap_or(0) != 0 {
         return Err(HostError::coded(
             "INVALID_ENHANCED_SKILL",
             "Enhanced martial arts require PC 3.x",
         ));
     }
-    let roles = rules
-        .slot_roles(&item, rarity, hell)
-        .ok_or_else(|| HostError::rejected("This item cannot be added at this rarity"))?;
+    let roles = match rules.slot_roles(&item, rarity, hell) {
+        Some(roles) => roles,
+        None => {
+            report(
+                "equipment_rarity_slot_invalid",
+                Err(HostError::rejected(
+                    "This item cannot be added at this rarity",
+                )),
+            )?;
+            Vec::new()
+        }
+    };
     let requested = params
         .get("effects")
         .and_then(Value::as_array)
@@ -650,6 +721,12 @@ pub(crate) fn new_equipment_for(
         let (group, category) = rules
             .effect_marker(effect_id)
             .ok_or_else(|| HostError::rejected(format!("Unknown effect {effect_id:#06x}")))?;
+        if policy == BuildPolicy::Loadout && index >= roles.len() {
+            report(
+                "equipment_rarity_slot_invalid",
+                Err(HostError::rejected("Slot exceeds rarity cap")),
+            )?;
+        }
         let structural_role = match roles.get(index).copied().unwrap_or(SlotRole::Random) {
             SlotRole::Innate => NewEntryRole::Innate,
             SlotRole::Hell => NewEntryRole::Hell,
@@ -731,9 +808,12 @@ pub(crate) fn new_equipment_for(
         Some(value) => {
             let requested = value.as_bool().ok_or_else(HostError::invalid_request)?;
             if requested && !set_bonus_plus_eligible {
-                return Err(HostError::rejected(
-                    "Set Bonus+ is not valid for this item and rarity",
-                ));
+                report(
+                    "equipment_set_bonus_plus_invalid",
+                    Err(HostError::rejected(
+                        "Set Bonus+ is not valid for this item and rarity",
+                    )),
+                )?;
             }
             requested
         }
@@ -767,18 +847,21 @@ pub(crate) fn new_equipment_for(
     } else {
         0
     };
-    Ok(NewEquipment {
-        item_id,
-        level,
-        plus,
-        rarity,
-        hell,
-        hell_skill,
-        enhanced_skill,
-        set_bonus_plus,
-        reroll_count,
-        effects,
-    })
+    Ok((
+        NewEquipment {
+            item_id,
+            level,
+            plus,
+            rarity,
+            hell,
+            hell_skill,
+            enhanced_skill,
+            set_bonus_plus,
+            reroll_count,
+            effects,
+        },
+        violations,
+    ))
 }
 
 fn param_u64(params: &Value, key: &str, max: u64) -> Result<u64, HostError> {
