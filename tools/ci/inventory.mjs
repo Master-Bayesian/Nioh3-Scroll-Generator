@@ -29,6 +29,7 @@ const browser = [
 export const locales = ['zh-CN', 'en-US', 'ja-JP'];
 
 const nonNormalScripts = {
+  'apps/workshop/verify-scroll-encounters.mjs':'Requires a local PC 3.1.1.0 installation, its three private catalog exports and the read-only worker. The portable encounter tests and model run in normal CI.',
   'apps/tauri/verify-pc30001.mjs':'Native acceptance requires a local PC 3.00.01 installation and two private save copies.',
   'tools/ui-audit/verify-scroll-editor-input.mjs':'Retained v0.8.13 manual maintenance acceptance for scroll entry and save identity; outside the current main CI profile.',
   'apps/workshop/verify-collection-layout.mjs':'Imported by the normal roster/recovery UI acceptance.',
