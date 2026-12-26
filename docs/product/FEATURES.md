@@ -209,11 +209,12 @@ mandatory. Equipment uses a source/backup checkpoint bound to the reviewed
 operation and rechecked at execution. Generation resources load only for
 operations that consume them; control/status/recovery do not depend on their
 startup availability. Other compatibility-consent paths retain their reviewed
-plan, unchecked confirmations and durable verified-backup audit. The owner-
-approved modal choice is enter compatibility mode or close the tool: X, Esc
-and outside click use the normal native shutdown path. The original operation
-can be resumed without consent only after an exact-reference result. Close
-failures remain explicit and late replies cannot dismiss a pending shutdown.
+plan, unchecked confirmations and durable verified-backup audit. Users can
+enter compatibility mode or explicitly close the tool. The close button and
+X use normal native shutdown. Escape and outside clicks leave the dialog open.
+The original operation can resume without consent only after an exact-reference
+result. Close failures remain explicit and late replies cannot dismiss a pending
+shutdown.
 Since v0.8.4 the dialog offers "don't show again for this game version"
 (owner decision 2026-10-03): it remembers the accepted game version and
 executable fingerprint locally; later requests for that fingerprint prepare

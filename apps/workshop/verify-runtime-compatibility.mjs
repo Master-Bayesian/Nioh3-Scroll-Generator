@@ -195,12 +195,19 @@ try{
  await page.evaluate(()=>{window.testCase.version='2.0.1.0';window.testCase.verified=true;window.testCase.delay=true;window.dispatchEvent(new Event('nioh3:compatibility-required'));});
  await page.waitForFunction(()=>typeof window.testCase.release==='function');
  await page.waitForFunction(()=>document.querySelector('.compatibility-dialog')?.open===true);
- await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+ const closeCount=await page.evaluate(()=>window.testCase.windowCalls.length);
+ await page.keyboard.press('Escape');
+ check('Escape during prepare leaves the review open without requesting shutdown',
+  await dialog.isVisible()&&await accept.isDisabled()&&await page.evaluate(n=>window.testCase.windowCalls.length===n&&window.testCase.active===1,closeCount));
+ await close();
  await page.evaluate(()=>window.testCase.release());await page.waitForFunction(()=>window.testCase.active===0);
- check('Escape during prepare requests close and ignores late renderer reply',await dialog.count()===0&&await page.evaluate(()=>window.testCase.windowCalls.at(-1)==='close'&&!window.runtimeMounted));
+ check('explicit close during prepare ignores the late renderer reply',await dialog.count()===0&&await page.evaluate(()=>!window.runtimeMounted));
  await open();check('new session after late reply starts unchecked',!await risk.isChecked()&&!await backed.isChecked());
- const outsideCount=await page.evaluate(()=>window.testCase.windowCalls.length);await page.mouse.click(3,3);await dialog.waitFor({state:'detached'});
- check('outside click requests tool close',await page.evaluate(count=>window.testCase.windowCalls.length===count+1&&!window.runtimeMounted,outsideCount));
+ const outsideCount=await page.evaluate(()=>window.testCase.windowCalls.length);
+ await page.mouse.click(3,3);
+ check('outside click leaves the review open without requesting shutdown',
+  await dialog.isVisible()&&await accept.isDisabled()&&await page.evaluate(n=>window.testCase.windowCalls.length===n&&window.runtimeMounted,outsideCount));
+ await close('compatibility-exit');
  await open();await page.evaluate(()=>{window.testCase.closeError='WINDOW_CLOSE_FAILED: fixture refusal';});
  await page.locator('[data-action=compatibility-exit]').click();await page.waitForFunction(()=>document.querySelector('.compatibility-dialog .notice')?.textContent.includes('WINDOW_CLOSE_FAILED'));
  check('close failure stays modal with explicit retry',await dialog.isVisible()&&await page.locator('[data-action=compatibility-exit]').isEnabled()&&await accept.isDisabled());
