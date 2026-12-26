@@ -281,7 +281,7 @@ async function runLocale(page, locale) {
   await editor(page).locator('.save-picker select option[value="arc-synthetic-save"]').waitFor({ state: "attached" });
   await editor(page).locator(".save-picker select").selectOption("arc-synthetic-save");
   await editor(page).locator(".character-table-wrap").waitFor();
-  await editor(page).locator('.character-sections [role="tab"]').nth(1).click();
+  await editor(page).locator('.character-sections > button[aria-pressed]').nth(1).click();
   await chooseItem(page);
   check(`${locale}: seed search is available on the initial add screen`, await panel(page).count() === 1);
   const ordinaryPool = await pickerIds(page);

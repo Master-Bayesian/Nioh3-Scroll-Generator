@@ -244,14 +244,58 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
   }finally{Reflect.deleteProperty(globalThis,"window");}
 });
 
-// Point NIOH3_PC3_CATALOG_TEST_DIR at the output of the Rust check_catalog example.
-test("installed PC 3 display labels resolve affixes and customized Martial Arts", {
-  skip: !process.env.NIOH3_PC3_CATALOG_TEST_DIR,
-}, async () => {
-  const dir = process.env.NIOH3_PC3_CATALOG_TEST_DIR;
-  assert.ok(dir);
+// Exercise the same installer and display assertions on hosts without a game catalog.
+// The offline rows model template substitution, not the game's actual item roster.
+function displayFixture(locale: GameLanguage, affixIds: number[]): GameData {
+  const data = fixture(locale);
+  const index = (["zh-CN", "en-US", "ja-JP"] as const).indexOf(locale);
+  data.skills = {
+    [0xccf6]: ["斩钉截铁（重）", "Swift Step (Heavy)", "斬釘截鉄（重）"][index],
+    [0x5e25]: ["震霆（雷）", "Thunder Roar (Lightning)", "震霆（雷）"][index],
+  };
+  const argumentsById: Record<number, string[]> = {
+    [0x35e8]: ["埋火", "Groundfire", "埋火"],
+    [0x7436]: ["火药弹", "Gunpowder Bomb", "火薬玉"],
+    [0xfcfb]: ["御神水", "Sacred Water", "御神水"],
+    [0x9da5]: ["御神水", "Sacred Water", "御神水"],
+  };
+  const base = data.effects[2];
+  for (const id of affixIds) {
+    const argument = argumentsById[id]?.[index] ?? (locale + " subject " + id);
+    data.effects[id] = { ...base, id, name: locale + " bonus {}", argument };
+  }
+  // Match the level and roll inputs from the effect disambiguation regression case.
+  data.level_curve = Array.from({ length: 211 }, (_, i) => [0, 0, i * 20, 0, 0]);
+  data.grade_roll_windows = Array<[number, number]>(6).fill([90, 100]);
+  const params = { scale: 2, base: 0, lo: 50, hi: 100, upper20: false,
+    fam_scale: 0, fam_base: 9, fam_hi: 0, acc_scale: 0, acc_base: 0, acc_lo: 0, acc_hi: 0 };
+  for (const id of [0xa0a7, 0xd75f]) {
+    data.effects[id] = { ...base, id, name: locale + " life drain",
+      value_params: id === 0xa0a7 ? params : { ...params, base: 50, hi: 50 } };
+  }
+  // Replace generic rows to preserve the installer's exact catalog cardinality.
+  const required = new Set([...affixIds, 0xa0a7, 0xd75f]);
+  let surplus = Object.keys(data.effects).length - 3997;
+  for (const id of Object.keys(data.effects)) {
+    if (!surplus) break;
+    if (!required.has(Number(id))) { delete data.effects[id]; surplus--; }
+  }
+  const zero = [0, 0, 0, 0, 0, 0];
+  data.items[2] = { ...data.items[2], mode: 3, accessory: true, familiarity_caps: zero };
+  data.items[3] = { ...data.items[3], core: true, accessory: false, familiarity_caps: zero };
+  data.items[4] = { ...data.items[4], mode: 3, accessory: false, familiarity_caps: [0, 0, 0, 0, 500, 999] };
+  return data;
+}
+
+// Point NIOH3_PC3_CATALOG_TEST_DIR at Rust check_catalog output for installed-data coverage.
+const catalogDir = process.env.NIOH3_PC3_CATALOG_TEST_DIR;
+test(`PC 3 display labels resolve affixes and customized Martial Arts (${catalogDir ? "installed" : "offline fixture"})`, async () => {
+  const idFixture = new URL("../../../crates/nioh3-pc30001/tests/fixtures/bare-affix-ids.txt", import.meta.url);
+  const ids = (await readFile(idFixture, "utf8")).trim().split(/\s+/);
+  assert.equal(new Set(ids).size, 223);
   const readCatalog = async (locale: GameLanguage): Promise<GameData> => {
-    const data = JSON.parse(await readFile(join(dir, `${locale}.json`), "utf8")) as GameData;
+    if (!catalogDir) return displayFixture(locale, ids.map(id => Number.parseInt(id, 16)));
+    const data = JSON.parse(await readFile(join(catalogDir, `${locale}.json`), "utf8")) as GameData;
     // The catalog example serializes the installation's labels without the level curve.
     return { ...data, levels: { first: 1, last: 1, displayed: [1] } };
   };
@@ -274,9 +318,6 @@ test("installed PC 3 display labels resolve affixes and customized Martial Arts"
   assert.ok(Object.values(zh.items).some(item => item.mode === 3 && !item.accessory &&
     item.familiarity_caps?.[3] === 0 && item.familiarity_caps[5] > 0));
 
-  const idFixture = new URL("../../../crates/nioh3-pc30001/tests/fixtures/bare-affix-ids.txt", import.meta.url);
-  const ids = (await readFile(idFixture, "utf8")).trim().split(/\s+/);
-  assert.equal(new Set(ids).size, 223);
   const effects = new Map(catalog.editorEffects.map(({ id, name }) => [Number(id), name]));
   function translated(name: string) {
     return [
