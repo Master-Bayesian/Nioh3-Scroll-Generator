@@ -153,13 +153,13 @@ const ORACLE_STUB: [u8; 23] = [
 /// A deliberately long call, so a short oracle timeout is observable:
 /// `53 56 57` push rbx; push rsi; push rdi
 /// `B8 <imm32>` mov eax, imm
-/// `FF C8` dec eax; `75 FB` jnz -5
+/// `FF C8` dec eax; `75 FC` jnz -4
 /// `5F 5E 5B` pop rdi; pop rsi; pop rbx
 /// `31 C0` xor eax, eax; `C3` ret
 fn oracle_slow_stub() -> Vec<u8> {
     let mut code = vec![0x53u8, 0x56, 0x57, 0xB8];
     code.extend_from_slice(&0x0800_0000u32.to_le_bytes());
-    code.extend_from_slice(&[0xFF, 0xC8, 0x75, 0xFB, 0x5F, 0x5E, 0x5B, 0x31, 0xC0, 0xC3]);
+    code.extend_from_slice(&[0xFF, 0xC8, 0x75, 0xFC, 0x5F, 0x5E, 0x5B, 0x31, 0xC0, 0xC3]);
     code
 }
 

@@ -1,241 +1,527 @@
 {
   "schema": "nioh3-ci-timings/v1",
   "provenance": {
-    "sourceCommit": "cb9d9fbb6a47335c0b0844061e15da0a884cd0d9",
-    "frontendRun": 43986817672,
-    "testsRun": 43986818586,
-    "runner": "GitHub windows-latest; Node 24; Rust 1.99.0",
-    "rawRustLogSha256": "822e370760f19f1aff63b5dcebbd6ab3e361223c1fbaa0f42b6a6819ed3d666f",
+    "samples": [
+      {
+        "runId": 51912314106,
+        "attempt": 1,
+        "testedSha": "25dc05320ed6956208d1ccd6e496410ce95e7cea",
+        "referenceTasks": 123
+      },
+      {
+        "runId": 51936053081,
+        "attempt": 1,
+        "testedSha": "6279d24ebbb4e9963d400e5b2f0e05f8b5b48af9",
+        "referenceTasks": 124
+      },
+      {
+        "runId": 51937664234,
+        "attempt": 1,
+        "testedSha": "92c08c50570be2903a5910eb39523257bc8c92ef",
+        "referenceTasks": 124
+      }
+    ],
+    "runner": "GitHub windows-latest; Node 24.24.0; image 20261213.340.1",
+    "method": "Maximum successful reference task duration across the 3 recorded normal-full Windows CI runs (includes Cargo fetch/compile/test; excludes job setup).",
     "fallback": "Unrecorded cases use the explicit positive estimate in the inventory; no case is dropped.",
-    "scope": "Recorded baseline plus explicitly labelled proportional bootstrap estimates. New execution receipts record actual per-case durations.",
-    "rustTests": {
-      "samples": [
-        {
-          "runId": 44866694481,
-          "attempt": 2,
-          "testedSha": "6d398a78c6b9853b1abeabfd6d7cd120525dd7fe"
-        },
-        {
-          "runId": 44873842022,
-          "attempt": 1,
-          "testedSha": "64d252e0de7345cc833255ee63bd71115bc434a1"
-        }
-      ],
-      "method": "Maximum successful task duration under the current Windows Rust profiles. Includes Cargo fetch, compile and test; excludes job setup."
-    }
+    "scope": "124 reference tasks recorded from actual post-v0.8.27/v0.8.28 Windows CI gate receipts."
   },
   "tasks": {
-    "browser:live-equipment": {
-      "durationMs": 15000,
-      "basis": "recorded complete baseline step"
-    },
-    "browser:runtime-compatibility": {
-      "durationMs": 9000,
-      "basis": "recorded complete baseline step"
+    "browser:beta-startup-notice": {
+      "durationMs": 22110,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
     },
     "browser:character-draft": {
-      "durationMs": 20000,
-      "basis": "recorded complete baseline step"
-    },
-    "browser:scroll-completion": {
-      "durationMs": 3000,
-      "basis": "recorded complete baseline step"
-    },
-    "node:apps/desktop/tests/candidate-registry.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/controller.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/dark-theme.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/favorites-store.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/game-text.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/initial-query.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/invoke-with-diagnostics.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/item-names.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/loadout-code.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/locale-names.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/localization.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/occurrences.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/operation-controller.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/prepared-live-batch.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/public-errors.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/rolling-log.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/rule-family.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/save-session.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/search-policy.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/startup-update-check.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "node:apps/desktop/tests/update-prompt-deferral.test.ts": {
-      "durationMs": 190,
-      "basis": "initial per-file estimate from recorded full-suite runtime"
-    },
-    "browser:text-fit:zh-CN": {
-      "durationMs": 56333,
-      "basis": "initial locale estimate from recorded three-locale step; real case durations are emitted by the new runner"
-    },
-    "browser:expanded:zh-CN": {
-      "durationMs": 38000,
-      "basis": "initial locale estimate from recorded three-locale step; real case durations are emitted by the new runner"
-    },
-    "browser:hell-seeds:zh-CN": {
-      "durationMs": 16333,
-      "basis": "initial locale estimate from recorded three-locale step; real case durations are emitted by the new runner"
-    },
-    "browser:text-fit:en-US": {
-      "durationMs": 56333,
-      "basis": "initial locale estimate from recorded three-locale step; real case durations are emitted by the new runner"
+      "durationMs": 55351,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
     },
     "browser:expanded:en-US": {
-      "durationMs": 38000,
-      "basis": "initial locale estimate from recorded three-locale step; real case durations are emitted by the new runner"
-    },
-    "browser:hell-seeds:en-US": {
-      "durationMs": 16333,
-      "basis": "initial locale estimate from recorded three-locale step; real case durations are emitted by the new runner"
-    },
-    "browser:text-fit:ja-JP": {
-      "durationMs": 56333,
-      "basis": "initial locale estimate from recorded three-locale step; real case durations are emitted by the new runner"
+      "durationMs": 33780,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
     },
     "browser:expanded:ja-JP": {
-      "durationMs": 38000,
-      "basis": "initial locale estimate from recorded three-locale step; real case durations are emitted by the new runner"
+      "durationMs": 34238,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "browser:expanded:zh-CN": {
+      "durationMs": 34385,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "browser:grace-seeker": {
+      "durationMs": 7676,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "browser:hell-seeds:en-US": {
+      "durationMs": 13052,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
     },
     "browser:hell-seeds:ja-JP": {
-      "durationMs": 16333,
-      "basis": "initial locale estimate from recorded three-locale step; real case durations are emitted by the new runner"
+      "durationMs": 13294,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
     },
-    "rust-test:domain": {
-      "durationMs": 4975,
-      "basis": "current Windows task receipts in provenance.rustTests"
+    "browser:hell-seeds:zh-CN": {
+      "durationMs": 11970,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
     },
-    "rust-test:data": {
-      "durationMs": 16997,
-      "basis": "current Windows task receipts in provenance.rustTests"
+    "browser:live-equipment": {
+      "durationMs": 45729,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
     },
-    "rust-test:worker": {
-      "durationMs": 65416,
-      "basis": "current Windows task receipts in provenance.rustTests"
+    "browser:pc30001-scroll-filters": {
+      "durationMs": 46368,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
     },
-    "rust-test:save": {
-      "durationMs": 29293,
-      "basis": "current Windows task receipts in provenance.rustTests"
+    "browser:prestige": {
+      "durationMs": 83678,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
     },
-    "rust-test:runtime": {
-      "durationMs": 49255,
-      "basis": "current Windows task receipts in provenance.rustTests"
+    "browser:runtime-compatibility": {
+      "durationMs": 9936,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
     },
-    "rust-test:protected": {
-      "durationMs": 114862,
-      "basis": "current Windows task receipts in provenance.rustTests"
+    "browser:scroll-completion": {
+      "durationMs": 12233,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
     },
-    "rust-test:tauri": {
-      "durationMs": 16202,
-      "basis": "current Windows task receipts in provenance.rustTests"
+    "browser:text-fit:en-US": {
+      "durationMs": 54256,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "browser:text-fit:ja-JP": {
+      "durationMs": 54117,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "browser:text-fit:zh-CN": {
+      "durationMs": 53629,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "browser:visual-addon": {
+      "durationMs": 41822,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "ci:orchestration-e2e": {
+      "durationMs": 13350,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "model:AffixReview": {
+      "durationMs": 10135,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "model:CIValidation": {
+      "durationMs": 18183,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
     },
     "model:EnemyPreview": {
-      "durationMs": 5164,
-      "basis": "initial estimate from recorded formal step weighted by declared correct/fault configuration count"
+      "durationMs": 5457,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
     },
     "model:EnemyStateSupport": {
-      "durationMs": 6455,
-      "basis": "initial estimate from recorded formal step weighted by declared correct/fault configuration count"
+      "durationMs": 6027,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "model:EquipmentAddEnhancedSkill": {
+      "durationMs": 4334,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "model:EquipmentAffixLegality": {
+      "durationMs": 441614,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "model:EquipmentBatch": {
+      "durationMs": 7952,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
     },
     "model:EquipmentKeyAllocation": {
-      "durationMs": 18073,
-      "basis": "initial estimate from recorded formal step weighted by declared correct/fault configuration count"
+      "durationMs": 16508,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "model:EquipmentReadQueue": {
+      "durationMs": 4441,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
     },
     "model:EquipmentSeedSelection": {
-      "durationMs": 18073,
-      "basis": "initial estimate from recorded formal step weighted by declared correct/fault configuration count"
+      "durationMs": 26052,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
     },
     "model:KnownIdPreview": {
-      "durationMs": 3873,
-      "basis": "initial estimate from recorded formal step weighted by declared correct/fault configuration count"
+      "durationMs": 4278,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
     },
     "model:LiveAddOperation": {
-      "durationMs": 3873,
-      "basis": "initial estimate from recorded formal step weighted by declared correct/fault configuration count"
+      "durationMs": 4359,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "model:LiveEquipmentSeedReview": {
+      "durationMs": 4027,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "model:Loadout": {
+      "durationMs": 53216,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "model:Pc3EquipmentLifecycle": {
+      "durationMs": 3308,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "model:Pc3GraceScrollLifecycle": {
+      "durationMs": 5693,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "model:PcSaveAdmission": {
+      "durationMs": 8747,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "model:PlayerEdit": {
+      "durationMs": 2765,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "model:ProtectedClose": {
+      "durationMs": 4190,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
     },
     "model:SaveCommit": {
-      "durationMs": 3873,
-      "basis": "initial estimate from recorded formal step weighted by declared correct/fault configuration count"
+      "durationMs": 5141,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "model:ScrollDraftOwner": {
+      "durationMs": 3053,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
     },
     "model:SeedSearch": {
-      "durationMs": 3873,
-      "basis": "initial estimate from recorded formal step weighted by declared correct/fault configuration count"
+      "durationMs": 7111,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
     },
     "model:SelectorCapture": {
-      "durationMs": 7745,
-      "basis": "initial estimate from recorded formal step weighted by declared correct/fault configuration count"
+      "durationMs": 8033,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "model:ShuraJadeGain": {
+      "durationMs": 7165,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "model:SkillCapacityMarkers": {
+      "durationMs": 4053,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "model:TitleProgress": {
+      "durationMs": 11956,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "model:VisualAddonLiveSync": {
+      "durationMs": 3033,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "model:VisualAddonTransaction": {
+      "durationMs": 2802,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
     },
     "native:frontend-roster": {
-      "durationMs": 55000,
-      "basis": "recorded native frontend build plus actual-worker browser acceptance"
+      "durationMs": 93689,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
     },
     "native:packaging": {
-      "durationMs": 87000,
-      "basis": "recorded packaged worker build/Python/selector E2E step"
+      "durationMs": 306206,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/appearance-defaults.test.ts": {
+      "durationMs": 1196,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/beta-startup-notice.test.ts": {
+      "durationMs": 569,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/candidate-registry.test.ts": {
+      "durationMs": 383,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/controller.test.ts": {
+      "durationMs": 776,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/dark-theme.test.ts": {
+      "durationMs": 371,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "node:apps/desktop/tests/effect-disambiguation.test.ts": {
+      "durationMs": 4257,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "node:apps/desktop/tests/effect-picker-placement.test.ts": {
+      "durationMs": 578,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/enhanced-skill.test.ts": {
+      "durationMs": 867,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "node:apps/desktop/tests/equipment-affix.test.ts": {
+      "durationMs": 463,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/equipment-batch-model.test.ts": {
+      "durationMs": 585,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/equipment-batch.test.ts": {
+      "durationMs": 680,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/equipment-conflict-diagnostics.test.ts": {
+      "durationMs": 663,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "node:apps/desktop/tests/equipment-reads.test.ts": {
+      "durationMs": 876,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "node:apps/desktop/tests/equipment-unlock-outcome.test.ts": {
+      "durationMs": 478,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/explicit-contracts-gate.test.ts": {
+      "durationMs": 622,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/favorites-store.test.ts": {
+      "durationMs": 631,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "node:apps/desktop/tests/game-text.test.ts": {
+      "durationMs": 547,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/initial-query.test.ts": {
+      "durationMs": 605,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "node:apps/desktop/tests/invoke-with-diagnostics.test.ts": {
+      "durationMs": 481,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/item-names.test.ts": {
+      "durationMs": 421,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/live-character-authority.test.ts": {
+      "durationMs": 363,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "node:apps/desktop/tests/live-equipment-add-guard.test.ts": {
+      "durationMs": 355,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "node:apps/desktop/tests/loadout-code.test.ts": {
+      "durationMs": 350,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "node:apps/desktop/tests/loadout-share-code.test.ts": {
+      "durationMs": 631,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "node:apps/desktop/tests/loadout.test.ts": {
+      "durationMs": 842,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/locale-names.test.ts": {
+      "durationMs": 587,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "node:apps/desktop/tests/localization.test.ts": {
+      "durationMs": 631,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/occurrences.test.ts": {
+      "durationMs": 554,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/operation-controller.test.ts": {
+      "durationMs": 529,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/pc3-equipment-edit.test.ts": {
+      "durationMs": 708,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/pc30001.test.ts": {
+      "durationMs": 811,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "node:apps/desktop/tests/player-resources-model.test.ts": {
+      "durationMs": 617,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "node:apps/desktop/tests/prepared-live-batch.test.ts": {
+      "durationMs": 425,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "node:apps/desktop/tests/public-errors.test.ts": {
+      "durationMs": 744,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "node:apps/desktop/tests/rolling-log.test.ts": {
+      "durationMs": 396,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/rule-family.test.ts": {
+      "durationMs": 498,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/save-session.test.ts": {
+      "durationMs": 402,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "node:apps/desktop/tests/scroll-defaults.test.ts": {
+      "durationMs": 365,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "node:apps/desktop/tests/scroll-effect-labels.test.ts": {
+      "durationMs": 691,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/scroll-route-ui.test.ts": {
+      "durationMs": 370,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "node:apps/desktop/tests/scroll-value-classification.test.ts": {
+      "durationMs": 294,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "node:apps/desktop/tests/search-policy.test.ts": {
+      "durationMs": 546,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "node:apps/desktop/tests/shura-jade-model.test.ts": {
+      "durationMs": 3058,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "node:apps/desktop/tests/skill-capacity.test.ts": {
+      "durationMs": 19217,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "node:apps/desktop/tests/startup-problems.test.ts": {
+      "durationMs": 496,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "node:apps/desktop/tests/startup-update-check.test.ts": {
+      "durationMs": 380,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/telemetry.test.ts": {
+      "durationMs": 298,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "node:apps/desktop/tests/title-progress-model.test.ts": {
+      "durationMs": 1259,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/update-prompt-deferral.test.ts": {
+      "durationMs": 371,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "node:apps/desktop/tests/wave-u4-equipment-ux.test.ts": {
+      "durationMs": 683,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "node:apps/desktop/tests/weapon-skill-row.test.ts": {
+      "durationMs": 511,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "node:apps/desktop/tests/workshop-safety.test.ts": {
+      "durationMs": 290,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "rust-static:data": {
+      "durationMs": 15455,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "rust-static:domain": {
+      "durationMs": 6733,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "rust-static:launcher": {
+      "durationMs": 16235,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "rust-static:pc30001": {
+      "durationMs": 6340,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "rust-static:protected": {
+      "durationMs": 25168,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "rust-static:runtime": {
+      "durationMs": 10380,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "rust-static:save": {
+      "durationMs": 5021,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "rust-static:tauri": {
+      "durationMs": 124638,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "rust-static:worker": {
+      "durationMs": 58264,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "rust-test:data": {
+      "durationMs": 59211,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "rust-test:domain": {
+      "durationMs": 8276,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
     },
     "rust-test:launcher": {
-      "durationMs": 12244,
-      "basis": "current Windows task receipts in provenance.rustTests"
+      "durationMs": 17821,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
+    },
+    "rust-test:pc30001": {
+      "durationMs": 20070,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "rust-test:protected": {
+      "durationMs": 454598,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "rust-test:runtime": {
+      "durationMs": 82638,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "rust-test:save": {
+      "durationMs": 165388,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "rust-test:tauri": {
+      "durationMs": 253013,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "rust-test:worker": {
+      "durationMs": 85681,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "static:build": {
+      "durationMs": 1003,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "static:generated": {
+      "durationMs": 2900,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51936053081)"
+    },
+    "static:lint": {
+      "durationMs": 15563,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "static:quality": {
+      "durationMs": 1853,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51912314106)"
+    },
+    "static:types": {
+      "durationMs": 11615,
+      "basis": "max successful Windows CI receipt across 3 normal-full runs (peak run 51937664234)"
     }
   }
 }

@@ -31,11 +31,15 @@ Release preparation/promotion is unchanged.
   as NotApplicable rather than test passes.
 
 The `rust-test:save` and `rust-test:protected` tasks pass
-`--config profile.test.package.nioh3-save.opt-level=2` to `cargo test`.
+`profile.test.package.<dep>.opt-level=2` for `nioh3-save`, `nioh3-domain`,
+`nioh3-pc30001`, `nioh3-data`, `nioh3-worker`, `sha2`, `flate2`, and
+`miniz_oxide` to `cargo test`. Root crates keep default `opt-level=0` with full
+`debug_assertions` and overflow checks. On `seeded_replay_audit` alone, adding
+the extra hot dependencies cut runtime from `247.54 s` to `158.47 s` (`-36%`).
 These tasks use the existing Cargo cache policy and
 the complete test inventory. The [Windows cold/warm benchmark](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/44831602263)
 and the [full PR validation](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/44831331523)
-record the evidence for the protected task.
+record the original `nioh3-save` evidence for the protected task.
 
 ## Commands
 

@@ -1,6 +1,11 @@
 #Requires -Version 7
 # Check the real models and require named counterexamples from each declared faulty variant.
-param([string]$Evidence = $env:NIOH3_QUALITY_EVIDENCE, [string]$Java = 'java', [string[]]$Model = @())
+param(
+    [string]$Evidence = $env:NIOH3_QUALITY_EVIDENCE,
+    [string]$Java = 'java',
+    [string[]]$Model = @(),
+    [int]$MaxParallel = 0
+)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 # The release tag can point to a replacement JAR. Pin the ID and digest of
@@ -30,35 +35,27 @@ if (-not (Test-Path -LiteralPath $jar)) {
 if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash -ne $sha256) { throw 'tla2tools.jar does not match the pinned digest' }
 $run = Join-Path $cache ('check-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $run | Out-Null
-$results = [System.Collections.Generic.List[object]]::new()
-function Check-Model($Spec, [string]$Name, [string]$Config, [string]$Expected) {
-    $directory = Join-Path $run ($Spec.BaseName + '-' + $Name)
-    New-Item -ItemType Directory -Path $directory | Out-Null
-    # TLC counterexample helpers, when emitted, stay in this run's build directory.
-    Copy-Item -LiteralPath $Spec.FullName -Destination (Join-Path $directory $Spec.Name)
-    $configPath = Join-Path $directory ($Spec.BaseName + '.cfg')
-    [IO.File]::WriteAllText($configPath, $Config)
-    Push-Location -LiteralPath $directory
-    try {
-        $lines = @(& $Java -XX:+UseParallelGC -cp $jar tlc2.TLC -metadir (Join-Path $directory 'states') -cleanup -config $configPath $Spec.Name 2>&1 | ForEach-Object { "$_" })
-        $code = $LASTEXITCODE
-    } finally { Pop-Location }
-    $text = $lines -join "`n"
-    $log = Join-Path $Evidence ($Spec.BaseName + '-' + $Name + '.log')
-    [IO.File]::WriteAllText($log, $text + "`n")
-    $pass = if ($Expected) { $code -eq 12 -and [regex]::IsMatch($text, '(?m)^Error: ' + [regex]::Escape($Expected) + '\.?\s*$') } else { $code -eq 0 -and $text.Contains('No error has been found.', [StringComparison]::Ordinal) }
-    $savedConfig = Join-Path $Evidence ($Spec.BaseName + '-' + $Name + '.cfg')
-    Copy-Item -LiteralPath $configPath -Destination $savedConfig
-    $results.Add([pscustomobject]@{model=$Spec.BaseName;case=$Name;expected=$Expected;exitCode=$code;pass=$pass;log=$log;configuration=$savedConfig})
-    "{0}/{1}: pass={2}, exit={3}{4}" -f $Spec.BaseName,$Name,$pass,$code,$(if($Expected){"; required $Expected"}else{''})
-}
+
 $specs = @(Get-ChildItem (Join-Path $PSScriptRoot '../spec') -Recurse -Filter *.tla | Sort-Object FullName)
 foreach ($name in $Model) {
     if ($name -notin $specs.BaseName) { throw "Unknown model: $name" }
 }
+
+# Build and validate the complete case list serially so missing files or bad
+# control overrides fail closed before spawning any JVM.
+$jobs = [System.Collections.Generic.List[object]]::new()
+$index = 0
 foreach ($spec in $specs | Where-Object { $Model.Count -eq 0 -or $_.BaseName -in $Model }) {
     $configuration = Get-Content -LiteralPath (Join-Path $spec.DirectoryName ($spec.BaseName + '.cfg')) -Raw
-    Check-Model $spec 'correct' $configuration ''
+    $jobs.Add([pscustomobject]@{
+        Index        = $index++
+        SpecFullName = $spec.FullName
+        SpecName     = $spec.Name
+        SpecBaseName = $spec.BaseName
+        Name         = 'correct'
+        Config       = $configuration
+        Expected     = ''
+    })
     $controls = Join-Path $spec.DirectoryName ($spec.BaseName + '.negative.json')
     if (-not (Test-Path -LiteralPath $controls)) { throw "Model has no declared negative control: $($spec.FullName)" }
     foreach ($control in @(Get-Content -LiteralPath $controls -Raw | ConvertFrom-Json)) {
@@ -69,8 +66,101 @@ foreach ($spec in $specs | Where-Object { $Model.Count -eq 0 -or $_.BaseName -in
             $replacement = if ($property.Value) { 'TRUE' } else { 'FALSE' }
             $faulty = [regex]::Replace($faulty,$pattern,('`${1}' + $replacement).Replace('`',''))
         }
-        Check-Model $spec $control.name $faulty $control.expected
+        $jobs.Add([pscustomobject]@{
+            Index        = $index++
+            SpecFullName = $spec.FullName
+            SpecName     = $spec.Name
+            SpecBaseName = $spec.BaseName
+            Name         = [string]$control.name
+            Config       = $faulty
+            Expected     = [string]$control.expected
+        })
     }
+}
+
+$throttle = if ($MaxParallel -gt 0) {
+    $MaxParallel
+} else {
+    [Math]::Min(4, [Math]::Max(1, [Environment]::ProcessorCount))
+}
+
+# Each case runs in an isolated working directory and metadir via
+# ProcessStartInfo.WorkingDirectory (never Set-Location inside parallel
+# runspaces, because Windows process CWD is process-wide).
+$rawResults = @($jobs | ForEach-Object -Parallel {
+    $job = $_
+    $directory = Join-Path $using:run ($job.SpecBaseName + '-' + $job.Name)
+    New-Item -ItemType Directory -Path $directory | Out-Null
+    Copy-Item -LiteralPath $job.SpecFullName -Destination (Join-Path $directory $job.SpecName)
+    $configPath = Join-Path $directory ($job.SpecBaseName + '.cfg')
+    [IO.File]::WriteAllText($configPath, $job.Config)
+
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $using:Java
+    $psi.WorkingDirectory = $directory
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    foreach ($arg in @(
+        '-XX:+UseParallelGC',
+        '-Xmx1536m',
+        '-cp', $using:jar,
+        'tlc2.TLC',
+        '-metadir', (Join-Path $directory 'states'),
+        '-cleanup',
+        '-config', $configPath,
+        $job.SpecName
+    )) {
+        [void]$psi.ArgumentList.Add($arg)
+    }
+
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $psi
+    [void]$process.Start()
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
+    $process.WaitForExit()
+    $stdout = $stdoutTask.GetAwaiter().GetResult()
+    $stderr = $stderrTask.GetAwaiter().GetResult()
+    $code = $process.ExitCode
+    $process.Dispose()
+
+    $text = if ($stderr) { ($stdout + "`n" + $stderr).TrimEnd("`r", "`n") } else { $stdout.TrimEnd("`r", "`n") }
+    $log = Join-Path $using:Evidence ($job.SpecBaseName + '-' + $job.Name + '.log')
+    [IO.File]::WriteAllText($log, $text + "`n")
+    $pass = if ($job.Expected) {
+        $code -eq 12 -and [regex]::IsMatch($text, '(?m)^Error: ' + [regex]::Escape($job.Expected) + '\.?\s*$')
+    } else {
+        $code -eq 0 -and $text.Contains('No error has been found.', [StringComparison]::Ordinal)
+    }
+    $savedConfig = Join-Path $using:Evidence ($job.SpecBaseName + '-' + $job.Name + '.cfg')
+    Copy-Item -LiteralPath $configPath -Destination $savedConfig
+    [pscustomobject]@{
+        Index         = $job.Index
+        model         = $job.SpecBaseName
+        case          = $job.Name
+        expected      = $job.Expected
+        exitCode      = $code
+        pass          = $pass
+        log           = $log
+        configuration = $savedConfig
+    }
+} -ThrottleLimit $throttle)
+
+$ordered = @($rawResults | Sort-Object Index)
+$results = [System.Collections.Generic.List[object]]::new($ordered.Count)
+foreach ($item in $ordered) {
+    "{0}/{1}: pass={2}, exit={3}{4}" -f $item.model,$item.case,$item.pass,$item.exitCode,$(if($item.expected){"; required $($item.expected)"}else{''})
+    $results.Add([pscustomobject]@{
+        model         = $item.model
+        case          = $item.case
+        expected      = $item.expected
+        exitCode      = $item.exitCode
+        pass          = $item.pass
+        log           = $item.log
+        configuration = $item.configuration
+    })
 }
 $results | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Evidence 'model-controls.json')
 if ($results.pass -contains $false) { exit 1 }

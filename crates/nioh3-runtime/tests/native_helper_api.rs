@@ -161,6 +161,15 @@ impl Helper {
         let _ = self.stdin.flush();
         let _ = self.child.wait();
     }
+
+    fn quit_status(&mut self) -> Result<std::process::ExitStatus, RuntimeError> {
+        let _ = self.stdin.write_all(b"quit\n");
+        let _ = self.stdin.flush();
+        self.child.wait().map_err(|error| RuntimeError::Io {
+            path: "helper process".to_string(),
+            detail: error.to_string(),
+        })
+    }
 }
 
 impl Drop for Helper {
@@ -235,7 +244,11 @@ fn the_real_oracle_path_runs_a_batch_and_reads_it_back() -> Result<(), RuntimeEr
         );
     }
     oracle.close();
-    helper.quit();
+    let status = helper.quit_status()?;
+    assert!(
+        status.success(),
+        "helper process should remain healthy and exit cleanly after timed-out oracle retirement: {status}"
+    );
     Ok(())
 }
 
@@ -273,7 +286,11 @@ fn a_timed_out_oracle_call_is_retired_before_more_work() -> Result<(), RuntimeEr
         "retirement completes when the thread exit is observed"
     );
     oracle.close();
-    helper.quit();
+    let status = helper.quit_status()?;
+    assert!(
+        status.success(),
+        "helper process should remain healthy and exit cleanly after timed-out oracle retirement: {status}"
+    );
     Ok(())
 }
 

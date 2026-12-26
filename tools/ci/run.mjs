@@ -113,9 +113,21 @@ export function executeTask(root, task, out, context) {
       if (task.manifest.startsWith('apps/tauri/')) mkdirSync(resolve(root, 'apps/tauri/dist'), {recursive: true});
       cargo(['fetch', '--locked', '--manifest-path', task.manifest]);
       cargo(['test', '--locked', '--offline', '--manifest-path', task.manifest, ...task.testFeatures,
-        // The save and protected tests spend most of their time in the save codec.
+        // The save and protected tests spend most of their time in save codec,
+        // crypto/deflate, and domain/replay dependencies. Keep root crates at
+        // default opt-level=0 with full debug_assertions and overflow checks.
         ...(['rust-test:save', 'rust-test:protected'].includes(task.id)
-          ? ['--config', 'profile.test.package.nioh3-save.opt-level=2'] : []),
+          ? [
+              '--config', 'profile.test.package.nioh3-save.opt-level=2',
+              '--config', 'profile.test.package.nioh3-domain.opt-level=2',
+              '--config', 'profile.test.package.nioh3-pc30001.opt-level=2',
+              '--config', 'profile.test.package.nioh3-data.opt-level=2',
+              '--config', 'profile.test.package.nioh3-worker.opt-level=2',
+              '--config', 'profile.test.package.sha2.opt-level=2',
+              '--config', 'profile.test.package.flate2.opt-level=2',
+              '--config', 'profile.test.package.miniz_oxide.opt-level=2',
+            ]
+          : []),
       ]);
       break;
     case 'rust-static':
