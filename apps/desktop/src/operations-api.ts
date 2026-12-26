@@ -77,6 +77,23 @@ export type ProtectedResult = LoadoutJob | LoadoutResults[LoadoutMethod] | Title
   | { equipment_unlock: EquipmentUnlockResult };
 
 // The renderer cannot register arbitrary paths, obtain templates, or submit raw records.
+export type CustomEncounter = {
+  version: 1;
+  revision: 1 | 2;
+  difficulty: 1 | 2 | 3 | 4;
+} & ({
+  waves: number[][];
+  enemy_levels?: (number | null)[];
+  growth?: "native" | "full";
+  all_wraith?: boolean;
+  spawn_interval?: number;
+  skip_wait?: boolean;
+  recommended_level?: number;
+} | { waves?: never; recommended_level: number });
+export type TemporaryProfile = ProtectedParams<'runtime.start_override'>['profile'] & {
+  revision?: 1 | 2;
+  encounter?: CustomEncounter;
+};
 export type PublicOperation =
   | LoadoutOperation
   | AffixOperation
@@ -135,7 +152,7 @@ export type PublicOperation =
   | { method: 'runtime.live_add_status'; params: ProtectedParams<'runtime.live_add_status'> }
   | { method: 'runtime.live_add_recover'; params: ProtectedParams<'runtime.live_add_recover'> }
   | { method: 'runtime.live_add_cancel'; params: ProtectedParams<'runtime.live_add_cancel'> }
-  | { method: 'runtime.start_override'; params: ProtectedParams<'runtime.start_override'> }
+  | { method: 'runtime.start_override'; params: {profile: TemporaryProfile} }
   | { method: 'runtime.stop_override'; params: ProtectedParams<'runtime.stop_override'> };
 export interface OperationsApi {
   prepareCount(params: ProtectedParams<'save.count_edit_source'> & {new_count:number}):Promise<ProtectedResult>;

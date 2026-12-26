@@ -25,6 +25,8 @@ pub mod catalog;
 pub mod compatibility;
 pub mod composition;
 pub mod contract;
+#[cfg(any(windows, test))]
+mod encounter;
 mod equipment_batch;
 pub mod equipment_rules;
 pub mod equipment_seeds;

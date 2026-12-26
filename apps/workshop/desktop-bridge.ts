@@ -325,6 +325,7 @@ export function candidateSample(
     enemyKeys:
       enemyOccurrences?.map((occurrence) => occurrence.lookupKey) ||
       auxiliary?.enemy_groups.flatMap((g) => g.map((e) => e.lookup_key)) || [],
+    enemyWaves: auxiliary?.enemy_groups.map((group) => group.map((enemy) => enemy.lookup_key)),
     enemySlotKeys:
       auxiliary?.enemy_groups
         .map((g) => g[0]?.lookup_key)

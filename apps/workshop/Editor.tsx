@@ -1,8 +1,12 @@
 import {readValues as queuedValues} from "./equipment-reads";
-import {resourceEpoch} from "../tauri/pc30001-data";
+import { encounterEnemies, resourceEpoch } from "../tauri/pc30001-data";
+import type { TemporaryProfile } from "../desktop/src/operations-api";
+import { ChallengeSummary, EncounterComposer } from "./EncounterComposer";
+import { confirmedOverride, encounterRequest, initialChallenge, type ChallengeDraft } from "./encounter-model";
 import {installedPool, type Pool} from "./installed-catalog";
 import { installedEffects, pc30001, scrollTitle } from "../tauri/pc30001-data";
 import { sameSnapshot } from "../desktop/src/save-session";
+import { deletionSelection, type DeleteSelection, type ScrollReview } from "./scroll-review";
 import { Notice } from "./Notice";
 import {CountEditor} from "./CountEditor";
 import {ScrollCompletion} from "./ScrollCompletion";
@@ -153,13 +157,23 @@ type Temporary = {
   terrain: string;
   rules: number[];
   enemyEnabled?: boolean;
-  terrainEnabled?: boolean;
+  seed: number;
+  ng: number;
+  challenge: ChallengeDraft;
+  previewMatches: boolean;
+  encounterReady: boolean;
+  challengeRules?: boolean;
   rulesEnabled?: boolean;
 };
 function temporaryFromSample(s: Sample): Temporary {
   return {
     enemies: [...s.enemySlotKeys],
     originalEnemies: [...s.enemySlotKeys],
+    seed: Number(s.seed),
+    ng: s.playthrough || 3,
+    challenge: initialChallenge(s.enemyWaves, encounterEnemies),
+    previewMatches: s.previewMatches === true,
+    encounterReady: s.encounterReady === true,
     capacity: s.capacity,
     terrain:s.terrainId ||
       data.terrains.find(
@@ -220,6 +234,15 @@ function fromSample(s: Sample): Draft {
     }),
   };
 }
+function DeleteTargets({ selection, lockedOnly = false }: { selection: DeleteSelection; lockedOnly?: boolean }) {
+  return <ul className="delete-targets" tabIndex={0}>
+    {selection.targets.filter(t => !lockedOnly || t.locked).map(t => <li key={t.slot}>
+      {t.locked && <strong>保护</strong>}
+      {localizeFormat("栏位 {slot} · 绘卷 ID {seed}", { slot: t.slot + 1, seed: t.seed })}
+    </li>)}
+  </ul>;
+}
+
 // Keep the inventory sidebar synchronized with completed save reads. Only a
 // visible editor owns detail enrichment, draft controls and effect pickers.
 const EditorView = React.memo(function EditorView({render}: {visible:boolean; snapshot?:string; render:()=>React.ReactNode}) {
@@ -232,10 +255,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
   }, []);
   const [saveState, setSaveState] = useState(() => saveSession?.getSnapshot());
   const [writeMode, setWriteModeRaw] = useState<WriteMode>(storedWriteMode);
-  const [livePlan, setLivePlan] = useState<{ operation_id: string; plan_digest: string } | null>(null);
-  const [reviewedPlan, setReviewedPlan] = useState<string | null>(null),
-    [saveStateConfirmed, setSaveStateConfirmed] = useState(false),
-    [backendBusy, setBackendBusy] = useState(false);
+  const [backendBusy, setBackendBusy] = useState(false);
   const [effectScope, setEffectScopeRaw] = useState<EffectScope>(storedEffectScope);
   function setEffectScope(next: EffectScope) {
     setEffectScopeRaw(next);
@@ -249,15 +269,16 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
   // preview, which has no save, keeps its stars locally.
   const localPins = usePinned("scroll");
   const isFavorite = (s: Sample) => (desktop ? !!s.saveEntry?.favorite : localPins.has(scrollKey(s)));
-  const [deleteLockedPrompt, setDeleteLockedPrompt] = useState(0);
-  const [deleteLockedConfirmed, setDeleteLockedConfirmed] = useState(false);
-  useEffect(() => {
-    if (deleteLockedConfirmed) void prepareDelete();
-  }, [deleteLockedConfirmed]);
+  const [deleteWarning, setDeleteWarning] = useState<DeleteSelection | null>(null);
+  const deleteEpoch = useRef(0);
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const activeRead = useRef(0);
+  const [readingEncounter,setReadingEncounter] = useState(false);
   const [deleteSlots, setDeleteSlots] = useState<number[]>([]);
-  useEffect(() => setDeleteSlots([]), [saveState?.inventory?.snapshot_id]);
+  useEffect(() => {
+    deleteEpoch.current++;
+    setDeleteSlots([]);
+  }, [saveState?.inventory]);
   useEffect(
     () =>
       saveSession?.subscribe(() => setSaveState(saveSession!.getSnapshot())),
@@ -282,9 +303,27 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     saveState?.inventory?.source_sha256,
     saveState?.inventory?.snapshot_id,
   ]);
-  const [message, setMessage] = useState(""),
-    [review, setReview] = useState(false),
-    [pending, setPending] = useState<Sample | null>(null);
+  const [feedback, setFeedback] = useState<{ text: string; previousStopped?: true }>({text:""});
+  const setMessage = (text: string) => setFeedback({text});
+  const message = feedback.text;
+  const editorNotice = <>
+    {feedback.previousStopped && <Notice tone="warning" className="editor-replacement"
+      text="上一次临时修改已停止。新修改尚未确认，请检查生效状态。" />}
+    <Notice text={message} className="editor-notice" />
+  </>;
+  const [prepared, setReview] = useState<ScrollReview | null>(null);
+  const [pending, setPending] = useState<Sample | null>(null);
+  const saveReview = prepared?.kind === "edit" || prepared?.kind === "delete" ? prepared : null;
+  const ownedId = saveReview?.planId, ownedSnapshot = saveReview?.snapshotId;
+  const currentPlan = saveState?.pendingDiscard ? null : saveState?.plan?.plan_id;
+  const review = saveReview && ownedId !== currentPlan ? null : prepared;
+  useEffect(() => {
+    if (ownedId && ownedId !== currentPlan) setReview(null);
+  }, [ownedId, currentPlan]);
+  useEffect(() => () => {
+    if (ownedId && ownedSnapshot && !saveSession?.getSnapshot().busy)
+      void saveSession?.discardIfOwned(ownedId, ownedSnapshot).catch(error => setMessage(errorText(error)));
+  }, [ownedId, ownedSnapshot]);
   // The confirmation lives in the side panel; bring it into view whenever a
   // reviewed plan opens it, so a successful check is never invisible.
   const reviewPrompt = useRef<HTMLDivElement>(null);
@@ -317,10 +356,9 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     return overlay ?? fromSample(sample);
   }
   useEffect(() => {
-    setReview(false);
-    setReviewedPlan(null);
-    setLivePlan(null);
-    setSaveStateConfirmed(false);
+    setReview(null);
+    setDeleteWarning(null);
+    deleteEpoch.current++;
   }, [draft, writeMode]);
   function setWriteMode(next: WriteMode) {
     if (next === writeMode) return;
@@ -359,7 +397,15 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
   const [temporary, setTemporaryRaw] = useState<Temporary>(() =>
     temporaryFromSample(current),
   );
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const temporaryRef = useRef(temporary);
+  temporaryRef.current = temporary;
+  const canCustomize = desktop && pc30001 && !!current.saveEntry && !!current.revision && encounterEnemies.size > 0;
+  const custom = temporary.challenge.kind === "challenge";
+  const rulesEnabled = custom ? !!temporary.challengeRules : temporary.rulesEnabled !== false;
   function setTemporary(next: Temporary) {
+    if (custom || next.challenge.kind === "challenge") setMessage("");
     setUndoStack((stack) => [...stack, { draft, temporary }].slice(-100));
     setRedoStack([]);
     setTemporaryRaw(next);
@@ -375,14 +421,10 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     displayedInventory.current = undefined;
     appliedOwner.current = undefined;
     setPending(null);
-    setReview(false);
-    setReviewedPlan(null);
-    setLivePlan(null);
-    setSaveStateConfirmed(false);
+    setReview(null);
+    setDeleteWarning(null);
     setUndoStack([]);
     setRedoStack([]);
-    setDeleteLockedPrompt(0);
-    setDeleteLockedConfirmed(false);
     if (!visible) return;
     displayedInventory.current = saveState?.inventory;
     appliedOwner.current = saveState?.selected?.save_id;
@@ -441,6 +483,16 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
       ? "正在读取新绘卷 ID 的副本内容…"
       : "正在读取副本内容…";
   const changed = JSON.stringify(draft) !== JSON.stringify(saved);
+  const keepDraft = changed || custom || (canCustomize && JSON.stringify(temporary.challenge) !==
+    JSON.stringify(initialChallenge(current.enemyWaves, encounterEnemies)));
+  const currentEntry = (s: Sample) => current.saveEntry
+    ? current.saveEntry.slot_index === s.saveEntry?.slot_index
+    : current.seed === s.seed;
+  function selectEntry(s: Sample) {
+    if (backendBusy || (currentEntry(s) && keepDraft)) return;
+    if (keepDraft) setPending(s);
+    else choose(s);
+  }
   const fields: [keyof Omit<Draft, "slots" | "locked" | "favorite">, string][] = [
     ["seed", "绘卷 ID（种子）"],
     ["ng", "周目"],
@@ -457,6 +509,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
       ),
     });
   function choose(s: Sample) {
+    if (custom) setMessage("");
     setCurrent(s);
     const next = baselineFor(s);
     setSaved(next);
@@ -465,20 +518,23 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     setRedoStack([]);
     setTemporaryRaw(temporaryFromSample(s));
     setPending(null);
-    setReview(false);
+    setReview(null);
     if (desktop) {
       const read = ++activeRead.current;
+      setReadingEncounter(true);
       void enrichEntry(s)
         .then((enriched) => {
           if (activeRead.current !== read) return;
           setCurrent(enriched);
           setTemporaryRaw(temporaryFromSample(enriched));
         })
-        .catch((e) => { if (activeRead.current === read) setMessage(errorText(e)); });
+        .catch((e) => { if (activeRead.current === read) setMessage(errorText(e)); })
+        .finally(() => { if (activeRead.current === read) setReadingEncounter(false); });
     }
   }
   async function validate() {
     const identity = draftIdentity.current;
+    setDeleteWarning(null);
     setMessage("正在核对修改…");
     try {
       toRecordTransferCount(Number(draft.transfers));
@@ -589,17 +645,17 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
           if (plan.state !== "prepared") throw Error(plan.error || "核对失败，请重新读取后再试。");
           if (identity !== draftIdentity.current)
             throw Error("内容已改变，请重新核对修改。");
-          setLivePlan({ operation_id: plan.operation_id, plan_digest: plan.plan_digest });
+          setReview({kind:"live", operation:{ operation_id: plan.operation_id, plan_digest: plan.plan_digest }});
         } else {
           setMessage("正在生成写入计划…");
           const plan = await saveSession!.prepareEdit([edit], source);
-          if (identity !== draftIdentity.current)
+          if (identity !== draftIdentity.current) {
+            await saveSession!.discardIfOwned(plan.plan_id, source.snapshot_id);
             throw Error("内容已改变，请重新核对修改。");
-          setReviewedPlan(plan.plan_id);
-          setSaveStateConfirmed(false);
+          }
+          setReview({kind:"edit", planId:plan.plan_id, snapshotId:source.snapshot_id, confirmed:false});
         }
-      }
-      setReview(true);
+      } else setReview({kind:"preview"});
       setMessage(
         desktop
           ? writeMode === "live"
@@ -610,13 +666,14 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     } catch (e) {
       // Backend failures reject with plain strings; never leave the status
       // line blank, or the button looks like it did nothing.
-      setReview(false);
+      setReview(null);
       setMessage(errorText(e, "核对失败，也没有返回原因；请导出反馈文件发给开发者。"));
     } finally {
       setBackendBusy(false);
     }
   }
   async function previewDraft() {
+    const identity = draftIdentity.current;
     setBackendBusy(true);
     try {
       const seed = Number(draft.seed),
@@ -636,7 +693,31 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
         playthrough: ng,
         rarity:pc30001 ? Number(draft.rarity) : current.rarity,
       });
-      setTemporary(temporaryFromSample(sample));
+      requireCurrentRecord();
+      if (identity !== draftIdentity.current || temporaryRef.current !== temporary) throw Error("SAVE_VIEW_STALE");
+      const loaded = temporaryFromSample(sample);
+      if (pc30001 && !loaded.previewMatches) throw Error("副本预览与绘卷不匹配，请核对绘卷 ID 和周目。");
+      // Previewing the same target is a read. Only Reset discards the other mode's draft.
+      if (pc30001 && temporary.previewMatches && temporary.seed === seed && temporary.ng === ng) {
+        loaded.challenge = temporary.challenge;
+        loaded.challengeRules = temporary.challengeRules;
+        loaded.rulesEnabled = temporary.rulesEnabled;
+        loaded.enemyEnabled = temporary.enemyEnabled;
+        loaded.enemies = temporary.enemies;
+        loaded.rules = temporary.rules;
+        loaded.capacityEnabled = temporary.capacityEnabled;
+        loaded.capacity = temporary.capacity;
+      } else if (custom) {
+        if (!loaded.encounterReady) throw Error("副本预览与绘卷不匹配，请核对绘卷 ID 和周目。");
+        loaded.challenge = temporary.challenge;
+        loaded.challengeRules = temporary.challengeRules;
+        if (temporary.challengeRules) loaded.rules = temporary.rules;
+        if (temporary.capacityEnabled) {
+          loaded.capacityEnabled = true;
+          loaded.capacity = temporary.capacity;
+        }
+      }
+      setTemporary(loaded);
       setMessage("已预览当前种子的副本内容。");
     } catch (e) {
       setMessage(errorText(e));
@@ -645,17 +726,20 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     }
   }
   async function inspectTemporary() {
+    setBackendBusy(true);
     try {
-      const result = await window.operations.execute({
-        method: "runtime.status",
-        params: {},
-      });
-      if (result && "override_state" in result)
-        setMessage(
-          `临时修改：${({ stopped: "未开启", armed_no_hit: "等待打开绘卷", applied_hit: "已生效", unknown: "状态待核对" } as Record<string, string>)[result.override_state] || result.override_state} · 触发 ${result.hit_count} 次 · 待完成调用 ${result.pending_remote_calls}`,
-        );
+      const result = await window.operations.execute({ method: "runtime.status", params: {} });
+      if (!result || !("override_state" in result)) throw Error("状态待核对");
+      // Inspection is descriptive. Only confirmedOverride can authorize a replacement.
+      const labels = {stopped:"未开启", armed_no_hit:"等待触发", applied_hit:"已触发", unknown:"状态待核对"};
+      const label = result.error !== null ? labels.unknown : labels[result.override_state] ?? labels.unknown;
+      setMessage(localizeFormat("临时修改：{state} · 触发 {hits} 次 · 待完成调用 {pending}", {
+        state: localize(label), hits: result.hit_count, pending: result.pending_remote_calls,
+      }));
     } catch (e) {
       setMessage(errorText(e));
+    } finally {
+      setBackendBusy(false);
     }
   }
   const [,refreshValues]=useState(0);
@@ -796,10 +880,8 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
   ];
   /** Favouriting also protects, as the game does; removing it keeps protection. */
   function toggleMark(s: Sample, mark: "locked" | "favorite") {
-    const isCurrent = current.saveEntry
-      ? current.saveEntry.slot_index === s.saveEntry?.slot_index
-      : current.seed === s.seed;
-    if (!isCurrent && changed) {
+    const isCurrent = currentEntry(s);
+    if (!isCurrent && keepDraft) {
       setPending(s);
       return;
     }
@@ -817,8 +899,12 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
   }
   /** Select the scroll under the in-game inventory cursor. */
   async function locateSelected() {
+    const identity = draftIdentity.current;
+    const read = activeRead.current;
     try {
       const result = await window.operations.execute({ method: "runtime.menu_selection", params: {} });
+      if (!visibleRef.current || read !== activeRead.current || identity !== draftIdentity.current ||
+          temporaryRef.current !== temporary || !ownsCurrentRecord(saveSession?.getSnapshot().inventory)) return;
       if (!result || !("menu_open" in result)) throw Error("没有读到游戏里的选中物品，请确认游戏正在运行后再试。");
       if (!result.menu_open)
         return setMessage("游戏里的背包没有打开：请在游戏里打开背包，把光标停在一张绘卷上，再点“定位游戏里选中的绘卷”。");
@@ -831,8 +917,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
         return setMessage("游戏里选中的这张绘卷还没有存进存档：请在游戏里存档（例如在神社休息）后点“重新读取”，再定位一次。");
       setFind("");
       setPinnedOnly(false);
-      if (changed) setPending(entry);
-      else choose(entry);
+      selectEntry(entry);
       setMessage("已定位到游戏里选中的绘卷（栏位 " + (result.slot_index + 1) + "）。");
       requestAnimationFrame(() =>
         document.querySelector(".inventory-item.is-located")?.scrollIntoView({ block: "nearest" }),
@@ -842,70 +927,76 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     }
   }
   async function applyTemporary() {
+    let previousStopped = false;
+    const identity = draftIdentity.current;
+    const epoch = resourceEpoch;
+    const requireFresh = () => {
+      requireCurrentRecord();
+      if (!visibleRef.current || identity !== draftIdentity.current || temporaryRef.current !== temporary || epoch !== resourceEpoch)
+        throw Error("SAVE_VIEW_STALE");
+    };
     setBackendBusy(true);
     try {
-      if (
-        temporary.capacityEnabled &&
-        (!Number.isInteger(temporary.capacity) ||
-          temporary.capacity < 1 ||
-          temporary.capacity > 7)
-      )
+      requireFresh();
+      if (temporary.capacityEnabled && (!Number.isInteger(temporary.capacity) ||
+          temporary.capacity < 1 || temporary.capacity > 7))
         throw Error("挑战次数上限应为 1–7。");
       if (!current.saveEntry) throw Error("请先读取存档绘卷。");
-      if (temporary.enemyEnabled !== false && !temporary.enemies.length)
+      const seed = Number(draft.seed);
+      if (!draft.seed.trim() || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
+        throw Error("请输入有效的绘卷 ID 和周目。");
+      const usesPreview = custom || temporary.enemyEnabled !== false || rulesEnabled;
+      if ((custom && (!canCustomize || !temporary.encounterReady)) ||
+          (pc30001 && usesPreview && (readingEncounter || !temporary.previewMatches)))
+        throw Error("副本预览与绘卷不匹配，请核对绘卷 ID 和周目。");
+      if (pc30001 && usesPreview && (temporary.seed !== seed || temporary.ng !== ng))
+        throw Error("绘卷 ID 或周目已变化，请先按当前种子预览副本。");
+      const encounter = encounterRequest(temporary.challenge, current.revision, ng, encounterEnemies);
+      const replaceEnemies = !encounter && temporary.enemyEnabled !== false;
+      if (replaceEnemies && !temporary.enemies.length)
         throw Error("请先等待副本内容读取完成。");
-      const terrain = (data.runtimeTerrains as Record<string, number>)[
-        temporary.terrain
-      ];
-      if (temporary.terrainEnabled !== false && terrain === undefined)
-        throw Error("请选择有效地形。");
-      // Applying again replaces the active change: the backend only starts
-      // from a stopped override, so stop the current one first. A stop that
-      // cannot be confirmed fails here and nothing new is applied.
-      const status = await window.operations.execute({
-        method: "runtime.status",
-        params: {},
+      if (!encounter && !replaceEnemies && !rulesEnabled && !temporary.capacityEnabled)
+        throw Error("请至少选择一项临时修改。");
+      const profile: TemporaryProfile = {
+        seed,
+        ...(pc30001 && current.revision ? {revision: current.revision} : {}),
+        ...(encounter ? {encounter} : {}),
+        enemy_keys: (replaceEnemies ? temporary.enemies : []) as TemporaryProfile["enemy_keys"],
+        special_rule_keys: rulesEnabled ? (temporary.rules as [number,number,number]) : null,
+        terrain_value: null,
+        challenge_capacity: temporary.capacityEnabled ? temporary.capacity : null,
+      };
+      // Recheck the exact record and draft at each side-effect boundary.
+      const status = await window.operations.execute({method:"runtime.status", params:{}});
+      requireFresh();
+      const replacing = confirmedOverride(status) !== "stopped";
+      if (replacing) {
+        const stopped = await runtimeObserver!.run(() => {
+          requireFresh();
+          return window.operations.execute({method:"runtime.stop_override", params:{}});
+        });
+        if (confirmedOverride(stopped) !== "stopped")
+          throw Error("请先停止临时修改，确认游戏状态后再试。");
+        previousStopped = true;
+      }
+      const started = await runtimeObserver!.run(() => {
+        requireFresh();
+        return window.operations.execute({method:"runtime.start_override", params:{profile}});
       });
-      const replacing =
-        !!status &&
-        "override_state" in status &&
-        status.override_state !== "stopped";
-      if (replacing)
-        await runtimeObserver!.run(() =>
-          window.operations.execute({
-            method: "runtime.stop_override",
-            params: {},
-          }),
-        );
-      await runtimeObserver!.run(() =>
-        window.operations.execute({
-          method: "runtime.start_override",
-          params: {
-            profile: {
-              seed: Number(draft.seed),
-              enemy_keys: (temporary.enemyEnabled === false
-                ? []
-                : temporary.enemies) as ProtectedParams<"runtime.start_override">["profile"]["enemy_keys"],
-              special_rule_keys:
-                temporary.rulesEnabled === false
-                  ? null
-                  : (temporary.rules as [number, number, number]),
-              terrain_value:
-                temporary.terrainEnabled === false ? null : terrain,
-              challenge_capacity: temporary.capacityEnabled
-                ? temporary.capacity
-                : null,
-            },
-          },
-        }),
-      );
-      setMessage(
-        replacing
+      if (confirmedOverride(started) === "stopped") throw Error("请先停止临时修改，确认游戏状态后再试。");
+      if (encounter && (!visibleRef.current || identity !== draftIdentity.current ||
+          temporaryRef.current !== temporary || epoch !== resourceEpoch || !ownsCurrentRecord(saveSession?.getSnapshot().inventory))) {
+        setMessage(localizeFormat("已为绘卷 ID {seed} 开启临时挑战。草稿已变化，请核对或停止修改。", {seed}));
+        return;
+      }
+      setMessage(encounter
+        ? localizeFormat("绘卷 ID {seed} 的挑战已就绪。进入对应绘卷即可触发。停止后退出任务即可恢复。", {seed})
+        : replacing
           ? "临时修改已更新为当前内容。停止修改后重新打开绘卷，或退出游戏即可恢复。"
-          : "临时修改已开启。停止修改后重新打开绘卷，或退出游戏即可恢复。",
-      );
+          : "临时修改已开启。停止修改后重新打开绘卷，或退出游戏即可恢复。");
     } catch (error) {
-      setMessage(errorText(error));
+      if (previousStopped) setFeedback({text:errorText(error),previousStopped:true});
+      else setMessage(errorText(error));
     } finally {
       setBackendBusy(false);
     }
@@ -913,13 +1004,14 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
   async function stopTemporary() {
     setBackendBusy(true);
     try {
-      await runtimeObserver!.run(() =>
+      const stopped = await runtimeObserver!.run(() =>
         window.operations.execute({
           method: "runtime.stop_override",
           params: {},
         }),
       );
-      setMessage("临时修改已停止。");
+      if (confirmedOverride(stopped) !== "stopped") throw Error("请先停止临时修改，确认游戏状态后再试。");
+      setMessage("临时修改已停止。已进入的挑战请退出任务后再核对。");
     } catch (error) {
       setMessage(errorText(error));
     } finally {
@@ -927,7 +1019,8 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     }
   }
   async function applyLive() {
-    if (!livePlan) return;
+    if (review?.kind !== "live") return;
+    const livePlan = review.operation;
     const identity = draftIdentity.current;
     const key = recordKey(current);
     setBackendBusy(true);
@@ -953,8 +1046,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
         );
       if (identity !== draftIdentity.current) return;
       requireCurrentRecord();
-      setReview(false);
-      setLivePlan(null);
+      setReview(null);
       if (result.state === "verified") {
         setSaved(structuredClone(draft));
         records.current[key] = structuredClone(draft);
@@ -972,20 +1064,26 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     }
   }
   async function applyReal() {
-    if (!reviewedPlan || !saveStateConfirmed) return;
+    if ((review?.kind !== "edit" && review?.kind !== "delete") || !review.confirmed || backendBusy) return;
     setBackendBusy(true);
     try {
-      requireCurrentRecord();
-      const receipt = await saveSession!.commit(reviewedPlan);
-      setReview(false);
-      setReviewedPlan(null);
+      const source = requireCurrentRecord();
+      if (source.snapshot_id !== review.snapshotId || (review.kind === "delete" &&
+          review.selection.identity !== deletionSelection(source, deleteSlots, current.saveEntry?.slot_index).identity)) {
+        setReview(null);
+        throw Error("SAVE_VIEW_STALE");
+      }
+      const receipt = await saveSession!.commit(review.planId);
+      setReview(null);
       // A warning never means "not written": do not invite a second write.
       setMessage(
         receipt.commit_status === "committed_with_warning"
           ? `修改已写入存档，但有警告：${receipt.warning || "请核对操作回执"}。请勿重复写入。`
           : receipt.commit_status === "committed"
             ? "修改已写入存档。"
-            : "写入结果尚未确认，请核对操作回执。",
+            : receipt.commit_status === "not_committed"
+              ? "已确认：上次写入没有写进存档，存档保持原样，已解锁。"
+              : "写入结果尚未确认，请核对操作回执。",
       );
       if (receipt.commit_status.startsWith("committed"))
         await saveSession!.refresh();
@@ -995,36 +1093,28 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
       setBackendBusy(false);
     }
   }
-  async function prepareDelete() {
-    try { requireCurrentRecord(); }
-    catch (error) { setMessage(errorText(error)); return; }
-    const targets = deleteSlots.length ? deleteSlots : current.saveEntry ? [current.saveEntry.slot_index] : [];
-    const locked = inventory.filter(
-      (s) => s.saveEntry && targets.includes(s.saveEntry.slot_index) && s.saveEntry.locked,
-    ).length;
-    if (locked && !deleteLockedConfirmed) {
-      setDeleteLockedPrompt(locked);
-      return;
-    }
-    setDeleteLockedPrompt(0);
-    setDeleteLockedConfirmed(false);
-    setBackendBusy(true);
+  async function prepareDelete(consent?: DeleteSelection) {
+    if (backendBusy || saveSession?.getSnapshot().busy) return;
+    const epoch = ++deleteEpoch.current;
+    const identity = draftIdentity.current;
+    setReview(null);
+    setDeleteWarning(null);
     try {
-      if (!current.saveEntry) return;
       const source = requireCurrentRecord();
-      const identity = draftIdentity.current;
-      const plan = await saveSession!.prepareDelete(
-        (deleteSlots.length ? deleteSlots : [current.saveEntry.slot_index]) as [
-          number,
-          ...number[],
-        ],
-        source,
-      );
-      if (identity !== draftIdentity.current) return;
-      setReviewedPlan(plan.plan_id);
-      setReview(true);
-      setSaveStateConfirmed(false);
-      setMessage(`将删除 ${deleteSlots.length || 1} 张绘卷，请核对后确认。`);
+      const selection = deletionSelection(source, deleteSlots, current.saveEntry?.slot_index);
+      if (selection.targets.some(t => t.locked) && consent?.identity !== selection.identity) {
+        setDeleteWarning(selection);
+        return;
+      }
+      setBackendBusy(true);
+      setMessage("");
+      const plan = await saveSession!.prepareDelete(selection.slots, source);
+      if (epoch !== deleteEpoch.current || identity !== draftIdentity.current ||
+          !ownsCurrentRecord(saveSession!.getSnapshot().inventory)) {
+        await saveSession!.discardIfOwned(plan.plan_id, source.snapshot_id);
+        return;
+      }
+      setReview({kind:"delete", selection, planId:plan.plan_id, snapshotId:source.snapshot_id, confirmed:false});
     } catch (error) {
       setMessage(errorText(error));
     } finally {
@@ -1058,8 +1148,9 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
                     aria-label={"选择删除栏位" + (s.saveEntry.slot_index + 1)}
                     checked={deleteSlots.includes(s.saveEntry.slot_index)}
                     onChange={(e) => {
-                      setReview(false);
-                      setReviewedPlan(null);
+                      deleteEpoch.current++;
+                      setReview(null);
+                      setDeleteWarning(null);
                       const slot = s.saveEntry!.slot_index;
                       setDeleteSlots(
                         e.target.checked
@@ -1079,7 +1170,8 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
                         ? "selected"
                         : ""
                   }
-                  onClick={() => (changed ? setPending(s) : choose(s))}
+                  disabled={backendBusy}
+                  onClick={() => selectEntry(s)}
                 >
                   <small>
                     栏位 {slot} · R{s.rarity}
@@ -1118,6 +1210,61 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
         </div>
     );
   }
+  const confirmation = review && (
+    <div className="editor-prompt" ref={reviewPrompt} role="region" aria-label="确认修改">
+      <h3>确认修改</h3>
+      {review.kind === "delete" ? <>
+        {saveState?.selected && <strong>{localizeFormat("存档 {slot}", {slot:saveState.selected.save_slot+1})}</strong>}
+        <p>{localizeFormat("删除以下 {count} 张绘卷？", {count:review.selection.targets.length})}</p>
+        <DeleteTargets selection={review.selection} />
+      </> : <p>{review.kind === "preview" ? `本次将应用 ${changes.length} 项变化。`
+        : review.kind === "live"
+          ? `已核对 ${changes.length} 项变化，已自动备份存档，尚未写入游戏。请在右侧“确认修改”中确认后写入。`
+          : `已核对 ${changes.length} 项变化，尚未写入存档。请在右侧“确认修改”中确认后写入。`}</p>}
+      {review.kind === "live" ? (
+        <button disabled={backendBusy} onClick={() => void applyLive()}>
+          确认写入游戏
+        </button>
+      ) : review.kind !== "preview" ? (
+        <>
+          <label>
+            <input
+              type="checkbox"
+              checked={review.confirmed}
+              onChange={(e) => setReview({...review, confirmed:e.target.checked})}
+            />
+            {"游戏已回到标题界面"}
+          </label>
+          <button
+            disabled={!review.confirmed || backendBusy || !!saveState?.busy}
+            onClick={() => void applyReal()}
+          >
+            确认写入存档
+          </button>
+          <button disabled={backendBusy || !!saveState?.busy} onClick={async () => {
+            try {
+              await saveSession!.discardIfOwned(review.planId, review.snapshotId);
+              setReview(null);
+              setMessage("");
+            } catch (error) {
+              setMessage(errorText(error));
+            }
+          }}>取消</button>
+        </>
+      ) : (
+        <button
+          onClick={() => {
+            setSaved(structuredClone(draft));
+            records.current[recordKey(current)] = structuredClone(draft);
+            setReview(null);
+            setMessage("修改已应用到本次预览。");
+          }}
+        >
+          应用到预览
+        </button>
+      )}
+    </div>
+  );
   return <EditorView visible={visible} snapshot={saveState?.inventory?.snapshot_id} render={() => {
   if (!visible) {
     const entries = saveState?.inventory?.entries;
@@ -1134,6 +1281,11 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
             ? "当前存档没有绘卷，可以先从购物车添加。"
             : "读取后可编辑词条和修改副本内容。"}
         </p>
+        <div className="temporary-recovery">
+          <button type="button" disabled={backendBusy} onClick={() => void inspectTemporary()}>检查生效状态</button>
+          <button type="button" disabled={backendBusy} onClick={() => void stopTemporary()}>停止临时修改</button>
+        </div>
+        {editorNotice}
       </section>
     );
   return (
@@ -1189,11 +1341,12 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
             定位游戏里选中的绘卷
           </button>
         )}
-        {deleteLockedPrompt > 0 && (
+        {deleteWarning && (
           <div className="editor-prompt" role="alert">
-            要删除的绘卷里有 {deleteLockedPrompt} 张在游戏里加了保护。确定仍要删除吗？
-            <button onClick={() => setDeleteLockedConfirmed(true)}>仍然删除</button>
-            <button onClick={() => setDeleteLockedPrompt(0)}>取消</button>
+            要删除的绘卷里有 {deleteWarning.targets.filter(t=>t.locked).length} 张在游戏里加了保护。确定仍要删除吗？
+            <DeleteTargets selection={deleteWarning} lockedOnly />
+            <button disabled={backendBusy || !!saveState?.busy} onClick={() => void prepareDelete(deleteWarning)}>仍然删除</button>
+            <button onClick={() => setDeleteWarning(null)}>取消</button>
           </div>
         )}
         <button
@@ -1247,7 +1400,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
         {pending && (
           <div className="editor-prompt">
             切换绘卷会放弃当前修改。
-            <button onClick={() => choose(pending)}>放弃并切换</button>
+            <button disabled={backendBusy} onClick={() => choose(pending)}>放弃并切换</button>
             <button onClick={() => setPending(null)}>继续编辑</button>
           </div>
         )}
@@ -1266,7 +1419,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
                     value={draft[k]}
                     onChange={(e) => {
                       setDraft({ ...draft, [k]: e.target.value });
-                      setReview(false);
+                      setReview(null);
                     }}
                   />
                 </label>
@@ -1464,13 +1617,13 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
           <summary>副本内容 · 临时，不进存档</summary>
           <div className="editor-section-body">
             <p className="temporary-warning">
-              只修改游戏内存，不保存进绘卷。停止修改后重新打开绘卷，或退出游戏即可恢复。
+              {custom ? localize("按绘卷 ID、修订和难度匹配，同条件绘卷也受影响。不写入存档，触发次数不代表出场数量。") : localize("只修改游戏内存，不保存进绘卷。停止修改后重新打开绘卷，或退出游戏即可恢复。")}
             </p>
             <div className="temporary-fields">
               {desktop && (
                 <div>
                   <button
-                    disabled={backendBusy}
+                    disabled={backendBusy || readingEncounter}
                     onClick={() => void previewDraft()}
                   >
                     按当前种子预览副本
@@ -1483,6 +1636,26 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
                   </button>
                 </div>
               )}
+              {canCustomize && (
+                <div className="encounter-mode" role="group" aria-label={localize("临时修改模式")}>
+                  {(["standard","challenge"] as const).map(kind => (
+                    <button type="button" key={kind} disabled={backendBusy || readingEncounter || (kind==="challenge" && !temporary.encounterReady)} aria-pressed={temporary.challenge.kind===kind}
+                      onClick={() => setTemporary({...temporary, challenge:{...temporary.challenge,kind}})}>
+                      {localize(kind==="challenge" ? "魔改挑战" : "常规调整")}
+                    </button>
+                  ))}
+                  {readingEncounter && <span>{contentPending}</span>}
+                  {!readingEncounter && !temporary.encounterReady && <span>{localize("副本预览与绘卷不匹配，请核对绘卷 ID 和周目。")}</span>}
+                </div>
+              )}
+              {custom && (rulesEnabled || temporary.capacityEnabled) && (
+                <p className="encounter-warning">{localize("特殊规则按绘卷 ID 生效，次数上限按 ID 和修订生效，可能影响其他同 ID 绘卷。")}</p>
+              )}
+              {custom ? (
+                <EncounterComposer value={temporary.challenge} disabled={backendBusy} showIds={showIds}
+                  onChange={(challenge,focusOnly) =>
+                    (focusOnly ? setTemporaryRaw : setTemporary)({...temporary,challenge})}/>
+              ) : (
               <fieldset>
                 <legend>
                   <label>
@@ -1570,48 +1743,22 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
                   );
                 })}
               </fieldset>
-              <label>
-                <span>
-                  <input
-                    type="checkbox"
-                    aria-label="修改地形"
-                    checked={temporary.terrainEnabled !== false}
-                    onChange={(e) =>
-                      setTemporary({
-                        ...temporary,
-                        terrainEnabled: e.target.checked,
-                      })
-                    }
-                  />
-                  修改地形
-                </span>
-                <select
-                  disabled={temporary.terrainEnabled === false}
-                  aria-label="临时修改地形影响"
-                  value={temporary.terrain}
-                  onChange={(e) =>
-                    setTemporary({ ...temporary, terrain: e.target.value })
-                  }
-                >
-                  {(pool ?? data).terrains
-                    .filter((t) => !t.aggregate)
-                    .map((t) => (
-                      <option key={t.option_id} value={t.option_id}>
-                        {t.name}{pc30001 && ` · ${t.option_id.slice(8)}`}
-                      </option>
-                    ))}
-                </select>
-              </label>
+              )}
+              <div className="encounter-terrain">
+                <strong>{localize("保留原地形")}</strong>
+                <span>{(pool ?? data).terrains.find(t => !t.aggregate && t.option_id===temporary.terrain)?.name}</span>
+                <p>{localize("更换地形可能导致神社和敌人消失。")}</p>
+              </div>
               <fieldset>
                 <legend>
                   <label>
                     <input
                       type="checkbox"
-                      checked={temporary.rulesEnabled !== false}
+                      checked={rulesEnabled}
                       onChange={(e) =>
                         setTemporary({
                           ...temporary,
-                          rulesEnabled: e.target.checked,
+                          ...(custom ? {challengeRules:e.target.checked} : {rulesEnabled:e.target.checked}),
                         })
                       }
                     />
@@ -1622,7 +1769,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
                   <label key={i}>
                     规则 {i + 1}
                     <select
-                      disabled={temporary.rulesEnabled === false}
+                      disabled={!rulesEnabled}
                       aria-label={"临时修改特殊规则" + (i + 1)}
                       value={key}
                       onChange={(e) =>
@@ -1698,9 +1845,10 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
               </button>
             )}
             <button
+              disabled={backendBusy || readingEncounter}
               onClick={() => {
                 setTemporary(temporaryFromSample(current));
-                setMessage("已恢复示例副本内容。");
+                setMessage("已恢复原始副本草稿。已开启的临时修改需单独停止。");
               }}
             >
               恢复原始内容
@@ -1713,7 +1861,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
             onClick={() => {
               setDraft(structuredClone(saved));
               if (pc30001) setMessage("");
-              setReview(false);
+              setReview(null);
             }}
           >
             放弃修改
@@ -1725,11 +1873,16 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
             核对修改
           </button>
         </div>
-        <Notice text={message} className="editor-notice" />
+        {editorNotice}
       </section>
       <aside className="editor-review">
+        {review?.kind === "delete" && confirmation}
         <h2>修改预览</h2>
         <p>绘卷 ID {draft.seed}</p>
+        {custom && <>
+          <ChallengeSummary value={temporary.challenge} />
+          <h3>{localize("原绘卷与常规修改")}</h3>
+        </>}
         <div className={"scroll rarity-" + draft.rarity}>
           <h2>{scrollTitle(current.saveEntry?.record_hex) ?? "百境百怪绘卷"}</h2>
           <p>
@@ -1796,45 +1949,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
         ) : (
           <p>选择词条或修改基础信息，即可在这里核对。</p>
         )}
-        {review && (
-          <div className="editor-prompt" ref={reviewPrompt} role="region" aria-label="确认修改">
-            <h3>确认修改</h3>
-            <p>{desktop ? message : `本次将应用 ${changes.length} 项变化。`}</p>
-            {desktop && writeMode === "live" && livePlan ? (
-              <button disabled={backendBusy} onClick={() => void applyLive()}>
-                确认写入游戏
-              </button>
-            ) : desktop ? (
-              <>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={saveStateConfirmed}
-                    onChange={(e) => setSaveStateConfirmed(e.target.checked)}
-                  />
-                  {"游戏已回到标题界面"}
-                </label>
-                <button
-                  disabled={!saveStateConfirmed || !reviewedPlan || backendBusy}
-                  onClick={() => void applyReal()}
-                >
-                  确认写入存档
-                </button>
-              </>
-            ) : (
-              <button
-                onClick={() => {
-                  setSaved(structuredClone(draft));
-                  records.current[recordKey(current)] = structuredClone(draft);
-                  setReview(false);
-                  setMessage("修改已应用到本次预览。");
-                }}
-              >
-                应用到预览
-              </button>
-            )}
-          </div>
-        )}
+        {review?.kind !== "delete" && confirmation}
         <p className="editor-boundary">
           {desktop
             ? writeMode === "live"

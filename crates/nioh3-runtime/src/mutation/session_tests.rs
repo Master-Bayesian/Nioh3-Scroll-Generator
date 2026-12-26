@@ -275,9 +275,9 @@ fn an_external_rewrite_of_the_hook_is_never_overwritten() -> Result<(), RuntimeE
 
 #[test]
 fn a_read_failure_while_the_process_lives_retains_the_owner() -> Result<(), RuntimeError> {
-    // Read 1 is the signature check; read 2 is stop's first read.
+    // Signature check, installation readback, then stop's first read.
     let factory = seeded(Faults {
-        fail_read_call: Some(2),
+        fail_read_call: Some(3),
         ..Faults::default()
     });
     let mut session = auxiliary(&factory)?;
@@ -298,7 +298,7 @@ fn a_read_failure_while_the_process_lives_retains_the_owner() -> Result<(), Runt
 #[test]
 fn a_confirmed_process_exit_releases_the_owner() -> Result<(), RuntimeError> {
     let factory = seeded(Faults {
-        fail_read_call: Some(2),
+        fail_read_call: Some(3),
         exited: true,
         ..Faults::default()
     });
@@ -314,7 +314,7 @@ fn a_confirmed_process_exit_releases_the_owner() -> Result<(), RuntimeError> {
 #[test]
 fn an_unreachable_exit_query_is_not_an_exit() -> Result<(), RuntimeError> {
     let factory = seeded(Faults {
-        fail_read_call: Some(2),
+        fail_read_call: Some(3),
         exit_query_fails: true,
         ..Faults::default()
     });
@@ -449,12 +449,54 @@ fn the_host_retains_ownership_when_a_rollback_cannot_be_confirmed() -> Result<()
     let error = outcome.err().unwrap_or(RuntimeError::RuntimeBusy);
     assert!(matches!(error, RuntimeError::MemoryWrite { .. }));
     let status = host.status();
-    assert!(
-        status.override_state == "armed_no_hit" || status.override_state == "unknown",
-        "ambiguous ownership is retained, got {}",
-        status.override_state
-    );
+    assert_eq!(status.override_state, "unknown");
     assert!(!status.safe_to_shutdown, "ownership retained");
+    Ok(())
+}
+
+#[test]
+fn an_unverified_install_and_failed_rollback_keep_the_actual_patch_owned(
+) -> Result<(), RuntimeError> {
+    let factory = seeded(Faults {
+        fail_read_call: Some(2), // Patch reached the target, but its readback failed.
+        fail_write_code_call: Some(2), // Rollback also fails.
+        ..Faults::default()
+    });
+    let mut session = auxiliary(&factory)?;
+    assert!(session.start().is_err());
+    assert!(session.active());
+    assert_eq!(factory.state.borrow().closed, 0);
+    assert_eq!(
+        factory.state.borrow().bytes(session.hook_address(), 5),
+        session.patch().unwrap()
+    );
+    session.stop()?;
+    assert!(!session.active());
+    assert_eq!(
+        factory.state.borrow().bytes(FAKE_MODULE_BASE + SITE_RVA, 5),
+        SITE_BYTES
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unconfirmed_stop_stays_faulted_even_with_a_readable_hit_counter() -> Result<(), RuntimeError>
+{
+    let factory = seeded(Faults {
+        // Signature, install, start status, pre-restore comparison, restore readback.
+        fail_read_call: Some(5),
+        ..Faults::default()
+    });
+    let mut host = RuntimeMutationHost::new();
+    host.start_override(vec![auxiliary(&factory)?])?;
+    assert!(host.stop_override().is_err());
+    let status = host.status();
+    assert_eq!(status.override_state, "unknown");
+    assert!(!status.safe_to_shutdown);
+    assert_eq!(factory.state.borrow().closed, 0);
+    assert!(host.start_override(vec![auxiliary(&factory)?]).is_err());
+    assert!(host.stop_override()?.safe_to_shutdown);
+    assert_eq!(factory.state.borrow().closed, 1);
     Ok(())
 }
 

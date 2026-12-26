@@ -16,6 +16,33 @@ type RulePresentation = {kind:'percent'|'seconds';value:number} | {kind:'grade';
 interface Rule {id:number; name:string; qualifier:string; presentation:RulePresentation; suffix:string}
 interface Enemy {id:number; name:string}
 export const installedEnemies = new Map<number,string>()
+export type EncounterEnemy = {
+  key: number;
+  source: '低手' | '中手' | '高手' | '绘卷外';
+  names: Record<GameLanguage, string>;
+}
+// This list belongs only to temporary encounters. Normal search and the
+// original enemy-name map never consume out-of-pool rows.
+export const encounterEnemies = new Map<number, EncounterEnemy>()
+function installEncounters(zh:GameData,en:GameData,ja:GameData) {
+  encounterEnemies.clear()
+  if (!zh.encounter_available || !zh.encounter_roles || !zh.enemy_names || !zh.encounter_extras) return
+  const next = new Map<number, EncounterEnemy>()
+  for (const field of ['enemy_names','encounter_extras'] as const) {
+    const rows = zh[field]
+    if (!rows || [en,ja].some(data=>Object.keys(data[field] ?? {}).length !== Object.keys(rows).length)) return
+    for (const [id,raw] of Object.entries(rows)) {
+      const key=Number(id)
+      const names={'zh-CN':clean(raw),'en-US':clean(en[field]?.[id] ?? ''),'ja-JP':clean(ja[field]?.[id] ?? '')}
+      if (!Number.isInteger(key) || key<=0 || next.has(key) || Object.values(names).some(n=>!n)) return
+      const role=zh.encounter_roles[id]
+      if (field==='enemy_names' && (!Number.isInteger(role) || role<0 || role>5)) return
+      const source=field==='encounter_extras' ? '绘卷外' : role===5 ? '高手' : role===4 ? '中手' : '低手'
+      next.set(key,{key,source,names})
+    }
+  }
+  for (const [key,enemy] of next) encounterEnemies.set(key,enemy)
+}
 export const installedRules = new Map<number,{name:string; category:string; label:string; suffix:Record<GameLanguage,string>; presentation:RulePresentation}>()
 export const installedEffects = new Map<number,{
   name:string; names:Record<GameLanguage,string>; raw_rarity_tier:number; journey_start:number|null; scroll_special:boolean;
@@ -30,6 +57,9 @@ export const possessedKeys = new Set<number>()
 export interface GameData {
   enemies:Enemy[]
   enemy_names?:Record<string,string>
+  encounter_roles?:Record<string,number>
+  encounter_extras?:Record<string,string>
+  encounter_available?:boolean
   rules:Rule[]
   possessed_keys?:number[]
   skills?:Record<string,string>
@@ -90,6 +120,7 @@ export function scrollTitle(recordHex?:string):string|undefined {
 export function markUnavailable(problem:string){
   resourceEpoch++
   pc30001=true
+  encounterEnemies.clear()
   pc30001Problem=problem
 }
 
@@ -120,6 +151,7 @@ export function installPC30001(zh:GameData,en:GameData,ja:GameData){
     const name=named(clean(rawZh),clean(en.skills?.[id]??''),clean(ja.skills?.[id]??''),numericId)
     if(name)installedSkillNames.set(numericId,name)
   }
+  installEncounters(zh,en,ja)
   installedEnemies.clear()
   if(zh.enemy_names){
     const zhKeys=Object.keys(zh.enemy_names)

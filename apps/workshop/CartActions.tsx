@@ -1,4 +1,4 @@
-import { localizeFormat } from "./presentation";
+import { currentLocale, localizeFormat } from "./presentation";
 import { commitWarning } from "./operation-feedback";
 import {pc30001} from "../tauri/pc30001-data";
 import {collectionKey} from "./collections";
@@ -46,20 +46,22 @@ function resolutionMessage(receipt: OperationReceipt): string {
 }
 
 /** A save in two lines, as the game's load menu shows it (UI-014); its slot order changes with use. */
-function saveLines(s: SaveReference, redact = false): [string, string] {
-  if (redact && !s.summary) return [localizeFormat("存档 {slot}", {slot:s.save_slot + 1}), "未读出等级和周目"];
-  // Whole strings, so the JSX localizer translates them.
-  if (!s.summary)
-    return [`存档 ${s.save_slot + 1}（SAVEDATA${String(s.save_slot).padStart(2, "0")}）`, `账户 ${s.account_id}`];
+function saveLines(s: SaveReference, profiles: readonly string[], redact = false): [string, string] {
+  const slot = s.save_slot + 1;
+  const label = profiles.length > 1
+    ? localizeFormat("档案 {profile} · 存档 {slot}", {profile:profiles.indexOf(s.account_id)+1,slot})
+    : localizeFormat("存档 {slot}", {slot});
+  if (!s.summary) return [label, redact ? "未读出等级和周目" : `SAVEDATA${String(s.save_slot).padStart(2,"0")}`];
   const t = s.summary.play_time_seconds;
-  const saved = new Date(s.summary.saved_at_unix * 1000).toLocaleString(undefined, {
+  const saved = new Date(s.summary.saved_at_unix * 1000).toLocaleString(currentLocale(), {
+    year: "numeric",
     month: "numeric",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
   });
   return [
-    (s.summary.playthrough ? `${s.summary.playthrough} 周目 · ` : "") + `等级 ${s.summary.character_level}`,
+    label + " · " + (s.summary.playthrough ? `${s.summary.playthrough} 周目 · ` : "") + `等级 ${s.summary.character_level}`,
     `游玩 ${Math.floor(t / 3600)}:${String(Math.floor(t / 60) % 60).padStart(2, "0")} · 保存于 ${saved}`,
   ];
 }
@@ -88,16 +90,21 @@ export function SavePicker({ compact = false, refresh = true, redact = false }: 
   useEffect(() => {
     void scan();
   }, []);
+  const options = state.selected && !saves.some(s => s.save_id === state.selected?.save_id)
+    ? [...saves, state.selected] : saves;
+  // An ordinal within the discovered set distinguishes profiles without revealing account IDs.
+  const profiles = [...new Set(options.map(s => s.account_id))].sort();
+  const selectedLines = state.selected && saveLines(state.selected, profiles, redact);
   return (
     <div className={"save-picker" + (compact ? " save-picker-compact" : "")}>
       <label>
         目标存档
         <span className="save-select">
         <span className="save-select-face" aria-hidden="true">
-          {state.selected ? (
+          {state.selected && selectedLines ? (
             <>
-              <b>{saveLines(state.selected, redact)[0]}</b>
-              <small>{saveLines(state.selected, redact)[1]}</small>
+              <b>{selectedLines[0]}</b>
+              <small>{selectedLines[1]}</small>
               {!redact && state.selected.summary_unavailable ? (
                 // Which step failed, so a report shows it without guessing (UI-028).
                 <small className="save-summary-missing">
@@ -129,15 +136,9 @@ export function SavePicker({ compact = false, refresh = true, redact = false }: 
                 ? "请选择角色存档"
                 : "未检测到存档"}
           </option>
-          {[
-            ...saves,
-            ...(state.selected &&
-            !saves.some((s) => s.save_id === state.selected?.save_id)
-              ? [state.selected]
-              : []),
-          ].map((s) => (
+          {options.map((s) => (
             <option key={s.save_id} value={s.save_id}>
-              {saveLines(s, redact).join(" · ")}
+              {saveLines(s, profiles, redact).join(" · ")}
             </option>
           ))}
         </select>
@@ -161,6 +162,16 @@ export function SavePicker({ compact = false, refresh = true, redact = false }: 
         >
           重新读取
         </button>
+      )}
+      {state.pendingDiscard && !state.busy && (
+        <div className="uncertain-operation" role="alert">
+          <p>未能取消核对计划。没有提交写入，请重试取消。</p>
+          <button type="button" onClick={() => {
+            const pending = state.pendingDiscard!;
+            void saveSession!.discardIfOwned(pending.planId, pending.snapshotId)
+              .then(() => setError(""), e => setError(String(e)));
+          }}>重试取消</button>
+        </div>
       )}
       {/* A write in flight holds the same fence; it is only a question once the write has returned. */}
       {state.uncertainOperationId && !state.busy && (

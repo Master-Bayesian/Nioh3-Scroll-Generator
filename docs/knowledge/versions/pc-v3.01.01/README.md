@@ -7,6 +7,8 @@ This directory records offline archive parity, save-format evolution, runtime of
 - Baseline profile: [PC v3.00.02 (`3.0.2.0`)](../pc-v3.00.02/README.md) and [PC v3.00.01 (`3.0.1.0`)](../pc-v3.00.01/README.md)
 - Runtime constants anchor: `crates/nioh3-runtime/src/pc30001.rs`
 
+See [Temporary custom scroll encounters](custom-encounters.md) for the experimental mission-entry override and its evidence limits.
+
 ## Save format (`0x0301_0001`) and unchanged inventory offsets
 
 - **Revision bump:** All 6 user/system save revision writer sites updated from `0x0300_0001` to **`0x0301_0001`** (`+0x08` header and `+0x15C` body). Save container framing (`0x9001B0` bytes, `0x158` header, `0x900058` body, magic `0x25111400`) is unchanged.

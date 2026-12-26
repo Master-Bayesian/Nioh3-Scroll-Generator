@@ -22,6 +22,7 @@
     - [PC v3.00.02 (`3.0.2.0`)](knowledge/versions/pc-v3.00.02/README.md) — shifted runtime offsets, live-write matrix, postcheck forensics, and remaining acceptance boundaries.
       - [Double-Grace and equipment/scroll lifecycle audit](knowledge/versions/pc-v3.00.02/double-grace-and-lifecycle-audit.md) — PC `2.02` vs `3.0.2.0` Grace guard, Shura, Penance Stone escrow, confirmed scroll bugs, BFS/TLA+ state machines, and open boundaries.
     - [PC v3.01.01 (`3.1.1.0`)](knowledge/versions/pc-v3.01.01/README.md) — `0x0301_0001` save revision with unchanged inventory offsets, `Player` `+0x8`/`+0x10` shifts, Shura Jade `merchant_spent`, 3 changed `archive_03` tables, Double-Grace `0x11C25A0`, Crucible 5-affix fix, and `norm_eq=True` Shrine Preset/Soul Core/Scroll Engine invariance.
+      - [Temporary custom scroll encounters](knowledge/versions/pc-v3.01.01/custom-encounters.md) covers the PC 3.1.1.0 mission roster, rank projection, terrain lock and offline evidence.
   - **Historical PC 2.x (pre-DLC2):**
     - [PC v2.00.02](knowledge/versions/pc-v2.00.02/README.md)
     - [PC v2.01 (`2.0.1.0`)](knowledge/versions/pc-v2.01/README.md)

@@ -72,6 +72,7 @@ export interface SaveSessionState {
   inventory: SaveInventory | null;
   plan: SavePlan | null;
   planExpiresAt: number | null;
+  pendingDiscard?: {planId: string; snapshotId: string} | null;
   receipt: OperationReceipt | null;
   uncertainOperationId: string | null;
   busy: boolean;
@@ -163,7 +164,7 @@ export class SaveSession {
   }
   private async discardPlan() {
     if (this.state.plan) await this.gateway.execute({ method: 'save.discard', params: { plan_id: this.state.plan.plan_id } });
-    this.update({ plan: null, planExpiresAt: null });
+    this.update({ plan: null, planExpiresAt: null, pendingDiscard: null });
   }
   private async loadInventory() {
     if (!this.state.selected) throw new Error('SAVE_SELECTION_REQUIRED');
@@ -227,7 +228,12 @@ export class SaveSession {
   prepareDelete(slots: ProtectedParams<'save.prepare_delete'>['slots'], view?: ViewSnapshot) {
     const selected = structuredClone(slots);
     return this.prepare('delete', snapshot => this.gateway.execute({ method: 'save.prepare_delete', params: {
-      save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id, slots: selected } }), view);
+      save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id, slots: selected } }), view, plan => {
+      const slots = plan.preview.slots;
+      const expected = new Set(selected);
+      return Array.isArray(slots) && slots.length === selected.length && expected.size === selected.length &&
+        slots.every(slot => expected.delete(slot));
+    });
   }
   /** Pick another save and plan replacing the selected one with it, re-signed to this account. */
   /** Throws RESIGN_CANCELLED when the player closes the picker. */
@@ -350,7 +356,7 @@ export class SaveSession {
   commit(reviewedPlanId: string) {
     return this.perform(async () => {
       this.requireReviewedOutcome(); const snapshot = this.snapshot(), plan = this.state.plan;
-      if (!plan || plan.plan_id !== reviewedPlanId || plan.save_id !== snapshot.save_id || plan.source_sha256 !== snapshot.source_sha256) {
+      if (this.state.pendingDiscard || !plan || plan.plan_id !== reviewedPlanId || plan.save_id !== snapshot.save_id || plan.source_sha256 !== snapshot.source_sha256) {
         throw new Error('REVIEWED_PLAN_REQUIRED');
       }
       if (!this.state.planExpiresAt || this.clock() >= this.state.planExpiresAt) throw new Error('SAVE_PLAN_EXPIRED');
@@ -401,6 +407,20 @@ export class SaveSession {
         await this.loadInventory();
       }
       return receipt;
+    });
+  }
+  /** A late view cleanup cannot release a successor's plan or a submitted operation. */
+  discardIfOwned(planId: string, snapshotId: string): Promise<boolean> {
+    const owns = () => this.state.plan?.plan_id === planId &&
+      this.state.inventory?.snapshot_id === snapshotId && !this.state.uncertainOperationId;
+    if (!owns()) return Promise.resolve(false);
+    return this.perform(async () => {
+      if (!owns()) return false;
+      // Withdrawing consent is immediate. A failed transport can only retry
+      // disposal of this exact unsubmitted plan, never restore its submit action.
+      this.update({pendingDiscard:{planId,snapshotId}});
+      await this.discardPlan();
+      return true;
     });
   }
   discard() { return this.perform(() => this.discardPlan()); }

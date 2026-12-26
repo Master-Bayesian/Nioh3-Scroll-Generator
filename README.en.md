@@ -115,9 +115,17 @@ make an arbitrary combination game-legal or suitable for sharing. Other players
 regenerate effects from the scroll seed, so use the legal search and addition
 workflow when you want a canonical result.
 
-Mission details such as enemies, terrain, special rules, and the attempt limit
-are temporary runtime changes. The app labels them as temporary and provides a
-clear stop/restore action.
+The temporary controls change enemies, special rules and the attempt limit
+during play. Terrain stays locked to the original scene to avoid missing
+enemies and shrines.
+
+On PC 3.1.1.0, try [Custom challenge](docs/knowledge/versions/pc-v3.01.01/custom-encounters.md)
+to mix up to five enemies in each of five waves, including repeated bosses and
+enemies outside the scroll pool. Set reinforcement spacing, enable Wraith
+status or try a temporary recommended level of 2350–3950. Some stats still use
+the game's final table row. This is experimental. Try a single enemy offline
+first. Apply before entering, then stop and leave the mission to restore normal
+play.
 
 ### Back up and restore saves
 

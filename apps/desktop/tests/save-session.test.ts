@@ -53,6 +53,49 @@ function fixture() {
     setReceipt: (value: OperationReceipt) => { returnedReceipt = value; } };
 }
 
+test('delete review verifies the exact returned set and only discards its own unsubmitted plan', async () => {
+  const f = fixture();
+  const session = new SaveSession(f.gateway);
+  await session.select(reference);
+  for (const slots of [undefined,[1,1],[1,4],[2],[1,2,3],["1",2]]) {
+    f.setPlan({...plan,preview:{slots}});
+    await assert.rejects(session.prepareDelete([1,2],inventory),/SAVE_PLAN_IDENTITY_MISMATCH/);
+    assert.equal(session.getSnapshot().plan,null);
+  }
+  f.setPlan({...plan,preview:{slots:[2,1]}});
+  const prepared = await session.prepareDelete([1,2],inventory);
+  assert.equal(await session.discardIfOwned("other",inventory.snapshot_id),false);
+  assert.equal(await session.discardIfOwned(prepared.plan_id,"other"),false);
+  assert.equal(session.getSnapshot().plan?.plan_id,prepared.plan_id);
+  assert.equal(await session.discardIfOwned(prepared.plan_id,inventory.snapshot_id),true);
+  assert.equal(await session.discardIfOwned(prepared.plan_id,inventory.snapshot_id),false);
+  await session.prepareDelete([1,2],inventory);
+  f.fail();
+  await assert.rejects(session.commit(prepared.plan_id));
+  assert.equal(await session.discardIfOwned(prepared.plan_id,inventory.snapshot_id),false);
+  assert.equal(session.getSnapshot().uncertainOperationId,prepared.plan_id);
+  assert.equal(f.calls.filter(m=>m==='save.discard').length,7);
+});
+
+test('failed discard keeps one retryable owner and cannot restore consent', async () => {
+  const f = fixture();
+  let fail = true;
+  const session = new SaveSession({...f.gateway, execute:async (command,id) => {
+    if (command.method === 'save.discard' && fail) throw Error('offline');
+    return f.gateway.execute(command,id);
+  }});
+  await session.select(reference);
+  const prepared = await session.prepareDelete([0],inventory);
+  await assert.rejects(session.discardIfOwned(prepared.plan_id,inventory.snapshot_id),/offline/);
+  assert.equal(session.getSnapshot().pendingDiscard?.planId,prepared.plan_id);
+  await assert.rejects(session.commit(prepared.plan_id),/REVIEWED_PLAN_REQUIRED/);
+  assert.equal(f.calls.includes("save.commit"),false);
+  fail = false;
+  assert.equal(await session.discardIfOwned(prepared.plan_id,inventory.snapshot_id),true);
+  assert.equal(session.getSnapshot().pendingDiscard,null);
+  assert.equal(session.getSnapshot().plan,null);
+});
+
 test('closing the native re-sign picker releases the plan without showing a save failure', async () => {
   const f = fixture();
   const session = new SaveSession({...f.gateway, resign: async identity => {
