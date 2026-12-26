@@ -152,7 +152,7 @@ const fixtureBridge = String.raw`
       }) };
       return { plan_id: 'hell-plan-' + state.nextPlan++, save_id: params.save_id,
         snapshot_id: params.snapshot_id, source_sha256: String(state.sourceVersion).repeat(64).slice(0, 64), expires_in_seconds: 300,
-        kind: 'character-edit', preview: clone(state.preview) };
+        kind: 'edit', preview: clone(state.preview) };
     }
     if (/^(save.commit|runtime.character_edit|runtime.equipment_add_prepare|runtime.equipment_add_execute|runtime.live_batch_execute)$/.test(method))
       throw new Error('E2E_BOUNDARY: protected writes are forbidden');

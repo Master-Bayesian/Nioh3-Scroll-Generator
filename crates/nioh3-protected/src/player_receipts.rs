@@ -16,14 +16,25 @@ pub(crate) fn admission(
     .map_err(HostError::from_runtime)
 }
 
-pub(crate) fn assert_no_pending(root: &Path) -> Result<(), HostError> {
+// The resource writer can reuse this complete scan while it still holds
+// admission. Other writers only need the common pending check.
+pub(crate) fn assert_no_pending(
+    root: &Path,
+) -> Result<crate::player_resources::ResourceHistory, HostError> {
+    let mut history = crate::player_resources::ResourceHistory::default();
     for namespace in [
         "prestige-points",
         "player-resources",
         crate::shura_jade::NAMESPACE,
         "title-progress",
     ] {
-        if pending(root, namespace)?.is_some() {
+        let blocked = if namespace == crate::player_resources::NAMESPACE {
+            history = crate::player_resources::ResourceHistory::scan(root)?;
+            history.pending.is_some()
+        } else {
+            pending(root, namespace)?.is_some()
+        };
+        if blocked {
             if namespace == "title-progress" {
                 return Err(HostError::coded(
                     "TITLE_PROGRESS_RECOVERY_REQUIRED",
@@ -33,10 +44,13 @@ pub(crate) fn assert_no_pending(root: &Path) -> Result<(), HostError> {
             return Err(fail("Check the previous player edit before another write"));
         }
     }
-    Ok(())
+    Ok(history)
 }
 
 pub(crate) fn pending(root: &Path, namespace: &str) -> Result<Option<Value>, HostError> {
+    if namespace == crate::player_resources::NAMESPACE {
+        return Ok(crate::player_resources::ResourceHistory::scan(root)?.pending);
+    }
     let directory = root.join(namespace);
     if !directory
         .try_exists()
@@ -45,39 +59,20 @@ pub(crate) fn pending(root: &Path, namespace: &str) -> Result<Option<Value>, Hos
         return Ok(None);
     }
     let mut found = None;
-    let resources = namespace == crate::player_resources::NAMESPACE;
-    let limit = if resources {
-        crate::player_resources::MAX_HISTORY + 1
-    } else {
-        8192
-    };
-    let mut count = 0;
-    for file in std::fs::read_dir(directory).map_err(|error| fail(error.to_string()))? {
-        let path = file.map_err(|error| fail(error.to_string()))?.path();
-        let receipt = path.extension().is_some_and(|ext| ext == "json");
-        // The old resource writer could leave 8,193 committed files. Keep
-        // discovery and recovery available while the next admission archives.
-        if !resources || receipt {
-            count += 1;
-            if count > limit {
-                return Err(fail("Player edit history exceeds bounds"));
-            }
+    let files = std::fs::read_dir(directory).map_err(|error| fail(error.to_string()))?;
+    for (index, file) in files.enumerate() {
+        if index >= 8192 {
+            return Err(fail("Player edit history exceeds bounds"));
         }
-        if receipt {
+        let path = file.map_err(|error| fail(error.to_string()))?.path();
+        if path.extension().is_some_and(|ext| ext == "json") {
             let record = load(&path)?;
-            if resources {
-                crate::player_resources::validate_active(&path, &record)?;
-            }
             if namespace == "title-progress" {
                 crate::title_progress::validate(&path, &record)?;
             }
             if record["state"] == "uncertain" {
-                if !resources && namespace != "title-progress" {
+                if namespace != "title-progress" {
                     return Ok(Some(record));
-                }
-                if resources && found.is_some() {
-                    // Keep discovery useful even for a restored profile with multiple fences.
-                    continue;
                 }
                 if found.replace(record).is_some() {
                     return Err(crate::title_progress::io());

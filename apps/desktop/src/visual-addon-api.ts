@@ -41,6 +41,11 @@ export interface VisualAddonInspection {
   inspection_token?: string;
   game_dir?: string | null;
   loader_conflict?: "custom_path" | "disabled" | "invalid_config" | null;
+  loader_conflict_setting?: "base_path" | "base_path_override" | "addon_path" | "disabled_addons" | "reshade_ini" | null;
+  recovery_only?: boolean;
+  recovery_blocked_files?: string[];
+  settings_reset_supported?: boolean;
+  legacy_pending_unbound?: boolean;
   addon_path?: string | null;
   managed_missing?: string[];
   managed_modified?: string[];
@@ -64,8 +69,8 @@ export interface VisualAddonInspection {
   manifests?: VisualAddonManifests;
 }
 
-export type VisualAddonRequest = { inspection_token?: string } & (
-  | { action: "inspect" | "uninstall" | "recover" | "live_status" }
+type VisualAddonMutation =
+  | { action: "uninstall" }
   | { action: "save_settings"; settings: VisualAddonSettings }
   | { action: "apply_preset"; preset: "one" | "off" }
   | {
@@ -84,5 +89,8 @@ export type VisualAddonRequest = { inspection_token?: string } & (
       confirm_replace_unknown_dxgi?: string;
       confirm_replace_unknown_addon?: string;
       move_other_addons: OtherAddon[];
-    }
-);
+    };
+
+export type VisualAddonRequest =
+  | { action: "inspect" | "recover" | "live_status"; inspection_token?: string }
+  | (VisualAddonMutation & { inspection_token: string });

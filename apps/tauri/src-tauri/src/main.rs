@@ -831,7 +831,12 @@ fn main() {
                 tauri::async_runtime::spawn(async move {
                     let state = app.state::<State>();
                     let deadline = tokio::time::Instant::now() + CLOSE_GRACE;
-                    let mut clean = tokio::time::timeout_at(deadline, state.broker.shutdown())
+                    let shutdown = || async {
+                        let (workers, visual) =
+                            tokio::join!(state.broker.shutdown(), visual_addon::shutdown());
+                        workers && visual
+                    };
+                    let mut clean = tokio::time::timeout_at(deadline, shutdown())
                         .await
                         .unwrap_or(false);
                     if !clean {
@@ -843,7 +848,7 @@ fn main() {
                                 tokio::time::Instant::now() + std::time::Duration::from_millis(500),
                             ))
                             .await;
-                            clean = tokio::time::timeout_at(deadline, state.broker.shutdown())
+                            clean = tokio::time::timeout_at(deadline, shutdown())
                                 .await
                                 .unwrap_or(false);
                         }
@@ -851,7 +856,7 @@ fn main() {
                             storage::log(
                                 &state.broker.data,
                                 "shutdown",
-                                "workers still busy after the close grace period; exiting anyway",
+                                "workers or visual operations still busy after the close grace period",
                             );
                         }
                     }

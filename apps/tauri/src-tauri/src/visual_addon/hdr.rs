@@ -164,7 +164,7 @@ fn parse_document(mut rest: &str, utf16: bool) -> Option<HdrState> {
             }
             rest = tail;
         } else if let Some(data) = rest.strip_prefix("<![CDATA[") {
-            if stack.is_empty() {
+            if stack.is_empty() || stack.as_slice() == ["settings", "HDR"] {
                 return None;
             }
             rest = data.split_once("]]>")?.1;

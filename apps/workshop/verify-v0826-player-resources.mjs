@@ -13,7 +13,7 @@ import { chromium } from "playwright";
 const { values } = parseArgs({ options: { "out-dir": { type: "string" } } });
 const out = resolve(
   values["out-dir"]
-    || join(process.env.NIOH3_BUILD_ROOT || "D:/Nioh3_v080_deliverables", "deliverables/v0826-player-resources-ui"),
+    || join(process.env.NIOH3_BUILD_ROOT || "D:/Nioh3_v080_deliverables", "deliverables/v0827-player-resources-ui"),
 );
 await mkdir(out, { recursive: true });
 
@@ -283,7 +283,7 @@ function installFixture({ locale, scenario }) {
         case "runtime.player_recover": {
           const id = params.operation_id;
           const prior = state.receipts[id];
-          const receipt = prior ? { ...prior, state: prior.state === "uncertain" ? "not_applied" : prior.state }
+          const receipt = prior ? { ...prior, state: prior.state === "uncertain" && !state.gloryFault ? "not_applied" : prior.state }
             : empty(id, "not_applied");
           state.receipts[id] = receipt;
           return { player_edit: structuredClone(receipt) };
@@ -340,7 +340,14 @@ function installFixture({ locale, scenario }) {
               (module === "clans" ? !row?.editable : clan_id !== 0 || scope.editable === false)) {
             throw Error("PLAYER_RESOURCE_REFUSED");
           }
-          if (state.rejectEdit) throw Error(state.rejectEdit);
+          if (state.rejectEdit) {
+            if (!state.legacyMissing) {
+              state.receipts[id] = { ...empty(id, "not_applied"), error: state.rejectEdit };
+              // Only the UUID lookup can supply the cause after losing the admission reply.
+              throw Error("Synthetic admission response lost");
+            }
+            throw Error(state.rejectEdit);
+          }
           const complete = receipt => {
             const job_id = "edit-" + state.edits.length;
             const job = { job_id, kind: method, state: "completed", sequence: 2, cancellable: false,
@@ -348,6 +355,17 @@ function installFixture({ locale, scenario }) {
             jobs.set(job_id, job);
             return job;
           };
+          if (field === "glory" && state.gloryFault) {
+            // Synthetic observations of a failed mirror patch or a short account write.
+            state.gloryPatches = state.gloryFault === "failed-second"
+              ? ["account-written", "mirror-failed"] : ["account-short"];
+            if (state.gloryFault === "failed-second") state.balances.glory = value;
+            state.writes++;
+            const receipt = { operation_id: id, field, clan_id, before, after: value,
+              state: "uncertain", error: "PLAYER_RESOURCE_REFUSED" };
+            state.receipts[id] = receipt;
+            return complete(receipt);
+          }
           if (state.rejectAfterReceipt) {
             const receipt = { operation_id: id, field, clan_id, before, after: value,
               state: "rejected", error: "PLAYER_RESOURCE_OPEN_DENIED" };
@@ -361,7 +379,7 @@ function installFixture({ locale, scenario }) {
           SNAP.top = (200 + state.writes).toString(16).padStart(64, "0");
           const receipt = { operation_id: id, field, clan_id, before, after: value, error: null, state: "verified" };
           state.receipts[id] = receipt;
-          if (state.loseReply) throw Error("Synthetic lost reply");
+          if (state.loseReply) throw Error("PLAYER_RESOURCE_REFUSED: Synthetic lost reply");
           return complete(receipt);
         }
         default:
@@ -654,6 +672,57 @@ try {
     await page.close();
   }
 
+  const pendingCopy = {
+    "zh-CN": "操作结果尚未确认，请先核对上次操作，不要重复写入。",
+    "en-US": "The result is uncertain. Check the previous operation before another write.",
+    "ja-JP": "結果を確認できていません。再度書き込む前に前回の操作を確認してください。",
+  };
+  for (const locale of locales) {
+    for (const fault of ["failed-second", "short-first", "lost"]) {
+      const page = await openPlayerEditor(locale, "normal");
+      await page.locator("#player-glory-tab").click();
+      const card = page.locator('[data-resource-field="glory"]');
+      await card.locator("input").fill("200000");
+      await card.locator("button").click();
+      await page.evaluate(fault => {
+        if (fault === "lost") window.__v0826.loseReply = true;
+        else window.__v0826.gloryFault = fault;
+      }, fault);
+      await confirm(page);
+      const pending = page.locator(".player-recovery");
+      await pending.locator("button:enabled").first().waitFor();
+      const id = await retained(page);
+      assert.ok(id);
+      assert.equal(id, await page.evaluate(() => window.__v0826.edits[0].operation_id));
+      const assertPending = async () => {
+        assert.equal(await pending.locator("[role=status]").innerText(), pendingCopy[locale]);
+        assert.equal(await page.locator(".player-write-result").count(), 0);
+        assert.doesNotMatch(await page.locator(".player-resources").innerText(),
+          /PLAYER_RESOURCE_|本次未执行新的写入|本次没有写入|No (?:new )?write was performed|新たな書込は行っていません|書き込みは行われていません/);
+        assert.equal(await retained(page), id);
+        assert.deepEqual(await counts(page), [1, 1]);
+      };
+      await assertPending();
+      await assertCleanLayout(page, locale, fault);
+      await pending.locator("button").first().click();
+      if (fault === "lost") {
+        await page.locator('[data-discovery="ready"] [data-resource-field="glory"]').waitFor();
+        assert.equal(await retained(page), null);
+      } else {
+        await pending.locator("button:enabled").first().waitFor();
+        await assertPending();
+        await pending.locator("button").last().click();
+        await pending.locator("button:enabled").first().waitFor();
+        await assertPending();
+        assert.deepEqual(await page.evaluate(() => window.__v0826.gloryPatches),
+          fault === "failed-second" ? ["account-written", "mirror-failed"] : ["account-short"]);
+      }
+      assert.deepEqual(await counts(page), [1, 1]);
+      record(`${locale} Glory ${fault} keeps the UUID and neutral copy until settled, without replay`);
+      await page.close();
+    }
+  }
+
   const admission = {
     PLAYER_RESOURCE_SNAPSHOT_STALE: /角色状态已变化/,
     PLAYER_RESOURCE_VALUE_OUT_OF_RANGE: /超过游戏支持的上限/,
@@ -662,8 +731,8 @@ try {
     PLAYER_RESOURCE_LAYOUT_UNAVAILABLE: /人物数据布局未能通过校验/,
     PLAYER_RESOURCE_REFUSED: /本次未执行新的写入/,
   };
-  for (const mode of ["lost", "mismatch", "empty-edit", ...Object.keys(admission)]) {
-    const preflight = Object.hasOwn(admission, mode);
+  for (const mode of ["lost", "mismatch", "empty-edit", "legacy-missing", ...Object.keys(admission)]) {
+    const preflight = Object.hasOwn(admission, mode) || mode === "legacy-missing";
     const page = await start();
     await page.locator("#player-ingot-tab").click();
     await reviewIngot(page);
@@ -674,15 +743,20 @@ try {
       if (mode === "empty-edit") state.patchReceipt = { state: "not_applied", field: null, clan_id: 0,
         before: null, after: null, error: null };
       if (mode.startsWith("PLAYER_RESOURCE_")) state.rejectEdit = mode;
+      if (mode === "legacy-missing") {
+        state.legacyMissing = true;
+        state.rejectEdit = "PLAYER_RESOURCE_OPEN_DENIED";
+      }
     }, mode);
     await confirm(page);
     await page.locator(".player-recovery button:enabled").first().waitFor();
     const id = await retained(page);
     assert.ok(id);
+    assert.equal(await page.locator(".player-write-result").count(), 0);
     await page.locator(".player-recovery button").first().click();
-    if (preflight) {
+    if (mode === "legacy-missing") {
       await page.locator(".player-recovery").filter({ hasText: "尚未找到操作记录" }).waitFor();
-      assert.match(await page.locator(".player-write-result").innerText(), admission[mode]);
+      assert.equal(await page.locator(".player-write-result").count(), 0);
       assert.equal(await retained(page), id);
       await page.locator(".player-recovery button").last().click();
     }
@@ -691,6 +765,11 @@ try {
     assert.deepEqual(await counts(page), [1, preflight ? 0 : 1]);
     const result = await page.evaluate(id => window.__v0826.receipts[id], id);
     assert.equal(result.state, preflight ? "not_applied" : "verified");
+    if (preflight) {
+      const expected = mode === "legacy-missing" ? admission.PLAYER_RESOURCE_OPEN_DENIED : admission[mode];
+      assert.match(await page.locator(".player-write-result").innerText(), expected);
+      assert.equal(result.error, mode === "legacy-missing" ? null : mode);
+    }
     assert.equal(result.operation_id, id);
     record(mode + " keeps the original ID until an authoritative result, with no retry");
     await page.close();

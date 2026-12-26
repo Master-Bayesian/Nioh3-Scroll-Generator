@@ -257,8 +257,11 @@ fn image(input: &Input) -> Result<Vec<u8>, RuntimeError> {
     c.emit_hex("9C 50 51 52 41 50 41 51 41 52 41 53 48 81 EC 88 00 00 00");
     save_xmm(&mut c.code, 0x7f, 32);
     c.emit_hex("0F AE 9C 24 80 00 00 00");
-    // Disarming other threads does not lock the game world. Bind the exact
-    // stopped review before the gate dereferences it and again at each use.
+    // The concurrency boundary is one main-loop tick on the dispatch owner:
+    // dispatch_entry_rva (layout.dispatch_rva), dispatch_owner and idle() at
+    // entry, then require_review immediately before every native call. This
+    // samples the world, not a lock on it. Never suspend unrelated threads
+    // across claim allocation or rehash: they may hold CRT or game heap locks.
     require_review(&mut c, "stale");
     c.emit_call(m + t.gate_fn_rva);
     c.emit_hex("84 C0");
@@ -341,6 +344,10 @@ pub enum Completion {
     NotInstalled,
     Blocked,
     Stale,
+    // A nonce-bound stop before any increment or completion store. The
+    // observation failed independently and needs explicit reconciliation.
+    BlockedUnobserved,
+    StaleUnobserved,
     Returned,
     Mixed,
     Unknown,
@@ -769,11 +776,25 @@ impl Flight {
                             s.set_context(tid, &c)?;
                             self.marker = marker.try_into().ok();
                             self.acknowledged = true;
-                            if base_matches && h.observe(done) {
-                                self.completion = done
+                            self.completion = if !base_matches {
+                                Completion::Mixed
+                            } else if h.observe(done) {
+                                done
                             } else {
-                                self.completion = Completion::Mixed
-                            }
+                                match done {
+                                    Completion::Blocked => Completion::BlockedUnobserved,
+                                    Completion::Stale => Completion::StaleUnobserved,
+                                    Completion::IdleTimeout
+                                    | Completion::Cancelled
+                                    | Completion::Refused
+                                    | Completion::NotInstalled
+                                    | Completion::BlockedUnobserved
+                                    | Completion::StaleUnobserved
+                                    | Completion::Returned
+                                    | Completion::Mixed
+                                    | Completion::Unknown => Completion::Mixed,
+                                }
+                            };
                             return Ok(());
                         }
                     }

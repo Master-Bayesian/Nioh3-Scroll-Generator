@@ -5,6 +5,7 @@ import {mkdir, mkdtemp, copyFile, readFile, readdir, writeFile, unlink, stat} fr
 import {join, resolve, basename, dirname, relative, isAbsolute} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from 'playwright';
+import {parseRoles, readyWorkerGraph, verifyOwnedLaunch} from './verify-host-package.mjs';
 import {closeSession, digest, executable, inspectOnefile, isolatedEnvironment, pause} from './onefile-acceptance.mjs';
 
 const options = new Map();
@@ -16,30 +17,20 @@ for (let index = 2; index < process.argv.length; index += 2) {
 const scenario = options.get('--scenario') || 'all';
 assert(['all', 'clean', 'poisoned'].includes(scenario));
 assert.equal(process.platform, 'win32', 'This acceptance observes actual Windows process and DLL paths');
-const ps = script => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+const ps = script => execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
   {windowsHide: true, encoding: 'utf8', timeout: 15000}).trim();
 assert.equal(ps("@(Get-Process -Name Nioh3 -ErrorAction SilentlyContinue).Count"), '0',
   'Close the game yourself before running this offline acceptance; the harness never stops it');
 const source = executable(), original = await inspectOnefile(source);
 const root = await mkdtemp(join(tmpdir(), 'nioh3-standalone-'));
 const output = resolve(options.get('--out') || 'deliverables/frontend-v2/tauri-acceptance/onefile-standalone.json');
-const report = {schema: 'nioh3-onefile-standalone/v1', ok: false, source, sourceSha256: original.sha256,
-  payloadSha256: original.payloadSha256, root, scenario, gameWrites: 0, launches: [],
+const report = {schema: 'nioh3-onefile-standalone/v1', ok: false, sourceSha256: original.sha256,
+  payloadSha256: original.payloadSha256, scenario, gameWrites: 0, launches: [],
   scope: 'Actual Windows outer EXE, isolated state/cache and read-only worker calls; installed system WebView2 and GPU drivers remain OS prerequisites'};
 const normalized = path => resolve(path.replace(/^\\\\\?\\/, '')).toLowerCase();
 const assertInside = (parent, path) => {
   const rel = relative(normalized(parent), normalized(path));
-  assert(rel && !rel.startsWith('..') && !isAbsolute(rel), `${path} is outside ${parent}`);
-};
-function ownedProcesses(pid) {
-  // Query only this test launch's descendants; never inspect unrelated command lines.
-  return JSON.parse(ps(`$ErrorActionPreference='Stop'; $rows=@(); $pending=@(${pid});
-    while($pending.Count){$next=@(); foreach($owner in $pending){
-      foreach($p in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$owner")){
-        $modules=@((Get-Process -Id $p.ProcessId -ErrorAction Stop).Modules | ForEach-Object {$_.FileName});
-        $rows+=@{pid=$p.ProcessId;parentPid=$p.ParentProcessId;path=$p.ExecutablePath;commandLine=$p.CommandLine;modules=$modules};
-        $next+=$p.ProcessId
-      }}; $pending=$next}; ConvertTo-Json -InputObject @($rows) -Depth 5 -Compress`));
+  assert(rel && !rel.startsWith('..') && !isAbsolute(rel), 'Member is outside the isolated runtime');
 }
 async function verifyPayload(runtime, diagnostics) {
   const raw = await readFile(join(runtime, 'build-manifest.json'));
@@ -77,7 +68,7 @@ async function fixture(label, poisoned) {
     assert.match(identity.scope, /never executed/i);
     assert.equal(digest(await readFile(identity.path)), identity.sha256);
     await writeFile(join(profile, 'game-install.json'), JSON.stringify({schema:'nioh3-game-install/v1', executable:identity.path}));
-    report.gameFixture = identity;
+    report.gameFixture = {scope:identity.scope, fileVersion:identity.fileVersion, sha256:identity.sha256};
   }
   const poison = join(cwd, 'old-version');
   if (poisoned) {
@@ -97,8 +88,12 @@ async function fixture(label, poisoned) {
 }
 async function launch(f, label) {
   assert.deepEqual(await readdir(f.download), [basename(source)]);
+  const selected = await inspectOnefile(f.target);
+  assert.equal(selected.sha256, original.sha256);
+  assert.equal(selected.payloadSha256, original.payloadSha256);
+  assert.equal(normalized(f.runtime), normalized(join(f.env.LOCALAPPDATA, 'Nioh3Studio', 'onefile', selected.payloadSha256)));
   const child = spawn(f.target, ['--user-data-dir', f.profile], {cwd:f.cwd, env:f.env, windowsHide:true, stdio:'ignore'});
-  const record = {label, ownedLauncherPid:child.pid, outerExecutable:f.target, cwd:f.cwd, runtime:f.runtime, ok:false};
+  const record = {label, ownedLauncherPid:child.pid, outerSha256:selected.sha256, payloadSha256:selected.payloadSha256, ok:false};
   report.launches.push(record);
   let session;
   try {
@@ -114,18 +109,8 @@ async function launch(f, label) {
     const page = browser.contexts()[0].pages()[0]; session = {browser, page};
     await page.locator('.shell').waitFor({timeout:15000});
     record.uiUrl = page.url(); assert.match(record.uiUrl, /^(tauri:\/\/localhost|https?:\/\/tauri\.localhost)\/?/);
-    let diagnostics;
-    for (let attempt = 0; attempt < 100; attempt++) {
-      diagnostics = await page.evaluate(() => window.support.diagnostics());
-      if (diagnostics.workers.length === 3 && diagnostics.workers.every(w => w.connection === 'ready')) break;
-      if (diagnostics.firstSessionFailure) break;
-      await pause(100);
-    }
+    const diagnostics = await readyWorkerGraph(page, Date.now() + 30000);
     record.diagnostics = diagnostics;
-    assert.equal(normalized(diagnostics.executablePath), normalized(join(f.runtime, 'Nioh3Studio.exe')));
-    assert.equal(normalized(diagnostics.outerExecutable), normalized(f.target));
-    assert.equal(diagnostics.workers.length, 3);
-    assert(diagnostics.workers.every(w => w.connection === 'ready'), JSON.stringify(diagnostics.workers));
     assert.equal(diagnostics.firstSessionFailure, null);
     const manifest = await verifyPayload(f.runtime, diagnostics);
     record.sourceCommit = manifest.git.commit; record.verifiedMembers = manifest.files.length;
@@ -133,22 +118,12 @@ async function launch(f, label) {
     assert.equal(record.nativeDependencies.ok, true);
     assert.equal(record.nativeDependencies.staticVcRuntime, true);
     assert(record.nativeDependencies.files.some(f => f.member === 'launcher/Nioh3Launcher.exe'));
-    record.processes = ownedProcesses(child.pid);
-    const host = record.processes.find(p => normalized(p.path) === normalized(diagnostics.executablePath));
-    assert(host && host.parentPid === child.pid, 'Inner host was not launched by the tested outer EXE');
-    const workers = record.processes.filter(p => p.parentPid === host.pid && /nioh3-(search|protected)-worker\.exe$/i.test(p.path));
-    assert.equal(workers.length, 3, 'Host must own its three packaged workers');
-    for (const w of workers) {
-      assertInside(f.runtime, w.path);
-      if (/search-worker\.exe$/i.test(w.path)) assert.match(w.commandLine, /--packaged-worker/);
-      else {assert.match(w.commandLine, /--role (save|runtime)/); assert.doesNotMatch(w.commandLine, /--dev-protected-only/);}
-      for (const flag of ['--data-root', '--contract-dir', '--accelerator']) {
-        const value = w.commandLine.match(new RegExp(`${flag} (?:"([^"]+)"|(\\S+))`));
-        assert(value, `Missing ${flag}`); assertInside(f.runtime, value[1] || value[2]);
-      }
-      for (const dll of w.modules.filter(path => /nioh3_.*\.dll$/i.test(path))) assertInside(f.runtime, dll);
-    }
-    const search = workers.find(p => /search-worker\.exe$/i.test(p.path));
+    record.processes = await verifyOwnedLaunch({
+      child, target:f.target, root:f.runtime, profile:f.profile, diagnostics,
+      version:report.gameFixture?.fileVersion ?? diagnostics.gameInstallation?.file_version,
+      onefile:true, inspectModules:true,
+    });
+    const search = record.processes.roles.offline_search;
     const capabilities = diagnostics.workers.find(w => w.role === 'offline_search').capabilities;
     const cleanReference = report.launches.find(r => r.label === 'cold-clean')?.diagnostics?.workers.find(w => w.role === 'offline_search').capabilities;
     if (cleanReference && label !== 'cold-clean') {
@@ -157,9 +132,9 @@ async function launch(f, label) {
     }
     for (const [capability, file] of [['cuda_pivot_and_auxiliary','nioh3_seed_accelerator.dll'],
       ['directcompute_effect_filter','nioh3_effect_preimage_accelerator.dll']]) {
-      if (capabilities[capability]) assert(search.modules.some(path => basename(path).toLowerCase() === file), `${file} advertised without observed loaded module`);
+      if (capabilities[capability]) assert(search.modules.includes(file), `${file} advertised without observed loaded module`);
     }
-    record.requests = await page.evaluate(async () => {
+    const requests = await page.evaluate(async () => {
       const invoke = async (method, params) => {
         let value = await window.operations.execute({method, params});
         for (let attempt = 0; ['running','cancel_requested'].includes(value.state) && attempt < 100; attempt++) {
@@ -173,14 +148,23 @@ async function launch(f, label) {
       return {preview: await window.review.preview({seed:1, rarity:3, level:180, retain:false}),
         saves: await invoke('save.discover', {}), runtime: await invoke('runtime.status', {})};
     });
-    assert.equal(record.requests.preview.candidate.seed, 1); assert.deepEqual(record.requests.saves.saves, []);
-    assert.equal(record.requests.runtime.safe_to_shutdown, true);
-    record.workerLog = (await readFile(join(f.profile,'logs','desktop.log'),'utf8')).split('\n').filter(line => line.includes('[worker-backend]'));
-    assert.equal(record.workerLog.length, 3 * report.launches.filter(r => r.runtime === f.runtime).length);
+    assert.equal(requests.preview.candidate.seed, 1);
+    assert.equal(requests.saves.saves.length, 0);
+    assert.equal(requests.runtime.safe_to_shutdown, true);
+    record.requests = {previewSeed:1, discoveredSaves:0, safeToShutdown:true};
+    const resolutions = (await readFile(join(f.profile,'logs','desktop.log'),'utf8'))
+      .split(/\r?\n/).filter(line => line.includes('[worker-backend]'));
+    f.launchCount = (f.launchCount ?? 0) + 1;
+    assert.equal(resolutions.length, 3 * f.launchCount);
+    record.workerLog = parseRoles(resolutions.slice(-3).join('\n'));
+    for (const [role, observed] of Object.entries(record.processes.roles)) {
+      assert.equal(record.workerLog[role]?.sha256, observed.sha256);
+      assert.equal(record.workerLog[role]?.backend, observed.backend);
+    }
     assert.deepEqual(await readdir(f.download), [basename(source)]);
     await page.screenshot({path: join(f.area, `${label}.png`)});
     record.ok = true;
-  } catch (error) {record.error = String(error.stack || error); throw error;}
+  } catch (error) {record.error = error.code || error.name; throw error;}
   finally {
     if (session) {await closeSession(session, child, 30000); record.normalClose = true; record.exitCode = child.exitCode;}
     else record.closeBlocked = child.exitCode === null;
@@ -212,5 +196,5 @@ try {
   report.ok = true;
   console.log(JSON.stringify({ok:true, sourceSha256:original.sha256, launches:report.launches.length,
     sourceCommit:report.launches[0].sourceCommit, missingMembersRepaired:report.missingMembersRepaired || false, output}));
-} catch (error) {report.error = String(error.stack || error); throw error;}
+} catch (error) {report.error = error.code || error.name; throw error;}
 finally {await mkdir(dirname(output), {recursive:true}); await writeFile(output, JSON.stringify(report,null,2)+'\n');}

@@ -7,6 +7,7 @@ use crate::character::locate_roots;
 use crate::inventory::InventoryMemory;
 use crate::pc30001;
 use crate::player_build::PlayerBuild;
+use crate::player_resources::ResourceWriteView;
 use crate::RuntimeError;
 pub use policy::{
     inspect, inspect_for_build, valid_plan, valid_plan_for_build, Review, ReviewError, Selection,
@@ -281,6 +282,7 @@ pub(crate) struct WorldWitness {
 // long lookup is ineligible for editing, even if passive inspection succeeds.
 pub(crate) const MAX_DISPATCH_GUARDS: usize = 8192;
 const MAX_BUCKET_PATH: usize = 64;
+const MAP_HEADER_GUARDS: usize = 4;
 
 fn map_bucket(key: u32, mask: u64) -> u64 {
     key.to_le_bytes()
@@ -289,6 +291,61 @@ fn map_bucket(key: u32, mask: u64) -> u64 {
             (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
         })
         & mask
+}
+
+// Path depth counts the hit, starting at one for the bucket tail. Keep this
+// pass-local index out of Snapshot and its stable public digest.
+#[derive(Clone, Copy)]
+struct IndexedNode {
+    address: u64,
+    depth: usize,
+}
+
+impl IndexedNode {
+    fn lookup_cost(self) -> Option<usize> {
+        // Both endpoints, one key per visited node and all intervening links.
+        (1..=MAX_BUCKET_PATH)
+            .contains(&self.depth)
+            .then_some(2 * self.depth + 1)
+    }
+
+    fn check_defeat(self, m: &dyn ResourceWriteView) -> Result<(), RuntimeError> {
+        m.check_private_data(checked_add(self.address, 0x18, "defeat count")?, 4)
+    }
+}
+
+struct TitleIndexes {
+    defeats: BTreeMap<u32, IndexedNode>,
+    claims: BTreeMap<u32, IndexedNode>,
+    claim_map: TitleMap,
+    claim_at: u64,
+}
+
+impl TitleIndexes {
+    // Use the same private, committed read/write data-page check as player
+    // resources. Rehash can relink every node and reuse reserved vector space.
+    // This proof is only required for plans that insert at least one claim.
+    fn check_insertion(
+        &self,
+        m: &dyn ResourceWriteView,
+        cached: &dyn InventoryMemory,
+    ) -> Result<(), RuntimeError> {
+        let map = &self.claim_map;
+        // Use the exact vector extent included in the cached insertion guards.
+        let storage = read_ptr(cached, self.claim_at + 0x28)?;
+        if storage < map.buckets + (map.mask + 1) * 16
+            || storage > map.buckets + MAX_MAP_BUCKETS * 16
+        {
+            return Err(invalid("Invalid writable claim vector extent"));
+        }
+        m.check_private_data(self.claim_at, 64)?;
+        m.check_private_data(map.buckets, (storage - map.buckets) as usize)?;
+        m.check_private_data(map.sentinel, 24)?;
+        for node in self.claims.values() {
+            m.check_private_data(node.address, 24)?;
+        }
+        Ok(())
+    }
 }
 
 /// Strict hash-map reader scoped to title progress tables.
@@ -323,6 +380,14 @@ impl TitleMap {
     }
 
     fn index(&self, m: &dyn InventoryMemory) -> Result<BTreeMap<u32, u64>, RuntimeError> {
+        self.index_with(m, |node| node.address)
+    }
+
+    fn index_with<T>(
+        &self,
+        m: &dyn InventoryMemory,
+        entry: impl Fn(IndexedNode) -> T,
+    ) -> Result<BTreeMap<u32, T>, RuntimeError> {
         let mut seen = BTreeSet::new();
         let mut index = BTreeMap::new();
         for i in 0..=self.mask {
@@ -338,12 +403,18 @@ impl TitleMap {
                 }
                 continue;
             }
+            let mut depth = 0;
             loop {
                 if seen.len() as u64 >= self.count || node == self.sentinel || !seen.insert(node) {
                     return Err(invalid("title progress invalid bucket chain"));
                 }
                 let key = read_word(m, checked_add(node, 0x10, "node key")?)?;
-                if map_bucket(key, self.mask) != i || index.insert(key, node).is_some() {
+                depth += 1;
+                let value = entry(IndexedNode {
+                    address: node,
+                    depth,
+                });
+                if map_bucket(key, self.mask) != i || index.insert(key, value).is_some() {
                     return Err(invalid("title progress misplaced or duplicate map key"));
                 }
                 if node == first {
@@ -359,12 +430,13 @@ impl TitleMap {
     }
 
     fn header(&self, at: u64) -> Vec<Guard> {
-        vec![
+        let header: [Guard; MAP_HEADER_GUARDS] = [
             Guard::Qword(at + 8, self.sentinel),
             Guard::Qword(at + 0x10, self.count),
             Guard::Qword(at + 0x18, self.buckets),
             Guard::Qword(at + 0x30, self.mask),
-        ]
+        ];
+        header.into()
     }
 
     // Replay the native search from the bucket tail, including the first-node
@@ -426,6 +498,12 @@ impl TitleMap {
         })
     }
 
+    fn insertion_cost(&self) -> usize {
+        // Four header and four vector/load guards, two sentinel links, both
+        // endpoints per bucket, and the key and both links of every live node.
+        MAP_HEADER_GUARDS + 6 + 2 * (self.mask + 1) as usize + 3 * self.count as usize
+    }
+
     // Inline counters need no node. A new award can allocate a 24-byte claim
     // node, rebuild the bucket vector and splice the node into the global list.
     // Validate the entire circular list, including both links of an empty head.
@@ -449,7 +527,7 @@ impl TitleMap {
             || max_load <= 0.0
             || self.count as f32 / capacity as f32 > max_load
             || index.len() as u64 != self.count
-            || (capacity as usize) * 2 + index.len() * 3 + 10 > MAX_DISPATCH_GUARDS
+            || self.insertion_cost() > MAX_DISPATCH_GUARDS
         {
             return Err(invalid("Unverified claim bucket vector or load policy"));
         }
@@ -949,6 +1027,15 @@ fn read_rows(
     build: PlayerBuild,
     profile: &Profile30002,
 ) -> Result<Snapshot, RuntimeError> {
+    indexed_rows(m, build, profile, &ReadPageCache::new(m)).map(|(snapshot, _)| snapshot)
+}
+
+fn indexed_rows(
+    m: &dyn InventoryMemory,
+    build: PlayerBuild,
+    profile: &Profile30002,
+    cached: &ReadPageCache<'_>,
+) -> Result<(Snapshot, TitleIndexes), RuntimeError> {
     let layout = build_layout(build)?;
     let module = m.module_base();
     let process = m.process();
@@ -1028,20 +1115,15 @@ fn read_rows(
         EVENT_FLAG_COUNT,
     )?;
 
-    let pages = ReadPageCache::new(m);
-    let cached: &dyn InventoryMemory = &pages;
     let defeats = TitleMap::read(
         cached,
         checked_add(body, DEFEAT_MAP_OFFSET, "defeat map")?,
         DEFEAT_MAP_MAX,
     )?
-    .index(cached)?;
-    let claimed = TitleMap::read(
-        cached,
-        checked_add(owner, layout.claim_map_offset, "claim map")?,
-        CLAIM_MAP_MAX,
-    )?
-    .index(cached)?;
+    .index_with(cached, std::convert::identity)?;
+    let claim_at = checked_add(owner, layout.claim_map_offset, "claim map")?;
+    let claim_map = TitleMap::read(cached, claim_at, CLAIM_MAP_MAX)?;
+    let claimed = claim_map.index_with(cached, std::convert::identity)?;
 
     let mut rows = Vec::with_capacity(profile.titles.len());
     for (def, raw) in profile
@@ -1094,7 +1176,7 @@ fn read_rows(
                     None => (key, None, Availability::Absent),
                     Some(node) => {
                         let raw_count =
-                            read_word(cached, checked_add(node, 0x18, "defeat count")?)?;
+                            read_word(cached, checked_add(node.address, 0x18, "defeat count")?)?;
                         // Preserve raw u32 count without presentation clamping.
                         (key, Some(u64::from(raw_count)), Availability::Present)
                     }
@@ -1117,7 +1199,8 @@ fn read_rows(
         let acquisition = match claimed.get(&id).copied() {
             None => Acquisition::Absent,
             Some(node) => {
-                let flag = read_bytes(cached, checked_add(node, 0x14, "claim flag")?, 1)?[0];
+                let flag =
+                    read_bytes(cached, checked_add(node.address, 0x14, "claim flag")?, 1)?[0];
                 match flag {
                     0 => Acquisition::Unacquired,
                     1 => Acquisition::Acquired,
@@ -1139,7 +1222,7 @@ fn read_rows(
         });
     }
 
-    Ok(Snapshot {
+    let snapshot = Snapshot {
         pid: process.pid,
         birth: process.creation_filetime,
         build,
@@ -1148,7 +1231,14 @@ fn read_rows(
         body,
         ranks: profile.ranks.clone(),
         rows,
-    })
+    };
+    let indexes = TitleIndexes {
+        defeats,
+        claims: claimed,
+        claim_map,
+        claim_at,
+    };
+    Ok((snapshot, indexes))
 }
 
 fn snapshot_with_profile(
@@ -1187,7 +1277,8 @@ mod tests {
     use crate::inventory::InventoryProcess;
     use std::cell::Cell;
 
-    struct SparseMemory {
+    pub(super) struct SparseMemory {
+        pub(super) read_only: Option<u64>,
         base: u64,
         pid: u32,
         birth: Cell<u64>,
@@ -1267,11 +1358,8 @@ mod tests {
         mask: u64,
         entries: &[(u32, u64, &[u8])],
     ) {
-        let bucket_count = (mask + 1) as usize;
-        for i in 0..bucket_count {
-            mem.write_u64(buckets_addr + (i as u64) * 16, sentinel);
-            mem.write_u64(buckets_addr + (i as u64) * 16 + 8, sentinel);
-        }
+        // One contiguous vector keeps large, sparse bucket fixtures linear.
+        let mut buckets = vec![sentinel; (mask + 1) as usize * 2];
         let mut by_bucket: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
         for &(key, node_addr, payload) in entries {
             let key_bytes = key.to_le_bytes();
@@ -1286,15 +1374,22 @@ mod tests {
         }
         let mut previous = sentinel;
         for (bucket_idx, nodes) in by_bucket {
-            let b_addr = buckets_addr + bucket_idx * 16;
-            mem.write_u64(b_addr, nodes[0]);
-            mem.write_u64(b_addr + 8, *nodes.last().unwrap());
+            let start = bucket_idx as usize * 2;
+            buckets[start] = nodes[0];
+            buckets[start + 1] = *nodes.last().unwrap();
             for node in nodes {
                 mem.write_u64(previous, node);
                 mem.write_u64(node + 8, previous);
                 previous = node;
             }
         }
+        mem.write(
+            buckets_addr,
+            &buckets
+                .into_iter()
+                .flat_map(u64::to_le_bytes)
+                .collect::<Vec<_>>(),
+        );
         mem.write_u64(previous, sentinel);
         mem.write_u64(sentinel + 8, previous);
         mem.write_u32(map_addr, 1.0f32.to_bits());
@@ -1320,6 +1415,7 @@ mod tests {
         let eval_owner = base + EXPECTED_EVAL_OWNER_RVA;
 
         let mut mem = SparseMemory {
+            read_only: None,
             base,
             pid: 42,
             birth: Cell::new(777_001),

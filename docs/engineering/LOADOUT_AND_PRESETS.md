@@ -25,9 +25,10 @@ Prepared Onmyo) remains explicitly **Deferred** pending bounded live-probe verif
 | Reviewed (Direct Equip, Module B Scope 1) | `write_readiness.equip_ready`, all equipment in `Held` (`0x938A61DD`) and scrolls in `ScrollMain` (`0xD73A7C7F`) | `save.prepare_loadout_equip` consumes one review and prepares one `PlanKind::Edit` (`kind: "edit"`) plan with server-echoed `preview.loadout_equip` (`positions_written`, `equipment_changed`, `scrolls_changed`, `hell_bindings_updated`, `active_melee_clamped`, `soul_cores_untouched: true`). Refuses Storehouse items (`LOADOUT_ITEM_IN_STORAGE`), style/slot mismatches (`LOADOUT_EQUIP_INCOMPATIBLE`), missing/ineligible items, or partial coverage fail-closed. |
 | Prepared | Switch write mode, edit preset slot/name, cancel (`Escape` / Cancel), or expire | Immediately discard the owned `SavePlan` (`save.discard`) or refuse commit. Re-review before preparing again so consumed `review_ref` is never reused. |
 | Prepared | Acknowledge title screen and confirm backup + exact preview | `SaveSession` submits `save.commit` once with the reviewed plan ID. Preset write writes `0x7D6AB068[i]` (`0x80D0`), locks referenced local records (`RECORD_LOCK_FLAG`), and folds one user checksum atomically. Direct equip writes `0x6B52DB66` (22 active slots), bidirectional `Held +0xE8/+0xEC` worn-slot words, `0xDE252889`/`0x74A03954` active melee clamp when needed, `0xBAD30588` unmastered Hell weapon skill bindings, and one user checksum atomically while leaving `0xAB0E9943`, `0xBBFB81A6`, `0x938A61DD[0..0xE8)`, `0xFE422A50`, `0xD73A7C7F`, `0x7D6AB068`, `0xFB0387E4`, and `0x7BF6F8B4` 0-byte diff. |
-| Done (Items) | `commit_status === "committed"`, refreshed `source_sha256`, no unresolved fence | Offers one-click `Refresh & continue` chaining (to Shrine preset or direct equip), re-running `save.loadout_index` + `save.loadout_detail(active)` + `save.loadout_review` on the retained in-memory JSON (no file re-picker). |
-| Done (Preset / Equip) | `commit_status === "committed"`, refreshed `source_sha256` | Preset write directs the player to apply the preset at a Shrine in game; direct equip directs the player to reload the save to confirm equipped gear and scrolls (Soul Cores untouched). `LoadoutPanel` automatically reloads `save.loadout_index`. |
-| Uncertain | Recover through `save.operation` | Never replay `save.commit`. Only a verified committed receipt proves success. Warnings remain visible and suppress auto-chaining. Refresh before another review. |
+| Failed commit | Original failed `save.commit` job with the reviewed operation ID and `SAVE_PRE_INTENT_REFUSED` | Consume the plan and require a fresh inventory. Only an explicitly identified legacy worker can translate a known refusal message to this code. Transport failures, mismatched jobs, recovered failures and generic expiry on current workers retain the fence. |
+| Done (Items) | Clean committed status and core outcome, backup ID, matching save ID and installed SHA-256 on refresh, no unresolved fence | Offers one-click `Refresh & continue` chaining (to Shrine preset or direct equip), re-running `save.loadout_index` + `save.loadout_detail(active)` + `save.loadout_review` on the retained in-memory JSON (no file re-picker). |
+| Done (Preset / Equip) | Clean committed receipt with backup and matching refreshed installation | Preset write directs the player to apply the preset at a Shrine in game; direct equip directs the player to reload the save to confirm equipped gear and scrolls (Soul Cores untouched). `LoadoutPanel` automatically reloads `save.loadout_index`. |
+| Uncertain | Recover through `save.operation` | Never replay `save.commit`. Executing and unknown outcomes remain fenced. A matching terminal receipt can settle without details, but missing installation proof or a warning disables chaining. Refresh before another review. |
 | Any | Other event, expired review, or stale generation | Ignore stale responses, reject invalid transitions, or require a fresh read. |
 
 ## Bounds
@@ -48,31 +49,29 @@ Prepared Onmyo) remains explicitly **Deferred** pending bounded live-probe verif
 | Version and range | Evidence | Interpretation and unknowns |
 | --- | --- | --- |
 | PC 3.0.2.0 full preset (`0x7D6AB068`, `20 × 0x80D0`) vs small martial-arts preset (`0xFB0387E4`, `20 × 0x2FB8`) | `01-loadout-write-static-re-proof.md` (PC `3.0.2.0` static RE proof), `save_app::loadout::tests::loadout_golden_preset5_exact_32948_of_32976_parity`, [E4](../knowledge/versions/pc-v3.00.02/runtime-and-live-evidence.md) | `0x240B958` writes strictly `0x7D6AB068` and never touches `0xFB0387E4`. Offline golden synthesis matches `32,948 / 32,976` bytes against live `preset5-full-80D0.bin` (remaining `28` bytes fully accounted for: `16` uninitialized empty-slot stack pad bytes, `8` scroll Steam32 account-ID bytes, `4` live clan-benefit delta bytes). **In-game Shrine activation / live load acceptance of a synthesized preset remains pending.** |
-| Public index, detail, review, item creation, and Module A preset write | [Protocol model](../../spec/loadout/README.md) (`13/13` TLC runs: positive + `12` deliberate fault controls), `explicit-contracts-gate.test.ts`, `loadout.test.ts`, `invoke-with-diagnostics.test.ts` | Closed wire schema and metadata-only logging (`<= 190` UTF-8 bytes/line, zero `part=` chunks, zero `preset_name`/account/path leakage). Incomplete inventory (`Coverage::Partial`) cannot establish absence and blocks preset writes (`LOADOUT_COVERAGE_INCOMPLETE`). |
+| Public index, detail, review, item creation, Module A presets and Module B Scope 1 direct equip | [Protocol model](../../spec/loadout/README.md) (one positive configuration and 33 named negative controls), `explicit-contracts-gate.test.ts`, `loadout.test.ts`, `invoke-with-diagnostics.test.ts` | Closed wire schema and metadata-only logging (`<= 190` UTF-8 bytes/line, zero `part=` chunks, zero `preset_name`/account/path leakage). Incomplete inventory (`Coverage::Partial`) cannot establish absence and blocks preset writes (`LOADOUT_COVERAGE_INCOMPLETE`). |
 | Module B Scope 1 (Direct Active Equip: Equipment + Scrolls) | `03-boundary-elimination-re-spec.md` §2.1–2.3 (PC `3.0.2.0` & `3.1.1.0` `norm_eq = True` static RE proof for `equip_item`, `scroll_equip`, `hell_skill_bind`/`unbind`, `ord 1329`, active melee clamp), `nioh3-save` + `nioh3-protected` unit & real-save tests, `verify-loadout.mjs` | Ships in v0.8.26 with strict byte-diff containment (`0x6B52DB66`, `Held +0xE8/+0xEC`, `0xDE252889`/`0x74A03954`, `0xBAD30588`, checksum only). Storehouse items fail closed (`items_in_storage` / `LOADOUT_ITEM_IN_STORAGE`) and guide the player to Held or Shrine Preset. **Module B Scope 2 (Soul Cores `0xAB0E9943` + `0xBBFB81A6`) remains deferred pending 1 bounded live probe.** |
 
 | Community scenario | Visible result | Verification |
 | --- | --- | --- |
-| No community PR | Existing Edit and Add preserved (`7` topbar buttons, `3` Equipment & Items section cards). Loadouts shows both styles and eight shared cores. Save-mode import modal adds Module A `Write to empty Shrine preset` tab alongside `Add missing items` (zero Module B tab), with item-to-preset refresh chaining, empty-slot selector (`1–20`), UTF-16LE name validator (`<= 32`), lock/target-profile disclosure, server preview echo, and automatic `LoadoutPanel` dropdown refresh. | Scripted Chromium matrix (`verify-loadout.mjs`) across `zh-CN`, `en-US`, and `ja-JP` at desktop (`1280×720`, `1366×768`, `1920×1080`) and compact high-DPI (`820×850 @ 150%`), covering items workflow, Module A ready/prepared/committed/dropdown-refresh/chaining, blocked states (missing items, 20/20 full slots, invalid name), and live-mode read-only enforcement; `verify-character-draft.mjs` regression; v0.8.23 packaged outer-EXE live WebView2 walkthrough (`33` screenshots) and Stage 2/3A/3B item-creation persistence. **Packaged WebView2 & live in-game Shrine preset activation acceptance for Module A remain pending; Module B Direct Active Equip remains deferred.** |
+| No community PR | Edit and Add retain their entry points. The save review offers Add missing items, Write to empty Shrine preset (Module A) and Direct equip (Module B Scope 1) according to the advertised capabilities. Each path has its own confirmation. Item creation can lead to a fresh review for either follow-up. | `verify-loadout.mjs` exercises all three modes, blocked states, preview checks, cancellation, receipt recovery, chaining and live read-only behavior across `zh-CN`, `en-US` and `ja-JP`. The [v0.8.26 record](../product/releases/v0.8.26.md) describes the bounded swap and restore evidence. In-game activation of a synthesized Shrine preset remains pending. |
 
-The TLA+ model's Read, Review, Prepare, PreparePreset, Discard, Commit, Recover, and
-Refresh actions correspond to the transitions above. Snapshot equality enforces
-`SameReviewedSource`. Save-only admission and the decoded package enforce
-`NoRuntimeMutation` and `NoOpaqueImport`. Selected references enforce
-`UnchangedUnselected`. Strictly all-zero slot validation, resolved local refs,
-target-save profile synthesis, and single `PlanKind::Edit` commit enforce
-`EmptySlotOnly`, `VerifiedLocalOwnership`, `NoForeignProfileLeak`, and
-`AtomicPresetCommit`. The session consumes the plan before dispatch and retains
-unresolved operation IDs for `NoDuplicateCommit` and `RecoveryBlocksWrite`.
+The [model source map](../../spec/loadout/README.md#actions) links `Read`,
+`Review` and `Stage` to snapshot and review ownership. `Prepare`,
+`PreparePreset` and `PrepareEquip` consume a fresh review. `RejectEquip`
+spends the token without issuing a plan. `Discard` and `SwitchMode` clear
+the owned plan. `Commit`, `FinishEquip`, `Recover` and `Refresh` model one
+dispatch, the bounded transaction, observation and a new review cycle.
+`ReviewConsumedOnce`, `NoDuplicateCommit` and `RecoveryBlocksWrite` cover
+token reuse, replay and unresolved writes.
 
-In Save mode, missing equipment and cores together, or scrolls separately, may
-be created in a backed-up save; once all referenced local items are resolved and
-eligible, Module A can write the reviewed build into a user-selected empty
-Shrine Battle Preparation slot (`0x7D6AB068[i]`) and lock all referenced local
-items in one atomic `SavePlan`. Storage items remain in Storehouse (locked in
-place for Shrine withdrawal). No auto-equip (Module B deferred), no occupied
-preset overwrite, and no foreign character progress, shortcut, clan, or
-prestige import.
+In Save mode, missing equipment and cores together, or scrolls separately,
+can be created in a backed-up save. Module A can then write an empty Shrine
+Battle Preparation slot and lock referenced local items in place, including
+Storehouse items. Module B Scope 1 applies eligible Held equipment and
+ScrollMain scrolls to the active positions in a separately confirmed edit.
+It leaves Soul Cores and Prepared Onmyo outside the write set. Neither path
+imports foreign progress or overwrites an occupied preset.
 
 ## Matching and diagnostics
 
@@ -145,8 +144,9 @@ the project build root on the delivery volume. The fixture supplies completed
 public jobs, an ambiguous match, separate equipment and scroll subsets, Module A
 Shrine preset write flows (ready, edit-invalidates-plan, prepared preview,
 committed + dropdown refresh, item-to-preset chaining, and blocked states for
-missing items / 20/20 full slots / invalid preset name), and an unknown commit
-followed by a receipt lookup. It never reads player files. The matrix covers
+missing items / 20/20 full slots / invalid preset name), Module B Scope 1 direct
+equip (including clears, preview mismatch and item-to-equip chaining), and
+an unknown commit followed by a receipt lookup. It never reads player files. The matrix covers
 `1280×720`, `1366×768`, and `1920×1080` with `80%`, `100%`, `125%`, and `150%`
 text across three locales, plus compact `820×850` at `100%` and `150%`. Header
 comparisons use the same shell's Edit view at each setting. Run

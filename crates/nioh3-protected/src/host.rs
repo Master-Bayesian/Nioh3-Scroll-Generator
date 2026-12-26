@@ -391,7 +391,89 @@ fn respond(
     }
 }
 
+// Bind only IDs supplied by the request. Preparation methods that mint
+// fresh receipts (including a live-add replacement) have no prior owner ID.
+struct ReceiptBinding {
+    path: &'static str,
+    id: String,
+}
+
+impl ReceiptBinding {
+    fn for_request(method: &str, params: &Value) -> Option<Self> {
+        let (key, path) = match method {
+            "save.commit" | "save.operation" => ("plan_id", "/operation_id"),
+            "runtime.live_batch_execute"
+            | "runtime.live_batch_status"
+            | "runtime.live_batch_cancel" => ("batch_id", "/live_batch/batch_id"),
+            "runtime.live_add_execute"
+            | "runtime.live_add_status"
+            | "runtime.live_add_recover"
+            | "runtime.live_add_cancel" => ("operation_id", "/live_add/operation_id"),
+            "runtime.count_execute" | "runtime.count_status" | "runtime.count_recover" => {
+                ("operation_id", "/count_edit/operation_id")
+            }
+            "runtime.equipment_add_prepare"
+            | "runtime.equipment_add_execute"
+            | "runtime.equipment_add_status"
+            | "runtime.equipment_add_recover"
+            | "runtime.equipment_add_cancel" => ("operation_id", "/equipment_add/operation_id"),
+            "runtime.apply_equipment_batch" | "runtime.equipment_batch_status" => {
+                ("operation_id", "/equipment_batch/operation_id")
+            }
+            "runtime.player_edit" | "runtime.player_recover" | "runtime.player_status" => {
+                ("operation_id", "/player_edit/operation_id")
+            }
+            "runtime.prestige_edit" | "runtime.prestige_recover" | "runtime.prestige_status" => {
+                ("operation_id", "/prestige_edit/operation_id")
+            }
+            "runtime.shura_jade_edit"
+            | "runtime.shura_jade_recover"
+            | "runtime.shura_jade_status" => ("operation_id", "/shura_jade_edit/operation_id"),
+            "runtime.title_progress_edit"
+            | "runtime.title_progress_recover"
+            | "runtime.title_progress_status" => {
+                ("operation_id", "/title_progress_edit/operation_id")
+            }
+            _ => return None,
+        };
+        let id = if method == "save.operation" {
+            params.get(key).or_else(|| params.get("operation_id"))?
+        } else {
+            params.get(key)?
+        };
+        Some(Self {
+            path,
+            id: id.as_str()?.to_owned(),
+        })
+    }
+
+    fn matches(&self, result: &Value) -> bool {
+        result.pointer(self.path).and_then(Value::as_str) == Some(self.id.as_str())
+            && (self.path != "/equipment_add/operation_id"
+                || result
+                    .pointer("/equipment_add/comparison/operation_id")
+                    .is_none_or(|id| id == self.id.as_str()))
+    }
+}
+
+// The schema closes the payload. Only an unscoped discovery can report
+// no pending operation, or discover a pending edit under a new UUID.
+fn valid_player_status(params: &Value, receipt: &Value) -> bool {
+    if let Some(id) = params.get("operation_id") {
+        return id.is_string()
+            && id == &receipt["operation_id"]
+            && (receipt["field"].is_string()
+                || matches!(receipt["state"].as_str(), Some("uncertain" | "not_applied")));
+    }
+    match receipt["state"].as_str() {
+        Some("rejected") => receipt["operation_id"].is_null() && receipt["field"].is_null(),
+        Some("uncertain") => receipt["operation_id"].is_string() && receipt["field"].is_string(),
+        Some(_) | None => false,
+    }
+}
+
 fn reply_matches_request(role: Role, request: &Value, result: &Value) -> bool {
+    let params = &request["params"];
     let method = request["method"].as_str().unwrap_or_default();
     let job = if method == "job.current" {
         if result["job"].is_null() {
@@ -407,23 +489,134 @@ fn reply_matches_request(role: Role, request: &Value, result: &Value) -> bool {
             && match method {
                 "job.snapshot" | "job.cancel" => id == &request["params"]["job_id"],
                 "job.current" => true,
-                _ => kind == method,
+                _ => {
+                    kind == method
+                        && (job["result"].is_null()
+                            || ReceiptBinding::for_request(method, params)
+                                .is_none_or(|binding| binding.matches(&job["result"])))
+                }
             };
     }
     match method {
         "runtime.player_resources" => result["player_resources"].is_object(),
-        "runtime.player_status" => {
-            result["player_edit"].is_object()
-                && request["params"]
-                    .get("operation_id")
-                    .is_none_or(|id| id == &result["player_edit"]["operation_id"])
-        }
+        "runtime.player_status" => valid_player_status(params, &result["player_edit"]),
+        "runtime.prestige_status"
+        | "runtime.shura_jade_status"
+        | "runtime.title_progress_status" => ReceiptBinding::for_request(method, params)
+            .is_none_or(|binding| binding.matches(result)),
         "runtime.player_edit"
         | "runtime.player_recover"
         | "job.current"
         | "job.snapshot"
         | "job.cancel" => false,
         _ => true,
+    }
+}
+
+#[test]
+fn save_receipts_are_bound_before_snapshot_and_current_publish_them() -> Result<(), String> {
+    struct SaveFixture(Value);
+
+    impl RoleApplication for SaveFixture {
+        fn role(&self) -> Role {
+            Role::Save
+        }
+        fn context_payload(&self) -> Value {
+            Value::Null
+        }
+        fn direct(&mut self, _: &str, _: &Value) -> Result<Value, HostError> {
+            Err(HostError::role_mismatch())
+        }
+        fn run(
+            &mut self,
+            _: &str,
+            _: Value,
+            _: &crate::jobs::JobContext,
+        ) -> Result<Value, HostError> {
+            Ok(self.0.clone())
+        }
+        fn shutdown(&mut self) -> Result<Value, HostError> {
+            Ok(json!({"safe_to_shutdown":true}))
+        }
+    }
+
+    let contract = Contract::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts"),
+    )?;
+    let control = ControlPlane::new();
+    for method in ["save.commit", "save.operation"] {
+        for (id, expected) in [("a".repeat(32), "completed"), ("b".repeat(32), "failed")] {
+            let receipt = json!({"operation_id":id,"commit_status":"committed",
+                "save_id":"f".repeat(32),"warning":null,"details":{}});
+            let application: Arc<Mutex<Box<dyn RoleApplication>>> =
+                Arc::new(Mutex::new(Box::new(SaveFixture(receipt.clone()))));
+            let jobs = ProtectedJobs::new();
+            let mut negotiated = true;
+            let mut request = json!({"protocol":1,"id":"submit","method":method,
+                "params":{"plan_id":"a".repeat(32)}});
+            let immediate = json!({"job_id":"c".repeat(32),"kind":method,"result":receipt});
+            assert_eq!(
+                reply_matches_request(Role::Save, &request, &immediate),
+                expected == "completed"
+            );
+            let mut invoke = |payload: &Value| {
+                respond(
+                    &application,
+                    &jobs,
+                    &control,
+                    &contract,
+                    Role::Save,
+                    &mut negotiated,
+                    payload,
+                )
+                .0
+            };
+            let initial = invoke(&request);
+            assert_eq!(initial["ok"], true);
+            jobs.join();
+            request["method"] = json!("job.snapshot");
+            request["params"] = json!({"job_id":initial["result"]["job_id"]});
+            let snapshot = invoke(&request);
+            request["method"] = json!("job.current");
+            request["params"] = json!({});
+            let current = invoke(&request);
+            assert_eq!(snapshot["result"]["state"], expected);
+            assert_eq!(current["result"]["job"], snapshot["result"]);
+            if expected == "completed" {
+                assert_eq!(snapshot["result"]["result"], receipt);
+            } else {
+                assert!(snapshot["result"]["result"].is_null());
+                assert_eq!(
+                    snapshot["result"]["error"]["message"],
+                    HostError::invalid_result().message
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn status_distinguishes_discovery_from_by_id_observation() {
+    let discovery = json!({"method":"runtime.player_status","params":{}});
+    let by_id = json!({"method":"runtime.player_status","params":{"operation_id":"a"}});
+    for (id, state, field, discoverable, observable) in [
+        (Value::Null, "rejected", Value::Null, true, false),
+        (json!("a"), "uncertain", Value::Null, false, true),
+        (json!("a"), "uncertain", json!("glory"), true, true),
+        (json!("a"), "not_applied", Value::Null, false, true),
+        (json!("a"), "rejected", json!("glory"), false, true),
+        (json!("b"), "not_applied", Value::Null, false, false),
+    ] {
+        let result = json!({"player_edit":{"operation_id":id,"state":state,"field":field}});
+        assert_eq!(
+            reply_matches_request(Role::Runtime, &discovery, &result),
+            discoverable
+        );
+        assert_eq!(
+            reply_matches_request(Role::Runtime, &by_id, &result),
+            observable
+        );
     }
 }
 
@@ -630,6 +823,9 @@ fn dispatch(
             if role == Role::Runtime {
                 control.mark_job_running(jobs.idle() && method == "runtime.title_progress_edit");
             }
+            // Validate before ProtectedJobs publishes the terminal result.
+            // Snapshot, current and cancel requests carry no business ID.
+            let receipt = ReceiptBinding::for_request(method, &params);
             let job = jobs.start(method, cancellable, move |context| {
                 let mut guard = shared
                     .lock()
@@ -645,7 +841,11 @@ fn dispatch(
                         job_control.publish(status);
                     }
                 }
-                outcome
+                let result = outcome?;
+                if receipt.is_some_and(|binding| !binding.matches(&result)) {
+                    return Err(HostError::invalid_result());
+                }
+                Ok(result)
             });
             let job = match job {
                 Ok(job) => job,

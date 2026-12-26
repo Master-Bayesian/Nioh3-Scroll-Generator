@@ -402,7 +402,7 @@ test("grace seeker additive extension, allowlists, candidate injection and local
 const playerContract = readSource("packages/contracts/player-editor.ts");
 const resourceRuntime = readSource("crates/nioh3-runtime/src/player_resources.rs");
 const diagnostics = readSource("apps/desktop/src/invoke-with-diagnostics.ts");
-const quoted = (source: string) => [...source.matchAll(/"([^"]+)"/g)].map(match => match[1]);
+const quoted = (source: string) => [...source.matchAll(/"([^"\r\n]+)"|'([^'\r\n]+)'/g)].map(match => match[1] ?? match[2]);
 const compact = (source: string) => source.replace(/\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|\s+/g, "");
 
 function sameMembers(label: string, expected: string[], actual: string[]) {
@@ -411,14 +411,25 @@ function sameMembers(label: string, expected: string[], actual: string[]) {
 }
 
 function rustMethod(source: string, owner: string, method: string) {
-  const scope = capture(source, new RegExp(`^impl\\s+${owner}\\s*\\{([\\s\\S]*?)^\\}`, "gm"), owner);
-  return rustCode(rustFunctionBody(scope, method), true);
+  // An owner can have several inherent impls. Balance braces on masked
+  // code so comments and strings cannot inject a method or end the scope.
+  const code = rustCode(source);
+  const impls = [...code.matchAll(new RegExp("\\bimpl\\s+" + owner + "\\s*\\{", "g"))];
+  const scopes = impls.map(match => {
+    const open = match.index + match[0].length - 1;
+    return source.slice(open + 1, macroTreeEnd(code, open));
+  });
+  return rustCode(rustFunctionBody(scopes.join("\n"), method), true);
 }
 
 function tsEnum(source: string, type: string): string[] {
-  const body = capture(source, new RegExp(`\\btype\\s+${type}\\s*=\\s*([^;]+);`, "g"), type);
-  const union = compact(body).replace(/^\|/, "").split("|");
-  return union.map(entry => capture(entry, /^"([a-z_]+)"$/g, type + " literal"));
+  const body = capture(source, new RegExp("\\btype\\s+" + type + "\\s*=\\s*([^;]+);", "g"), type);
+  const union = body.replace(/\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, "").trim().replace(/^\|/, "").split("|");
+  return union.map(entry => {
+    const literal = /^(["'])([a-z_]+)\1$/.exec(entry.trim());
+    assert.ok(literal, "Invalid " + type + " literal");
+    return literal[2];
+  });
 }
 
 function assertVocabulary(type: string, values: string[], runtime: string, contract: string, model: string[]) {
@@ -430,13 +441,38 @@ function assertVocabulary(type: string, values: string[], runtime: string, contr
 
 function modelSet(source: string, name: string, type: string) {
   return quoted(capture(source, new RegExp(
-    `\\bconst\\s+${name}\\b[^=]*=\\s*new Set<${type}>\\(\\[([^\\]]+)\\]\\)`, "g"), name));
+    "\\bconst\\s+" + name + "\\b[^=]*=\\s*new\\s+Set\\s*<\\s*" + type +
+    "\\s*>\\s*\\(\\s*\\[([^\\]]+)\\]\\s*,?\\s*\\)", "g"), name));
 }
 
 function messageTable(source: string, name: string) {
   const body = capture(source, new RegExp(`\\bconst\\s+${name}\\b[^=]*=\\s*\\{([^}]+)\\}`, "g"), name);
-  return Object.fromEntries([...body.matchAll(/^\s*(\w+)\s*:\s*"([^"]+)",/gm)].map(m => [m[1], m[2]]));
+  return Object.fromEntries([...body.matchAll(/\b(\w+)\s*:\s*(["'])([^\r\n]*?)\2\s*(?:,|$)/g)].map(m => [m[1], m[3]]));
 }
+
+test("scoped vocabulary tolerates quote style, whitespace and split Rust impls", () => {
+  const type = "GloryEditBlockReason";
+  const expected = ["sequence_mismatch", "mirror_mismatch"];
+  const contract = `export type GloryEditBlockReason
+    = | 'sequence_mismatch' | "mirror_mismatch" ;
+    type Other = "unrelated";`;
+  const runtime = `
+    impl GloryEditBlockReason { fn unrelated() { let _ = "}"; } }
+    impl Other { fn as_str(self) { "unrelated" } }
+    impl
+      GloryEditBlockReason
+    { fn as_str ( self ) -> &'static str {
+        match self { Self::SequenceMismatch => "sequence_mismatch",
+                     Self::MirrorMismatch => "mirror_mismatch" }
+      } }`;
+  const model = `const REASONS = new Set < GloryEditBlockReason > (
+    [ 'sequence_mismatch', "mirror_mismatch", ],
+  );`;
+  const members = modelSet(model, "REASONS", type);
+  assertVocabulary(type, expected, runtime, contract, members);
+  assert.throws(() => tsEnum(contract.replace("sequence_mismatch", "sequence_ mismatch"), type), /literal/);
+  assert.throws(() => rustMethod(runtime + runtime, type, "as_str"), /exactly one/);
+});
 
 test("scoped vocabulary checks reject missing or extra Rust, schema, TS and model reasons", () => {
   const type = "GloryEditBlockReason";
@@ -448,18 +484,18 @@ test("scoped vocabulary checks reject missing or extra Rust, schema, TS and mode
   for (const wrong of [extra, missing]) {
     assert.throws(() => assertVocabulary(type, wrong, resourceRuntime, playerContract, members), /Rust drift/);
     assert.throws(() => assertVocabulary(type, expected, resourceRuntime, playerContract, wrong), /workshop drift/);
-    const fault = playerContract.replace(/type GloryEditBlockReason = [^;]+;/, `type ${type} = ${wrong.map(v => JSON.stringify(v)).join(" | ")};`);
+    const fault = playerContract.replace(/\btype\s+GloryEditBlockReason\s*=\s*[^;]+;/, `type ${type} = ${wrong.map(v => JSON.stringify(v)).join(" | ")};`);
     assert.throws(() => assertVocabulary(type, expected, resourceRuntime, fault, members), /TS drift/);
   }
-  const rustFault = resourceRuntime.replace('Self::SequenceMismatch => "sequence_mismatch",',
-    'Self::SequenceMismatch => "sequence_mismatch", Self::Unexpected => "unexpected_reason",');
+  const rustFault = resourceRuntime.replace(/Self\s*::\s*SequenceMismatch\s*=>\s*"sequence_mismatch"\s*,/,
+    '$& Self::Unexpected => "unexpected_reason",');
   assert.throws(() => assertVocabulary(type, expected, rustFault, playerContract, members), /Rust drift/);
 });
 
 function assertPlayerPartitions(ext: Record<string, any>, contract: string) {
   const direct = capture(contract, /\btype\s+PlayerEditorDirectResult\s*=\s*([^;]+);/g, "player direct results");
   const jobs = capture(contract, /\binterface\s+PlayerEditorJobResults\s*\{([^}]+)\}/g, "player job results");
-  const entries = [...jobs.matchAll(/"([\w.]+)"\s*:\s*(\w+)\s*;/g)].map(m => [m[1], m[2]]);
+  const entries = [...jobs.matchAll(/(["'])([\w.]+)\1\s*:\s*(\w+)\s*;/g)].map(m => [m[2], m[3]]);
   sameMembers("player direct results", ext.direct_results, compact(direct).replace(/^\|/, "").split("|"));
   sameMembers("player job kinds", ext.job_kinds, entries.map(([kind]) => kind));
   assert.deepEqual(Object.fromEntries(entries), ext.job_results, "player job result mapping drift");
@@ -468,10 +504,10 @@ function assertPlayerPartitions(ext: Record<string, any>, contract: string) {
   assert.ok(!exposed.has("PlayerResourceModuleReason") && !ext.direct_results.includes("ShuraJadePlan"));
   sameMembers("player definitions", Object.keys(ext.definitions), [...exposed, ...ext.helper_definitions]);
   const requests = ext.requests.map((r: any) => r.properties.method.const) as string[];
-  sameMembers("player requests", requests, [...contract.matchAll(/\bmethod\s*:\s*"([\w.]+)"/g)].map(m => m[1]));
+  sameMembers("player requests", requests, [...contract.matchAll(/\bmethod\s*:\s*(["'])([\w.]+)\1/g)].map(m => m[2]));
   const directMethods = requests.filter(method => !ext.job_kinds.includes(method));
   const worker = rustMethod(readSource("apps/tauri/src-tauri/src/worker.rs"), "Binding", "new");
-  const bound = [...worker.matchAll(/"((?:runtime|save)\.(?:player|prestige|shura_jade|title_progress)_\w+)"(?:\s+if [^=\r\n]+)?\s*=>\s*\{?\s*Direct\("(\w+)"\)/g)];
+  const bound = [...worker.matchAll(/"((?:runtime|save)\.(?:player|prestige|shura_jade|title_progress)_\w+)"(?:\s+if\s+[^=]+)?\s*=>\s*\{?\s*(?:Expected\s*::\s*)?Direct\s*\(\s*"(\w+)"\s*,?\s*\)/g)];
   sameMembers("worker direct methods", directMethods, [...new Set(bound.map(m => m[1]))]);
   const directKeys = (ext.direct_results as string[]).filter(name => name !== "SaveShuraJade")
     .map(name => name === "LiveShuraJade" ? "shura_jade" : ext.definitions[name].required[0]);
@@ -493,14 +529,12 @@ test("partitioned results bind each request, worker kind and TS payload in both 
   const jobs = readSource("apps/desktop/src/public-operation-jobs.ts");
   const broker = readSource("apps/tauri/src-tauri/src/broker.rs");
   const requirePublic = rustFunctionBody(broker, "require_public");
-  const publicList = requirePublic.split("const PUBLIC: &[&str] = &[")[1];
-  assert.ok(publicList, "missing PUBLIC list in broker::require_public");
-  const publicBody = publicList.split("];")[0];
+  const publicBody = capture(requirePublic, /\bconst\s+PUBLIC\s*:\s*&\s*\[\s*&\s*str\s*\]\s*=\s*&\s*\[([\s\S]*?)\]\s*;/g, "broker public jobs");
   const loadout = JSON.parse(readSource("packages/contracts/loadout-extension.json"));
   const allowed = [...ext.job_kinds, ...loadout.job_kinds];
   const scope = /^(?:save|runtime)\.(?:(?:player|prestige|shura_jade|title_progress)_\w+|(?:prepare_)?loadout_\w+)$/;
   sameMembers("broker public jobs", allowed, quoted(publicBody).filter(m => scope.test(m)));
-  sameMembers("desktop public jobs", allowed, [...jobs.matchAll(/'([\w.]+)'/g)].map(m => m[1]).filter(m => scope.test(m)));
+  sameMembers("desktop public jobs", allowed, quoted(jobs).filter(m => scope.test(m)));
   for (const file of [protectedContract, brokerSchemas]) {
     const source = readSource(file);
     const merge = compact(rustFunctionBody(source, "merge_editor_extension"));
@@ -514,14 +548,14 @@ test("partitioned results bind each request, worker kind and TS payload in both 
       for (const name of quoted(names)) keys.set(name, key);
     for (const [method, definition] of entries) {
       if (definition === "ShuraJadePlan") {
-        assert.match(guards, /m == "save\.shura_jade_prepare"\s*=>\s*"plan_id"/);
+        assert.match(guards, /m\s*==\s*"save\.shura_jade_prepare"\s*=>\s*"plan_id"/);
       } else {
         const key = definition === "SaveShuraJade" ? "shura_jade" : ext.definitions[definition].required[0];
         assert.equal(keys.get(method), key, file + " " + method);
       }
     }
-    assert.match(guards, /"state":\{"const":"completed"\}[\s\S]*"result":\{"type":"object"\},"error":\{"type":"null"\}/);
-    assert.match(guards, /"result":\{"type":"null"\}[\s\S]*"failed","cancelled"[\s\S]*"error":\{"type":"object"\}/);
+    assert.match(compact(guards), /"state":\{"const":"completed"\}[\s\S]*"result":\{"type":"object"\},"error":\{"type":"null"\}/);
+    assert.match(compact(guards), /"result":\{"type":"null"\}[\s\S]*"failed","cancelled"[\s\S]*"error":\{"type":"object"\}/);
   }
 });
 

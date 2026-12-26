@@ -3149,3 +3149,11 @@ ReShade 已禁用插件。请检查 DisabledAddons，启用 RenoDX 后重新检�
 备份并清空 {count} 个栏位	Back up and clear {count} slots	バックアップして {count} 枠を空にする
 将清空 {count} 个栏位，魂核保持不变。	{count} slots will be cleared. Soul Cores will stay unchanged.	{count} 枠を空にします。魂代は変更されません。
 刷新并重新检查配装	Refresh and review loadout	再読み込みして装備構成を再確認
+无法确定 ReShade 的插件支持情况，请核对后确认替换。	ReShade add-on support is unknown. Review the file before confirming replacement.	ReShade のアドオン対応状況が不明です。ファイルを確認してから置き換えを承認してください。
+备份并替换版本不明的 ReShade dxgi.dll	Back up and replace the unidentified ReShade build of dxgi.dll	バージョン不明の ReShade の dxgi.dll をバックアップして置き換える
+请检查 ReShade.ini 中的 BasePath，将基础目录设为游戏目录后重新检测。	Check BasePath in ReShade.ini. Set it to the game directory and scan again.	ReShade.ini の BasePath を確認し、ゲームフォルダーに設定して再検出してください。
+请检查环境变量 RESHADE_BASE_PATH_OVERRIDE，确保它指向游戏目录，重启工具后重新检测。	Check that RESHADE_BASE_PATH_OVERRIDE points to the game directory, then restart Studio and scan again.	環境変数 RESHADE_BASE_PATH_OVERRIDE がゲームフォルダーを指していることを確認し、Studio を再起動して再検出してください。
+目前只能恢复。请解除以下文件的占用或检查读取权限，再重新检测。	Only recovery is available. Close apps using the files below or check read permissions, then scan again.	現在は復旧のみ可能です。次のファイルを使用中のアプリを閉じるか、読み取り権限を確認して再検出してください。
+旧版恢复记录无法核实。请保留原目录和备份，核对安装记录并导出反馈文件交给开发者。	The older recovery record could not be verified. Keep the original directory and backups, check the installation history, and export a feedback file for the developer.	旧版の復旧記録を確認できません。元のフォルダーとバックアップを残し、インストール履歴を確認して、開発者向けのフィードバックファイルを書き出してください。
+即使内容完全相同，复制的文件也可能具有不同的系统文件标识。	Even a byte-for-byte copy can have a different file ID in the operating system.	内容が完全に同じコピーでも、OS 上のファイル ID が異なる場合があります。
+无法安全重置。请先手动备份以下设置文件，将原文件移出游戏目录后重新检测。	A safe reset is unavailable. Back up the settings file below, move the original out of the game directory, then scan again.	安全にリセットできません。次の設定ファイルを手動でバックアップし、元のファイルをゲームフォルダーの外に移してから再検出してください。

@@ -308,7 +308,7 @@ export function installLoadoutFixture({locale,scale}) {
           // Receipt inspection only projects the existing installation.
           return {...receipt,details:{...receipt.details,resolution:"proven",resolution_message:"Fixture output verified"}};
         }
-        default: return {};
+        default: throw Error("Unexpected loadout operation: " + method);
       }
     }};
   const execute = window.operations.execute;

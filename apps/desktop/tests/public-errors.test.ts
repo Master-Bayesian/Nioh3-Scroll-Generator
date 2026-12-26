@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { localize, setUiLocale } from "../../workshop/presentation";
 import { localizedElement } from "../../workshop/presentation-jsx";
 import { noticeContent } from "../../workshop/Notice";
-import { formatPlayerResourcesError } from "../../workshop/player-resources-model";
+import { formatPlayerResourcesError, playerReceiptDisposition } from "../../workshop/player-resources-model";
 import {
   DEFAULT_ERROR_FALLBACK,
   playerResourceMessages,
@@ -620,10 +620,43 @@ test("unknown mixed-script failures never expose exceptions, quoted codes or ide
   assert.equal(noticeContent({ text: errorText(new Error("未知异常")) }).tone, "error");
 });
 
+test("search refusal uses the closed code and only the legacy search.start envelope", () => {
+  const message = "筛选条件无法提交。请更新应用；若仍出现，请导出反馈文件发给开发者。";
+  assert.equal(publicError("SEARCH_INVALID_REQUEST"), message);
+  assert.equal(publicError("INVALID_REQUEST: search.start invalid filter"), message);
+  assert.notEqual(publicError("INVALID_REQUEST: search.startup"), message);
+  assert.notEqual(publicError("INVALID_REQUEST: save.inventory"), message);
+  for (const locale of ["zh-CN", "en-US", "ja-JP"] as const) {
+    setUiLocale(locale);
+    const notice = noticeContent({ text: "SEARCH_INVALID_REQUEST: CANARY" });
+    assert.equal(notice.display, localize(message));
+    assert.equal(notice.technical, "SEARCH_INVALID_REQUEST");
+  }
+  setUiLocale("zh-CN");
+});
+
+test("player seals admit only exact known causes on matching observations, never pending or edit replies", () => {
+  const id = "12345678-aaaa-4bbb-8ccc-123456789abc";
+  const seal = { operation_id: id, field: null, clan_id: 0, before: null, after: null, state: "not_applied" } as const;
+  for (const error of [null, ...Object.keys(playerResourceMessages)]) {
+    const receipt = { ...seal, error };
+    assert.equal(playerReceiptDisposition(receipt, id), "sealed");
+    assert.equal(playerReceiptDisposition(receipt, id, undefined, "edit"), "mismatch");
+    for (const state of ["verified", "expired", "rejected"] as const)
+      assert.equal(playerReceiptDisposition({ ...receipt, state }, id), "mismatch");
+    if (error) {
+      assert.equal(playerReceiptDisposition({ ...receipt, state: "uncertain" }, id), "mismatch");
+      assert.equal(formatPlayerResourcesError(error, true), formatPlayerResourcesError("", true));
+    }
+  }
+  for (const error of ["PLAYER_RESOURCE_REFUSED: canary", "PLAYER_RESOURCE_UNKNOWN", " PLAYER_RESOURCE_REFUSED", "toString"])
+    assert.equal(playerReceiptDisposition({ ...seal, error }, id), "mismatch");
+});
+
 test("outer typed codes outrank their details and never lose their operation context", () => {
   for (const code of ["PLAYER_RESOURCE_VALUE_OUT_OF_RANGE", "PLAYER_RESOURCE_OPEN_DENIED",
     "PLAYER_RESOURCE_LAYOUT_UNAVAILABLE", "PLAYER_RESOURCE_PROCESS_ABSENT", "PLAYER_RESOURCE_SNAPSHOT_STALE",
-    "PLAYER_RESOURCE_REFUSED", "VISUAL_LOADER_CONFLICT", "VISUAL_NETWORK_FAILED", "SAVE_PRE_INTENT_REFUSED",
+    "PLAYER_RESOURCE_REFUSED", "SEARCH_INVALID_REQUEST", "VISUAL_LOADER_CONFLICT", "VISUAL_NETWORK_FAILED", "SAVE_PRE_INTENT_REFUSED",
     "LOADOUT_ITEM_IN_STORAGE", "TITLE_PROGRESS_UNSUPPORTED", "REQUEST_REJECTED", "PACKAGE_VERIFICATION_FAILED"]) {
     const expected = publicError(code);
     assert.notEqual(expected, publicError(undefined), code);

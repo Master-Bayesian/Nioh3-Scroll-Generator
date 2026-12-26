@@ -489,7 +489,9 @@ fn reconcile(
         if v["observed"] == v["expected"] && v["ack"] == "returned" {
             Phase::Applied.apply(&mut v, None)
         } else if v["observed"] == v["before"]
-            && (v["attempt"].is_null() || matches!(v["ack"].as_str(), Some("blocked" | "stale")))
+            && (v["attempt"].is_null()
+                || (hash(&v["world_binding"])
+                    && matches!(v["ack"].as_str(), Some("blocked" | "stale"))))
         {
             Phase::NotApplied.apply(&mut v, None)
         } else {
@@ -508,6 +510,28 @@ fn matches_world(v: &Value, actual: Option<&str>) -> bool {
         Some(binding) => actual.is_some_and(|id| binding == id),
         None => true, // Old receipts predate this comparison.
     }
+}
+
+// The reviewed world digest includes the module base and all four roots.
+// A stopped marker proves disposition only. A later read must independently
+// bind the world and the process instance before it can prove an image.
+#[cfg(windows)]
+fn bound_observation(
+    v: &Value,
+    actual: &Value,
+    sites_verified: bool,
+    world: Option<&str>,
+    image: &str,
+) -> Result<String> {
+    if !sites_verified
+        || !matches_world(v, world)
+        || ["process_id", "process_birth", "owner_binding"]
+            .iter()
+            .any(|k| actual[k] != v[k])
+    {
+        return Err(stale());
+    }
+    Ok(image.to_owned())
 }
 
 #[cfg(windows)]
@@ -558,18 +582,20 @@ mod live {
         {
             return Err(stale());
         }
-        let m = nioh3_runtime::inventory::ProcessInventoryMemory::new(&process);
-        let review = tp::inspect_for_build(&m, build, id, selected, capability).map_err(|e| {
-            fail(match e {
-                tp::ReviewError::Unavailable => "TITLE_PROGRESS_UNAVAILABLE",
-                tp::ReviewError::ReadOnly => "TITLE_PROGRESS_READ_ONLY",
-                tp::ReviewError::Stale => "TITLE_PROGRESS_STALE",
-                tp::ReviewError::TargetLimit => "TITLE_PROGRESS_TARGET_LIMIT",
-                tp::ReviewError::NotIncreasing => "TITLE_PROGRESS_NOT_INCREASING",
-                tp::ReviewError::GateUnverified => "TITLE_PROGRESS_GATE_UNVERIFIED",
-                tp::ReviewError::RewardInvalid => "TITLE_PROGRESS_REWARD_INVALID",
-            })
-        })?;
+        // The same validated read handle also queries mutable data protection,
+        // including on the stopped owner's final review before dispatch.
+        let review =
+            tp::inspect_for_build(&process, build, id, selected, capability).map_err(|e| {
+                fail(match e {
+                    tp::ReviewError::Unavailable => "TITLE_PROGRESS_UNAVAILABLE",
+                    tp::ReviewError::ReadOnly => "TITLE_PROGRESS_READ_ONLY",
+                    tp::ReviewError::Stale => "TITLE_PROGRESS_STALE",
+                    tp::ReviewError::TargetLimit => "TITLE_PROGRESS_TARGET_LIMIT",
+                    tp::ReviewError::NotIncreasing => "TITLE_PROGRESS_NOT_INCREASING",
+                    tp::ReviewError::GateUnverified => "TITLE_PROGRESS_GATE_UNVERIFIED",
+                    tp::ReviewError::RewardInvalid => "TITLE_PROGRESS_REWARD_INVALID",
+                })
+            })?;
         if compatibility::running_identity()? != identity {
             return Err(stale());
         }
@@ -585,15 +611,7 @@ mod live {
     fn observe(v: &Value) -> Result<String> {
         let r = inspect(None, None)?;
         let actual = &r.response["title_progress_review"];
-        if !r.sites_verified
-            || !matches_world(v, r.world_binding())
-            || ["process_id", "process_birth", "owner_binding"]
-                .iter()
-                .any(|k| actual[k] != v[k])
-        {
-            return Err(stale());
-        }
-        Ok(r.before)
+        bound_observation(v, actual, r.sites_verified, r.world_binding(), &r.before)
     }
     struct Hooks {
         root: PathBuf,
@@ -624,7 +642,9 @@ mod live {
             match c {
                 Completion::Returned => self.record["expected"] == actual,
                 Completion::Blocked | Completion::Stale => self.record["before"] == actual,
-                Completion::Mixed
+                Completion::BlockedUnobserved
+                | Completion::StaleUnobserved
+                | Completion::Mixed
                 | Completion::Unknown
                 | Completion::IdleTimeout
                 | Completion::Refused
@@ -680,8 +700,10 @@ mod live {
         if report.acknowledged {
             v["ack"] = json!(match report.completion {
                 Completion::Returned => "returned",
-                Completion::Blocked => "blocked",
-                Completion::Stale => "stale",
+                // Keep the nonce-validated stop even when the stopped read
+                // failed. The separate observed field remains empty until recovery.
+                Completion::Blocked | Completion::BlockedUnobserved => "blocked",
+                Completion::Stale | Completion::StaleUnobserved => "stale",
                 Completion::Mixed
                 | Completion::Unknown
                 | Completion::IdleTimeout
@@ -750,7 +772,10 @@ mod live {
     ) {
         let c = report.completion;
         let code = match c {
-            Completion::Returned | Completion::Mixed => "TITLE_PROGRESS_READBACK_MISMATCH",
+            Completion::Returned
+            | Completion::Mixed
+            | Completion::BlockedUnobserved
+            | Completion::StaleUnobserved => "TITLE_PROGRESS_READBACK_MISMATCH",
             Completion::Blocked => "TITLE_PROGRESS_MODE_BLOCKED",
             Completion::Stale => "TITLE_PROGRESS_STALE",
             Completion::Cancelled => "TITLE_PROGRESS_CANCELLED",
@@ -771,12 +796,19 @@ mod live {
         if !ownership_released {
             v["cleanup_error"] = json!("TITLE_PROGRESS_OWNER_PENDING");
             Phase::Uncertain.apply(v, Some("TITLE_PROGRESS_OWNER_PENDING"));
+        } else if matches!(
+            c,
+            Completion::BlockedUnobserved | Completion::StaleUnobserved
+        ) {
+            v["observed"] = Value::Null;
+            Phase::Uncertain.apply(v, Some(code));
         } else {
             v["observed"] = json!(observe_fn(v).ok());
             if report.cancelled && report.attempted {
                 Phase::Uncertain.apply(v, Some("TITLE_PROGRESS_CANCELLED"))
             } else if !report.attempted && v["attempt"].is_null()
-                || v["observed"] == v["before"]
+                || report.acknowledged
+                    && v["observed"] == v["before"]
                     && matches!(c, Completion::Blocked | Completion::Stale)
             {
                 Phase::Rejected.apply(v, Some(code))
@@ -1023,6 +1055,91 @@ mod tests {
         assert!(receipts::assert_no_pending(&root).is_ok());
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[cfg(windows)]
+    #[test]
+    fn title_progress_unobserved_stop_needs_bound_before_image_and_mixed_stays_pending() {
+        use nioh3_runtime::mutation::title_dispatch::{Completion, Report};
+        for (case, completion, status, ack) in [
+            ("blocked", Completion::BlockedUnobserved, 1, "blocked"),
+            ("stale", Completion::StaleUnobserved, 2, "stale"),
+            ("mixed", Completion::Mixed, 4, "mixed"),
+            ("changed-base", Completion::Mixed, 2, "mixed"),
+        ] {
+            let (root, p, mut v) = fixture(case);
+            let file = root
+                .join(NS)
+                .join(format!("{}.json", receipts::operation_id(&p).unwrap()));
+            v["attempt"] = json!({"tid":1,"instance":2,"stack":3,"allocation":4,"nonce":5});
+            Phase::Attempted.apply(&mut v, None);
+            let mut marker = [0u8; 32];
+            marker[0] = 1;
+            marker[4] = status;
+            marker[16] = u8::from(status != 1);
+            marker[24] = 5;
+            let mut report = Report {
+                cancelled: false,
+                completion,
+                released: false,
+                acknowledged: true,
+                attempted: true,
+                marker: Some(marker),
+                thread_accounting: Default::default(),
+                diagnostics: Default::default(),
+            };
+            let same = |pid, birth| {
+                assert_eq!((pid, birth), (42, 77));
+                Ok(false)
+            };
+            live::settle_report(&mut v, &report, |_| unreachable!());
+            save(&root, &mut v).unwrap();
+            let held = reconcile(&root, &p, same, |_| unreachable!()).unwrap();
+            assert_eq!(held["title_progress_edit"]["state"], "uncertain");
+            report.released = true;
+            live::settle_report(&mut v, &report, |_| Err(stale()));
+            assert_eq!(v["ack"], ack);
+            assert!(v["observed"].is_null());
+            save(&root, &mut v).unwrap();
+            let saved = lookup(&root, &p).unwrap().unwrap();
+            assert!(public(&saved)["title_progress_edit"].get("ack").is_none());
+            for (offset, value) in [(24, 6), (8, 1), (12, 1)] {
+                let mut bad = saved.clone();
+                bad["marker"][offset] = json!(value);
+                bad["checksum"] = json!(checksum(&bad));
+                assert!(validate(&file, &bad).is_err());
+            }
+            for key in ["process_id", "process_birth", "owner_binding"] {
+                let mut changed = p.clone();
+                changed[key] = Value::Null;
+                assert!(reconcile(&root, &p, same, |r| {
+                    bound_observation(r, &changed, true, Some(&"9".repeat(64)), &"e".repeat(64))
+                })
+                .is_err());
+            }
+            let retry = |world: Option<&str>, image: &str| {
+                reconcile(&root, &p, same, |r| {
+                    bound_observation(r, &p, true, world, image)
+                })
+            };
+            assert!(retry(None, &"e".repeat(64)).is_err());
+            assert!(retry(Some(&"8".repeat(64)), &"e".repeat(64)).is_err());
+            let world = "9".repeat(64);
+            let mismatch = retry(Some(&world), &"f".repeat(64)).unwrap();
+            assert_eq!(mismatch["title_progress_edit"]["state"], "uncertain");
+            assert!(receipts::assert_no_pending(&root).is_err());
+            let result = retry(Some(&world), &"e".repeat(64)).unwrap();
+            if ack == "mixed" {
+                assert_eq!(result["title_progress_edit"]["state"], "uncertain");
+                assert!(receipts::assert_no_pending(&root).is_err());
+            } else {
+                assert_eq!(result["title_progress_edit"]["state"], "recovered");
+                assert_eq!(result["title_progress_edit"]["outcome"], "not_applied");
+                receipts::assert_no_pending(&root).unwrap();
+            }
+            assert_eq!(super::status(&root, &p).unwrap(), result);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
     #[test]
     fn title_progress_restart_fences_writes_but_never_calls_an_editor() {
         let (root, p, v) = fixture("fence");

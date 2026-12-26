@@ -12,6 +12,21 @@ export interface OperationState {
   recovered: boolean;
 }
 
+/** Only a correlated, terminal worker job supplies structured failure evidence. */
+export class OperationJobFailureError extends Error {
+  readonly jobId: string;
+  readonly kind: PublicOperationJob['kind'];
+  readonly code: string;
+
+  constructor(job: Pick<PublicOperationJob, 'job_id' | 'kind'>, failure: NonNullable<PublicOperationJob['error']>,
+    readonly operationId: string | null, readonly recovered: boolean) {
+    super(`${failure.code}: ${failure.message}`);
+    this.jobId = job.job_id;
+    this.kind = job.kind;
+    this.code = failure.code;
+  }
+}
+
 /** UI-independent protected operation observer. Recovery reads; it never replays. */
 export class OperationController {
   private state: OperationState = { phase: 'idle', job: null, result: null, error: null, operationId: null, recovered: false };
@@ -50,8 +65,14 @@ export class OperationController {
   waitForResult(epoch: number | null = null) {
     return new Promise<OperationState['result']>((resolve, reject) => {
       const check = (state: OperationState) => {
-        if (this.disposed || (epoch !== null && epoch !== this.epoch) || ['failed', 'interrupted'].includes(state.phase)) {
+        if (this.disposed || (epoch !== null && epoch !== this.epoch) || state.phase === 'interrupted') {
           this.waiters.delete(check); reject(new Error(state.error || 'OPERATION_OBSERVER_DISPOSED'));
+        } else if (state.phase === 'failed') {
+          this.waiters.delete(check);
+          const { job, operationId, recovered } = state;
+          reject(job?.state === 'failed' && job.job_id && job.error
+            ? new OperationJobFailureError(job, job.error, operationId, recovered)
+            : new Error(state.error || 'OPERATION_FAILED'));
         } else if (['completed', 'idle'].includes(state.phase)) {
           this.waiters.delete(check); resolve(state.result);
         }
@@ -76,6 +97,7 @@ export class OperationController {
   private accept(job: PublicOperationJob) {
     if (!job.kind.startsWith(this.role + '.')) throw new Error('OPERATION_ROLE_MISMATCH');
     if (this.state.job && (this.state.job.job_id !== job.job_id || job.sequence < this.state.job.sequence)) return;
+    if (this.state.job && this.state.job.kind !== job.kind) throw new Error('OPERATION_KIND_MISMATCH');
     if (this.state.operationId && job.state === 'completed' &&
       (job.kind === 'save.commit' || job.kind === 'save.operation') &&
       (!job.result || !('operation_id' in job.result) || job.result.operation_id !== this.state.operationId)) {

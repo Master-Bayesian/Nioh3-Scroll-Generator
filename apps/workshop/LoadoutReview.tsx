@@ -405,7 +405,7 @@ export function LoadoutReview({
     } catch (error) {
       if (!mounted.current) return;
       if (session.getSnapshot().uncertainOperationId) { dispatch({ type: "uncertain" }); return; }
-      const message = !recovery && isSavePreIntentRefusal(error)
+      const message = state.phase === "prepared" && isSavePreIntentRefusal(error, state.planId)
         ? loadoutError("SAVE_PRE_INTENT_REFUSED")
         : loadoutError(error);
       dispatch({ type: "failed", generation: state.generation, message });

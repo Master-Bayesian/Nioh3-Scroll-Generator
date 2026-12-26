@@ -9,7 +9,9 @@ use nioh3_runtime::{
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::BinaryHeap;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 pub(crate) const NAMESPACE: &str = "player-resources";
 pub(crate) const SEALS: &str = "player-resource-seals";
@@ -28,7 +30,25 @@ fn path(root: &Path, id: &str) -> PathBuf {
     root.join(NAMESPACE).join(format!("{id}.json"))
 }
 
-fn public(r: Value) -> Value {
+fn categorical_refusal(text: &str) -> bool {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .any(|token| {
+            matches!(
+                token,
+                "PLAYER_RESOURCE_REFUSED"
+                    | "PLAYER_RESOURCE_NO_CHANGE"
+                    | "PLAYER_RESOURCE_VALUE_OUT_OF_RANGE"
+                    | "PLAYER_RESOURCE_SNAPSHOT_STALE"
+            )
+        })
+}
+
+fn public(mut r: Value) -> Value {
+    // Older pending receipts may contain a pre-write message after a short
+    // write. Suppress it on replay as well as on new attempts.
+    if r["state"] == "uncertain" && r["error"].as_str().is_some_and(categorical_refusal) {
+        r["error"] = Value::Null;
+    }
     json!({"player_edit":{
         "operation_id":r["operation_id"],"state":r["state"],"field":r["field"],"clan_id":r["clan_id"],
         "before":r["before"],"after":r["after"],"error":r["error"]
@@ -47,6 +67,46 @@ fn seal(id: &str) -> Value {
         Sha256::digest(json!({"operation_id":id}).to_string())
     ));
     value
+}
+
+fn request_digest(params: &Value) -> String {
+    format!("{:x}", Sha256::digest(params.to_string()))
+}
+
+// Only a known, exact code can be persisted in a fieldless terminal seal.
+// Never use a prefix or text extracted from a runtime exception as evidence.
+fn refusal_code(text: &str) -> Option<&'static str> {
+    [
+        "PLAYER_RESOURCE_UNSUPPORTED",
+        "PLAYER_RESOURCE_PROCESS_ABSENT",
+        "PLAYER_RESOURCE_AMBIGUOUS_PROCESS",
+        "PLAYER_RESOURCE_OPEN_DENIED",
+        "PLAYER_RESOURCE_CHARACTER_UNLOADED",
+        "PLAYER_RESOURCE_LAYOUT_UNAVAILABLE",
+        "PLAYER_RESOURCE_MODULE_UNAVAILABLE",
+        "PLAYER_RESOURCE_INGOT_ABSENT",
+        "PLAYER_RESOURCE_INGOT_UNAVAILABLE",
+        "PLAYER_RESOURCE_GLORY_DESYNC",
+        "PLAYER_RESOURCE_CLAN_RECORD_MISSING",
+        "PLAYER_RESOURCE_CLAN_MIRROR_MISMATCH",
+        "PLAYER_RESOURCE_CLAN_CLOCK_UNAVAILABLE",
+        "PLAYER_RESOURCE_CLAN_TENURE_BLOCKS_RANK",
+        "PLAYER_RESOURCE_VALUE_OUT_OF_RANGE",
+        "PLAYER_RESOURCE_NO_CHANGE",
+        "PLAYER_RESOURCE_SNAPSHOT_STALE",
+        "PLAYER_RESOURCE_REFUSED",
+    ]
+    .into_iter()
+    .find(|&code| text == code)
+}
+
+fn refused_seal(id: &str, digest: &str, code: &str) -> Value {
+    let mut record = missing(Some(id), "not_applied");
+    record["scope"] = json!("admission_refused");
+    record["request_digest"] = json!(digest);
+    record["error"] = json!(code);
+    record["checksum"] = json!(request_digest(&record));
+    record
 }
 
 fn invalid_receipt() -> HostError {
@@ -79,6 +139,13 @@ enum Scope {
     Legacy,
     Module(ResourceModule),
     Sealed,
+    Refused(&'static str),
+}
+
+impl Scope {
+    fn is_seal(self) -> bool {
+        matches!(self, Self::Sealed | Self::Refused(_))
+    }
 }
 
 fn validate(file: &Path, requested: &str, record: &Value) -> Result<Scope, HostError> {
@@ -90,6 +157,22 @@ fn validate(file: &Path, requested: &str, record: &Value) -> Result<Scope, HostE
     if record["scope"] == "not_admitted" {
         return if *record == seal(requested) {
             Ok(Scope::Sealed)
+        } else {
+            Err(invalid_receipt())
+        };
+    }
+    if record["scope"] == "admission_refused" {
+        let code = record["error"]
+            .as_str()
+            .and_then(refusal_code)
+            .ok_or_else(invalid_receipt)?;
+        let digest = record["request_digest"]
+            .as_str()
+            .ok_or_else(invalid_receipt)?;
+        return if hash(&record["request_digest"])
+            && *record == refused_seal(requested, digest, code)
+        {
+            Ok(Scope::Refused(code))
         } else {
             Err(invalid_receipt())
         };
@@ -143,12 +226,12 @@ fn validate(file: &Path, requested: &str, record: &Value) -> Result<Scope, HostE
     }
 }
 
-pub(crate) fn validate_active(file: &Path, record: &Value) -> Result<(), HostError> {
+fn validate_active(file: &Path, record: &Value) -> Result<(), HostError> {
     let stem = file
         .file_stem()
         .and_then(|v| v.to_str())
         .ok_or_else(invalid_receipt)?;
-    if validate(file, stem, record)? == Scope::Sealed {
+    if validate(file, stem, record)?.is_seal() {
         return Err(invalid_receipt());
     }
     Ok(())
@@ -164,7 +247,7 @@ fn lookup(root: &Path, id: &str) -> Result<Option<(Scope, Value)>, HostError> {
         let record = load(&file).map_err(|_| invalid_receipt())?;
         let scope = validate(&file, id, &record)?;
         if found.is_some()
-            || (scope == Scope::Sealed) != (namespace == SEALS)
+            || scope.is_seal() != (namespace == SEALS)
             || (namespace == ARCHIVE && record["state"] == "uncertain")
         {
             return Err(invalid_receipt());
@@ -175,7 +258,7 @@ fn lookup(root: &Path, id: &str) -> Result<Option<(Scope, Value)>, HostError> {
 }
 
 fn persist(root: &Path, id: &str, record: &Value) -> Result<(), HostError> {
-    let namespace = if validate(&path(root, id), id, record)? == Scope::Sealed {
+    let namespace = if validate(&path(root, id), id, record)?.is_seal() {
         SEALS
     } else {
         NAMESPACE
@@ -184,57 +267,103 @@ fn persist(root: &Path, id: &str, record: &Value) -> Result<(), HostError> {
         .map_err(|_| fail("Could not persist resource edit receipt"))
 }
 
-// The admission owner reserves a final JSON slot and a staging slot. Only
-// committed records count. An interrupted temp never admits dispatch. Move
-// settled files on the same volume and keep their exact replay identities.
-fn reserve(root: &Path, limit: usize) -> Result<(), HostError> {
-    let active = root.join(NAMESPACE);
-    let io = || fail("Could not reserve resource edit history");
-    if !active.try_exists().map_err(|_| io())? {
-        return Ok(());
+// The scan streams the entire directory, retaining only the first fence and a
+// bounded page of the oldest settled entries. Close the iterator before
+// archiving each page and open a fresh one for the next page.
+const ARCHIVE_PAGE: usize = MAX_HISTORY / 16;
+
+#[derive(Debug, Default)]
+pub(crate) struct ResourceHistory {
+    pub(crate) pending: Option<Value>,
+    active: usize,
+    oldest: BinaryHeap<(Option<SystemTime>, PathBuf)>,
+}
+
+impl ResourceHistory {
+    pub(crate) fn scan(root: &Path) -> Result<Self, HostError> {
+        let mut history = Self::default();
+        let active = root.join(NAMESPACE);
+        let io = || fail("Could not inspect resource edit history");
+        if !active.try_exists().map_err(|_| io())? {
+            return Ok(history);
+        }
+        let archive = root.join(ARCHIVE);
+        let seals = root.join(SEALS);
+        let archived = archive.try_exists().map_err(|_| io())?;
+        let sealed = seals.try_exists().map_err(|_| io())?;
+        for entry in std::fs::read_dir(active).map_err(|_| io())? {
+            let entry = entry.map_err(|_| io())?;
+            let file = entry.path();
+            if file.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            let record = load(&file)?;
+            validate_active(&file, &record)?;
+            let name = entry.file_name();
+            if (archived && archive.join(&name).try_exists().map_err(|_| io())?)
+                || (sealed && seals.join(&name).try_exists().map_err(|_| io())?)
+            {
+                return Err(invalid_receipt());
+            }
+            history.active += 1;
+            if record["state"] == "uncertain" {
+                // Restored profiles may have several. Discovery reports one
+                // at a time, but the rest of the directory is still verified.
+                history.pending.get_or_insert(record);
+                continue;
+            }
+            let modified = entry.metadata().and_then(|m| m.modified()).ok();
+            history.oldest.push((modified, file));
+            if history.oldest.len() > ARCHIVE_PAGE {
+                history.oldest.pop();
+            }
+        }
+        Ok(history)
     }
-    let mut files = Vec::new();
-    for entry in std::fs::read_dir(&active).map_err(|_| io())? {
-        let file = entry.map_err(|_| io())?.path();
-        if file.extension().is_some_and(|ext| ext == "json") {
-            if files.len() > limit {
+
+    // Only the admission owner may compact. Reserve staging and final slots,
+    // amortizing future reservations without discarding any replay identity.
+    fn reserve(mut self, root: &Path, limit: usize) -> Result<(), HostError> {
+        let io = || fail("Could not reserve resource edit history");
+        let headroom = limit.checked_sub(2).ok_or_else(io)?;
+        if self.active <= headroom {
+            return Ok(());
+        }
+        let target = limit.saturating_sub((limit / 16).max(2));
+        let archive = root.join(ARCHIVE);
+        std::fs::create_dir_all(&archive).map_err(|_| io())?;
+        loop {
+            let count = (self.active - target).min(self.oldest.len());
+            if count == 0 {
+                return if self.active <= headroom {
+                    Ok(())
+                } else {
+                    Err(io())
+                };
+            }
+            for (_, file) in self.oldest.into_sorted_vec().into_iter().take(count) {
+                let record = load(&file)?;
+                validate_active(&file, &record)?;
+                let destination = archive.join(file.file_name().ok_or_else(io)?);
+                if record["state"] == "uncertain" || destination.try_exists().map_err(|_| io())? {
+                    return Err(invalid_receipt());
+                }
+                std::fs::rename(&file, &destination).map_err(|_| io())?;
+                if load(&destination)? != record {
+                    return Err(invalid_receipt());
+                }
+            }
+            let remaining = self.active - count;
+            if remaining <= target {
+                return Ok(());
+            }
+            let next = Self::scan(root)?;
+            if next.active != remaining || next.pending != self.pending {
                 return Err(io());
             }
-            files.push(file);
+            self = next;
         }
     }
-    if files.len() + 2 <= limit {
-        return Ok(());
-    }
-    let archive = root.join(ARCHIVE);
-    std::fs::create_dir_all(&archive).map_err(|_| io())?;
-    files.sort_by_cached_key(|file| std::fs::metadata(file).and_then(|m| m.modified()).ok());
-    let mut remaining = files.len();
-    // Amortize the sort on a busy profile; never evict a fence or a seal.
-    let target = limit.saturating_sub((limit / 16).max(2));
-    for file in files {
-        let record = load(&file)?;
-        validate_active(&file, &record)?;
-        if record["state"] == "uncertain" {
-            continue;
-        }
-        let destination = archive.join(file.file_name().ok_or_else(io)?);
-        if destination.try_exists().map_err(|_| io())? {
-            return Err(invalid_receipt());
-        }
-        std::fs::rename(&file, &destination).map_err(|_| io())?;
-        if load(&destination)? != record {
-            return Err(invalid_receipt());
-        }
-        remaining -= 1;
-        if remaining <= target {
-            break;
-        }
-    }
-    if remaining + 2 > limit {
-        return Err(io());
-    }
-    Ok(())
 }
 
 pub fn status(root: &Path, params: &Value) -> Result<Value, HostError> {
@@ -258,12 +387,43 @@ pub fn replay(root: &Path, params: &Value) -> Result<Option<Value>, HostError> {
     let Some((scope, r)) = lookup(root, id)? else {
         return Ok(None);
     };
-    if scope == Scope::Sealed
-        || r["request_digest"] != format!("{:x}", Sha256::digest(params.to_string()))
-    {
+    if scope == Scope::Sealed || r["request_digest"] != request_digest(params) {
         return Err(fail("Operation ID is sealed or belongs to another request"));
     }
+    if let Scope::Refused(code) = scope {
+        // A failed edit stays a failed job. Only status and recovery expose
+        // the fieldless, terminal no-admission result.
+        return Err(HostError::coded(
+            code,
+            "Player resource admission was refused",
+        ));
+    }
     Ok(Some(public(r)))
+}
+
+// Called only under admission, after replay has proved the UUID unused and
+// before any intent receipt or write. Do not seal storage or dispatch errors.
+fn refuse(root: &Path, params: &Value, error: HostError) -> Result<Value, HostError> {
+    if let Some(code) = error.code.and_then(refusal_code) {
+        let id = operation_id(params)?;
+        persist(root, id, &refused_seal(id, &request_digest(params), code))?;
+    }
+    Err(error)
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn refuse_admission(
+    root: &Path,
+    params: &Value,
+    error: HostError,
+) -> Result<Value, HostError> {
+    // Process discovery and owner retirement run outside the lock. A concurrent
+    // edit or explicit recovery may already have settled this UUID.
+    let _lock = crate::player_receipts::admission(root)?;
+    if let Some(saved) = replay(root, params)? {
+        return Ok(saved);
+    }
+    refuse(root, params, error)
 }
 
 pub fn execute(
@@ -279,8 +439,45 @@ pub fn execute(
     if let Some(r) = replay(root, params)? {
         return Ok(r);
     }
-    crate::player_receipts::assert_no_pending(root)?;
+    let history = crate::player_receipts::assert_no_pending(root)?;
     let id = operation_id(params)?;
+    let edit = match review_request(params, read_module) {
+        Ok(edit) => edit,
+        Err(error) => return refuse(root, params, error),
+    };
+    history.reserve(root, MAX_HISTORY)?;
+    let mut receipt = edit.receipt;
+    persist(root, id, &receipt)?;
+    match write(&edit.before, edit.field, edit.clan, edit.value) {
+        LiveEditOutcome::Verified => receipt["state"] = json!("verified"),
+        LiveEditOutcome::Rejected(error) => {
+            receipt["state"] = json!("rejected");
+            receipt["error"] = json!(error);
+        }
+        LiveEditOutcome::Uncertain(error) => {
+            // A failed first system write may be short. A later failure can
+            // also leave only the account-side Glory patch applied.
+            if !categorical_refusal(&error) {
+                receipt["error"] = json!(error);
+            }
+        }
+    }
+    persist(root, id, &receipt)?;
+    Ok(public(receipt))
+}
+
+struct ReviewedEdit<'a> {
+    field: &'a str,
+    clan: u32,
+    value: u64,
+    before: ModuleSnapshot,
+    receipt: Value,
+}
+
+fn review_request(
+    params: &Value,
+    read_module: impl FnOnce(ResourceModule, Option<u32>) -> Result<ModuleSnapshot, HostError>,
+) -> Result<ReviewedEdit<'_>, HostError> {
     if params["confirmed"] != true {
         return Err(HostError::invalid_request());
     }
@@ -305,7 +502,6 @@ pub fn execute(
     if value > target_module.max_value() || !target_module.valid_selector(clan) {
         return Err(out_of_range());
     }
-    reserve(root, MAX_HISTORY)?;
     let before = read_module(target_module, Some(clan))?;
     if before.module() != target_module {
         return Err(fail("Loaded module scope does not match requested field"));
@@ -327,13 +523,13 @@ pub fn execute(
         .plan(field, clan, value)
         .map_err(HostError::from_runtime)?;
     let original = before.value(field, clan).map_err(HostError::from_runtime)?;
-    let mut receipt = json!({
-        "operation_id": id,
+    let receipt = json!({
+        "operation_id": params["operation_id"],
         "state": "uncertain",
         "scope": "module",
         "guard_version": 3,
         "module": target_module.as_str(),
-        "request_digest": format!("{:x}", Sha256::digest(params.to_string())),
+        "request_digest": request_digest(params),
         "process_id": before.pid(),
         "process_birth": before.birth().to_string(),
         "field": field,
@@ -345,17 +541,13 @@ pub fn execute(
         "patches": patches.iter().map(|p| json!({"before": p.before, "after": p.after})).collect::<Vec<_>>(),
         "error": null,
     });
-    persist(root, id, &receipt)?;
-    match write(&before, field, clan, value) {
-        LiveEditOutcome::Verified => receipt["state"] = json!("verified"),
-        LiveEditOutcome::Rejected(error) => {
-            receipt["state"] = json!("rejected");
-            receipt["error"] = json!(error);
-        }
-        LiveEditOutcome::Uncertain(error) => receipt["error"] = json!(error),
-    }
-    persist(root, id, &receipt)?;
-    Ok(public(receipt))
+    Ok(ReviewedEdit {
+        field,
+        clan,
+        value,
+        before,
+        receipt,
+    })
 }
 
 pub fn recover(
@@ -389,7 +581,7 @@ pub fn recover(
         r["state"] = json!("expired");
     } else {
         let observed = match scope {
-            Scope::Sealed => return Err(invalid_receipt()),
+            Scope::Sealed | Scope::Refused(_) => return Err(invalid_receipt()),
             Scope::Legacy => read_legacy_id()?,
             Scope::Module(module) => {
                 let clan = r["clan_id"]
@@ -579,7 +771,6 @@ mod tests {
 
     #[test]
     fn changed_snapshot_value_types_caps_and_unconfirmed_requests_never_dispatch() {
-        let root = Scratch::new();
         let m = Memory::fixture();
         let p = params(&m);
         for (key, value) in [
@@ -592,6 +783,7 @@ mod tests {
             ("field", json!("address")),
             ("clan_id", json!(7)),
         ] {
+            let root = Scratch::new();
             let mut bad = p.clone();
             bad[key] = value;
             assert!(execute(
@@ -604,8 +796,144 @@ mod tests {
                 |_, _, _, _| panic!("invalid dispatched")
             )
             .is_err());
+            assert!(!path(&root.0, operation_id(&p).unwrap()).exists());
         }
-        assert!(!path(&root.0, p["operation_id"].as_str().unwrap()).exists());
+    }
+
+    #[test]
+    fn restart_preserves_closed_refusal_without_an_active_slot_or_a_fieldless_edit() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts");
+        let contract = crate::Contract::load(&dir).unwrap();
+        for code in [
+            "PLAYER_RESOURCE_SNAPSHOT_STALE",
+            "PLAYER_RESOURCE_OPEN_DENIED",
+        ] {
+            let root = Scratch::new();
+            let m = Memory::fixture();
+            let mut p = params(&m);
+            p["snapshot_id"] = json!("0".repeat(64));
+            let error = if code == "PLAYER_RESOURCE_SNAPSHOT_STALE" {
+                execute(
+                    &root.0,
+                    &p,
+                    |module, _| {
+                        read_module_at(&m, NOW, PlayerBuild::Pc202, module)
+                            .map_err(HostError::from_runtime)
+                    },
+                    |_, _, _, _| panic!("stale write"),
+                )
+            } else {
+                refuse_admission(&root.0, &p, HostError::coded(code, "private diagnostic"))
+            };
+            assert_eq!(error.unwrap_err().inline_code(), code);
+            assert!(!root.0.join(NAMESPACE).exists());
+            let id = operation_id(&p).unwrap();
+            let query = json!({"operation_id":id});
+            let file = root.0.join(SEALS).join(format!("{id}.json"));
+            let record = load(&file).unwrap();
+            assert!(!record.to_string().contains("private diagnostic"));
+            assert_eq!(record["request_digest"], request_digest(&p));
+            assert!(validate_active(&file, &record).is_err());
+            // Reopen using just the UUID and the on-disk store.
+            let observed = status(&root.0, &query).unwrap();
+            let mut expected = missing(Some(id), "not_applied");
+            expected["error"] = json!(code);
+            assert_eq!(observed, public(expected));
+            assert!(contract.response_valid(&json!({
+                "protocol":1,"id":"status","ok":true,"result":observed
+            })));
+            assert_eq!(no_read_recovery(&root.0, &query).unwrap(), observed);
+            assert_eq!(replay(&root.0, &p).unwrap_err().inline_code(), code);
+            let replayed = execute(
+                &root.0,
+                &p,
+                |_, _| panic!("sealed read"),
+                |_, _, _, _| panic!("sealed write"),
+            );
+            assert_eq!(replayed.unwrap_err().inline_code(), code);
+            let mut other = p.clone();
+            other["value"] = json!("101");
+            assert_eq!(
+                replay(&root.0, &other).unwrap_err().inline_code(),
+                "PLAYER_RESOURCE_REFUSED"
+            );
+            for (key, value) in [
+                ("state", json!("uncertain")),
+                ("error", json!("PLAYER_RESOURCE_OPEN_DENIED: detail")),
+                ("request_digest", json!("a".repeat(64))),
+                ("field", json!("glory")),
+                ("extra", Value::Null),
+            ] {
+                let mut bad = record.clone();
+                bad[key] = value;
+                assert!(validate(&file, id, &bad).is_err());
+            }
+            crate::player_receipts::assert_no_pending(&root.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn late_admission_refusal_cannot_replace_an_existing_attempt_or_seal_unknown_text() {
+        let root = Scratch::new();
+        let m = Memory::fixture();
+        let p = params(&m);
+        let error = HostError::rejected("PLAYER_RESOURCE_SNAPSHOT_STALE");
+        assert_eq!(refuse_admission(&root.0, &p, error.clone()), Err(error));
+        assert!(!root.0.join(SEALS).exists());
+        let pending = execute(
+            &root.0,
+            &p,
+            |module, _| {
+                read_module_at(&m, NOW, PlayerBuild::Pc202, module).map_err(HostError::from_runtime)
+            },
+            |_, _, _, _| LiveEditOutcome::Uncertain("lost reply".into()),
+        )
+        .unwrap();
+        assert_eq!(
+            refuse_admission(&root.0, &p, stale("late")).unwrap(),
+            pending
+        );
+        assert_eq!(status(&root.0, &p).unwrap(), pending);
+        assert!(!root.0.join(SEALS).exists());
+        assert!(crate::player_receipts::assert_no_pending(&root.0).is_err());
+    }
+
+    #[test]
+    fn uncertain_receipts_never_claim_no_write_after_short_or_partial_glory_writes() {
+        for failure in [1, 2] {
+            let root = Scratch::new();
+            let m = Memory::fixture();
+            let p = params(&m);
+            let mut writer = Writer::new(&m);
+            writer.fail_at = Some(failure);
+            let r = execute(
+                &root.0,
+                &p,
+                |module, _| {
+                    read_module_at(&m, NOW, PlayerBuild::Pc202, module)
+                        .map_err(HostError::from_runtime)
+                },
+                |s, f, c, v| apply_module_at(&m, &mut writer, s, f, c, v, NOW),
+            )
+            .unwrap();
+            assert_eq!(writer.writes.len(), failure);
+            assert_eq!(r["player_edit"]["state"], "uncertain");
+            assert!(r["player_edit"]["error"].is_null());
+            let file = path(&root.0, operation_id(&p).unwrap());
+            let mut record = load(&file).unwrap();
+            assert!(record["error"].is_null());
+            assert_eq!(replay(&root.0, &p).unwrap(), Some(r.clone()));
+            for code in [
+                "PLAYER_RESOURCE_REFUSED",
+                "PLAYER_RESOURCE_NO_CHANGE",
+                "PLAYER_RESOURCE_VALUE_OUT_OF_RANGE",
+                "PLAYER_RESOURCE_SNAPSHOT_STALE",
+            ] {
+                record["error"] = json!(format!("{code}: old worker"));
+                assert_eq!(public(record.clone()), r);
+            }
+            assert!(crate::player_receipts::assert_no_pending(&root.0).is_err());
+        }
     }
 
     #[test]
@@ -1036,10 +1364,9 @@ mod tests {
 
     #[test]
     fn history_reserves_staging_and_final_slots_without_losing_replay_or_fences() {
-        // Exercise the production reservation algorithm with a small directory,
-        // including the single over-limit file possible under the old writer.
+        // Include both the old writer overrun and a merged profile beyond it.
         assert_eq!(MAX_HISTORY, 8192);
-        for count in [2, 3, 4, 5] {
+        for count in [2, 3, 4, 5, 6] {
             let root = Scratch::new();
             let m = Memory::fixture();
             let p = params(&m);
@@ -1106,7 +1433,10 @@ mod tests {
             }
             {
                 let _lock = crate::player_receipts::admission(&root.0).unwrap();
-                reserve(&root.0, 4).unwrap();
+                ResourceHistory::scan(&root.0)
+                    .unwrap()
+                    .reserve(&root.0, 4)
+                    .unwrap();
             }
             assert_eq!(active(), 2);
             assert_eq!(std::fs::read(&pending_file).unwrap(), before);
@@ -1141,6 +1471,88 @@ mod tests {
                 "verified"
             );
         }
+    }
+
+    #[test]
+    fn restored_directory_8192_8193_8194_scans_the_tail_and_archives_across_pages() {
+        use crate::player_receipts::{admission, assert_no_pending};
+        use std::fs;
+
+        let root = Scratch::new();
+        let m = Memory::fixture();
+        let mut p = params(&m);
+        let id = |i: usize| format!("00000000-0000-4000-8000-{i:012}");
+        p["operation_id"] = json!(id(1));
+        execute(
+            &root.0,
+            &p,
+            |module, _| {
+                read_module_at(&m, NOW, PlayerBuild::Pc202, module).map_err(HostError::from_runtime)
+            },
+            |_, _, _, _| LiveEditOutcome::Verified,
+        )
+        .unwrap();
+        let mut record = load(&path(&root.0, &id(1))).unwrap();
+        let tmp = path(&root.0, &id(8194)).with_extension("tmp");
+        fs::write(&tmp, b"interrupted").unwrap();
+        let sealed = json!({"operation_id":id(8195)});
+        let seal_result = no_read_recovery(&root.0, &sealed).unwrap();
+        let lock = admission(&root.0).unwrap();
+        // Seed a restored directory directly. No per-fixture fsync, native
+        // dispatch, or quadratic admission scans while constructing the case.
+        for i in 2..=8194 {
+            p["operation_id"] = json!(id(i));
+            record["operation_id"] = p["operation_id"].clone();
+            record["request_digest"] = json!(request_digest(&p));
+            fs::write(path(&root.0, &id(i)), record.to_string()).unwrap();
+            if i == 8192 || i == 8193 {
+                let history = assert_no_pending(&root.0).unwrap();
+                assert_eq!(history.active, i);
+                assert_eq!(history.oldest.len(), ARCHIVE_PAGE);
+            }
+        }
+        let tail = path(&root.0, &id(8194));
+        record["state"] = json!("uncertain");
+        fs::write(&tail, record.to_string()).unwrap();
+        let pending = fs::read(&tail).unwrap();
+        assert!(assert_no_pending(&root.0).is_err());
+        assert_eq!(
+            status(&root.0, &json!({})).unwrap()["player_edit"]["operation_id"],
+            id(8194)
+        );
+        assert_eq!(fs::read(&tail).unwrap(), pending);
+        record["state"] = json!("verified");
+        fs::write(&tail, record.to_string()).unwrap();
+
+        let archive = root.0.join(ARCHIVE);
+        fs::create_dir_all(&archive).unwrap();
+        let collision = archive.join(tail.file_name().unwrap());
+        fs::write(&collision, b"keep").unwrap();
+        assert!(assert_no_pending(&root.0).is_err());
+        assert!(replay(&root.0, &p).is_err());
+        assert_eq!(fs::read(&collision).unwrap(), b"keep");
+        assert_eq!(load(&tail).unwrap(), record);
+        fs::remove_file(collision).unwrap();
+
+        let history = assert_no_pending(&root.0).unwrap();
+        assert_eq!(history.active, 8194);
+        assert_eq!(history.oldest.len(), ARCHIVE_PAGE);
+        history.reserve(&root.0, MAX_HISTORY).unwrap();
+        assert_eq!(fs::read_dir(&archive).unwrap().count(), 514);
+        assert_eq!(assert_no_pending(&root.0).unwrap().active, 7680);
+        assert_eq!(fs::read(&tmp).unwrap(), b"interrupted");
+        drop(lock);
+        assert_eq!(status(&root.0, &sealed).unwrap(), seal_result);
+        assert_eq!(replay(&root.0, &p).unwrap(), Some(public(record)));
+        let archived = fs::read_dir(&archive)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let moved = load(&archived).unwrap();
+        p["operation_id"] = moved["operation_id"].clone();
+        assert_eq!(replay(&root.0, &p).unwrap(), Some(public(moved)));
     }
 
     #[test]
@@ -1185,8 +1597,9 @@ mod tests {
                 assert!(valid(&status));
                 let mut job = json!({"job_id":"b".repeat(32),"sequence":2,"kind":"runtime.player_recover",
                     "state":"completed","result":status,"error":null,"progress":null,"cancellable":false});
-                assert!(valid(&job));
+                assert_eq!(valid(&job), state == "not_applied");
                 job["kind"] = json!("runtime.player_edit");
+                assert!(!valid(&job));
                 let mut edited = public(missing(Some(id), "verified"));
                 edited["player_edit"]["field"] = json!("glory");
                 edited["player_edit"]["before"] = json!("100");

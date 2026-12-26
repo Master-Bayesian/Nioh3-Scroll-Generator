@@ -1,7 +1,9 @@
 """Channel-bound release verification with an offline GitHub fixture."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,6 +20,44 @@ def load_verifier():
 
 
 verifier = load_verifier()
+
+
+@pytest.mark.parametrize("profile", ["release", "extended"])
+@pytest.mark.parametrize("fault", ["none", "wrong-run", "wrong-outer", "missing-report", "missing-entry"])
+def test_release_inventory_binds_retained_reports(tmp_path, profile, fault):
+    version, commit, run = "1.2.3", "a" * 40, "123456"
+    outer = {"name": f"Nioh3Studio-{version}-win-x64.exe", "bytes": 123, "sha256": "b" * 64}
+    entries = []
+    assert len(verifier.ACCEPTANCE_REPORTS) == 13
+    for name in sorted(verifier.ACCEPTANCE_REPORTS):
+        receipt = {"pass": True}
+        if name == "rust-packaged/packaged-frontend.json":
+            receipt.update(profile=profile, releaseCandidate=True)
+        elif name == "enemy-preview/report.json":
+            receipt.update(sourceExeSha256=outer["sha256"], sourceCommit=commit)
+        data = json.dumps(receipt).encode("utf-8")
+        if name != "onefile-standalone.json" or fault != "missing-report":
+            path = tmp_path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        if name != "onefile-standalone.json" or fault != "missing-entry":
+            entries.append({"path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+    inventory = {
+        "schema": "nioh3-release-test-inventory/v1",
+        "workflowRunId": "123457" if fault == "wrong-run" else run,
+        "sourceCommit": commit,
+        "version": version,
+        "profile": profile,
+        "outer": {**outer, "sha256": "c" * 64} if fault == "wrong-outer" else outer,
+        "reports": entries,
+    }
+    result = verifier.Report()
+    verifier.verify_inventory(inventory, version, commit, run, outer, tmp_path, result)
+    assert result.passed == (fault == "none")
+    assert {item["check"]: item["ok"] for item in result.checks} == {
+        "test_inventory_identity": fault not in {"wrong-run", "wrong-outer"},
+        "test_inventory_reports": fault not in {"missing-report", "missing-entry"},
+    }
 
 
 @pytest.mark.parametrize("version", ["v0.1.2", "1.2", "1.2.0-beta", "1.2.0-beta.x", "1.2.0-a.1", "1.2.0+build"])

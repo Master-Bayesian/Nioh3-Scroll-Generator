@@ -510,6 +510,8 @@ function typedMessage(failure: BackendFailure, subject: ErrorSubject, names?: Er
   const startup = startupMessage(failure, formatMember);
   if (startup) return startup;
   if (code === "SAVE_PRE_INTENT_REFUSED") return preIntent;
+  if (code === "SEARCH_INVALID_REQUEST" || (code === "INVALID_REQUEST" && /^search\.start\b/.test(detail)))
+    return "筛选条件无法提交。请更新应用；若仍出现，请导出反馈文件发给开发者。";
   if (code === "REQUEST_REJECTED") return visualMessages.VISUAL_REQUEST_INVALID;
   for (const table of [playerResourceMessages, titleReadMessages, titleMutationMessages, visualMessages] as Record<string, string>[]) {
     if (Object.hasOwn(table, code)) return table[code];
@@ -521,8 +523,6 @@ function typedMessage(failure: BackendFailure, subject: ErrorSubject, names?: Er
   if (!code || ["OPERATION_FAILED", "OPERATION_REJECTED", "INVALID_REQUEST", "QUERY_INFEASIBLE",
     "CANDIDATE_REJECTED", "LIVE_ADD_REJECTED", "IO_ERROR"].includes(code)) {
     if (isInterfaceText(detail)) return detail;
-    if (code === "INVALID_REQUEST" && /^search\.start\b/.test(detail))
-      return "筛选条件无法提交。请更新应用；若仍出现，请导出反馈文件发给开发者。";
     return legacyMessage(detail, subject, names);
   }
   return legacyMessage(code, subject, names, true);

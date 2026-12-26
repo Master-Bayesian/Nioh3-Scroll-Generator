@@ -31,6 +31,106 @@ impl InventoryMemory for Paired {
         self.titles.read(at, n).or_else(|_| self.points.read(at, n))
     }
 }
+impl ResourceWriteView for Paired {
+    fn check_private_data(&self, at: u64, size: usize) -> Result<(), RuntimeError> {
+        self.titles.check_private_data(at, size)
+    }
+}
+
+impl ResourceWriteView for SparseMemory {
+    fn check_private_data(&self, at: u64, size: usize) -> Result<(), RuntimeError> {
+        if self
+            .read_only
+            .is_some_and(|p| (at..at + size as u64).contains(&p))
+        {
+            return Err(invalid("Read-only synthetic data"));
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn map_fixture(
+    build: PlayerBuild,
+    capacity: u64,
+    claim_keys: &[u32],
+    defeat_keys: &[u32],
+) -> (SparseMemory, TitleIndexes, projection::ClaimReview) {
+    let mut m = SparseMemory {
+        base: 0x140000000,
+        pid: 42,
+        birth: Cell::new(77),
+        regions: BTreeMap::new(),
+        on_read_count: Cell::new(0),
+        switch_owner_at_pass: None,
+        read_only: None,
+    };
+    let at = 0x200000000 + build_layout(build).unwrap().claim_map_offset;
+    let defeat_at = 0x200300000 + DEFEAT_MAP_OFFSET;
+    for (address, arena, keys) in [
+        (at, 0x300000000, claim_keys),
+        (defeat_at, 0x400000000, defeat_keys),
+    ] {
+        let entries = keys
+            .iter()
+            .enumerate()
+            .map(|(i, &key)| (key, arena + 0x30000 + i as u64 * 64, &[0u8; 28][..]))
+            .collect::<Vec<_>>();
+        write_hash_map(
+            &mut m,
+            address,
+            arena,
+            arena + 0x20000,
+            capacity - 1,
+            &entries,
+        );
+    }
+    let claim_map = TitleMap::read(&m, at, CLAIM_MAP_MAX).unwrap();
+    let defeats = TitleMap::read(&m, defeat_at, DEFEAT_MAP_MAX)
+        .unwrap()
+        .index_with(&m, std::convert::identity)
+        .unwrap();
+    let claims = claim_map.index_with(&m, std::convert::identity).unwrap();
+    let indexes = TitleIndexes {
+        defeats,
+        claims,
+        claim_map,
+        claim_at: at,
+    };
+    let proof = projection::ClaimReview::read(&m, at).unwrap();
+    (m, indexes, proof)
+}
+
+#[test]
+fn writable_claim_backing_covers_empty_maps_and_every_splice_during_forced_rehash() {
+    for build in [PlayerBuild::Pc30002, PlayerBuild::Pc30101] {
+        for count in [0, 8] {
+            let keys = (1..=count).collect::<Vec<_>>();
+            let (mut m, indexes, claims) = map_fixture(build, 8, &keys, &[38347]);
+            let map = &indexes.claim_map;
+            let plan = json!({"siblings":[{"id":27265,"before":"absent","after":"acquired"}]});
+            let proof = claims.witness(&m, &plan).unwrap();
+            assert_eq!(proof.checks.len(), map.insertion_cost());
+            assert!(claims.can_insert(1));
+            assert_eq!(map.count + 1 > map.mask + 1, count == 8);
+            indexes.check_insertion(&m, &m).unwrap();
+            let defeat = indexes.defeats[&38347];
+            for address in [indexes.claim_at + 0x38, map.buckets + 127, map.sentinel + 8]
+                .into_iter()
+                .chain(indexes.claims.values().map(|n| n.address + 8))
+            {
+                m.read_only = Some(address);
+                assert!(guards_match(&m, &proof.checks));
+                assert!(indexes.check_insertion(&m, &m).is_err());
+                defeat.check_defeat(&m).unwrap();
+            }
+            m.read_only = Some(defeat.address + 0x18);
+            assert_eq!(read_word(&m, defeat.address + 0x18).unwrap(), 0);
+            assert!(defeat.check_defeat(&m).is_err());
+            indexes.check_insertion(&m, &m).unwrap();
+        }
+    }
+}
+
 fn guards_match(m: &SparseMemory, checks: &[Guard]) -> bool {
     checks.iter().all(|&check| {
         let (at, bytes) = match check {

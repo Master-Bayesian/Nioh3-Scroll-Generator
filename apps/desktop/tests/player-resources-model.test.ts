@@ -299,8 +299,8 @@ test("FB-04 & FB-20261225-001: all closed reason and error codes localize cleanl
         "PLAYER_RESOURCE_OPEN_DENIED", "PLAYER_RESOURCE_PROCESS_ABSENT", "PLAYER_RESOURCE_LAYOUT_UNAVAILABLE",
         "PLAYER_RESOURCE_REFUSED"]) {
         const cause = formatPlayerResourcesError({ code, message: diagnostic }, true);
-        assert.equal(cause, formatPlayerResourcesError(code, false));
-        assert.notEqual(cause, formatPlayerResourcesError("", true));
+        assert.equal(cause, formatPlayerResourcesError("", true));
+        assert.notEqual(cause, formatPlayerResourcesError(code, false));
         assert.doesNotMatch(cause, /CANARY|DEADBEEF|private|SAVEDATA/);
       }
     }
@@ -337,5 +337,7 @@ test("Player receipts distinguish absent, sealed, uncertain and mismatched targe
   for (const state of ["verified", "rejected", "expired"] as const) {
     assert.equal(classify({ ...empty, state }), "mismatch");
   }
+  assert.equal(classify({ ...empty, state: "not_applied", error: "PLAYER_RESOURCE_SNAPSHOT_STALE" }), "sealed");
+  assert.equal(playerReceiptDisposition({ ...empty, operation_id: id, state: "not_applied", error: "PLAYER_RESOURCE_SNAPSHOT_STALE" }, id, expected, "edit"), "mismatch");
   assert.equal(classify({ ...empty, state: "not_applied", error: "untrusted" }), "mismatch");
 });

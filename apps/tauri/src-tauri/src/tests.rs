@@ -319,6 +319,44 @@ fn support_log_persists_closed_metadata_only() {
 }
 
 #[test]
+fn client_channels_and_typed_outcomes_survive_pinning_and_export() {
+    for (channel, code) in [
+        ("core:start", "SEARCH_INVALID_REQUEST"),
+        ("operations:live-add", "INVALID_REQUEST"),
+        ("review:update", "INVALID_REQUEST"),
+        ("unknown:CANARY", "INVALID_REQUEST"),
+    ] {
+        let data = std::env::temp_dir().join(format!("nioh3-channel-{}", uuid::Uuid::new_v4()));
+        let fields = json!({"code":code,"saved":"true","revealed":1});
+        crate::storage::log(
+            &data,
+            "client",
+            &format!("[automatic-failure] channel={channel} {fields}"),
+        );
+        let pinned = crate::storage::first_failure(&data).unwrap();
+        assert_eq!(
+            pinned.contains(&format!("channel={channel}")),
+            channel != "unknown:CANARY"
+        );
+        assert!(pinned.ends_with(&format!("code={code}")));
+        assert!(!pinned.contains("saved=") && !pinned.contains("revealed="));
+        for fields in [
+            json!({"channel":"review:export-loadout","saved":true}),
+            json!({"channel":"review:reveal-exported-loadout","revealed":false}),
+        ] {
+            crate::storage::log(&data, "client", &format!("[loadout] {fields}"));
+        }
+        let text = std::fs::read_to_string(data.join("logs/desktop.log")).unwrap();
+        assert_eq!(text.lines().next(), Some(pinned.as_str()));
+        assert!(text.contains("channel=review:export-loadout saved=true"));
+        assert!(text.contains("channel=review:reveal-exported-loadout revealed=false"));
+        assert!(!text.contains("CANARY"));
+        assert_eq!(crate::storage::support_log_tail(&data, 4096), text);
+        std::fs::remove_dir_all(data).unwrap();
+    }
+}
+
+#[test]
 fn accepted_and_automatic_failure_fit_the_real_sink_with_four_modules() {
     let data = std::env::temp_dir().join(format!("nioh3-lines-{}", uuid::Uuid::new_v4()));
     let names = ["ingot", "fragments", "glory", "clans"];
@@ -339,8 +377,19 @@ fn accepted_and_automatic_failure_fit_the_real_sink_with_four_modules() {
         .map(|name| format!("{name}=memory_read_failed"))
         .join(",");
     crate::storage::log(&data,"client",&format!("[automatic-failure] operations:execute: PLAYER_RESOURCE_MODULE_UNAVAILABLE: runtime.player_resources {failures}"));
+    // The TS clientLine formatter keeps two complete modules under its 265-byte body limit.
+    let automatic = concat!(
+        "[automatic-failure] channel=operations:execute ",
+        r#"{"method":"runtime.player_resources","code":"PLAYER_RESOURCE_MODULE_UNAVAILABLE","#,
+        r#""modules":"ingot:unavailable(memory_read_failed),fragments:unavailable(memory_read_failed)","omitted":2}"#
+    );
+    assert!(automatic.len() <= 299 - 34);
+    crate::storage::log(&data, "client", automatic);
     let text = std::fs::read_to_string(data.join("logs/desktop.log")).unwrap();
-    assert_eq!(text.lines().count(), 2);
+    assert_eq!(text.lines().count(), 3);
+    assert!(text.lines().last().unwrap().contains(
+        "channel=operations:execute method=runtime.player_resources code=PLAYER_RESOURCE_MODULE_UNAVAILABLE"
+    ));
     for line in text.lines() {
         assert!(line.len() <= 299 && !line.contains("991723"));
         let suffix = line.split_once(" modules=").unwrap().1;

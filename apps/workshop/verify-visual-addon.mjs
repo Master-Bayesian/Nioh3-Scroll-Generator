@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 
 const output = resolve(
   process.env.NIOH3_UI_OUTPUT ||
-    'D:/Nioh3_v080_deliverables/deliverables/v0826-visual-addon-ui',
+    join(process.env.NIOH3_BUILD_ROOT || 'D:/Nioh3_v080_deliverables', 'deliverables/v0827-visual-addon-ui'),
 );
 await mkdir(output, { recursive: true });
 
@@ -74,6 +74,8 @@ function mockDesktop({ locale, theme, presetOne, manifests }) {
     revision: 1,
     commits: [],
     defer: null,
+    polling: false,
+    feedbackExports: 0,
     cancelPicker: false,
     pendingSettings: false,
     pendingInspection: false,
@@ -90,6 +92,7 @@ function mockDesktop({ locale, theme, presetOne, manifests }) {
       managed_modified: [],
       settings_pending: false,
       settings_status: 'missing',
+      settings_reset_supported: true,
       game_running: false,
       dxgi: { status: 'Missing' },
       addon: { status: 'Missing' },
@@ -141,6 +144,7 @@ function mockDesktop({ locale, theme, presetOne, manifests }) {
     update: async () => ({ phase: 'current', canApply: true }),
     log: async () => null,
     copyText: async () => {},
+    exportFeedback: async () => { state.feedbackExports++; },
     openLink: async (name) => {
       state.links.push(name);
     },
@@ -176,13 +180,17 @@ function mockDesktop({ locale, theme, presetOne, manifests }) {
       if (!params.inspection_token || ['unavailable', 'refresh_required'].includes(params.inspection_token)) {
         unexpected('Attempted an unbound ' + action);
       }
+      if (state.polling) unexpected('Operation overlapped a live-status read');
       if (action === state.defer) {
         state.defer = null;
+        state.polling = action === 'live_status';
         await new Promise(resolve => { state.release = () => { state.release = null; resolve(); }; });
+        state.polling = false;
       }
       const info = state.inspection;
       if (params.inspection_token !== info.inspection_token) throw Error('VISUAL_FILES_CHANGED');
       if (action === 'live_status') return { game_running: info.game_running, live_sync: info.live_sync };
+      if (info.legacy_pending_unbound || (info.recovery_only && action !== 'recover')) unexpected('Recovery boundary');
       if (state.failNext) {
         const code = state.failNext;
         state.failNext = null;
@@ -196,14 +204,28 @@ function mockDesktop({ locale, theme, presetOne, manifests }) {
         case 'update': {
           if (info.loader_conflict || info.managed_modified.length || info.pending_recovery) unexpected('Blocked install');
           if (JSON.stringify(params.move_other_addons) !== JSON.stringify(info.other_addons)) unexpected('Wrong inventory');
+          const replacingDll = action === 'quick_install' || params.import_reshade;
+          const replacingAddon = action === 'quick_install' || params.import_addon || !!params.download;
+          const incoming = params.download?.sha256 ?? manifests.renodx.sha256;
+          const ambiguousDll = ['UnknownNonReshade', 'ReshadeUnknownFlavor'].includes(info.dxgi.status);
+          const unknownAddon = info.addon.status === 'Unrecognized' ||
+            (info.addon.status === 'Installed' && !info.addon.managed &&
+              info.addon.sha256.toLowerCase() !== manifests.renodx.sha256.toLowerCase() &&
+              info.addon.sha256.toLowerCase() !== incoming.toLowerCase());
+          if (replacingDll && ambiguousDll && params.confirm_replace_unknown_dxgi !== info.dxgi.sha256)
+            unexpected('Missing or stale DXGI consent');
+          if (replacingAddon && unknownAddon && params.confirm_replace_unknown_addon !== info.addon.sha256)
+            unexpected('Missing or stale RenoDX consent');
+          if (!replacingAddon && params.confirm_replace_unknown_addon !== undefined)
+            unexpected('RenoDX consent on a DLL-only update');
           if (action !== 'quick_install' && state.cancelPicker) {
             state.cancelPicker = false;
             return null;
           }
-          if (action === 'quick_install' || params.import_reshade) {
+          if (replacingDll) {
             info.dxgi = { status: 'ReshadeAddon', sha256: manifests.reshade.dll_sha256, version: '6.9.1.2251' };
           }
-          if (action === 'quick_install' || params.import_addon || params.download) {
+          if (replacingAddon) {
             info.addon = { status: 'Installed', sha256: manifests.renodx.sha256, managed: true };
           }
           info.other_addons = [];
@@ -224,12 +246,13 @@ function mockDesktop({ locale, theme, presetOne, manifests }) {
             managed_missing: [], settings_pending: false });
           break;
         case 'recover':
-          if (!info.pending_recovery) unexpected('No recovery due');
-          info.pending_recovery = false;
+          if (!info.pending_recovery && !info.recovery_only) unexpected('No recovery due');
+          Object.assign(info, { pending_recovery: false, recovery_only: false, recovery_blocked_files: [] });
           break;
         case 'save_settings':
         case 'apply_preset':
-          if (info.settings_status === 'unreadable' || (info.settings_invalid && params.preset !== 'one')) {
+          if ((info.settings_reset_supported === false && params.preset === 'one') ||
+              (info.settings_invalid && params.preset !== 'one')) {
             unexpected('Attempted destructive implicit reset');
           }
           if (action === 'save_settings') info.settings = structuredClone(params.settings);
@@ -443,7 +466,9 @@ async function exerciseHardening(page, spec) {
   };
   const clean = { dxgi: { status: 'Missing' }, addon: { status: 'Missing' }, active_backup: null,
     game_running: false, live_sync: 'idle', settings: PRESET_ONE, settings_status: 'missing',
-    settings_invalid: false, settings_pending: false, loader_conflict: null, addon_path: null,
+    settings_invalid: false, settings_reset_supported: true, settings_pending: false,
+    loader_conflict: null, loader_conflict_setting: null, addon_path: null,
+    recovery_only: false, recovery_blocked_files: [], pending_recovery: false, legacy_pending_unbound: false,
     managed_missing: [], managed_modified: [], other_addons: [] };
   const full = { status: 'ReshadeAddon', sha256: MANIFESTS.reshade.dll_sha256 };
   const installed = { status: 'Installed', sha256: MANIFESTS.renodx.sha256, managed: true };
@@ -501,16 +526,35 @@ async function exerciseHardening(page, spec) {
   await run('preset-one');
   await assertSettings(page, PRESET_ONE, spec.code + ' explicit reset');
 
-  for (const status of ['invalid', 'oversized', 'unreadable']) {
-    await fixture({ ...clean, settings_status: status, settings_invalid: true });
+  // Defer a real timer tick, then change the UI while the old revision still owns the store.
+  if (!await slider.isVisible()) await panel.locator('fieldset details').first().locator('summary').click();
+  for (const action of ['save_settings', 'apply_preset']) {
+    const start = (await edits(action)).length;
+    await page.evaluate(() => { window.__visualFixture.defer = 'live_status'; });
+    await page.waitForFunction(() => window.__visualFixture.polling);
+    if (action === 'save_settings') await slider.fill('0.64');
+    else await button('preset-one').click();
+    await page.locator('.visual-addon[data-panel-phase="busy"]').waitFor();
+    assert.equal((await edits(action)).length, start);
+    await release();
+    await idle();
+    assert.equal((await edits(action)).length, start + 1);
+    const expected = structuredClone(PRESET_ONE);
+    if (action === 'save_settings') expected.values[0] = 0.64;
+    await assertSettings(page, expected, spec.code + ' serialized poll and ' + action);
+  }
+
+  for (const [status, supported] of [['invalid', true], ['oversized', true], ['oversized', false], ['unreadable', false]]) {
+    await fixture({ ...clean, settings_status: status, settings_invalid: true, settings_reset_supported: supported });
     await run('quick-install');
     assert.equal(await panel.getAttribute('data-settings-status'), status);
     assert.ok(await panel.locator('[data-testid="settings-pending"]').isVisible());
     assert.ok(await button('uninstall').isEnabled());
     assert.ok(await button('preset-off').isDisabled());
-    assert.equal(await button('preset-one').isDisabled(), status === 'unreadable');
-    await assertCleanLayout(page, spec.code + '-' + status, spec.forbidCjk);
-    if (status !== 'unreadable') await run('preset-one');
+    assert.equal(await button('preset-one').isEnabled(), supported);
+    assert.equal(await panel.locator('[data-testid="settings-manual-backup"]').isVisible(), !supported);
+    await assertCleanLayout(page, spec.code + '-' + status + '-reset-' + supported, spec.forbidCjk);
+    if (supported) await run('preset-one');
   }
   await fixture(clean, { pendingSettings: true });
   await run('quick-install');
@@ -578,6 +622,31 @@ async function exerciseHardening(page, spec) {
   await run('select-game-exe');
   assert.equal(await panel.locator('code.visual-addon-path').first().textContent(), 'D:/Chosen/Nioh3');
 
+  for (const [setting, key] of [['base_path', 'BasePath'], ['base_path_override', 'RESHADE_BASE_PATH_OVERRIDE'],
+    ['addon_path', 'AddonPath'], ['disabled_addons', 'DisabledAddons'], ['reshade_ini', 'ReShade.ini']]) {
+    await fixture({ ...clean, loader_conflict: 'invalid_config', loader_conflict_setting: setting });
+    assert.ok((await panel.locator('[data-loader-conflict]').innerText()).includes(key));
+    assert.ok(await button('quick-install').isDisabled());
+    await assertCleanLayout(page, spec.code + '-' + setting, spec.forbidCjk);
+  }
+
+  await fixture({ ...clean, recovery_only: true, recovery_blocked_files: ['locked.addon', 'locked.addon64'] });
+  assert.deepEqual(await panel.locator('[data-testid="recovery-blocked"] code').allTextContents(),
+    ['locked.addon', 'locked.addon64']);
+  assert.ok(await button('quick-install').isDisabled());
+  assert.ok(await button('manual-install').isDisabled());
+  assert.equal(await button('preset-one').count(), 0);
+  await run('recover');
+  assert.equal(await button('recover').count(), 0);
+  assert.ok(await button('quick-install').isEnabled());
+  await fixture({ ...clean, legacy_pending_unbound: true, pending_recovery: true, recovery_only: true,
+    inspection_token: 'unavailable' });
+  assert.equal(await button('recover').count(), 0);
+  assert.ok(await button('quick-install').isDisabled());
+  await panel.locator('.visual-legacy-recovery .notice-actions button').click();
+  assert.equal(await page.evaluate(() => window.__visualFixture.feedbackExports), 1);
+  await assertCleanLayout(page, spec.code + '-legacy-recovery', spec.forbidCjk);
+
   const missing = { ...clean, dxgi: full, active_backup: 'original', managed_missing: ['renodx-nioh3-sdr.addon64'] };
   await fixture(missing);
   assert.ok(await button('quick-install').isDisabled());
@@ -627,10 +696,43 @@ async function exerciseHardening(page, spec) {
     await failed();
     const outer = code.split(':')[0];
     await panel.locator('[data-error-code="' + outer + '"]').waitFor();
-    const fallback = !['VISUAL_LOADER_CONFLICT', 'VISUAL_RECOVERY_REQUIRED'].includes(outer);
+    const fallback = ['VISUAL_NETWORK_FAILED', 'VISUAL_DOWNLOAD_INVALID', 'VISUAL_RESHADE_DOWNLOAD_UNAVAILABLE',
+      'VISUAL_ADDON_RELEASE_UNAVAILABLE', 'VISUAL_RESHADE_ARCHIVE_INVALID'].includes(outer);
     if (fallback) await panel.locator('details.visual-addon-manual[open]').waitFor();
     assert.equal(await manual.evaluate(el => el.open), fallback);
     if (code === 'VISUAL_HASH_MISMATCH') assert.match(await panel.locator('[data-error-code]').innerText(), /SHA-256/);
+  }
+  await openManual(true);
+  for (const route of ['quick-install', 'manual-install', 'manual-dll']) {
+    const dxgi = { status: 'ReshadeUnknownFlavor', sha256: '4'.repeat(64) };
+    const addon = route === 'manual-install' ? { status: 'Unrecognized', sha256: '5'.repeat(64) }
+      : { status: 'Installed', sha256: '6'.repeat(64), managed: false };
+    await fixture({ ...clean, dxgi, addon });
+    assert.equal(await consents.count(), 2);
+    assert.ok(await button(route).isDisabled());
+    await consents.first().check();
+    await run('inspect'); // Even a repeated digest requires a fresh decision on reinspection.
+    assert.equal(await consents.first().isChecked(), false);
+    await consents.first().check();
+    await consents.last().check();
+    const current = { ...dxgi, sha256: '7'.repeat(64) };
+    await fixture({ dxgi: current });
+    assert.ok(await button(route).isDisabled());
+    assert.equal(await consents.last().isChecked(), false);
+    await consents.first().check();
+    assert.ok(await button('quick-install').isDisabled());
+    assert.ok(await button('manual-install').isDisabled());
+    if (route !== 'manual-dll') await consents.last().check();
+    await assertCleanLayout(page, spec.code + '-ambiguous-' + route, spec.forbidCjk);
+    await run(route);
+    const request = (await edits(route === 'quick-install' ? 'quick_install' : 'update')).at(-1);
+    assert.equal(request.confirm_replace_unknown_dxgi, current.sha256);
+    assert.equal(request.confirm_replace_unknown_addon, route === 'manual-dll' ? undefined : addon.sha256);
+    if (route === 'manual-dll') {
+      assert.equal(request.import_addon, false);
+      assert.deepEqual(await page.evaluate(() => window.__visualFixture.inspection.addon), addon);
+    }
+    check(spec.code + ' ambiguous ReShade and scoped consent via ' + route, true);
   }
   await fixture({ ...clean, dxgi: full }, { cancelPicker: true });
   await openManual(true);

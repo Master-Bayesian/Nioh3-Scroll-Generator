@@ -434,7 +434,32 @@ fn bind_protected_jobs(response: &mut Value) -> Result<(), String> {
         let mut result = json!({"required":[key]});
         if method == "save.live_add_source" {
             result["maxProperties"] = json!(1);
+        } else if key == "player_edit" {
+            // Discovery and passive absence belong to direct status reads.
+            // Only recovery may complete a job with a durable, fieldless seal.
+            let mut receipt = json!({"operation_id":{"type":"string"}});
+            if method == "runtime.player_edit" {
+                receipt["field"] = json!({"type":"string"});
+            }
+            result["properties"] = json!({"player_edit":{
+                "properties":receipt,
+                "if":{"properties":{"field":{"type":"null"}}},
+                "then":{"properties":{"state":{"const":"not_applied"}}}
+            }});
         } else if key == "plan_id" {
+            let plan_kind = match method {
+                "save.prepare_delete" => "delete",
+                "save.prepare_install" => "install",
+                "save.prepare_install_many" => "install_many",
+                "save.prepare_restore" => "restore",
+                "save.prepare_resign" => "resign",
+                "save.prepare_edit"
+                | "save.prepare_character_edit"
+                | "save.prepare_equipment_batch"
+                | "save.prepare_equipment_unlock_all"
+                | "save.shura_jade_prepare" => "edit",
+                _ => return Err(format!("missing save plan binding: {method}")),
+            };
             let mut reserved = vec![
                 json!({"required":["loadout"]}),
                 json!({"required":["loadout_preset"]}),
@@ -443,7 +468,10 @@ fn bind_protected_jobs(response: &mut Value) -> Result<(), String> {
             if method != "save.shura_jade_prepare" {
                 reserved.push(json!({"required":["shura_jade"]}));
             }
-            result["properties"] = json!({"preview":{"not":{"anyOf":reserved}}});
+            result["properties"] = json!({
+                "kind":{"const":plan_kind},
+                "preview":{"not":{"anyOf":reserved}}
+            });
         }
         guards.push(json!({
             "if":{"properties":{"kind":{"const":kind},"state":{"const":"completed"}}},
@@ -558,9 +586,89 @@ fn extend_skill_capacity(request: &mut Value, response: &mut Value) -> Result<()
     Ok(())
 }
 
+// Draft 7 cannot compare a row with a sibling ID or derive a rank from
+// two decimal strings. Keep this check identical at both wire boundaries.
+fn valid_clan_rows(data: &Value) -> bool {
+    let (Some(current), Some(rows)) = (data["current_clan_id"].as_u64(), data["clans"].as_array())
+    else {
+        return false;
+    };
+    let state = data["current_clan_state"].as_str();
+    let mut ids = std::collections::HashSet::new();
+    for row in rows {
+        let (Some(id), Some(stored)) = (
+            row["clan_id"].as_u64(),
+            row["stored"].as_str().and_then(|s| s.parse::<u64>().ok()),
+        ) else {
+            return false;
+        };
+        let blocked = id == current && state == Some("tenure_clock_unavailable");
+        if !ids.insert(id) || (row["editable"] == false) != blocked {
+            return false;
+        }
+        if blocked {
+            // The schema already requires a null rank and tenure on this row.
+            continue;
+        }
+        let Some(tenure) = row["tenure"].as_str().and_then(|s| s.parse::<u64>().ok()) else {
+            return false;
+        };
+        let Some(total) = stored.checked_add(tenure) else {
+            return false;
+        };
+        if (id != current && tenure != 0)
+            || row["rank"].as_u64() != Some(nioh3_runtime::player_resources::rank(total) as u64)
+        {
+            return false;
+        }
+    }
+    match state {
+        Some("synced" | "tenure_clock_unavailable") => ids.contains(&current),
+        Some("unaffiliated" | "record_missing") => !ids.contains(&current),
+        None => true, // Legacy projection omits clock-blocked rows.
+        Some(_) => false,
+    }
+}
+
+fn valid_player_response(frame: &Value) -> bool {
+    let result = &frame["result"];
+    if let Some(data) = result.get("player_resources") {
+        let module = &data["modules"]["clans"];
+        return valid_clan_rows(data)
+            && (module["status"] != "available"
+                || (module["current_clan_id"] == data["current_clan_id"]
+                    && valid_clan_rows(module)));
+    }
+    let job = result.get("job").unwrap_or(result);
+    let receipt = result
+        .get("player_edit")
+        .unwrap_or(&job["result"]["player_edit"]);
+    let Some(field) = receipt["field"].as_str() else {
+        return true; // Fieldless variants are closed by the schema and method guard.
+    };
+    let Some(module) = nioh3_runtime::player_resources::ResourceModule::for_field(field) else {
+        return false;
+    };
+    receipt["before"] != receipt["after"]
+        && ["before", "after"].iter().all(|key| {
+            receipt[*key]
+                .as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .is_some_and(|value| value <= module.max_value())
+        })
+}
+
+pub(super) struct ResponseSchema(jsonschema::Validator);
+
+impl ResponseSchema {
+    pub(super) fn is_valid(&self, frame: &Value) -> bool {
+        self.0.is_valid(frame) && valid_player_response(frame)
+    }
+}
+
 pub(super) struct Schemas {
     pub request: jsonschema::Validator,
-    pub response: jsonschema::Validator,
+    pub response: ResponseSchema,
     pub digest: String,
 }
 pub(super) fn compile_schemas(
@@ -613,7 +721,7 @@ pub(super) fn compile_schemas(
     let compile = |v: &Value| jsonschema::validator_for(v).map_err(|e| e.to_string());
     Ok(Schemas {
         request: compile(&request)?,
-        response: compile(&response)?,
+        response: ResponseSchema(compile(&response)?),
         digest,
     })
 }
@@ -2597,6 +2705,55 @@ fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+fn check_clan_semantics(valid: impl Fn(&Value) -> bool) {
+    let mut frame = json!({"protocol":1,"id":"clans","ok":true,"result":{"player_resources":{
+        "process_id":42,"process_birth":"77","snapshot_id":"a".repeat(64),"experimental":true,
+        "ingot_owned":false,"ingot_ownership_state":"unavailable","ingot_ownership_reason":null,
+        "ingot":"0","ingot_max":"9999999999999","fragments":"0","fragments_max":"999999999",
+        "glory":"0","glory_max":"2000000000","glory_editable":false,
+        "current_clan_id":7,"clans":[],"modules":{
+            "ingot":{"status":"not_requested"},"fragments":{"status":"not_requested"},
+            "glory":{"status":"not_requested"},
+            "clans":{"status":"available","snapshot_id":"a".repeat(64),"current_clan_id":7,
+                "current_clan_state":"synced","clock_reason":null,"clans":[]}
+        }
+    }}});
+    let row = json!({"clan_id":7,"rank":1,"stored":"999","tenure":"1",
+        "editable":true,"read_only_reason":null});
+    let blocked = json!({"clan_id":7,"rank":null,"stored":"999","tenure":null,
+        "editable":false,"read_only_reason":"tenure_clock_unavailable"});
+    let mut check = |state: &str, rows: Value, accepted: bool| {
+        let clans = &mut frame["result"]["player_resources"]["modules"]["clans"];
+        clans["current_clan_state"] = json!(state);
+        clans["clock_reason"] = if state == "tenure_clock_unavailable" {
+            json!("clock_pointer_invalid")
+        } else {
+            Value::Null
+        };
+        clans["clans"] = rows;
+        assert_eq!(valid(&frame), accepted, "{state}");
+    };
+    check("synced", json!([row]), true);
+    check("synced", json!([]), false);
+    check("record_missing", json!([]), true);
+    check("record_missing", json!([row]), false);
+    check("synced", json!([row, row]), false);
+    check("tenure_clock_unavailable", json!([blocked]), true);
+    let mut wrong = blocked;
+    wrong["clan_id"] = json!(3);
+    check("tenure_clock_unavailable", json!([wrong]), false);
+    for (key, value) in [
+        ("rank", json!(0)),
+        ("stored", json!(u64::MAX.to_string())),
+        ("stored", json!("18446744073709551616")),
+    ] {
+        let mut wrong = row.clone();
+        wrong[key] = value;
+        check("synced", json!([wrong]), false);
+    }
+}
+
 #[test]
 fn protected_job_state_and_variant_are_bound_in_both_profiles() -> Result<(), String> {
     for installed in [false, true] {
@@ -2639,11 +2796,75 @@ fn protected_job_state_and_variant_are_bound_in_both_profiles() -> Result<(), St
         assert!(!valid(&frame));
         frame["result"]["result"] = json!({"player_edit":{"operation_id":null,"state":"rejected",
             "field":null,"clan_id":0,"before":null,"after":null,"error":null}});
+        assert!(!valid(&frame));
+        frame["result"]["kind"] = json!("runtime.player_recover");
+        assert!(!valid(&frame));
+        let id = "11111111-1111-4111-8111-111111111111";
+        let discovery = frame["result"]["result"].clone();
+        let mut status = json!({"protocol":1,"id":"s","ok":true,"result":discovery});
+        assert!(valid(&status));
+        status["result"]["player_edit"]["operation_id"] = json!(id);
+        for state in [
+            "verified",
+            "rejected",
+            "expired",
+            "uncertain",
+            "not_applied",
+        ] {
+            status["result"]["player_edit"]["state"] = json!(state);
+            assert_eq!(valid(&status), matches!(state, "uncertain" | "not_applied"));
+            frame["result"]["result"] = status["result"].clone();
+            assert_eq!(valid(&frame), state == "not_applied");
+        }
+        for error in ["PLAYER_RESOURCE_SNAPSHOT_STALE", "PLAYER_RESOURCE_CANARY"] {
+            status["result"]["player_edit"]["error"] = json!(error);
+            frame["result"]["result"] = status["result"].clone();
+            assert_eq!(valid(&status), error == "PLAYER_RESOURCE_SNAPSHOT_STALE");
+            assert_eq!(valid(&frame), error == "PLAYER_RESOURCE_SNAPSHOT_STALE");
+        }
+        status["result"]["player_edit"]["error"] = json!("PLAYER_RESOURCE_SNAPSHOT_STALE");
+        frame["result"]["kind"] = json!("runtime.player_edit");
+        frame["result"]["result"] = status["result"].clone();
+        assert!(!valid(&frame));
+        status["result"]["player_edit"]["state"] = json!("uncertain");
+        assert!(!valid(&status));
+        let refusal = json!({"player_edit":{"operation_id":id,"state":"rejected",
+            "field":"glory","clan_id":0,"before":"5","after":"7",
+            "error":"PLAYER_RESOURCE_SNAPSHOT_STALE"}});
+        status["result"] = refusal.clone();
+        assert!(valid(&status));
+        frame["result"]["result"] = refusal;
         assert!(valid(&frame));
         frame["result"]["kind"] = json!("runtime.player_recover");
         assert!(valid(&frame));
         frame["result"]["kind"] = json!("runtime.prestige_edit");
         assert!(!valid(&frame));
+
+        for (method, kind) in [
+            ("save.prepare_edit", "edit"),
+            ("save.prepare_delete", "delete"),
+            ("save.prepare_install", "install"),
+            ("save.prepare_install_many", "install_many"),
+            ("save.prepare_restore", "restore"),
+            ("save.prepare_resign", "resign"),
+            ("save.prepare_character_edit", "edit"),
+            ("save.prepare_equipment_batch", "edit"),
+            ("save.prepare_equipment_unlock_all", "edit"),
+        ] {
+            frame["result"]["kind"] = json!(method);
+            frame["result"]["result"] = json!({
+                "plan_id":"a".repeat(32),"save_id":"b".repeat(32),"kind":kind,
+                "source_sha256":"c".repeat(64),"expires_in_seconds":30,"preview":{}
+            });
+            assert!(valid(&frame), "{method} must accept {kind}");
+            frame["result"]["result"]["kind"] = if kind == "restore" {
+                json!("delete")
+            } else {
+                json!("restore")
+            };
+            assert!(!valid(&frame), "{method} accepted a swapped plan");
+        }
+        check_clan_semantics(valid);
     }
     Ok(())
 }

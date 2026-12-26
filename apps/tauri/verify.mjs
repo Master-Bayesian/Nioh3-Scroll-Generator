@@ -197,27 +197,36 @@ try {
   const clipboardSentinel = `nioh3-automatic-log-acceptance-${Date.now()}`;
   await p.evaluate(text=>window.review.copyText(text),clipboardSentinel);
   assert.equal(readClipboardText(),clipboardSentinel,'Clipboard sentinel must reach the real Windows clipboard');
+  const desktopLog=join(root,'profile/logs/desktop.log');
+  const beforeFailure=await readFile(desktopLog,'utf8');
   const rejectedRequest = await p.evaluate(async()=>{
     try { await window.operations.execute({method:'save.inventory',params:{save_id:'clipboard-test-invalid-reference'}});return ''; }
     catch(error) { return String(error); }
   });
-  assert.match(rejectedRequest,/INVALID_REQUEST: save\.inventory/);
+  assert.equal(rejectedRequest,'INVALID_REQUEST');
   // A failure is logged with its context but never replaces the player's
   // clipboard; the feedback file carries the same diagnostics on request.
-  let failureLog='';
+  const automatic=/\[automatic-failure\] channel=operations:execute\b.*\bmethod=save\.inventory(?: |$).*\bcode=INVALID_REQUEST(?: |$)/;
+  const workerFailure=/\[worker-error\].*role=save method=save\.inventory\b.*\berror=INVALID_REQUEST(?: |$)/;
+  let automaticLine,workerLine;
   const logDeadline=Date.now()+15000;
   do {
-    failureLog=(await Promise.all((await readdir(join(root,'profile/logs'))).map(name=>readFile(join(root,'profile/logs',name),'utf8').catch(()=>'')))).join('\n');
-    if(/\[automatic-failure\] channel=operations:execute/.test(failureLog))break;
+    const current=await readFile(desktopLog,'utf8');
+    // A rotated desktop.log contains only writes made after the checkpoint.
+    const fresh=current.slice(current.startsWith(beforeFailure)?beforeFailure.length:0).split(/\r?\n/);
+    automaticLine=fresh.find(line=>automatic.test(line));
+    workerLine=fresh.find(line=>workerFailure.test(line));
+    if(automaticLine&&workerLine)break;
     await new Promise(resolve=>setTimeout(resolve,200));
   }while(Date.now()<logDeadline);
-  assert.match(failureLog,/\[automatic-failure\] channel=operations:execute/);
+  assert.ok(automaticLine,'Missing new automatic failure for save.inventory');
+  assert.ok(workerLine,'Missing new worker rejection for save.inventory');
   assert.equal(readClipboardText(),clipboardSentinel,'A failure must not replace the player\'s clipboard');
   const feedback=await p.evaluate(()=>window.review.exportFeedback());
   const feedbackText=await readFile(feedback.path,'utf8');
-  assert.match(feedbackText,/\[automatic-failure\] channel=operations:execute/);
-  assert.match(feedbackText,/\[worker-error\].*role=save method=save\.inventory.*error=INVALID_REQUEST/);
-  assert.match(feedbackText,/\[worker-error\].*INVALID_REQUEST/);
+  const exportedLines=new Set(feedbackText.split(/\r?\n/));
+  assert.ok(exportedLines.has(automaticLine),'Feedback must include this automatic failure');
+  assert.ok(exportedLines.has(workerLine),'Feedback must include this worker rejection');
   assert.ok(feedbackText.includes('"version": "'+expectedVersion+'"'));
   assert.match(feedbackText,/"workers":/);
   assert.deepEqual(await readFile(fixture.path),deletedSave,'The rejected read request must not change the save');

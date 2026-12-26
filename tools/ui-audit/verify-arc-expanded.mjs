@@ -286,7 +286,7 @@ const bridge = String.raw`
       if (method === 'save.character') return clone(character);
       if (method === 'save.backups') return { backups: clone(backups) };
       if (method === 'save.prepare_restore') return savePlan('restore', { backup_id: params.backup_id });
-      if (method === 'save.prepare_character_edit') return savePlan('character-edit', { added: (params.add || []).map((request, index) => ({ slot_index: 1600 + index, after: { ...equipment(1600 + index), item_id: request.item_id, level: request.level, plus: request.plus, rarity: request.rarity }, seeded: !!request.seed })) });
+      if (method === 'save.prepare_character_edit') return savePlan('edit', { added: (params.add || []).map((request, index) => ({ slot_index: 1600 + index, after: { ...equipment(1600 + index), item_id: request.item_id, level: request.level, plus: request.plus, rarity: request.rarity }, seeded: !!request.seed })) });
       if (method === 'save.discard') return { discarded: true };
       if (method === 'save.commit') throw new Error('E2E_BOUNDARY: save.commit must not be called');
       if (method === 'save.operation') return { operation_id: params.plan_id || 'arc-uncertain', save_id: saveReference.save_id, commit_status: 'not_committed', restore_status: 'not_needed', warning: null, details: {} };

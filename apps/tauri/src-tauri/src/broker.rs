@@ -842,9 +842,19 @@ fn player_traces_and_role_guards_are_closed() {
         &json!({"player_edit":{"operation_id":"b"}})
     ));
     let mut index = json!({"result":{"loadout_index":{"source_kind":"runtime","capabilities":["inspect","export"]}}});
-    assert!(valid_job_reply("runtime", "runtime.loadout_index", &index));
+    assert!(valid_job_reply(
+        "runtime",
+        "runtime.loadout_index",
+        &index,
+        None
+    ));
     index["result"]["loadout_index"]["capabilities"] = json!(["prepare_equip"]);
-    assert!(!valid_job_reply("runtime", "runtime.loadout_index", &index));
+    assert!(!valid_job_reply(
+        "runtime",
+        "runtime.loadout_index",
+        &index,
+        None
+    ));
 }
 
 // Serialize process replacement per role. Read-only diagnostics can still
@@ -1176,7 +1186,8 @@ impl Broker {
             "core:start" => {
                 let job = self
                     .call("offline_search", "search.start", p.clone())
-                    .await?;
+                    .await
+                    .map_err(search_start_error)?;
                 *self.submitted.lock().await = json!({"job_id":job["job_id"],"params":p});
                 Ok(job)
             }
@@ -1641,6 +1652,108 @@ fn validate_favorite(entry: &Value) -> Result<(), String> {
     }
     Ok(())
 }
+
+fn search_start_error(error: String) -> String {
+    if crate::storage::safe_code(&error) == Some("INVALID_REQUEST") {
+        "SEARCH_INVALID_REQUEST".to_owned()
+    } else {
+        error
+    }
+}
+
+#[test]
+fn search_start_only_reclassifies_invalid_requests_and_discards_details() {
+    for error in ["INVALID_REQUEST", "INVALID_REQUEST: CANARY"] {
+        assert_eq!(search_start_error(error.into()), "SEARCH_INVALID_REQUEST");
+    }
+    assert_eq!(
+        search_start_error("WORKER_TIMEOUT".into()),
+        "WORKER_TIMEOUT"
+    );
+}
+
+// Bind only IDs supplied by the request. Preparation methods that mint
+// fresh receipts (including a live-add replacement) have no prior owner ID.
+#[derive(Clone)]
+pub(crate) struct ReceiptBinding {
+    path: &'static str,
+    id: String,
+}
+
+impl ReceiptBinding {
+    pub(crate) fn for_request(method: &str, params: &Value) -> Option<Self> {
+        let (key, path) = match method {
+            "save.commit" | "save.operation" => ("plan_id", "/operation_id"),
+            "runtime.live_batch_execute"
+            | "runtime.live_batch_status"
+            | "runtime.live_batch_cancel" => ("batch_id", "/live_batch/batch_id"),
+            "runtime.live_add_execute"
+            | "runtime.live_add_status"
+            | "runtime.live_add_recover"
+            | "runtime.live_add_cancel" => ("operation_id", "/live_add/operation_id"),
+            "runtime.count_execute" | "runtime.count_status" | "runtime.count_recover" => {
+                ("operation_id", "/count_edit/operation_id")
+            }
+            "runtime.equipment_add_prepare"
+            | "runtime.equipment_add_execute"
+            | "runtime.equipment_add_status"
+            | "runtime.equipment_add_recover"
+            | "runtime.equipment_add_cancel" => ("operation_id", "/equipment_add/operation_id"),
+            "runtime.apply_equipment_batch" | "runtime.equipment_batch_status" => {
+                ("operation_id", "/equipment_batch/operation_id")
+            }
+            "runtime.player_edit" | "runtime.player_recover" | "runtime.player_status" => {
+                ("operation_id", "/player_edit/operation_id")
+            }
+            "runtime.prestige_edit" | "runtime.prestige_recover" | "runtime.prestige_status" => {
+                ("operation_id", "/prestige_edit/operation_id")
+            }
+            "runtime.shura_jade_edit"
+            | "runtime.shura_jade_recover"
+            | "runtime.shura_jade_status" => ("operation_id", "/shura_jade_edit/operation_id"),
+            "runtime.title_progress_edit"
+            | "runtime.title_progress_recover"
+            | "runtime.title_progress_status" => {
+                ("operation_id", "/title_progress_edit/operation_id")
+            }
+            _ => return None,
+        };
+        let id = if method == "save.operation" {
+            params.get(key).or_else(|| params.get("operation_id"))?
+        } else {
+            params.get(key)?
+        };
+        Some(Self {
+            path,
+            id: id.as_str()?.to_owned(),
+        })
+    }
+
+    pub(crate) fn matches(&self, result: &Value) -> bool {
+        result.pointer(self.path).and_then(Value::as_str) == Some(self.id.as_str())
+            && (self.path != "/equipment_add/operation_id"
+                || result
+                    .pointer("/equipment_add/comparison/operation_id")
+                    .is_none_or(|id| id == self.id.as_str()))
+    }
+}
+
+// The schema closes the payload. Only an unscoped discovery can report
+// no pending operation, or discover a pending edit under a new UUID.
+fn valid_player_status(params: &Value, receipt: &Value) -> bool {
+    if let Some(id) = params.get("operation_id") {
+        return id.is_string()
+            && id == &receipt["operation_id"]
+            && (receipt["field"].is_string()
+                || matches!(receipt["state"].as_str(), Some("uncertain" | "not_applied")));
+    }
+    match receipt["state"].as_str() {
+        Some("rejected") => receipt["operation_id"].is_null() && receipt["field"].is_null(),
+        Some("uncertain") => receipt["operation_id"].is_string() && receipt["field"].is_string(),
+        Some(_) | None => false,
+    }
+}
+
 /// Called only after the wire schema and the pending method's direct variant
 /// have both matched, before the reader can deliver or trace the result.
 pub(crate) fn valid_direct_reply(method: &str, params: &Value, reply: &Value) -> bool {
@@ -1651,7 +1764,7 @@ pub(crate) fn valid_direct_reply(method: &str, params: &Value, reply: &Value) ->
         "runtime.player_resources" => {
             return valid_player_scope(params, &reply["player_resources"])
         }
-        "runtime.player_status" => "player_edit",
+        "runtime.player_status" => return valid_player_status(params, &reply["player_edit"]),
         "runtime.prestige_status" => "prestige_edit",
         "runtime.shura_jade_status" => "shura_jade_edit",
         "runtime.shura_jade_snapshot" => return reply.get("process_birth").is_some(),
@@ -1721,7 +1834,12 @@ fn valid_player_scope(params: &Value, data: &Value) -> bool {
     true
 }
 
-pub(crate) fn valid_job_reply(role: &str, kind: &str, job: &Value) -> bool {
+pub(crate) fn valid_job_reply(
+    role: &str,
+    kind: &str,
+    job: &Value,
+    receipt: Option<&ReceiptBinding>,
+) -> bool {
     if kind
         .split_once('.')
         .is_none_or(|(prefix, _)| role != prefix)
@@ -1731,6 +1849,9 @@ pub(crate) fn valid_job_reply(role: &str, kind: &str, job: &Value) -> bool {
     let payload = &job["result"];
     if payload.is_null() {
         return true;
+    }
+    if receipt.is_some_and(|binding| !binding.matches(payload)) {
+        return false;
     }
     if kind.ends_with(".loadout_index") {
         let index = &payload["loadout_index"];

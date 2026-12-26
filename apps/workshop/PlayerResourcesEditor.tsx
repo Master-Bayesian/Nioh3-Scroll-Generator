@@ -149,7 +149,10 @@ export function PlayerResourcesEditor({
 
   function transition(next: Discovery) {
     discoveryRef.current = next;
-    if (next.kind === "pending") pendingReadSection.current = null;
+    if (next.kind === "pending") {
+      pendingReadSection.current = null;
+      setWriteNotice("");
+    }
     setDiscovery(next);
   }
 
@@ -242,8 +245,6 @@ export function PlayerResourcesEditor({
     setMessage("");
     if (disposition === "uncertain" || disposition === "missing") {
       transition({ kind: "pending", id, missing: disposition === "missing" });
-      const cause = playerResourceCause(result.error) ?? intent?.cause;
-      if (cause) setWriteNotice(cause);
       return false;
     }
     try {
@@ -256,10 +257,10 @@ export function PlayerResourcesEditor({
     } else if (result.state === "expired") {
       setWriteNotice("原游戏进程已结束。请重新读取当前角色并核对点数。");
     } else if (disposition === "sealed") {
-      setWriteNotice(intent?.cause ?? "本次未执行新的写入，请重新读取数据后核对。");
+      setWriteNotice(playerResourceCause(result.error) ?? intent?.cause ?? "本次未执行新的写入，请重新读取数据后核对。");
     } else if (result.state === "not_applied") {
       setWriteNotice("当前仍为修改前的数据，未重新执行写入。");
-    } else {
+    } else if (result.state === "rejected") {
       setWriteNotice(playerResourceCause(result.error) ?? intent?.cause ?? "本次未执行新的写入，请重新读取数据后核对。");
     }
     return true;
@@ -489,10 +490,10 @@ export function PlayerResourcesEditor({
         if (!adopt(playerResult(reply), id, "edit")) return;
       } catch (error) {
         if (!dispatched || !mounted.current || submitted?.id !== id) throw error;
-        const cause = playerResourceCause(error);
-        submitted.cause = cause;
-        if (cause) setWriteNotice(cause);
-        return; // An exception is never proof of non-admission. Keep the UUID for explicit checks.
+        // A transport error cannot establish how far the write progressed.
+        // Retain the cause only for an authoritative refusal or legacy seal.
+        submitted.cause = playerResourceCause(error);
+        return;
       }
       await bootstrap(null);
     });
@@ -530,7 +531,7 @@ export function PlayerResourcesEditor({
       />
       {section === "glory" && <Notice text="武功余额属于账号共用数据；联网同步后的保留情况仍待验证。" />}
       {discovery.kind === "prestige_blocked" && <Notice text="请先到恩惠点数分区核对上次操作。" />}
-      <Notice className="player-write-result" text={writeNotice} />
+      {!pending && <Notice className="player-write-result" text={writeNotice} />}
       <Notice className="player-read-result" text={message} />
       {pending && (
         <section className="character-plan player-recovery">

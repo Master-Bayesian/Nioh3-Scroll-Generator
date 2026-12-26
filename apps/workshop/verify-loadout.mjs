@@ -8,7 +8,7 @@ import { chromium } from "playwright";
 import { installLoadoutFixture } from "./loadout-fixture.mjs";
 
 const {values} = parseArgs({options:{"out-dir":{type:"string"}}});
-const out = resolve(values["out-dir"] || join(process.env.NIOH3_BUILD_ROOT,"deliverables/v0826-loadout-equip-ui"));
+const out = resolve(values["out-dir"] || join(process.env.NIOH3_BUILD_ROOT || "D:/Nioh3_v080_deliverables","deliverables/v0827-loadout-equip-ui"));
 await mkdir(out,{recursive:true});
 const compiled = await build({
   stdin:{contents:"import {markUnavailable} from './apps/tauri/pc30001-data'; require('./apps/workshop/main'); markUnavailable('');",

@@ -128,6 +128,12 @@ impl Inspection {
         )
     }
 
+    pub fn reset_supported(&self) -> bool {
+        // A missing file is created without replacement. Every existing
+        // file, including invalid or oversized JSON, needs a verified revision.
+        self.status == Status::Missing || self.revision.is_some()
+    }
+
     pub fn displayed(&self) -> Settings {
         self.value
             .clone()
@@ -173,6 +179,71 @@ pub(super) fn inspect(game: &Path) -> Inspection {
     })
 }
 
+#[cfg(windows)]
+fn replace_with_backup(path: &Path, temp: &Path, backup: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
+
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let (path, temp, backup) = (wide(path), wide(temp), wide(backup));
+    // SAFETY: The three NUL-terminated UTF-16 buffers outlive the synchronous
+    // call. Use default flags and null reserved arguments. The staged file
+    // has already been synced (REPLACEFILE_WRITE_THROUGH is unsupported).
+    let replaced = unsafe {
+        ReplaceFileW(
+            path.as_ptr(),
+            temp.as_ptr(),
+            backup.as_ptr(),
+            0,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    if replaced == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+fn replace_with_backup(path: &Path, temp: &Path, backup: &Path) -> std::io::Result<()> {
+    std::fs::hard_link(path, backup)?;
+    std::fs::rename(temp, path)
+}
+
+// Keep the old object open against writes and verify the actual displaced
+// object, not just the file that happened to be present before publication.
+pub(super) fn replace_existing(
+    path: &Path,
+    temp: &Path,
+    backup: &Path,
+    old: &Revision,
+    staged: &Revision,
+) -> Result<(), String> {
+    let mut held = open_read(path)?.ok_or_else(changed)?;
+    if &stream_file(&mut held, FILE_LIMIT, &mut std::io::sink())? != old
+        || revision(temp, SETTINGS_LIMIT)?.as_ref() != Some(staged)
+        || revision(backup, FILE_LIMIT)?.is_some()
+    {
+        return Err(changed());
+    }
+    if let Err(error) = replace_with_backup(path, temp, backup) {
+        // ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 can leave the old object at
+        // backup. Restore only that verified object into an empty slot.
+        if matches!(path.try_exists(), Ok(false)) {
+            let _ = move_verified(backup, path, old);
+        }
+        return Err(io(error));
+    }
+    if revision(backup, FILE_LIMIT)?.as_ref() != Some(old)
+        || revision(path, SETTINGS_LIMIT)?.as_ref() != Some(staged)
+    {
+        return Err(changed());
+    }
+    Ok(())
+}
+
 // Only an explicit Preset One action may replace recoverable malformed JSON.
 // The displaced file remains alongside the original under a unique .bak name.
 pub(super) fn save_checked(
@@ -182,7 +253,7 @@ pub(super) fn save_checked(
     reset: bool,
 ) -> Result<[u32; WORD_COUNT], String> {
     let words = settings.words()?;
-    if expected.invalid() && (!reset || expected.revision.is_none()) {
+    if expected.invalid() && (!reset || !expected.reset_supported()) {
         return Err(invalid("VISUAL_SETTINGS_INVALID"));
     }
     let bytes = serde_json::to_vec_pretty(settings).map_err(io)?;
@@ -207,22 +278,15 @@ pub(super) fn save_checked(
         return Err(changed());
     }
     let write = || {
-        if revision(&path, FILE_LIMIT)? != expected.revision {
-            return Err(changed());
-        }
-        if let Some(old) = &expected.revision {
-            move_verified(&path, &backup, old)?;
-        }
-        if let Err(err) = move_verified(&temp, &path, &staged) {
-            if let Some(old) = &expected.revision {
-                let _ = move_verified(&backup, &path, old);
+        match &expected.revision {
+            Some(old) => {
+                replace_existing(&path, &temp, &backup, old, &staged)?;
+                if !expected.invalid() {
+                    let _ = discard_verified(&backup, old);
+                }
             }
-            return Err(err);
-        }
-        if !expected.invalid() {
-            if let Some(old) = &expected.revision {
-                let _ = discard_verified(&backup, old);
-            }
+            None if expected.status == Status::Missing => move_verified(&temp, &path, &staged)?,
+            None => return Err(invalid("VISUAL_SETTINGS_INVALID")),
         }
         Ok(words)
     };

@@ -13,8 +13,8 @@ use nioh3_domain::loadout::{
 };
 use nioh3_save::loadout::{
     empty_preset_slots, prepare_loadout_equip, prepare_loadout_preset, tag_ranges,
-    validate_equip_layout, validate_hell_destinations, LoadoutEquipWritePlan,
-    LoadoutPresetWritePlan, LocalBank, ResolvedLocalRef, EQUIP_POSITIONS_COUNT,
+    validate_equip_layout, validate_hell_destinations, LoadoutPresetWritePlan, LocalBank,
+    ResolvedLocalRef, VerifiedEquipTables, EQUIP_POSITIONS_COUNT,
 };
 use nioh3_save::transform::SaveTransformHost;
 use std::collections::{BTreeMap, BTreeSet};
@@ -971,7 +971,13 @@ impl SaveApplication {
             return project_for_build(&view, params, &snapshot, Some(&hash), pc, &exe, build);
         }
         let previous = self.loadout_review.take();
-        if params["source_sha256"] != hash {
+        // Only the source hash is case-insensitive. Preserve review and
+        // choice tokens verbatim, including during a saved review replay.
+        let source = params["source_sha256"]
+            .as_str()
+            .ok_or_else(stale)?
+            .to_ascii_lowercase();
+        if source != hash.to_ascii_lowercase() {
             return Err(stale());
         }
         let path = &inventory.save_path;
@@ -997,13 +1003,15 @@ impl SaveApplication {
         };
         if op == "loadout_review" {
             let package = parse(params["package"].as_str().ok_or_else(invalid)?)?;
-            let mut result = target.review(params, &package)?;
+            let mut params = params.clone();
+            params["source_sha256"] = json!(source);
+            let mut result = target.review(&params, &package)?;
             let token =
                 sha256_bytes(format!("{build}/{}/{params}/{result}", new_snapshot_id()).as_bytes());
             self.loadout_review = Some(Review {
                 token: token.clone(),
                 expires: Instant::now() + PLAN_TTL,
-                params: params.clone(),
+                params,
                 package,
                 result: result.clone(),
             });
@@ -1016,7 +1024,7 @@ impl SaveApplication {
                 r.token == params["review_ref"]
                     && Instant::now() < r.expires
                     && r.params["save_id"] == id
-                    && r.params["source_sha256"] == hash
+                    && r.params["source_sha256"] == source
             })
             .ok_or_else(stale)?;
         target.installed.check_write().map_err(|_| unsupported())?;
@@ -1189,14 +1197,15 @@ impl SaveApplication {
                     }
                 }
             }
-            let raw_plan = LoadoutEquipWritePlan {
-                expected_plaintext_sha256: nioh3_save::sha256_hex(plain),
-                equipment_positions,
-                hell_skill_bindings,
-                expected_output_plaintext_sha256: String::new(),
-            };
+            let tables = VerifiedEquipTables::from_installed_rows(
+                pc.r.item.rows(),
+                pc.r.stone_table_130.rows(),
+                pc.r.skill_commands.rows(),
+            )
+            .map_err(write_error)?;
             let (frozen_plan, preview) =
-                prepare_loadout_equip(plain, raw_plan).map_err(write_error)?;
+                prepare_loadout_equip(plain, equipment_positions, hell_skill_bindings, &tables)
+                    .map_err(write_error)?;
             let save_plan = host
                 .plan_loadout_equip(path, &hash, frozen_plan)
                 .map_err(|err| {

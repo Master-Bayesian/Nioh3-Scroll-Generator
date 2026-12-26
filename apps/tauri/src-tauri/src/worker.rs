@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 #[path = "worker_schemas.rs"]
 mod worker_schemas;
+use crate::broker::ReceiptBinding;
 use worker_schemas::compile_schemas;
 
 pub type Reply = Result<Value, String>;
@@ -844,6 +845,7 @@ pub(crate) fn isolate_packaged_worker_environment(command: &mut Command, package
 }
 
 const ACTIVE_LIMIT: usize = 8;
+const LOCAL_CAPACITY: &str = "TOO_MANY_REQUESTS";
 const UNRESOLVED_LIMIT: usize = 32;
 const MAX_FRAME: usize = 4_194_304;
 pub(crate) const REQUEST_LIMIT: Duration = Duration::from_secs(30);
@@ -973,6 +975,7 @@ pub(crate) fn launch_error(error: &str) -> String {
     let phase = match code {
         "WORKER_BACKEND_RESOURCE_MISSING"
         | "WORKER_BACKEND_ROOTS_DISAGREE"
+        | "GAME_INSTALL_CONFIG_INVALID"
         | "GAME_VERSION_UNAVAILABLE"
         | "GAME_VERSION_UNREADABLE"
         | "GAME_VERSION_UNSUPPORTED"
@@ -1032,7 +1035,7 @@ struct Pending {
 struct JobBinding {
     id: String,
     kind: String,
-    operation_id: Option<String>,
+    receipt: Option<ReceiptBinding>,
 }
 
 // One mutex owns admission, the FIFO, final send permission and sealing.
@@ -1073,12 +1076,12 @@ impl Transport {
         if self.active.len() >= ACTIVE_LIMIT
             || self.active.len() + self.unresolved.len() >= UNRESOLVED_LIMIT
         {
-            return Err("TOO_MANY_REQUESTS");
+            return Err(LOCAL_CAPACITY);
         }
         if let Some(job) = &self.current_job {
             if pending.binding.job_id.as_ref() == Some(&job.id) {
                 pending.binding.known_kind = Some(job.kind.clone());
-                pending.binding.operation_id.clone_from(&job.operation_id);
+                pending.binding.receipt.clone_from(&job.receipt);
             }
         }
         self.active.insert(frame.id.clone(), pending);
@@ -1159,7 +1162,7 @@ pub struct Worker {
     exit: watch::Receiver<Option<std::process::ExitStatus>>,
     evidence: Arc<StderrEvidence>,
     request_schema: jsonschema::Validator,
-    response_schema: jsonschema::Validator,
+    response_schema: worker_schemas::ResponseSchema,
     contract_digest: String,
     identity: Mutex<Option<Value>>,
 }
@@ -1192,7 +1195,7 @@ struct Binding {
     expected: Expected,
     job_id: Option<String>,
     known_kind: Option<String>,
-    operation_id: Option<String>,
+    receipt: Option<ReceiptBinding>,
     check: Value,
 }
 
@@ -1272,9 +1275,7 @@ impl Binding {
             expected,
             job_id: params["job_id"].as_str().map(str::to_owned),
             known_kind: None,
-            operation_id: ["operation_id", "plan_id", "batch_id"]
-                .iter()
-                .find_map(|key| params[*key].as_str().map(str::to_owned)),
+            receipt: ReceiptBinding::for_request(method, params),
             check: if matches!(
                 method,
                 "runtime.title_progress_snapshot"
@@ -1354,26 +1355,12 @@ impl Binding {
         {
             return false;
         }
-        let expected_id = self.operation_id.as_ref().or_else(|| {
+        let receipt = self.receipt.as_ref().or_else(|| {
             current
                 .filter(|job| job.id == id)
-                .and_then(|job| job.operation_id.as_ref())
+                .and_then(|job| job.receipt.as_ref())
         });
-        if let Some(expected) = expected_id {
-            if [
-                "player_edit",
-                "prestige_edit",
-                "shura_jade_edit",
-                "title_progress_edit",
-            ]
-            .iter()
-            .filter_map(|key| job["result"][*key].get("operation_id"))
-            .any(|actual| actual.as_str() != Some(expected.as_str()))
-            {
-                return false;
-            }
-        }
-        crate::broker::valid_job_reply(role, kind, job)
+        crate::broker::valid_job_reply(role, kind, job, receipt)
     }
 }
 
@@ -2018,7 +2005,7 @@ impl Worker {
                     state.current_job = Some(JobBinding {
                         id: id.into(),
                         kind: kind.into(),
-                        operation_id: binding.operation_id.clone(),
+                        receipt: binding.receipt.clone(),
                     });
                 }
             }
@@ -2258,18 +2245,20 @@ impl Worker {
         }
         match self.call_until("shutdown", &json!({}), deadline).await {
             Ok(value) if value["safe_to_shutdown"] == true => true,
-            Ok(_) => {
-                // Explicit refusal leaves the same owner alive. A failed reset
-                // must not prevent the user from observing or cancelling its job.
+            // Only admit() returns the bare capacity code before enqueueing.
+            // A worker error always includes a colon, even with an empty message.
+            Err(error) if error != LOCAL_CAPACITY => {
+                self.fail("WORKER_UNAVAILABLE");
+                self.can_replace().await
+            }
+            _ => {
+                // A local capacity refusal or explicit busy reply leaves the
+                // same owner alive for observation, cancellation and close retry.
                 let mut state = self.state();
                 if state.lifecycle == Lifecycle::Closing {
                     state.lifecycle = Lifecycle::Serving;
                 }
                 false
-            }
-            Err(_) => {
-                self.fail("WORKER_UNAVAILABLE");
-                self.can_replace().await
             }
         }
     }
@@ -2457,10 +2446,11 @@ pub(crate) mod installed_tests {
             enqueue(&mut worker.state(), "after", deadline),
             Err(NOT_SENT)
         ));
-        assert_eq!(
-            worker.state().unresolved["active"].operation_id.as_deref(),
-            Some("op")
-        );
+        assert!(worker.state().unresolved["active"]
+            .receipt
+            .as_ref()
+            .unwrap()
+            .matches(&json!({"player_edit":{"operation_id":"op"}})));
         assert!(worker.state().active.is_empty());
         assert!(!worker.close().await && !worker.can_replace().await);
         writer.await.unwrap();
@@ -2517,6 +2507,55 @@ pub(crate) mod installed_tests {
         assert!(!worker.can_replace().await);
     }
 
+    #[tokio::test]
+    async fn saturated_close_preserves_all_sent_observations_and_retries_once() {
+        let worker = fixture_worker();
+        let deadline = Instant::now() + CLOSE_LIMIT;
+        let mut waiters = Vec::new();
+        {
+            let mut state = worker.state();
+            for n in 0..ACTIVE_LIMIT {
+                let id = n.to_string();
+                waiters.push(enqueue(&mut state, &id, deadline).unwrap());
+                assert_eq!(state.permit().unwrap().id, id);
+                let entry = state.active.get_mut(&id).unwrap();
+                entry.binding = Binding::new("runtime", 7, "runtime.status", &json!({})).unwrap();
+                entry.delivery = Delivery::Sent;
+            }
+        }
+        assert!(!worker.close_until(deadline).await);
+        assert_eq!(worker.state().lifecycle, Lifecycle::Serving);
+        assert_eq!(worker.state().active.len(), ACTIVE_LIMIT);
+        assert!(!*worker.retired.borrow());
+        for (n, waiter) in waiters.into_iter().enumerate().rev() {
+            let result = json!({"override_state":"inactive","sequence":n});
+            let frame = json!({"id":n.to_string(),"ok":true,"result":result});
+            worker.deliver(frame, 32).unwrap();
+            assert_eq!(waiter.await.unwrap(), (Ok(result), 32));
+        }
+        assert!(worker.state().unresolved.is_empty());
+        assert!(worker.state().queue.is_empty());
+        let reply = async {
+            tokio::time::timeout_at(deadline, worker.ready.notified())
+                .await
+                .unwrap();
+            let frame = worker.state().permit().unwrap();
+            let message: Value = serde_json::from_slice(&frame.bytes).unwrap();
+            assert_eq!(message["method"], "shutdown");
+            assert!(worker.state().queue.is_empty());
+            worker
+                .deliver(
+                    json!({"id":frame.id,"ok":true,"result":{"safe_to_shutdown":true}}),
+                    32,
+                )
+                .unwrap();
+        };
+        let (clean, ()) = tokio::join!(worker.close_until(deadline), reply);
+        assert!(clean);
+        assert_eq!(worker.state().lifecycle, Lifecycle::SafelyClosed);
+        assert!(worker.state().unresolved.is_empty());
+    }
+
     #[test]
     fn late_replies_are_bound_and_unresolved_ids_are_never_evicted() {
         let worker = fixture_worker();
@@ -2549,6 +2588,117 @@ pub(crate) mod installed_tests {
     }
 
     #[test]
+    fn selection_failures_preserve_closed_codes_without_paths_or_version_details() {
+        for code in [
+            "GAME_INSTALL_CONFIG_INVALID",
+            "GAME_VERSION_UNSUPPORTED",
+            "GAME_EXECUTABLE_UNREADABLE",
+        ] {
+            assert_eq!(
+                launch_error(&format!("{code}: CANARY 9.9.9.9")),
+                format!("{code}: origin=host phase=resource_context")
+            );
+        }
+    }
+
+    #[test]
+    fn receipt_ids_bind_immediate_snapshot_current_cancel_and_late_responses() {
+        let worker = fixture_worker();
+        for (kind, family) in [
+            ("save.commit", ""),
+            ("save.operation", ""),
+            ("runtime.count_execute", "count_edit"),
+            ("runtime.live_add_recover", "live_add"),
+            ("runtime.live_batch_status", "live_batch"),
+            ("runtime.equipment_add_prepare", "equipment_add"),
+            ("runtime.apply_equipment_batch", "equipment_batch"),
+            ("runtime.player_edit", "player_edit"),
+            ("runtime.prestige_recover", "prestige_edit"),
+            ("runtime.shura_jade_edit", "shura_jade_edit"),
+            ("runtime.title_progress_recover", "title_progress_edit"),
+        ] {
+            let field = if family == "live_batch" {
+                "batch_id"
+            } else {
+                "operation_id"
+            };
+            let key = if family.is_empty() { "plan_id" } else { field };
+            let role = kind.split_once('.').unwrap().0;
+            let submit = Binding::new(role, 7, kind, &json!({(key):"expected"})).unwrap();
+            let owner = JobBinding {
+                id: "job".into(),
+                kind: kind.into(),
+                receipt: submit.receipt.clone(),
+            };
+            for (actual, accepted) in [("expected", true), ("swapped", false)] {
+                let mut receipt = json!({(field):actual});
+                if !family.is_empty() {
+                    receipt = json!({(family):receipt});
+                }
+                let job = json!({"job_id":"job","kind":kind,"state":"completed","result":receipt});
+                assert_eq!(submit.accepts(role, 7, &job, None), accepted, "{kind}");
+                for method in ["job.snapshot", "job.cancel", "job.current"] {
+                    let (params, reply) = if method == "job.current" {
+                        (json!({}), json!({"job":job}))
+                    } else {
+                        (json!({"job_id":"job"}), job.clone())
+                    };
+                    let request = Binding::new(role, 7, method, &params).unwrap();
+                    assert_eq!(
+                        request.accepts(role, 7, &reply, Some(&owner)),
+                        accepted,
+                        "{kind} via {method}"
+                    );
+                }
+            }
+        }
+        let equipment = ReceiptBinding::for_request(
+            "runtime.equipment_add_execute",
+            &json!({"operation_id":"expected"}),
+        )
+        .unwrap();
+        for (actual, accepted) in [("expected", true), ("swapped", false)] {
+            let result = json!({"equipment_add":{"operation_id":"expected",
+                "comparison":{"operation_id":actual}}});
+            assert_eq!(equipment.matches(&result), accepted);
+        }
+        for kind in ["runtime.live_add_prepare", "runtime.live_batch_prepare"] {
+            let submit =
+                Binding::new("runtime", 7, kind, &json!({"previous_operation_id":"old"})).unwrap();
+            assert!(submit.receipt.is_none());
+        }
+        // Real timeout and late dispatch retain the original binding after the waiter leaves.
+        for (actual, accepted) in [("expected", true), ("swapped", false)] {
+            let waiter = {
+                let mut state = worker.state();
+                let waiter = enqueue(&mut state, "late", Instant::now() + REQUEST_LIMIT).unwrap();
+                state.permit().unwrap();
+                let entry = state.active.get_mut("late").unwrap();
+                entry.binding = Binding::new(
+                    "runtime",
+                    7,
+                    "runtime.live_batch_status",
+                    &json!({"batch_id":"expected"}),
+                )
+                .unwrap();
+                entry.delivery = Delivery::Sent;
+                waiter
+            };
+            drop(waiter);
+            assert!(worker.expire("late").is_some());
+            let result = worker.deliver(
+                json!({"id":"late","ok":true,"result":{
+                    "kind":"runtime.live_batch_status","job_id":"job","state":"completed",
+                    "result":{"live_batch":{"batch_id":actual}}
+                }}),
+                32,
+            );
+            assert_eq!(result.is_ok(), accepted);
+            assert_eq!(worker.state().lifecycle == Lifecycle::Lost, !accepted);
+        }
+    }
+
+    #[test]
     fn response_binding_rejects_swapped_direct_job_role_generation_and_business_id() {
         let job =
             json!({"job_id":"job","kind":"runtime.player_edit","state":"running","result":null});
@@ -2559,7 +2709,10 @@ pub(crate) mod installed_tests {
         let owner = JobBinding {
             id: "job".into(),
             kind: "runtime.player_edit".into(),
-            operation_id: Some("op".into()),
+            receipt: ReceiptBinding::for_request(
+                "runtime.player_edit",
+                &json!({"operation_id":"op"}),
+            ),
         };
         assert!(observe.accepts("runtime", 2, &job, Some(&owner)));
         assert!(!observe.accepts("runtime", 2, &job, None));
@@ -2576,7 +2729,7 @@ pub(crate) mod installed_tests {
             Some(&JobBinding {
                 id: "job".into(),
                 kind: "runtime.prestige_edit".into(),
-                operation_id: None
+                receipt: None
             })
         ));
         let mut other = job.clone();

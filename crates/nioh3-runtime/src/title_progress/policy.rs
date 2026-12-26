@@ -61,6 +61,37 @@ impl Reason {
         }
     }
 }
+// Shared by all groups in one observation. The full-map writable proof is
+// evaluated once and only contributes to plans that insert a new claim.
+struct DispatchBudget<'a> {
+    memory: &'a dyn ResourceWriteView,
+    indexes: &'a TitleIndexes,
+    claims: &'a projection::ClaimReview,
+    world_checks: usize,
+    insertion_cost: Option<usize>,
+}
+
+impl<'a> DispatchBudget<'a> {
+    fn new(
+        memory: &'a dyn ResourceWriteView,
+        cached: &dyn InventoryMemory,
+        indexes: &'a TitleIndexes,
+        claims: &'a projection::ClaimReview,
+        world_checks: usize,
+    ) -> Self {
+        let insertion_cost = (claims.can_insert(1)
+            && indexes.check_insertion(memory, cached).is_ok())
+        .then(|| indexes.claim_map.insertion_cost());
+        Self {
+            memory,
+            indexes,
+            claims,
+            world_checks,
+            insertion_cost,
+        }
+    }
+}
+
 #[derive(Debug)]
 struct TitleEditPolicy<'a> {
     build: PlayerBuild,
@@ -181,27 +212,68 @@ impl<'a> TitleEditPolicy<'a> {
             before,
         })
     }
-    fn with_claim_limits(mut self, claims: &projection::ClaimReview) -> Result<Self, Reason> {
-        let mut pending = self
+    fn with_dispatch_limits(mut self, budget: &DispatchBudget<'_>) -> Result<Self, Reason> {
+        let row = self.rows[0];
+        let mut fixed = budget.world_checks;
+        if row.kind == 2 {
+            let node = budget
+                .indexes
+                .defeats
+                .get(&row.key)
+                .ok_or(Reason::Counter)?;
+            node.check_defeat(budget.memory)
+                .map_err(|_| Reason::Counter)?;
+            fixed += MAP_HEADER_GUARDS + node.lookup_cost().ok_or(Reason::Counter)?;
+        }
+        // A plan always proves the world, the selected defeat (if any) and
+        // every already-acquired sibling. Include overdue awards in the first
+        // legal step. Between thresholds the witness costs do not change.
+        let first = self.current + 1;
+        let targets = self
             .rows
             .iter()
-            .filter(|r| r.acquisition == Acquisition::Absent)
+            .filter(|r| r.acquisition != Acquisition::Acquired)
             .map(|r| u64::from(r.threshold))
-            .collect::<Vec<_>>();
-        pending.sort_unstable();
-        for (i, threshold) in pending.into_iter().enumerate() {
-            if threshold > self.limit {
-                break;
-            }
-            if !claims.can_insert(i + 1) {
-                self.limit = threshold.saturating_sub(1);
-                if self.limit <= self.current {
+            .filter(|&t| t > first && t <= self.limit)
+            .chain(std::iter::once(first))
+            .collect::<BTreeSet<_>>();
+        for target in targets {
+            let cost = self.claim_cost(target, budget);
+            if cost.is_none_or(|n| fixed + n > MAX_DISPATCH_GUARDS) {
+                if target == first {
                     return Err(Reason::Eligibility);
                 }
+                self.limit = target - 1;
                 break;
             }
         }
         Ok(self)
+    }
+
+    fn claim_cost(&self, target: u64, budget: &DispatchBudget<'_>) -> Option<usize> {
+        let mut existing = 0;
+        let mut insertions = 0;
+        for row in &self.rows {
+            if row.acquisition != Acquisition::Acquired && u64::from(row.threshold) > target {
+                continue;
+            }
+            match row.acquisition {
+                Acquisition::Absent => insertions += 1,
+                Acquisition::Acquired | Acquisition::Unacquired => {
+                    // The selected witness adds the acquisition byte after each path.
+                    existing += budget.indexes.claims.get(&row.id)?.lookup_cost()? + 1;
+                }
+                Acquisition::Unknown => return None,
+            }
+        }
+        let map = if insertions == 0 {
+            MAP_HEADER_GUARDS
+        } else if budget.claims.can_insert(insertions) {
+            budget.insertion_cost?
+        } else {
+            return None;
+        };
+        Some(map + existing)
     }
 
     fn plan(&self, target: u64) -> Result<Value, ReviewError> {
@@ -248,7 +320,7 @@ impl Review {
     }
 }
 pub fn inspect(
-    m: &dyn InventoryMemory,
+    m: &dyn ResourceWriteView,
     prestige_id: Option<&str>,
     selection: Option<&Selection>,
     writer: WriterCapability,
@@ -256,7 +328,7 @@ pub fn inspect(
     inspect_for_build(m, PlayerBuild::Pc30002, prestige_id, selection, writer)
 }
 pub fn inspect_for_build(
-    m: &dyn InventoryMemory,
+    m: &dyn ResourceWriteView,
     build: PlayerBuild,
     prestige_id: Option<&str>,
     selection: Option<&Selection>,
@@ -271,7 +343,7 @@ pub fn inspect_for_build(
     Ok(a)
 }
 pub(super) fn once(
-    m: &dyn InventoryMemory,
+    m: &dyn ResourceWriteView,
     build: PlayerBuild,
     prestige_id: Option<&str>,
     selection: Option<&Selection>,
@@ -281,7 +353,8 @@ pub(super) fn once(
     let layout = build_layout(build)?;
     let base = checked_pointer(m.module_base())?;
     verify_profile(m, profile)?;
-    let s = read_rows(m, build, profile)?;
+    let cache = ReadPageCache::new(m);
+    let (s, indexes) = indexed_rows(m, build, profile, &cache)?;
     let ranks = read_table(
         m,
         base + layout.expected_manager_rva,
@@ -313,7 +386,6 @@ pub(super) fn once(
     {
         return Err(ReviewError::Stale);
     }
-    let cache = ReadPageCache::new(m);
     let (image, claim_review) = Image::read(&cache, &s, &p)?;
     let before = image.digest();
     let wrapper = read_ptr(m, base + build.wrapper_rva())?;
@@ -343,6 +415,10 @@ pub(super) fn once(
             checks: g.checks.clone(),
         }
     });
+    let dispatch = world
+        .as_ref()
+        .filter(|_| writer != WriterCapability::Unavailable)
+        .map(|w| DispatchBudget::new(m, &cache, &indexes, &claim_review, w.checks.len()));
     let empty = BTreeSet::new();
     let mut groups = BTreeMap::new();
     for (i, row) in s.rows.iter().enumerate() {
@@ -383,7 +459,9 @@ pub(super) fn once(
             writer,
             false,
         )
-        .and_then(|policy| policy.with_claim_limits(&claim_review));
+        .and_then(|policy| {
+            policy.with_dispatch_limits(dispatch.as_ref().ok_or(Reason::Eligibility)?)
+        });
         for (i, _) in members {
             let r = &mut response["titles"][i];
             r["editable"] = json!(policy.is_ok());
@@ -419,7 +497,11 @@ pub(super) fn once(
             if kind == 2 {
                 let at = s.body + DEFEAT_MAP_OFFSET;
                 let map = TitleMap::read(&cache, at, DEFEAT_MAP_MAX)?;
-                defeat = Some(map.defeat_witness(&cache, at, key)?);
+                let proof = map.defeat_witness(&cache, at, key)?;
+                if indexes.defeats.get(&key).map(|node| node.address) != Some(proof.node) {
+                    return Err(ReviewError::Stale);
+                }
+                defeat = Some(proof);
             }
             if world_proof.checks.len()
                 + claim_proof.checks.len()

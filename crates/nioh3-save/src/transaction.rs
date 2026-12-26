@@ -580,6 +580,10 @@ pub struct OperationReceipt {
     pub operation_id: String,
     pub kind: String,
     pub outcome: ReceiptOutcome,
+    /// The intended output remains useful for recovery, even without an install.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_sha256: Option<String>,
+    /// Only a proven committed generation has an installed digest.
     pub installed_sha256: Option<String>,
     pub backup_id: Option<String>,
     pub message: Option<String>,
@@ -608,6 +612,7 @@ impl OperationReceipt {
 /// target digest alone cannot prove that this process installed the file.
 enum InstallFailure {
     BeforeRename(SaveReadError),
+    ReplacementUnverified(SaveReadError),
     AfterRename(SaveReadError),
 }
 
@@ -625,6 +630,8 @@ enum FailedCommitTarget {
     RecoveryFailed { rollback_error: String },
     /// The target still holds the pre-commit checkpoint.
     Untouched,
+    /// A dispatched replacement may have displaced a foreign generation.
+    ReplacementUnverified,
     /// The target is neither provably this commit's nor the checkpoint.
     Unproven,
 }
@@ -652,6 +659,11 @@ impl FailedCommitTarget {
                      pre-commit checkpoint"
                 ),
                 None,
+            ),
+            Self::ReplacementUnverified => (
+                ReceiptOutcome::Uncertain,
+                error.to_string(),
+                Some(owned_sha256.to_string()),
             ),
             Self::Unproven => (
                 ReceiptOutcome::Uncertain,
@@ -708,7 +720,37 @@ enum StageState {
     Renamed,
 }
 
+/// One outstanding replacement per operation. This companion of the pending
+/// receipt survives a crash between ReplaceFileW and displaced-byte verification.
+/// A role and sibling name identify the recovery file without storing user paths.
+#[derive(Debug, Serialize, Deserialize)]
+struct ReplacementIntent {
+    role: SaveRole,
+    displaced_backup: String,
+    expected_prior_sha256: Option<String>,
+    staged_sha256: String,
+}
+
+impl ReplacementIntent {
+    fn warning(&self) -> String {
+        format!(
+            "Unverified save replacement. Inspect {} beside the {} file before acknowledging recovery",
+            self.displaced_backup, self.role.label()
+        )
+    }
+}
+
+#[cfg(all(test, windows))]
+type BeforePublication = Box<dyn FnMut(&Path, &Path)>;
+
+#[cfg(all(test, windows))]
+thread_local! {
+    static BEFORE_PUBLICATION: std::cell::RefCell<Option<BeforePublication>> = const { std::cell::RefCell::new(None) };
+}
+
 struct SaveStage {
+    #[cfg(windows)]
+    identity: fs::File,
     role: SaveRole,
     target: PathBuf,
     path: PathBuf,
@@ -730,15 +772,23 @@ impl SaveStage {
         let path = target.with_file_name(format!(
             "{name}.scroll-generator-{purpose}-{operation_id}.tmp"
         ));
-        let handle = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(|error| SaveReadError::Io {
-                path: path.display().to_string(),
-                message: error.to_string(),
-            })?;
+        let io_error = |error: std::io::Error| SaveReadError::Io {
+            path: path.display().to_string(),
+            message: error.to_string(),
+        };
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.read(true).share_mode(0);
+        }
+        let handle = options.open(&path).map_err(io_error)?;
+        #[cfg(windows)]
+        let identity = windows_files::pin_stage(&path, &handle).map_err(io_error)?;
         let stage = Self {
+            #[cfg(windows)]
+            identity,
             role,
             target: target.to_path_buf(),
             path,
@@ -752,21 +802,161 @@ impl SaveStage {
 
     fn replace_if(
         &mut self,
+        recovery: &Path,
+        expected_prior: Option<&str>,
         check_owner: impl FnOnce() -> Result<(), SaveReadError>,
     ) -> Result<(), SaveReadError> {
         read_verified_bytes(self.role, &self.path, self.size, &self.sha256)?;
-        check_owner()?;
-        replace_durable(&self.path, &self.target)?;
-        self.state = StageState::Renamed;
+        #[cfg(not(windows))]
+        {
+            let _ = (recovery, expected_prior);
+            check_owner()?;
+            replace_durable(&self.path, &self.target)?;
+            self.state = StageState::Renamed;
+            Ok(())
+        }
+        #[cfg(windows)]
+        {
+            let intent = ReplacementIntent {
+                role: self.role,
+                displaced_backup: format!(".scroll-generator-displaced-{}.bak", entropy_id()),
+                expected_prior_sha256: expected_prior.map(str::to_owned),
+                staged_sha256: self.sha256.clone(),
+            };
+            let displaced = self.target.with_file_name(&intent.displaced_backup);
+            let io_error = |error: std::io::Error| SaveReadError::Io {
+                path: recovery.display().to_string(),
+                message: error.to_string(),
+            };
+            let metadata = serde_json::to_vec(&intent).map_err(|error| io_error(error.into()))?;
+            let marker = fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(recovery)
+                .map_err(io_error)?;
+            flush_bytes(marker, recovery, &metadata)?;
+
+            let ready = check_owner().and_then(|()| {
+                #[cfg(test)]
+                BEFORE_PUBLICATION.with_borrow_mut(|hook| {
+                    if let Some(hook) = hook {
+                        hook(&self.target, &self.path);
+                    }
+                });
+                self.verify_stage_at(&self.path)?;
+                if displaced.try_exists().map_err(io_error)?
+                    || (expected_prior.is_none() && self.target.try_exists().map_err(io_error)?)
+                {
+                    return Err(SaveReadError::SaveChanged {
+                        path: self.target.display().to_string(),
+                    });
+                }
+                Ok(())
+            });
+            if let Err(error) = ready {
+                fs::remove_file(recovery).map_err(io_error)?;
+                return Err(error);
+            }
+            // Once dispatched, even an API error can leave the original at
+            // the backup name. A surviving marker always fences byte settlement.
+            let uncertain = |error: SaveReadError| SaveReadError::CommitUncertain {
+                message: format!("{}. {error}", intent.warning()),
+            };
+            if let Some(prior) = expected_prior {
+                windows_files::replace(&self.target, &self.path, &displaced)
+                    .map_err(|error| uncertain(io_error(error)))?;
+                self.state = StageState::Renamed;
+                // Hold the actual displaced object exclusively from the first
+                // byte through deletion. Never unlink a name after a hash check.
+                let (handle, actual) =
+                    Self::open_and_hash(self.role, &displaced, true).map_err(uncertain)?;
+                if !actual.eq_ignore_ascii_case(prior) {
+                    return Err(SaveReadError::CommitUncertain {
+                        message: format!(
+                            "External save preserved in {} beside the {} file (SHA-256 {actual}, expected {prior}). Review both generations before acknowledging recovery",
+                            intent.displaced_backup, self.role.label()
+                        ),
+                    });
+                }
+                self.verify_stage_at(&self.target).map_err(uncertain)?;
+                windows_files::delete_on_close(&handle)
+                    .map_err(|error| uncertain(io_error(error)))?;
+                drop(handle);
+            } else {
+                replace_durable(&self.path, &self.target).map_err(uncertain)?;
+                self.state = StageState::Renamed;
+                self.verify_stage_at(&self.target).map_err(uncertain)?;
+            }
+            fs::remove_file(recovery).map_err(|error| uncertain(io_error(error)))
+        }
+    }
+
+    #[cfg(windows)]
+    fn open_and_hash(
+        role: SaveRole,
+        path: &Path,
+        delete: bool,
+    ) -> Result<(fs::File, String), SaveReadError> {
+        use sha2::{Digest, Sha256};
+        let io_error = |error: std::io::Error| SaveReadError::Io {
+            path: path.display().to_string(),
+            message: error.to_string(),
+        };
+        let handle = windows_files::open_for_verification(path, delete).map_err(io_error)?;
+        let length = handle.metadata().map_err(io_error)?.len();
+        let hash = consume_save_bytes(
+            role,
+            path,
+            &handle,
+            length,
+            None,
+            |_| Sha256::new(),
+            |hash, bytes| hash.update(bytes),
+        )?;
+        Ok((handle, format!("{:x}", hash.finalize())))
+    }
+
+    #[cfg(windows)]
+    fn verify_stage_at(&self, path: &Path) -> Result<(), SaveReadError> {
+        let (handle, actual) = Self::open_and_hash(self.role, path, false)?;
+        if !windows_files::same_file(&self.identity, &handle).map_err(|error| {
+            SaveReadError::Io {
+                path: path.display().to_string(),
+                message: error.to_string(),
+            }
+        })? {
+            return Err(SaveReadError::SaveChanged {
+                path: path.display().to_string(),
+            });
+        }
+        if !actual.eq_ignore_ascii_case(&self.sha256) {
+            return Err(SaveReadError::IntegrityMismatch {
+                path: path.display().to_string(),
+                expected: self.sha256.clone(),
+                actual,
+            });
+        }
         Ok(())
     }
 }
 
 impl Drop for SaveStage {
     fn drop(&mut self) {
-        if self.state == StageState::Staged {
-            let _ = fs::remove_file(&self.path);
+        if self.state != StageState::Staged {
+            return;
         }
+        #[cfg(windows)]
+        {
+            // A new object at our former stage name belongs to another writer.
+            let Ok(file) = windows_files::open_for_verification(&self.path, true) else {
+                return;
+            };
+            if matches!(windows_files::same_file(&self.identity, &file), Ok(true)) {
+                let _ = windows_files::delete_on_close(&file);
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -820,6 +1010,184 @@ enum WriteScope {
 /// intent/target side effects in that same in-process responsibility domain.
 static COMMIT_SERIALIZER: Mutex<()> = Mutex::new(());
 
+#[cfg(windows)]
+mod windows_files {
+    use std::ffi::c_void;
+    use std::fs::{File, OpenOptions};
+    use std::io;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::windows::io::AsRawHandle;
+    use std::path::Path;
+
+    const FILE_DISPOSITION_INFO: i32 = 4;
+    const FILE_ID_INFO: i32 = 18;
+    const FILE_READ_ATTRIBUTES: u32 = 0x80;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const DELETE: u32 = 0x0001_0000;
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    const REPLACEFILE_IGNORE_MERGE_ERRORS: u32 = 2;
+    const REPLACEFILE_IGNORE_ACL_ERRORS: u32 = 4;
+
+    #[repr(C)]
+    struct Disposition {
+        delete_file: u8,
+    }
+
+    #[repr(C)]
+    #[derive(Default, PartialEq, Eq)]
+    struct FileId {
+        volume_serial_number: u64,
+        file_id: [u8; 16],
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetFileInformationByHandle(
+            handle: *mut c_void,
+            class: i32,
+            data: *const c_void,
+            size: u32,
+        ) -> i32;
+        fn GetFileInformationByHandleEx(
+            handle: *mut c_void,
+            class: i32,
+            data: *mut c_void,
+            size: u32,
+        ) -> i32;
+        fn ReplaceFileW(
+            target: *const u16,
+            stage: *const u16,
+            backup: *const u16,
+            flags: u32,
+            exclude: *const c_void,
+            reserved: *const c_void,
+        ) -> i32;
+    }
+
+    fn checked(result: i32) -> io::Result<()> {
+        if result == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(super) fn delete_on_close(file: &File) -> io::Result<()> {
+        let disposition = Disposition { delete_file: 1 };
+        // SAFETY: the open handle has DELETE access. FileDispositionInfo is
+        // a single Win32 BOOLEAN and the input lives through the call.
+        checked(unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FILE_DISPOSITION_INFO,
+                std::ptr::from_ref(&disposition).cast(),
+                std::mem::size_of::<Disposition>() as u32,
+            )
+        })
+    }
+
+    pub(super) fn open_lock(path: &Path) -> io::Result<File> {
+        OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .access_mode(GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES)
+            .share_mode(0)
+            .custom_flags(OPEN_REPARSE_POINT)
+            .open(path)
+    }
+
+    pub(super) fn is_regular(metadata: &std::fs::Metadata) -> bool {
+        metadata.is_file() && metadata.file_attributes() & ATTRIBUTE_REPARSE_POINT == 0
+    }
+
+    fn identity(file: &File) -> io::Result<FileId> {
+        let mut id = FileId::default();
+        // SAFETY: FILE_ID_INFO consists of a volume serial and a 128-bit ID.
+        // The handle and the precisely sized writable buffer outlive the call.
+        checked(unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FILE_ID_INFO,
+                std::ptr::from_mut(&mut id).cast(),
+                std::mem::size_of::<FileId>() as u32,
+            )
+        })?;
+        Ok(id)
+    }
+
+    pub(super) fn same_file(left: &File, right: &File) -> io::Result<bool> {
+        Ok(identity(left)? == identity(right)?)
+    }
+
+    // ReplaceFileW must open the stage without sharing data access. Keep an
+    // attribute-only handle alive across publication so its file ID cannot be
+    // recycled, then compare it with the opened destination on readback.
+    pub(super) fn pin_stage(path: &Path, created: &File) -> io::Result<File> {
+        let pin = OpenOptions::new()
+            .read(true)
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(OPEN_REPARSE_POINT)
+            .open(path)?;
+        if !same_file(created, &pin)? {
+            return Err(io::Error::other(
+                "The staged save changed identity during creation",
+            ));
+        }
+        Ok(pin)
+    }
+
+    pub(super) fn open_for_verification(path: &Path, delete: bool) -> io::Result<File> {
+        let access = if delete {
+            GENERIC_READ | DELETE
+        } else {
+            GENERIC_READ
+        };
+        let handle = OpenOptions::new()
+            .read(true)
+            .access_mode(access)
+            .share_mode(0)
+            .custom_flags(OPEN_REPARSE_POINT)
+            .open(path)?;
+        if !is_regular(&handle.metadata()?) {
+            return Err(io::Error::other("Expected a regular save file"));
+        }
+        Ok(handle)
+    }
+
+    pub(super) fn replace(target: &Path, stage: &Path, backup: &Path) -> io::Result<()> {
+        fn wide(path: &Path) -> io::Result<Vec<u16>> {
+            let mut name: Vec<_> = path.as_os_str().encode_wide().collect();
+            if name.contains(&0) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "NUL in save path",
+                ));
+            }
+            name.push(0);
+            Ok(name)
+        }
+        let target = wide(target)?;
+        let stage = wide(stage)?;
+        let backup = wide(backup)?;
+        // SAFETY: all three NUL-terminated UTF-16 buffers remain live. Both
+        // reserved arguments are null. Never retry a failed replace by rename.
+        checked(unsafe {
+            ReplaceFileW(
+                target.as_ptr(),
+                stage.as_ptr(),
+                backup.as_ptr(),
+                REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS,
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        })
+    }
+}
+
 /// Cooperating hosts may use different state roots. Lock at the save itself,
 /// without opening any game file for writing. The OS releases the handle on
 /// process death. External writers still require a final generation check.
@@ -829,31 +1197,41 @@ fn lock_save_directory(save_path: &Path) -> Result<fs::File, SaveReadError> {
         .ok_or_else(|| SaveReadError::SaveChanged {
             path: save_path.display().to_string(),
         })?;
-    let refused = |error: std::io::Error| SaveReadError::Io {
-        path: directory.display().to_string(),
-        message: format!("could not acquire the exclusive save directory lock: {error}"),
+    let refused = |error: std::io::Error| {
+        let advice = if matches!(
+            error.kind(),
+            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::WouldBlock
+        ) || (cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33 | 303)))
+        {
+            "Save directory lock is busy or inaccessible. Close the other writer or check folder permissions and retry"
+        } else {
+            "Could not acquire the exclusive save directory lock"
+        };
+        SaveReadError::Io {
+            path: directory.display().to_string(),
+            message: format!("{advice}: {error}"),
+        }
     };
     let lock_path = directory.join(".scroll-generator.lock");
-    if let Ok(meta) = fs::symlink_metadata(&lock_path) {
-        if !meta.is_file() {
-            return Err(SaveReadError::TamperedRecord {
-                kind: "save directory lock",
-                message: format!("{} is not a regular file", lock_path.display()),
-            });
-        }
+    if fs::symlink_metadata(&lock_path).is_ok_and(|meta| !meta.is_file()) {
+        return Err(SaveReadError::TamperedRecord {
+            kind: "save directory lock",
+            message: "Inspect .scroll-generator.lock before retrying. A regular file is required"
+                .to_string(),
+        });
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
-        fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .share_mode(0)
-            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
-            .open(&lock_path)
-            .map_err(refused)
+        let handle = windows_files::open_lock(&lock_path).map_err(refused)?;
+        let metadata = handle.metadata().map_err(refused)?;
+        if !windows_files::is_regular(&metadata) || metadata.len() != 0 {
+            return Err(SaveReadError::TamperedRecord {
+                kind: "save directory lock",
+                message: "Unexpected .scroll-generator.lock preserved. Inspect and move the file before retrying".to_string(),
+            });
+        }
+        windows_files::delete_on_close(&handle).map_err(refused)?;
+        Ok(handle)
     }
     #[cfg(not(windows))]
     {
@@ -1075,6 +1453,60 @@ impl SaveTransactionHost {
         self.state_root.join("v2-operations")
     }
 
+    fn replacement_path(&self, operation_id: &str) -> PathBuf {
+        self.receipt_dir()
+            .join(format!("{operation_id}.replacement"))
+    }
+
+    /// An outstanding marker is proof that the replacement was never fully
+    /// verified. Reading the target alone cannot settle a displaced generation.
+    fn replacement_intent(
+        &self,
+        operation_id: &str,
+    ) -> Result<Option<ReplacementIntent>, SaveReadError> {
+        let path = self.replacement_path(operation_id);
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(SaveReadError::Io {
+                    path: path.display().to_string(),
+                    message: error.to_string(),
+                })
+            }
+        };
+        let invalid = || SaveReadError::TamperedRecord {
+            kind: "save replacement",
+            message: "Invalid replacement record. Inspect the displaced backup".to_string(),
+        };
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        file.take(1025)
+            .read_to_end(&mut bytes)
+            .map_err(|error| SaveReadError::Io {
+                path: path.display().to_string(),
+                message: error.to_string(),
+            })?;
+        if bytes.len() > 1024 {
+            return Err(invalid());
+        }
+        let intent: ReplacementIntent = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        if !intent
+            .displaced_backup
+            .strip_prefix(".scroll-generator-displaced-")
+            .and_then(|name| name.strip_suffix(".bak"))
+            .is_some_and(is_operation_id)
+            || !is_sha256(&intent.staged_sha256)
+            || intent
+                .expected_prior_sha256
+                .as_deref()
+                .is_some_and(|digest| !is_sha256(digest))
+        {
+            return Err(invalid());
+        }
+        Ok(Some(intent))
+    }
+
     fn plan_dir(&self) -> PathBuf {
         self.state_root.join("v2-plans")
     }
@@ -1093,8 +1525,18 @@ impl SaveTransactionHost {
     pub fn receipt(&self, operation_id: &str) -> Result<Option<OperationReceipt>, SaveReadError> {
         let path = self.receipt_dir().join(format!("{operation_id}.json"));
         match fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str(&text)
-                .map(Some)
+            Ok(text) => serde_json::from_str::<OperationReceipt>(&text)
+                .map(|mut receipt| {
+                    // Older ledgers put the pending candidate in installed_sha256,
+                    // including after source proof or acknowledgement.
+                    if receipt.outcome != ReceiptOutcome::Committed {
+                        let legacy = receipt.installed_sha256.take();
+                        if receipt.candidate_sha256.is_none() {
+                            receipt.candidate_sha256 = legacy;
+                        }
+                    }
+                    Some(receipt)
+                })
                 .map_err(|error| SaveReadError::Io {
                     path: path.display().to_string(),
                     message: error.to_string(),
@@ -1186,6 +1628,10 @@ impl SaveTransactionHost {
         };
         validate_receipt(&receipt)?;
         if receipt.outcome == ReceiptOutcome::Pending {
+            if let Some(intent) = self.replacement_intent(operation_id)? {
+                receipt.message = Some(intent.warning());
+                return Ok(Some(receipt));
+            }
             receipt.message = Some(
                 "Previous process ended before recording the outcome; inspect backups and \
                  the current save before further writes"
@@ -1233,7 +1679,13 @@ impl SaveTransactionHost {
         };
         let current = read_digest_if_present(SaveRole::Main, save_path)?;
         let same = |digest: Option<&str>| matches!((digest, current.as_deref()), (Some(left), Some(right)) if left.eq_ignore_ascii_case(right));
-        let proof = if receipt.kind == PlanKind::Restore.label() {
+        let replacement = self.replacement_intent(operation_id)?;
+        let proof = if let Some(intent) = &replacement {
+            if receipt.message.is_none() {
+                receipt.message = Some(intent.warning());
+            }
+            None
+        } else if receipt.kind == PlanKind::Restore.label() {
             if !fence.roles.is_empty()
                 && fence
                     .roles
@@ -1257,7 +1709,7 @@ impl SaveTransactionHost {
                 .iter()
                 .find(|role| role.role == SaveRole::Main.label())
                 .and_then(|role| role.checkpoint_sha256.as_deref());
-            if same(receipt.installed_sha256.as_deref()) {
+            if same(receipt.candidate_sha256.as_deref()) {
                 Some(ReceiptOutcome::Committed)
             } else if same(reviewed_source_sha256.or(checkpoint)) {
                 // A mutable manifest must not override the reviewed preimage.
@@ -1289,13 +1741,27 @@ impl SaveTransactionHost {
                         }
                     ));
                 }
+                receipt.installed_sha256 = if outcome == ReceiptOutcome::Committed {
+                    current
+                } else {
+                    None
+                };
                 receipt.outcome = outcome;
             }
             None if acknowledge => {
-                receipt.message = Some(format!(
+                let mut message = format!(
                     "The outcome could not be proven from the bytes on disk ({evidence}); the \
                      user reviewed the save and accepted its current contents"
-                ));
+                );
+                if let Some(intent) = replacement {
+                    let preserved = receipt
+                        .message
+                        .as_deref()
+                        .filter(|text| text.contains(&intent.displaced_backup));
+                    message.push_str(". ");
+                    message.push_str(preserved.unwrap_or(&intent.displaced_backup));
+                }
+                receipt.message = Some(message);
                 receipt.outcome = ReceiptOutcome::Acknowledged;
             }
             None => return Ok(Some(receipt)),
@@ -1322,9 +1788,12 @@ impl SaveTransactionHost {
             return Ok(None);
         };
         validate_receipt(&receipt)?;
-        if receipt.outcome != ReceiptOutcome::Pending {
+        if receipt.outcome != ReceiptOutcome::Pending
+            || self.replacement_intent(operation_id)?.is_some()
+        {
             return Ok(Some(receipt));
         }
+        receipt.installed_sha256 = receipt.candidate_sha256.clone();
         receipt.outcome = ReceiptOutcome::Committed;
         receipt.message = Some(
             "The commit landed but its core record could not be written; settled from the \
@@ -1513,7 +1982,7 @@ impl SaveTransactionHost {
                     current_sha256: None,
                     // A write installs only the main save, so only that role has
                     // a source generation distinct from its checkpoint.
-                    source_sha256: is_main.then(|| receipt.installed_sha256.clone()).flatten(),
+                    source_sha256: is_main.then(|| receipt.candidate_sha256.clone()).flatten(),
                     checkpoint_sha256: Some(file.sha256.to_ascii_lowercase()),
                     replacement_started: false,
                 });
@@ -1964,6 +2433,7 @@ impl SaveTransactionHost {
             operation_id: plan.plan_id,
             kind: plan.kind.label().to_string(),
             outcome: ReceiptOutcome::Discarded,
+            candidate_sha256: None,
             installed_sha256: None,
             backup_id: None,
             message: None,
@@ -2028,7 +2498,8 @@ impl SaveTransactionHost {
             operation_id: plan.plan_id.clone(),
             kind: plan.kind.label().to_string(),
             outcome: ReceiptOutcome::Pending,
-            installed_sha256: Some(owned_sha256.clone()),
+            candidate_sha256: Some(owned_sha256.clone()),
+            installed_sha256: None,
             backup_id: Some(backup_id.clone()),
             message: None,
         })?;
@@ -2041,7 +2512,13 @@ impl SaveTransactionHost {
         let stage = std::time::Instant::now();
         let installed = self
             .install(plan, &checkpoint, main, &expected, &owned_sha256)
-            .map_err(InstallFailure::BeforeRename)
+            .map_err(|error| {
+                if matches!(error, SaveReadError::CommitUncertain { .. }) {
+                    InstallFailure::ReplacementUnverified(error)
+                } else {
+                    InstallFailure::BeforeRename(error)
+                }
+            })
             .and_then(|()| {
                 self.verify_installed(
                     &plan.save_path,
@@ -2062,6 +2539,7 @@ impl SaveTransactionHost {
                     operation_id: plan.plan_id.clone(),
                     kind: plan.kind.label().to_string(),
                     outcome: ReceiptOutcome::Committed,
+                    candidate_sha256: Some(owned_sha256),
                     installed_sha256: Some(installed),
                     backup_id: Some(backup_id),
                     message: None,
@@ -2075,9 +2553,9 @@ impl SaveTransactionHost {
             }
             Err(failure) => {
                 let error = match &failure {
-                    InstallFailure::BeforeRename(error) | InstallFailure::AfterRename(error) => {
-                        error
-                    }
+                    InstallFailure::BeforeRename(error)
+                    | InstallFailure::ReplacementUnverified(error)
+                    | InstallFailure::AfterRename(error) => error,
                 };
                 // A fault injected after the staged write exists but before the
                 // replacement is a known, non-mutating outcome: the durable
@@ -2090,15 +2568,17 @@ impl SaveTransactionHost {
                         operation_id: plan.plan_id.clone(),
                         kind: plan.kind.label().to_string(),
                         outcome: ReceiptOutcome::Pending,
-                        installed_sha256: Some(owned_sha256.clone()),
+                        candidate_sha256: Some(owned_sha256.clone()),
+                        installed_sha256: None,
                         backup_id: Some(backup_id.clone()),
                         message: Some(error.to_string()),
                     };
                     self.write_receipt(&receipt)?;
                     return Err(error.clone());
                 }
-                let target = self.recover_install(&failure, main, &backup_id, &owned_sha256);
-                let (outcome, message, installed_sha256) =
+                let target =
+                    self.recover_install(&failure, main, &backup_id, &owned_sha256, &plan.plan_id);
+                let (outcome, message, candidate_sha256) =
                     target.record(&error.to_string(), &owned_sha256);
                 // The journal must not claim a success the commit never reached,
                 // and an unresolved receipt keeps the digest of the bytes this
@@ -2109,7 +2589,8 @@ impl SaveTransactionHost {
                     operation_id: plan.plan_id.clone(),
                     kind: plan.kind.label().to_string(),
                     outcome,
-                    installed_sha256,
+                    candidate_sha256,
+                    installed_sha256: None,
                     backup_id: Some(backup_id),
                     message: Some(message),
                 };
@@ -2227,7 +2708,8 @@ impl SaveTransactionHost {
             operation_id: plan.plan_id.clone(),
             kind: plan.kind.label().to_string(),
             outcome: ReceiptOutcome::Pending,
-            installed_sha256: Some(main_source.identity.sha256.clone()),
+            candidate_sha256: Some(main_source.identity.sha256.clone()),
+            installed_sha256: None,
             backup_id: Some(source.identity.backup_id.clone()),
             message: None,
         })?;
@@ -2304,9 +2786,16 @@ impl SaveTransactionHost {
                 drop(staged);
                 crash_now(&cut);
             }
-            if let Err(error) = staged_role.replace_if(|| {
-                self.require_restore_owned_generation(plan, &source.identity, &committed)
-            }) {
+            let prior = plan
+                .baseline
+                .iter()
+                .find(|entry| entry.role == staged_role.role && entry.exists)
+                .map(|entry| entry.sha256.as_str());
+            if let Err(error) =
+                staged_role.replace_if(&self.replacement_path(&plan.plan_id), prior, || {
+                    self.require_restore_owned_generation(plan, &source.identity, &committed)
+                })
+            {
                 return self.finish_restore_failure(
                     plan,
                     &source.identity,
@@ -2382,6 +2871,7 @@ impl SaveTransactionHost {
             operation_id: plan.plan_id.clone(),
             kind: plan.kind.label().to_string(),
             outcome: ReceiptOutcome::Committed,
+            candidate_sha256: Some(main_source.identity.sha256.clone()),
             installed_sha256: Some(main_source.identity.sha256.clone()),
             backup_id: Some(source.identity.backup_id.clone()),
             message,
@@ -2438,7 +2928,13 @@ impl SaveTransactionHost {
         committed: &[SaveRole],
         error: SaveReadError,
     ) -> Result<OperationReceipt, SaveReadError> {
-        let rollback = if committed.is_empty() {
+        // A dispatched replacement with unverified displacement owns the
+        // recovery marker. Do not overwrite it by dispatching another role.
+        let rollback = if matches!(&error, SaveReadError::CommitUncertain { .. }) {
+            Err(SaveReadError::CommitUncertain {
+                message: "Automatic rollback suspended pending replacement review".to_string(),
+            })
+        } else if committed.is_empty() {
             Ok(())
         } else {
             self.rollback_restore_roles(plan, source, checkpoint, committed)
@@ -2472,6 +2968,11 @@ impl SaveTransactionHost {
             operation_id: plan.plan_id.clone(),
             kind: plan.kind.label().to_string(),
             outcome,
+            candidate_sha256: source
+                .files
+                .iter()
+                .find(|entry| entry.role == SaveRole::Main)
+                .map(|entry| entry.sha256.clone()),
             installed_sha256: None,
             backup_id: Some(source.backup_id.clone()),
             message: Some(message.clone()),
@@ -2549,6 +3050,14 @@ impl SaveTransactionHost {
                     kind: "restore checkpoint",
                     message: format!("checkpoint missing role {}", role.label()),
                 })?;
+            let prior = source
+                .files
+                .iter()
+                .find(|entry| entry.role == *role)
+                .ok_or_else(|| SaveReadError::TamperedRecord {
+                    kind: "restore source",
+                    message: format!("missing role {}", role.label()),
+                })?;
             if saved.existed {
                 let checkpoint_file = saved.checkpoint_file.as_ref().ok_or_else(|| {
                     SaveReadError::TamperedRecord {
@@ -2566,16 +3075,32 @@ impl SaveTransactionHost {
                     &bytes,
                     &saved.sha256,
                 )?;
-                staged.replace_if(|| {
-                    self.require_restore_owned_generation(plan, source, &remaining)
-                })?;
+                staged.replace_if(
+                    &self.replacement_path(&plan.plan_id),
+                    Some(&prior.sha256),
+                    || self.require_restore_owned_generation(plan, source, &remaining),
+                )?;
                 read_verified_bytes(*role, &saved.target, saved.length, &saved.sha256)?;
             } else if saved.target.exists() {
                 self.require_restore_owned_generation(plan, source, &remaining)?;
-                fs::remove_file(&saved.target).map_err(|error| SaveReadError::Io {
+                let io_error = |error: std::io::Error| SaveReadError::Io {
                     path: saved.target.display().to_string(),
                     message: error.to_string(),
-                })?;
+                };
+                #[cfg(windows)]
+                {
+                    // A role absent before restore has no replacement stage.
+                    // Only remove the same opened object whose bytes we own.
+                    let (handle, digest) = SaveStage::open_and_hash(*role, &saved.target, true)?;
+                    if !digest.eq_ignore_ascii_case(&prior.sha256) {
+                        return Err(SaveReadError::SaveChanged {
+                            path: saved.target.display().to_string(),
+                        });
+                    }
+                    windows_files::delete_on_close(&handle).map_err(io_error)?;
+                }
+                #[cfg(not(windows))]
+                fs::remove_file(&saved.target).map_err(io_error)?;
             }
             remaining.retain(|remaining_role| remaining_role != role);
             self.require_restore_owned_generation(plan, source, &remaining)?;
@@ -2856,16 +3381,20 @@ impl SaveTransactionHost {
         self.require_generation_unchanged(&plan.save_path, &plan.baseline)?;
         timing("revalidate", stage);
         let stage = std::time::Instant::now();
-        staged.replace_if(|| {
-            // The full second sample reads companions after main. Sample main
-            // last again, after reading back the stage, at the rename boundary.
-            if fingerprint(SaveRole::Main, &plan.save_path)? != *main {
-                return Err(SaveReadError::SaveChanged {
-                    path: plan.save_path.display().to_string(),
-                });
-            }
-            Ok(())
-        })?;
+        staged.replace_if(
+            &self.replacement_path(&plan.plan_id),
+            Some(&main.sha256),
+            || {
+                // The full second sample reads companions after main. Sample main
+                // last again, after reading back the stage, at the rename boundary.
+                if fingerprint(SaveRole::Main, &plan.save_path)? != *main {
+                    return Err(SaveReadError::SaveChanged {
+                        path: plan.save_path.display().to_string(),
+                    });
+                }
+                Ok(())
+            },
+        )?;
         timing("replace", stage);
         Ok(())
     }
@@ -2908,7 +3437,11 @@ impl SaveTransactionHost {
         main: &FileFingerprint,
         backup_id: &str,
         owned_sha256: &str,
+        operation_id: &str,
     ) -> FailedCommitTarget {
+        if matches!(failure, InstallFailure::ReplacementUnverified(_)) {
+            return FailedCommitTarget::ReplacementUnverified;
+        }
         let failed = |error: SaveReadError| FailedCommitTarget::RecoveryFailed {
             rollback_error: format!(
                 "{error} (reviewed main: {} bytes, SHA-256 {})",
@@ -2918,7 +3451,7 @@ impl SaveTransactionHost {
         if matches!(failure, InstallFailure::AfterRename(_))
             && replaced_by_this_commit(&main.path, owned_sha256)
         {
-            return match self.rollback(main, backup_id, owned_sha256) {
+            return match self.rollback(main, backup_id, owned_sha256, operation_id) {
                 Ok(()) => FailedCommitTarget::Restored,
                 Err(error) => failed(error),
             };
@@ -2948,6 +3481,7 @@ impl SaveTransactionHost {
         main: &FileFingerprint,
         backup_id: &str,
         expected_current_sha256: &str,
+        operation_id: &str,
     ) -> Result<(), SaveReadError> {
         let bytes = self.verified_main_checkpoint(main, backup_id)?;
         let mut staged = SaveStage::create(
@@ -2958,14 +3492,18 @@ impl SaveTransactionHost {
             &bytes,
             &main.sha256,
         )?;
-        staged.replace_if(|| {
-            if !replaced_by_this_commit(&main.path, expected_current_sha256) {
-                return Err(SaveReadError::SaveChanged {
-                    path: main.path.display().to_string(),
-                });
-            }
-            Ok(())
-        })?;
+        staged.replace_if(
+            &self.replacement_path(operation_id),
+            Some(expected_current_sha256),
+            || {
+                if !replaced_by_this_commit(&main.path, expected_current_sha256) {
+                    return Err(SaveReadError::SaveChanged {
+                        path: main.path.display().to_string(),
+                    });
+                }
+                Ok(())
+            },
+        )?;
         read_verified_bytes(SaveRole::Main, &main.path, main.length, &main.sha256)?;
         Ok(())
     }
@@ -3516,15 +4054,24 @@ pub fn replace_durable_bytes(
     target: &Path,
     bytes: &[u8],
 ) -> Result<(), SaveReadError> {
-    SaveStage::create(
+    let prior = read_digest_if_present(SaveRole::Main, target)?;
+    let mut stage = SaveStage::create(
         SaveRole::Main,
         target,
         &entropy_id(),
         "rollback",
         bytes,
         &sha256_hex(bytes),
-    )?
-    .replace_if(|| Ok(()))
+    )?;
+    let recovery = stage.path.with_extension("replacement");
+    stage.replace_if(&recovery, prior.as_deref(), || {
+        if read_digest_if_present(SaveRole::Main, target)? != prior {
+            return Err(SaveReadError::SaveChanged {
+                path: target.display().to_string(),
+            });
+        }
+        Ok(())
+    })
 }
 
 /// Write a file and flush it before the caller may rename it.
@@ -3591,6 +4138,16 @@ pub fn validate_receipt(receipt: &OperationReceipt) -> Result<(), SaveReadError>
                 "operation id {:?} is not 32 lowercase hex characters",
                 receipt.operation_id
             ),
+        });
+    }
+    if receipt
+        .candidate_sha256
+        .as_deref()
+        .is_some_and(|digest| !is_sha256(digest))
+    {
+        return Err(SaveReadError::TamperedRecord {
+            kind: "receipt",
+            message: "candidate_sha256 is not a 64-character hex digest".to_string(),
         });
     }
     if let Some(digest) = receipt.installed_sha256.as_deref() {
@@ -3980,7 +4537,8 @@ mod tests {
             operation_id: operation_id.to_string(),
             kind: "edit".to_string(),
             outcome,
-            installed_sha256: Some("a".repeat(64)),
+            candidate_sha256: Some("a".repeat(64)),
+            installed_sha256: (outcome == ReceiptOutcome::Committed).then(|| "a".repeat(64)),
             backup_id: Some("backup-20260920".to_string()),
             message: None,
         }
@@ -4059,9 +4617,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn in_memory_resign_replays_the_donor_through_the_guarded_transaction() {
-        let root = TempRoot::new("resign-product");
+    fn resign_fixture(root: &TempRoot, host: &SaveTransactionHost) -> (SavePlan, Vec<u8>) {
         let save = root.0.join("123/SAVEDATA00/SAVEDATA.BIN");
         fs::create_dir_all(save.parent().unwrap()).unwrap();
         let container = |account: u64, sentinel: u8| {
@@ -4075,7 +4631,6 @@ mod tests {
         };
         let before = container(123, 1);
         fs::write(&save, &before).unwrap();
-        let host = SaveTransactionHost::new(&root.0.join("state")).without_quiescence_delay();
         let plan = host
             .plan_product(
                 PlanKind::Edit,
@@ -4087,6 +4642,15 @@ mod tests {
                 },
             )
             .unwrap();
+        (plan, before)
+    }
+
+    #[test]
+    fn in_memory_resign_replays_the_donor_through_the_guarded_transaction() {
+        let root = TempRoot::new("resign-product");
+        let host = SaveTransactionHost::new(&root.0.join("state")).without_quiescence_delay();
+        let (plan, before) = resign_fixture(&root, &host);
+        let save = plan.save_path.clone();
         assert!(host.store_plan(&plan).is_err());
         assert!(serde_json::to_vec(&plan).is_err());
         assert_eq!(fs::read(&save).unwrap(), before);
@@ -4100,6 +4664,195 @@ mod tests {
             123
         );
         assert_eq!(installed.as_bytes()[0x200], 2);
+        assert_eq!(
+            receipt.installed_sha256,
+            Some(sha256_hex(&fs::read(&save).unwrap()))
+        );
+        assert!(!host.replacement_path(&plan.plan_id).exists());
+        assert!(!fs::read_dir(save.parent().unwrap())
+            .unwrap()
+            .any(|entry| entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains("displaced")));
+    }
+
+    #[test]
+    fn interruption_before_replace_keeps_candidate_and_backup_but_no_installed_digest() {
+        let root = TempRoot::new("before-replace");
+        let state = root.0.join("state");
+        let host = SaveTransactionHost::new(&state).without_quiescence_delay();
+        let (plan, before) = resign_fixture(&root, &host);
+        host.faults().arm(FaultPoint::AfterReceipt);
+        assert!(matches!(
+            host.commit(&plan),
+            Err(SaveReadError::InjectedFault { .. })
+        ));
+        let restarted = SaveTransactionHost::new(&state);
+        let pending = restarted.receipt(&plan.plan_id).unwrap().unwrap();
+        assert_eq!(pending.outcome, ReceiptOutcome::Pending);
+        assert!(pending.candidate_sha256.is_some());
+        assert_ne!(
+            pending.candidate_sha256.as_deref(),
+            Some(plan.source_sha256.as_str())
+        );
+        assert_eq!(pending.installed_sha256, None);
+        let settled = restarted
+            .settle_unresolved(
+                &plan.plan_id,
+                &plan.save_path,
+                Some(&plan.source_sha256),
+                false,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled.outcome, ReceiptOutcome::NotCommitted);
+        assert_eq!(settled.installed_sha256, None);
+        assert_eq!(settled.backup_id, pending.backup_id);
+        assert_eq!(
+            fs::read(
+                restarted
+                    .backup_dir(settled.backup_id.as_deref().unwrap())
+                    .join("SAVEDATA.BIN")
+            )
+            .unwrap(),
+            before
+        );
+        assert_eq!(fs::read(plan.save_path).unwrap(), before);
+    }
+
+    #[cfg(windows)]
+    fn assert_external_generation_preserved(rollback: bool) {
+        const EXTERNAL: &[u8] = b"external generation C";
+        let root = TempRoot::new("displacement");
+        let state = root.0.join("state");
+        let host = SaveTransactionHost::new(&state).without_quiescence_delay();
+        let (plan, before) = resign_fixture(&root, &host);
+        if rollback {
+            host.faults().arm(FaultPoint::AfterReplace);
+        }
+        // Pause after the last owner check. The independent writer does not
+        // take Studio's lock and must finish before publication continues.
+        let marker = host.replacement_path(&plan.plan_id);
+        let (send, observed) = mpsc::channel();
+        BEFORE_PUBLICATION.set(Some(Box::new(move |target, stage| {
+            if stage
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("-rollback-")
+                == rollback
+            {
+                let pending = fs::read(&marker).unwrap();
+                let path = target.to_path_buf();
+                std::thread::spawn(move || fs::write(path, EXTERNAL))
+                    .join()
+                    .unwrap()
+                    .unwrap();
+                send.send(pending).unwrap();
+            }
+        })));
+        let result = host.commit(&plan);
+        BEFORE_PUBLICATION.set(None);
+        assert!(
+            matches!(result, Err(SaveReadError::CommitUncertain { .. })),
+            "{result:?}"
+        );
+        let pending: ReplacementIntent =
+            serde_json::from_slice(&observed.try_recv().unwrap()).unwrap();
+        let saved = plan.save_path.with_file_name(&pending.displaced_backup);
+        assert_eq!(fs::read(&saved).unwrap(), EXTERNAL);
+        assert_eq!(
+            sha256_hex(&fs::read(&plan.save_path).unwrap()),
+            pending.staged_sha256
+        );
+        let restarted = SaveTransactionHost::new(&state);
+        let receipt = restarted.receipt(&plan.plan_id).unwrap().unwrap();
+        assert_eq!(receipt.outcome, ReceiptOutcome::Uncertain);
+        assert_eq!(receipt.installed_sha256, None);
+        let message = receipt.message.as_deref().unwrap();
+        assert!(message.contains(&pending.displaced_backup));
+        assert!(message.contains(&sha256_hex(EXTERNAL)));
+        let expected_prior = if rollback {
+            receipt.candidate_sha256.clone().unwrap()
+        } else {
+            sha256_hex(&before)
+        };
+        assert_eq!(pending.expected_prior_sha256, Some(expected_prior));
+        let checkpoint = restarted.backup_dir(receipt.backup_id.as_deref().unwrap());
+        assert_eq!(fs::read(checkpoint.join("SAVEDATA.BIN")).unwrap(), before);
+        let settle = |ack| {
+            restarted
+                .settle_unresolved(
+                    &plan.plan_id,
+                    &plan.save_path,
+                    Some(&plan.source_sha256),
+                    ack,
+                )
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(settle(false).outcome, ReceiptOutcome::Uncertain);
+        assert!(fenced(&restarted, &plan.save_path));
+        let acknowledged = settle(true);
+        assert_eq!(acknowledged.outcome, ReceiptOutcome::Acknowledged);
+        assert_eq!(acknowledged.installed_sha256, None);
+        let warning = acknowledged.message.unwrap();
+        assert!(warning.contains(&pending.displaced_backup));
+        assert!(warning.contains(&sha256_hex(EXTERNAL)));
+        assert_eq!(fs::read(saved).unwrap(), EXTERNAL);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn forward_replace_preserves_external_bytes_after_the_last_check() {
+        assert_external_generation_preserved(false);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rollback_replace_preserves_external_bytes_after_the_last_check() {
+        assert_external_generation_preserved(true);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn publication_rejects_a_modified_or_byte_identical_substituted_stage() {
+        for substitute in [false, true] {
+            let root = TempRoot::new("stage-swap");
+            let save = root.0.join("SAVEDATA.BIN");
+            fs::write(&save, b"prior").unwrap();
+            let bytes = b"prepared";
+            let mut stage = SaveStage::create(
+                SaveRole::Main,
+                &save,
+                &entropy_id(),
+                "install",
+                bytes,
+                &sha256_hex(bytes),
+            )
+            .unwrap();
+            let name = stage.path.clone();
+            let recovery = root.0.join("pending.replacement");
+            let result = stage.replace_if(&recovery, Some(&sha256_hex(b"prior")), || {
+                if substitute {
+                    let other = name.with_extension("other");
+                    fs::write(&other, bytes).unwrap();
+                    fs::rename(other, &name).unwrap();
+                } else {
+                    fs::write(&name, b"modified").unwrap();
+                }
+                Ok(())
+            });
+            assert!(result.is_err());
+            assert!(!recovery.exists());
+            drop(stage);
+            assert_eq!(fs::read(&save).unwrap(), b"prior");
+            if substitute {
+                assert_eq!(fs::read(name).unwrap(), bytes);
+            }
+        }
     }
 
     #[test]
@@ -4116,6 +4869,7 @@ mod tests {
             .write_backup(&plan.plan_id, "edit", &plan.baseline)
             .unwrap();
         let directory = host.backup_dir(&checkpoint.id);
+        fs::create_dir_all(host.receipt_dir()).unwrap();
         let output = b"new generation";
         for name in [
             "SAVEDATA.BIN",
@@ -4160,6 +4914,7 @@ mod tests {
                 .write_backup(&plan.plan_id, "edit", &plan.baseline)
                 .unwrap();
             let saved = host.backup_dir(&checkpoint.id).join("SAVEDATA.BIN");
+            fs::create_dir_all(host.receipt_dir()).unwrap();
             let output = b"owned generation";
             let owned = sha256_hex(output);
             host.install(&plan, &checkpoint, main, output, &owned)
@@ -4172,7 +4927,8 @@ mod tests {
                 host.verify_installed(&save, output.len() as u64, &owned, &main.sha256)
                     .unwrap_err(),
             );
-            let target = host.recover_install(&failure, main, &checkpoint.id, &owned);
+            let target =
+                host.recover_install(&failure, main, &checkpoint.id, &owned, &plan.plan_id);
             let (outcome, message, digest) = target.record("readback failed", &owned);
             assert_eq!(outcome, ReceiptOutcome::Uncertain);
             if let Some(damaged) = damage {
@@ -4195,7 +4951,7 @@ mod tests {
                 crate::backup::write_backup_manifest(&host.backup_dir(&checkpoint.id), &manifest)
                     .unwrap();
                 let mut intent = receipt_record(&plan.plan_id, ReceiptOutcome::Pending);
-                intent.installed_sha256 = digest;
+                intent.candidate_sha256 = digest;
                 intent.backup_id = Some(checkpoint.id);
                 host.write_receipt(&intent).unwrap();
                 let unresolved = host
@@ -4238,7 +4994,11 @@ mod tests {
             assert_eq!(fs::read(&first.path).unwrap(), b"first");
             fs::write(&first.path, b"wrong").unwrap();
             assert!(matches!(
-                first.replace_if(|| Ok(())),
+                first.replace_if(
+                    &root.0.join("unused.replacement"),
+                    Some(&sha256_hex(&before)),
+                    || Ok(())
+                ),
                 Err(SaveReadError::IntegrityMismatch { .. })
             ));
             assert_eq!(fs::read(&save).unwrap(), before);
@@ -4258,6 +5018,12 @@ mod tests {
         if let Some(mode) = std::env::var_os(PROBE) {
             let save = std::env::current_dir().unwrap().join("SAVEDATA.BIN");
             assert_eq!(fs::read(&save).unwrap(), b"main-generation");
+            if mode == "exit-held" {
+                let _held = lock_save_directory(&save).unwrap();
+                println!("directory lock probe executed");
+                std::io::Write::flush(&mut std::io::stdout()).unwrap();
+                std::process::exit(0);
+            }
             assert_eq!(lock_save_directory(&save).is_ok(), mode == "free");
             println!("directory lock probe executed");
             return;
@@ -4291,7 +5057,10 @@ mod tests {
         probe("busy");
         drop(guard);
         probe("free");
+        probe("exit-held");
+        #[cfg(windows)]
         assert!(!save.with_file_name(".scroll-generator.lock").exists());
+        drop(lock_save_directory(&save).unwrap());
         assert_eq!(fs::read(&save).unwrap(), b"main-generation");
     }
 
@@ -4304,8 +5073,75 @@ mod tests {
         let guard = lock_save_directory(&save).unwrap();
         assert!(lock_save_directory(&save).is_err());
         drop(guard);
+        #[cfg(windows)]
         assert!(!lock_path.exists());
+        #[cfg(not(windows))]
+        {
+            assert_eq!(fs::read(&lock_path).unwrap(), b"");
+            let guard = lock_save_directory(&save).unwrap();
+            fs::write(&lock_path, b"unused sentinel").unwrap();
+            assert!(lock_save_directory(&save).is_err());
+            drop(guard);
+            drop(lock_save_directory(&save).unwrap());
+            assert_eq!(fs::read(&lock_path).unwrap(), b"unused sentinel");
+        }
         assert_eq!(fs::read(&save).unwrap(), b"main-generation");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn directory_lock_preserves_nonempty_and_read_only_sentinels() {
+        let root = TempRoot::new("unexpected-lock");
+        let save = write_generation(&root.0);
+        let lock = save.with_file_name(".scroll-generator.lock");
+        fs::write(&lock, b"not an empty sentinel").unwrap();
+        assert!(matches!(
+            lock_save_directory(&save),
+            Err(SaveReadError::TamperedRecord {
+                kind: "save directory lock",
+                ..
+            })
+        ));
+        assert_eq!(fs::read(&lock).unwrap(), b"not an empty sentinel");
+
+        fs::write(&lock, b"").unwrap();
+        let original = fs::metadata(&lock).unwrap().permissions();
+        let mut read_only = original.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(&lock, read_only).unwrap();
+        assert!(
+            matches!(lock_save_directory(&save), Err(SaveReadError::Io { message, .. }) if message.contains("retry"))
+        );
+        assert_eq!(fs::read(&lock).unwrap(), b"");
+        fs::set_permissions(&lock, original).unwrap();
+        drop(lock_save_directory(&save).unwrap());
+        assert!(!lock.exists());
+    }
+
+    #[test]
+    fn busy_directory_does_not_settle_or_corrupt_the_operation_and_can_be_retried() {
+        let root = TempRoot::new("retry-lock");
+        let save = write_generation(&root.0);
+        let host = SaveTransactionHost::new(&root.0.join("state"));
+        let id = entropy_id();
+        let source = sha256_hex(&fs::read(&save).unwrap());
+        orphan_pending(&host, &id, &"f".repeat(64));
+        let guard = lock_save_directory(&save).unwrap();
+        assert!(
+            matches!(host.settle_unresolved(&id, &save, Some(&source), true),
+            Err(SaveReadError::Io { message, .. }) if message.contains("retry"))
+        );
+        assert_eq!(
+            host.receipt(&id).unwrap().unwrap().outcome,
+            ReceiptOutcome::Pending
+        );
+        drop(guard);
+        let receipt = host
+            .settle_unresolved(&id, &save, Some(&source), false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.outcome, ReceiptOutcome::NotCommitted);
+        assert_eq!(receipt.installed_sha256, None);
     }
 
     #[test]
@@ -4321,12 +5157,23 @@ mod tests {
             path: save.display().to_string(),
         });
         assert_eq!(
-            host.recover_install(&failure, &baseline[0], &checkpoint.id, &sha256_hex(output)),
+            host.recover_install(
+                &failure,
+                &baseline[0],
+                &checkpoint.id,
+                &sha256_hex(output),
+                &entropy_id()
+            ),
             FailedCommitTarget::Unproven
         );
         assert_eq!(fs::read(&save).unwrap(), output);
         assert!(host
-            .rollback(&baseline[0], &checkpoint.id, &sha256_hex(b"other"))
+            .rollback(
+                &baseline[0],
+                &checkpoint.id,
+                &sha256_hex(b"other"),
+                &entropy_id()
+            )
             .is_err());
         assert_eq!(fs::read(&save).unwrap(), output);
     }
@@ -4338,15 +5185,15 @@ mod tests {
         let owned = sha256_hex(&fs::read(&save).unwrap());
         let host = SaveTransactionHost::new(&root.0.join("state"));
         let operation_id = "55555555555555555555555555555555";
-        let (outcome, message, installed_sha256) = FailedCommitTarget::RecoveryFailed {
+        let (outcome, message, candidate_sha256) = FailedCommitTarget::RecoveryFailed {
             rollback_error: "disk full".to_string(),
         }
         .record("readback failed", &owned);
         assert_eq!(outcome, ReceiptOutcome::Uncertain);
-        assert_eq!(installed_sha256.as_deref(), Some(owned.as_str()));
+        assert_eq!(candidate_sha256.as_deref(), Some(owned.as_str()));
         orphan_pending(&host, operation_id, &"c".repeat(64));
         let mut receipt = receipt_record(operation_id, outcome);
-        receipt.installed_sha256 = installed_sha256;
+        receipt.candidate_sha256 = candidate_sha256;
         receipt.message = Some(message);
         host.write_receipt(&receipt).unwrap();
         let settled = host
@@ -4401,7 +5248,7 @@ mod tests {
     /// gone (the user recycled it), so the fence cannot identify its target.
     fn orphan_pending(host: &SaveTransactionHost, operation_id: &str, installed: &str) {
         let mut intent = receipt_record(operation_id, ReceiptOutcome::Pending);
-        intent.installed_sha256 = Some(installed.to_string());
+        intent.candidate_sha256 = Some(installed.to_string());
         host.write_receipt(&intent).unwrap();
     }
 
@@ -4410,6 +5257,79 @@ mod tests {
             host.require_no_unresolved_operation(save, WriteScope::MainOnly),
             Err(SaveReadError::UnresolvedTargetOperation { .. })
         )
+    }
+
+    #[test]
+    fn pending_replacement_fences_a_matching_output_even_if_the_failure_receipt_was_lost() {
+        let root = TempRoot::new("pending-replacement");
+        let save = write_generation(&root.0);
+        let output = sha256_hex(&fs::read(&save).unwrap());
+        let host = SaveTransactionHost::new(&root.0.join("state"));
+        let operation = entropy_id();
+        orphan_pending(&host, &operation, &output);
+        let intent = ReplacementIntent {
+            role: SaveRole::Main,
+            displaced_backup: format!(".scroll-generator-displaced-{}.bak", entropy_id()),
+            expected_prior_sha256: Some(sha256_hex(b"prior")),
+            staged_sha256: output,
+        };
+        let displaced = save.with_file_name(&intent.displaced_backup);
+        fs::write(&displaced, b"external generation").unwrap();
+        write_durable(
+            &host.replacement_path(&operation),
+            &serde_json::to_vec(&intent).unwrap(),
+        )
+        .unwrap();
+        let restarted = SaveTransactionHost::new(&root.0.join("state"));
+        let receipt = restarted
+            .settle_unresolved(&operation, &save, None, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.outcome, ReceiptOutcome::Pending);
+        assert_eq!(receipt.installed_sha256, None);
+        assert!(receipt.message.unwrap().contains(&intent.displaced_backup));
+        assert_eq!(
+            restarted
+                .record_outer_commit(&operation)
+                .unwrap()
+                .unwrap()
+                .outcome,
+            ReceiptOutcome::Pending
+        );
+        assert!(fenced(&restarted, &save));
+        assert_eq!(fs::read(displaced).unwrap(), b"external generation");
+    }
+
+    #[test]
+    fn old_pending_digest_is_only_a_candidate_until_disk_proof() {
+        let root = TempRoot::new("legacy-candidate");
+        let save = write_generation(&root.0);
+        let output = sha256_hex(&fs::read(&save).unwrap());
+        let host = SaveTransactionHost::new(&root.0.join("state"));
+        let id = entropy_id();
+        let legacy = serde_json::json!({
+            "operation_id": id,
+            "kind": "edit",
+            "outcome": "pending",
+            "installed_sha256": output,
+            "backup_id": null,
+            "message": null
+        });
+        fs::create_dir_all(host.receipt_dir()).unwrap();
+        fs::write(
+            host.receipt_dir().join(format!("{id}.json")),
+            legacy.to_string(),
+        )
+        .unwrap();
+        let pending = host.receipt(&id).unwrap().unwrap();
+        assert_eq!(pending.candidate_sha256.as_deref(), Some(output.as_str()));
+        assert_eq!(pending.installed_sha256, None);
+        let proven = host
+            .settle_unresolved(&id, &save, None, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(proven.outcome, ReceiptOutcome::Committed);
+        assert_eq!(proven.installed_sha256, Some(output));
     }
 
     #[test]
@@ -4439,6 +5359,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(receipt.outcome, ReceiptOutcome::NotCommitted);
+        assert_eq!(receipt.installed_sha256, None);
         assert!(!fenced(&host, &save));
         // A settled receipt is durable and a later settle leaves it alone.
         assert_eq!(host.receipt(skipped).unwrap().unwrap(), receipt);
@@ -4469,8 +5390,9 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(receipt.outcome, ReceiptOutcome::Acknowledged);
+        assert_eq!(receipt.installed_sha256, None);
         assert_eq!(
-            receipt.installed_sha256,
+            receipt.candidate_sha256,
             Some("c".repeat(64)),
             "evidence kept"
         );
@@ -4576,7 +5498,7 @@ mod tests {
             let observed = host.receipt(operation_id).unwrap().unwrap();
             assert_eq!(observed.outcome, ReceiptOutcome::Pending, "{point:?}");
             assert_eq!(
-                observed.installed_sha256, intent.installed_sha256,
+                observed.candidate_sha256, intent.candidate_sha256,
                 "{point:?}"
             );
             // No staged sibling may survive a failed stage.

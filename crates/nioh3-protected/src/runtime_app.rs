@@ -1645,10 +1645,9 @@ mod imp {
                 .map_err(HostError::from_player_runtime)
         }
 
-        fn player_resources_edit(&mut self, params: &Value) -> Result<Value, HostError> {
-            if let Some(r) = crate::player_resources::replay(&self.state_root, params)? {
-                return Ok(r);
-            }
+        fn player_resources_admission(
+            &mut self,
+        ) -> Result<crate::compatibility::ExecutableIdentity, HostError> {
             let approved = crate::compatibility::running_player_identity()?;
             self.compatibility
                 .require_feature(&approved, "live_player_resources")?;
@@ -1658,6 +1657,25 @@ mod imp {
                     "Finish the active runtime operation before editing player resources",
                 ));
             }
+            Ok(approved)
+        }
+
+        fn player_resources_edit(&mut self, params: &Value) -> Result<Value, HostError> {
+            if let Some(r) = crate::player_resources::replay(&self.state_root, params)? {
+                return Ok(r);
+            }
+            // safe_to_shutdown may retire a title owner under admission. Only
+            // take the resource lock after that check, including on refusal.
+            let approved = match self.player_resources_admission() {
+                Ok(identity) => identity,
+                Err(error) => {
+                    return crate::player_resources::refuse_admission(
+                        &self.state_root,
+                        params,
+                        error,
+                    );
+                }
+            };
             crate::player_resources::execute(
                 &self.state_root,
                 params,

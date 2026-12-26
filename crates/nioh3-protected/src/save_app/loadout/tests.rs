@@ -2906,29 +2906,61 @@ fn loadout_module_b_direct_equip_end_to_end_via_save_application(
         Path::new(&exe),
     )?["loadout_detail"]["package"]
         .take();
-    let rev_ok = app.dispatch(
-        "loadout_review",
+    let review_request = |source: &str| {
         json!({
-            "save_id": id, "source_sha256": hash, "scope": "all",
+            "save_id": id, "source_sha256": source, "scope": "all",
             "choices": [], "package": held_pkg.to_string(),
-        }),
-    )?;
+        })
+    };
+    let lower = hash.to_ascii_lowercase();
+    let upper = hash.to_ascii_uppercase();
+    assert_ne!(lower, upper);
+    let review = app.dispatch("loadout_review", review_request(&upper))?;
+    let token = review["loadout_review"]["review_ref"]
+        .as_str()
+        .ok_or("review")?;
+    let changed_token = token.to_ascii_uppercase();
+    assert_ne!(changed_token, token);
     assert_eq!(
-        rev_ok["loadout_review"]["write_readiness"]["equip_ready"],
-        json!(true)
+        app.dispatch(
+            "prepare_loadout_equip",
+            json!({
+                "save_id": id, "source_sha256": lower, "review_ref": changed_token,
+            })
+        ),
+        Err(stale())
     );
-    assert_eq!(
-        rev_ok["loadout_review"]["write_readiness"]["equip_blockers"],
-        json!([])
-    );
+    let mut executed = 0usize;
+    let mut prepared = None;
+    for (review_hash, prepare_hash) in [(&upper, &lower), (&lower, &upper)] {
+        let rev_ok = app.dispatch("loadout_review", review_request(review_hash))?;
+        assert_eq!(
+            app.loadout_review.as_ref().ok_or("retained review")?.params["source_sha256"],
+            lower
+        );
+        assert_eq!(
+            rev_ok["loadout_review"]["write_readiness"]["equip_ready"],
+            json!(true)
+        );
+        assert_eq!(
+            rev_ok["loadout_review"]["write_readiness"]["equip_blockers"],
+            json!([])
+        );
 
-    let prep_req = json!({
-        "save_id": id,
-        "source_sha256": hash,
-        "review_ref": rev_ok["loadout_review"]["review_ref"],
-    });
-    let plan = app.dispatch("prepare_loadout_equip", prep_req.clone())?;
-    check(&c, "save.prepare_loadout_equip", &prep_req, &plan);
+        let prep_req = json!({
+            "save_id": id,
+            "source_sha256": prepare_hash,
+            "review_ref": rev_ok["loadout_review"]["review_ref"],
+        });
+        let plan = app.dispatch("prepare_loadout_equip", prep_req.clone())?;
+        check(&c, "save.prepare_loadout_equip", &prep_req, &plan);
+        if let Some((previous, _)) = prepared.replace((plan, prep_req)) {
+            app.discard(previous["plan_id"].as_str().ok_or("previous plan")?);
+        }
+        executed += 1;
+    }
+    assert_eq!(executed, 2);
+    let (plan, prep_req) = prepared.ok_or("no installed equip case executed")?;
     assert_eq!(plan["kind"], json!("edit"));
     assert_eq!(
         plan["preview"]["loadout_equip"],
@@ -2992,7 +3024,7 @@ fn loadout_module_b_direct_equip_end_to_end_via_save_application(
         ),
         Err(write_error(WriteError::NoChanges))
     );
-
+    eprintln!("installed direct equip digest cases executed={executed}, commit round trips=1");
     fs::remove_dir_all(tmp)?;
     Ok(())
 }

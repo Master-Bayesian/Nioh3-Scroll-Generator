@@ -117,6 +117,18 @@ struct Pending {
     manifest_sha256: String,
     #[serde(default)]
     phases: Vec<Phase>,
+    // v0.8.26 recorded changes directly, with no target or manifest binding.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "changes")]
+    legacy_changes: Option<Vec<Change>>,
+}
+
+impl Pending {
+    fn legacy_unbound(&self) -> bool {
+        self.legacy_changes.is_some()
+            && self.game_dir.as_os_str().is_empty()
+            && self.manifest_sha256.is_empty()
+            && self.phases.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -128,18 +140,44 @@ struct Staging {
     changes: Vec<Change>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+enum Ownership {
+    #[default]
+    Bound,
+    Retired,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct State {
+    #[serde(default)]
+    ownership: Ownership,
     active_backup: Option<String>,
     #[serde(default)]
     active_sha256: Option<String>,
     pending: Option<Pending>,
     #[serde(default)]
     staging: Option<Staging>,
+    // Only an abandoned, never-promoted stage can reach this idle cleanup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    orphans: Option<Staging>,
     #[serde(default)]
     cleanup: Option<Pending>,
     #[serde(default)]
     settings_pending: bool,
+}
+
+pub(super) enum Recovery {
+    Idle,
+    LegacyUnbound,
+    Bound { blocked: Vec<String> },
+}
+
+enum Reversal {
+    Untouched,
+    Restore {
+        current: Option<Revision>,
+        displaced: Option<Revision>,
+    },
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -155,7 +193,8 @@ impl State {
             active_backup: self.active_backup.clone(),
             pending_recovery: self.pending.is_some()
                 || self.staging.is_some()
-                || self.cleanup.is_some(),
+                || self.cleanup.is_some()
+                || self.orphans.is_some(),
             settings_pending: self.settings_pending,
         }
     }
@@ -163,6 +202,8 @@ impl State {
 
 #[derive(Serialize, Deserialize)]
 struct Owner {
+    #[serde(default)]
+    ownership: Ownership,
     game_dir: PathBuf,
     directory: FileId,
     root: PathBuf,
@@ -311,12 +352,19 @@ impl Store {
         let owner = read_file(&owner_path, RECORD_LIMIT - 1)?
             .map(|bytes| serde_json::from_slice::<Owner>(&bytes).map_err(|_| recovery()))
             .transpose()?;
-        let root = if let Some(binding) = &owner {
-            if binding.game_dir != game
-                || binding.directory != directory
+        if owner.as_ref().is_some_and(|binding| {
+            binding.game_dir != game
                 || !binding.root.is_absolute()
                 || binding.root.file_name().is_none_or(|n| n != "visual-addon")
-            {
+        }) {
+            return Err(recovery());
+        }
+        let retired = owner
+            .as_ref()
+            .is_some_and(|o| o.ownership == Ownership::Retired);
+        let bound = owner.as_ref().filter(|_| !retired);
+        let root = if let Some(binding) = bound {
+            if binding.directory != directory {
                 return Err(recovery());
             }
             binding.root.clone()
@@ -325,7 +373,7 @@ impl Store {
             reject_links(&root)?;
             let legacy = indexes.join(format!("{key}.json"));
             let current = root.join("games").join(format!("{key}.json"));
-            let root = if legacy.try_exists().map_err(io)? {
+            let root = if !retired && legacy.try_exists().map_err(io)? {
                 if current.try_exists().map_err(io)?
                     && legacy.canonicalize().map_err(io)? != current.canonicalize().map_err(io)?
                 {
@@ -342,10 +390,9 @@ impl Store {
         let root_handle = hold_directory(&root)?;
         let state_path = root.join("games").join(format!("{key}.json"));
         reject_links(&state_path)?;
-        if let Some(binding) = owner.as_ref() {
-            if file_id(&root_handle)? != binding.root_id || !state_path.is_file() {
-                return Err(recovery());
-            }
+        let root_id = file_id(&root_handle)?;
+        if bound.is_some_and(|binding| root_id != binding.root_id || !state_path.is_file()) {
+            return Err(recovery());
         }
         let store = Self {
             game,
@@ -359,22 +406,46 @@ impl Store {
             #[cfg(test)]
             fail_state_write: std::cell::Cell::new(None),
         };
-        if owner.is_none() && store.state_path.try_exists().map_err(io)? {
-            store.active()?;
-            store.bind()?;
+        if store.state_path.try_exists().map_err(io)? {
+            let state = store.state()?;
+            if retired && state.ownership != Ownership::Retired {
+                // Never adopt unrelated history from a newly selected data root.
+                return Err(recovery());
+            }
+            if state.ownership == Ownership::Retired && !retired {
+                // Retry an interrupted retirement after the clean state was synced.
+                store.write_owner(Ownership::Retired)?;
+            } else if owner.is_none()
+                && !state.pending.as_ref().is_some_and(Pending::legacy_unbound)
+            {
+                store.active_for(&state)?;
+                store.write_owner(Ownership::Bound)?;
+            }
         }
         Ok(store)
     }
 
-    fn bind(&self) -> Result<(), String> {
-        if !self.owner_path.try_exists().map_err(io)? {
-            let owner = Owner {
-                game_dir: self.game.clone(),
-                directory: self.directory.clone(),
-                root: self.root.clone(),
-                root_id: file_id(&self.root_handle)?,
-            };
-            atomic_write(&self.owner_path, &bounded_json(&owner)?)?;
+    fn write_owner(&self, ownership: Ownership) -> Result<(), String> {
+        let owner = Owner {
+            ownership,
+            game_dir: self.game.clone(),
+            directory: self.directory.clone(),
+            root: self.root.clone(),
+            root_id: file_id(&self.root_handle)?,
+        };
+        atomic_write(&self.owner_path, &bounded_json(&owner)?)
+    }
+
+    fn activate(&self, state: &mut State) -> Result<(), String> {
+        if state.ownership == Ownership::Retired {
+            // No directory or history is adopted on inspection alone. Rebind
+            // only after a complete inventory and before any staging intent.
+            super::Inventory::read(&self.game)?;
+            if !self.state_path.try_exists().map_err(io)? {
+                atomic_write(&self.state_path, &bounded_json(state)?)?;
+            }
+            self.write_owner(Ownership::Bound)?;
+            state.ownership = Ownership::Bound;
         }
         Ok(())
     }
@@ -390,17 +461,27 @@ impl Store {
 
     fn state(&self) -> Result<State, String> {
         let Some(bytes) = read_file(&self.state_path, RECORD_LIMIT - 1)? else {
-            if self.owner_path.try_exists().map_err(io)? {
-                return Err(recovery());
+            let mut state = State::default();
+            if let Some(bytes) = read_file(&self.owner_path, RECORD_LIMIT - 1)? {
+                let owner = serde_json::from_slice::<Owner>(&bytes).map_err(|_| recovery())?;
+                if owner.ownership != Ownership::Retired || owner.game_dir != self.game {
+                    return Err(recovery());
+                }
+                state.ownership = Ownership::Retired;
             }
-            return Ok(State::default());
+            return Ok(state);
         };
         let state: State = serde_json::from_slice(&bytes).map_err(|_| recovery())?;
         if state.pending.is_some() as u8
             + state.staging.is_some() as u8
             + state.cleanup.is_some() as u8
+            + state.orphans.is_some() as u8
             > 1
             || (state.active_backup.is_none() && state.active_sha256.is_some())
+            || (state.ownership == Ownership::Retired
+                && (state.active_backup.is_some()
+                    || state.receipt().pending_recovery
+                    || state.settings_pending))
         {
             return Err(recovery());
         }
@@ -418,10 +499,10 @@ impl Store {
         reject_links(&self.state_path)?;
         let first = !self.owner_path.try_exists().map_err(io)?;
         atomic_write(&self.state_path, &bounded_json(state)?)?;
-        // Only the initial staging record can require a new pointer. Once
-        // bound, no fallible operation follows the atomic commit.
-        if first {
-            self.bind()?;
+        // Retire the profile pointer only after the clean state is durable.
+        // An interrupted publication is replayed on the next verified open.
+        if first || state.ownership == Ownership::Retired {
+            self.write_owner(state.ownership)?;
         }
         Ok(())
     }
@@ -444,8 +525,9 @@ impl Store {
             _ => None,
         };
         let root_id = file_id(&self.root_handle)?;
+        let owner = revision(&self.owner_path, RECORD_LIMIT - 1)?;
         Ok(digest(
-            &serde_json::to_vec(&(&self.root, root_id, state, legacy_hash)).map_err(io)?,
+            &serde_json::to_vec(&(&self.root, root_id, owner, state, legacy_hash)).map_err(io)?,
         ))
     }
 
@@ -561,7 +643,10 @@ impl Store {
     }
 
     fn bound_transaction(&self, pending: &Pending) -> Result<Transaction, String> {
-        if pending.game_dir != self.game || pending.manifest_sha256.len() != 64 {
+        if pending.legacy_changes.is_some()
+            || pending.game_dir != self.game
+            || pending.manifest_sha256.len() != 64
+        {
             return Err(recovery());
         }
         let manifest = self.manifest(&pending.id, Some(&pending.manifest_sha256))?;
@@ -600,34 +685,69 @@ impl Store {
         Ok(())
     }
 
-    fn clean(&self, state: &mut State) -> Result<(), String> {
-        if let Some(staging) = &state.staging {
-            if staging.game_dir != self.game
-                || staging.directory != self.directory
-                || !valid_id(&staging.id)
-                || !valid_id(&staging.incoming)
-                || staging.id == staging.incoming
-            {
-                return Err(recovery());
+    fn validate_staging(&self, staging: &Staging) -> Result<(), String> {
+        if staging.game_dir != self.game
+            || staging.directory != self.directory
+            || !valid_id(&staging.id)
+            || !valid_id(&staging.incoming)
+            || staging.id == staging.incoming
+        {
+            return Err(recovery());
+        }
+        validate_changes(&staging.changes)
+    }
+
+    fn clean_idle(&self, state: &mut State) -> Result<(), String> {
+        let Some(orphan) = &state.orphans else {
+            return Ok(());
+        };
+        self.validate_staging(orphan)?;
+        if state.pending.is_some()
+            || state.staging.is_some()
+            || state.cleanup.is_some()
+            || state.active_backup.as_ref() == Some(&orphan.id)
+        {
+            return Err(recovery());
+        }
+        // MAX_FILES is enforced by validate_staging. Never walk a backup
+        // tree or delete a file by pattern. A partial object must also match
+        // a prefix of the verified source, not just an old filesystem ID.
+        let mut scratch_budget = MAX_TOTAL;
+        let mut source_budget = MAX_TOTAL;
+        for (index, change) in orphan.changes.iter().enumerate() {
+            let Some(image) = &change.after else { continue };
+            let Some(identity) = &image.identity else {
+                continue;
+            };
+            let path = self.scratch(&orphan.id, index, "tmp");
+            let Some(rev) = revision(&path, FILE_LIMIT.min(scratch_budget))? else {
+                continue;
+            };
+            scratch_budget -= rev.len;
+            if identity != &rev.id {
+                continue;
             }
-            validate_changes(&staging.changes)?;
-            // Never enumerate/delete backup trees. Only a recorded, verified
-            // staging object can be an orphan. Referenced baselines survive.
-            for (index, change) in staging.changes.iter().enumerate() {
-                if let Some(image) = &change.after {
-                    if image.identity.is_some() {
-                        let path = self.scratch(&staging.id, index, "tmp");
-                        if let Some(rev) = revision(&path, FILE_LIMIT)? {
-                            if image.identity.as_ref() == Some(&rev.id)
-                                && (rev.len == 0 || image.matches(&rev))
-                            {
-                                discard_verified(&path, &rev)?;
-                            }
-                        }
-                    }
+            if rev.len != 0 && !image.matches(&rev) {
+                let mut source = Vec::new();
+                source_budget -=
+                    self.stream_snapshot(&change.name, image, &mut source, source_budget)?;
+                if rev.len >= source.len() as u64
+                    || digest(&source[..rev.len as usize]) != rev.sha256
+                {
+                    continue;
                 }
             }
-            state.staging = None;
+            discard_verified(&path, &rev)?;
+        }
+        state.orphans = None;
+        self.write_state(state)
+    }
+
+    fn clean(&self, state: &mut State) -> Result<(), String> {
+        if let Some(staging) = &state.staging {
+            self.validate_staging(staging)?;
+            // Persist the ownership proof across a crash before idle cleanup.
+            state.orphans = state.staging.take();
             self.write_state(state)?;
         }
         if let Some(done) = &state.cleanup {
@@ -651,12 +771,16 @@ impl Store {
                 }
             }
             let done = state.cleanup.take();
+            if committed && tx.uninstall {
+                state.ownership = Ownership::Retired;
+            }
             if let Err(err) = self.write_state(state) {
+                state.ownership = Ownership::Bound;
                 state.cleanup = done;
                 return Err(err);
             }
         }
-        Ok(())
+        self.clean_idle(state)
     }
 
     // Replace(f): quarantine the exact before object first. Every publication
@@ -684,16 +808,15 @@ impl Store {
         Ok(())
     }
 
-    fn reverse(
+    fn reversal(
         &self,
         pending: &Pending,
         index: usize,
         change: &Change,
-        check_stopped: &impl Fn() -> Result<(), String>,
-    ) -> Result<(), String> {
+    ) -> Result<Reversal, String> {
         let phase = pending.phases[index];
         match phase {
-            Phase::Planned | Phase::Reverted => return Ok(()),
+            Phase::Planned | Phase::Reverted => return Ok(Reversal::Untouched),
             Phase::Intent | Phase::Applied => {}
         }
         let path = self.game.join(&change.name);
@@ -706,21 +829,66 @@ impl Store {
             && !old.try_exists().map_err(io)?
             && (change.before.is_some() || staged.try_exists().map_err(io)?)
         {
-            return Ok(());
+            return Ok(Reversal::Untouched);
         }
         let current = revision(&path, FILE_LIMIT)?;
         if matches_image(current.as_ref(), change.before.as_ref()) {
-            return Ok(());
+            return Ok(Reversal::Untouched);
         }
         let displaced = verified(&old, change.before.as_ref())?;
-        if let Some(current) = current {
-            if !change
+        if current.as_ref().is_some_and(|rev| {
+            !change
                 .after
                 .as_ref()
-                .is_some_and(|after| after.matches(&current))
-            {
-                return Err(changed());
+                .is_some_and(|after| after.matches(rev))
+        }) || (current.is_some() && undo.try_exists().map_err(io)?)
+        {
+            return Err(changed());
+        }
+        Ok(Reversal::Restore { current, displaced })
+    }
+
+    pub(super) fn recovery_status(&self) -> Result<Recovery, String> {
+        let state = self.state()?;
+        let mut blocked = Vec::new();
+        if let Some(pending) = &state.pending {
+            if pending.legacy_unbound() {
+                return Ok(Recovery::LegacyUnbound);
             }
+            let tx = self.bound_transaction(pending)?;
+            if tx.previous != state.active_backup || tx.previous_sha256 != state.active_sha256 {
+                return Err(recovery());
+            }
+            for (index, change) in tx.changes.iter().enumerate() {
+                if self.reversal(pending, index, change).is_err() {
+                    blocked.push(change.name.clone());
+                }
+            }
+        } else if let Some(done) = &state.cleanup {
+            self.bound_transaction(done)?;
+        } else if let Some(staging) = state.staging.as_ref().or(state.orphans.as_ref()) {
+            self.validate_staging(staging)?;
+        } else {
+            return Ok(Recovery::Idle);
+        }
+        Ok(Recovery::Bound { blocked })
+    }
+
+    fn reverse(
+        &self,
+        pending: &Pending,
+        index: usize,
+        change: &Change,
+        check_stopped: &impl Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let Reversal::Restore { current, displaced } = self.reversal(pending, index, change)?
+        else {
+            return Ok(());
+        };
+        let path = self.game.join(&change.name);
+        let old = self.scratch(&pending.id, index, "old");
+        let undo = self.scratch(&pending.id, index, "undo");
+        if let Some(current) = current {
             check_stopped()?;
             move_verified(&path, &undo, &current)?;
         }
@@ -919,6 +1087,7 @@ impl Store {
             game_dir: self.game.clone(),
             manifest_sha256: "0".repeat(64),
             phases: vec![Phase::Reverted; staging.changes.len()],
+            legacy_changes: None,
         };
         check.pending = Some(pending.clone());
         bounded_json(&check)?;
@@ -1051,18 +1220,22 @@ impl Store {
         let staging = self.prepare(&plans, &state, active.as_ref(), uninstall)?;
         let settings_pending = !uninstall && (initialize || state.settings_pending);
         if staging.changes.is_empty() {
-            guard(false)?;
             check_stopped()?;
+            guard(false)?;
             if uninstall || settings_pending != state.settings_pending {
                 if uninstall {
                     state.active_backup = None;
                     state.active_sha256 = None;
+                    state.ownership = Ownership::Retired;
+                } else {
+                    self.activate(&mut state)?;
                 }
                 state.settings_pending = settings_pending;
                 self.write_state(&state)?;
             }
             return Ok(state.receipt());
         }
+        self.activate(&mut state)?;
         state.staging = Some(staging);
         self.write_state(&state)?;
         let result = (|| {
@@ -1083,6 +1256,7 @@ impl Store {
                 game_dir: self.game.clone(),
                 manifest_sha256: hash.clone(),
                 phases: vec![Phase::Planned; staging.changes.len()],
+                legacy_changes: None,
             });
             self.write_state(&state)?;
             let tx = self.bound_transaction(state.pending.as_ref().ok_or_else(recovery)?)?;
@@ -1099,7 +1273,6 @@ impl Store {
                 state.pending.as_mut().ok_or_else(recovery)?.phases[index] = Phase::Applied;
                 self.write_state(&state)?;
             }
-            guard(true)?;
             check_stopped()?;
             // Close the final PID-check window: verify both the publication
             // and quarantine, then pin their handles through the index commit.
@@ -1114,6 +1287,9 @@ impl Store {
                     }
                 }
             }
+            // Re-read the effective loader configuration after the final
+            // process check, with both displaced and published objects pinned.
+            guard(true)?;
             // Commit publishes ownership and the cleanup record atomically.
             state.cleanup = state.pending.take();
             state.active_backup = (!uninstall).then_some(id);

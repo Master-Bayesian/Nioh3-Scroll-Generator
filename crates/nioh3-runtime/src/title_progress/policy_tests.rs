@@ -1,7 +1,11 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::title_progress::tests::map_fixture;
 fn group(kind: u8, key: u32, count: u64) -> Vec<Title> {
-    catalog_30002()
+    group_for_build(PlayerBuild::Pc30002, kind, key, count)
+}
+fn group_for_build(build: PlayerBuild, kind: u8, key: u32, count: u64) -> Vec<Title> {
+    catalog_for_build(build)
         .unwrap()
         .titles
         .iter()
@@ -20,9 +24,16 @@ fn group(kind: u8, key: u32, count: u64) -> Vec<Title> {
         .collect()
 }
 fn policy(rows: &[Title], b: Budget) -> Result<TitleEditPolicy<'_>, Reason> {
+    policy_for_build(PlayerBuild::Pc30002, rows, b)
+}
+fn policy_for_build(
+    build: PlayerBuild,
+    rows: &[Title],
+    b: Budget,
+) -> Result<TitleEditPolicy<'_>, Reason> {
     let ids = rows.iter().map(|s| s.id).collect::<Vec<_>>();
     TitleEditPolicy::for_group(
-        PlayerBuild::Pc30002,
+        build,
         rows.iter().collect(),
         Some(&ids),
         &ids.iter().copied().collect(),
@@ -31,6 +42,149 @@ fn policy(rows: &[Title], b: Budget) -> Result<TitleEditPolicy<'_>, Reason> {
         false,
     )
 }
+#[test]
+fn cached_claim_and_defeat_depth_64_fits_but_65_clamps_or_refuses() {
+    fn chain(key: u32, depth: usize) -> Vec<u32> {
+        std::iter::once(key)
+            .chain(
+                (1..=u32::from(u16::MAX))
+                    .filter(|&k| k != key && map_bucket(k, 127) == map_bucket(key, 127)),
+            )
+            .take(depth)
+            .collect()
+    }
+    for build in [PlayerBuild::Pc30002, PlayerBuild::Pc30101] {
+        for depth in [64, 65] {
+            let mut rows = group_for_build(build, 0, 805, 5);
+            let award = rows.iter_mut().find(|r| r.threshold == 10).unwrap();
+            award.acquisition = Acquisition::Unacquired;
+            let id = award.id;
+            let (m, index, claims) =
+                map_fixture(build, 128, &chain(id, depth), &chain(38347, depth));
+            assert_eq!(index.claims[&id].depth, depth);
+            assert_eq!(index.defeats[&38347].depth, depth);
+            let evaluate = |rows: &[Title]| {
+                policy_for_build(build, rows, B)?
+                    .with_dispatch_limits(&DispatchBudget::new(&m, &m, &index, &claims, 10))
+                    .map(|p| p.limit)
+            };
+            let defeat = group_for_build(build, 2, 38347, 0);
+            let full = policy_for_build(build, &rows, B).unwrap();
+            let plan = full.plan(10).unwrap();
+            assert_eq!(claims.witness(&m, &plan).is_some(), depth == 64);
+            if depth == 64 {
+                assert_eq!(evaluate(&rows), Ok(full.limit));
+                assert_eq!(evaluate(&defeat), Ok(3));
+            } else {
+                assert_eq!(evaluate(&rows), Ok(9));
+                for row in &mut rows {
+                    row.count = Some(9);
+                }
+                assert_eq!(evaluate(&rows), Err(Reason::Eligibility));
+                assert_eq!(evaluate(&defeat), Err(Reason::Counter));
+            }
+        }
+    }
+}
+
+#[test]
+fn aggregate_guard_budget_matches_selected_witness_at_8192_and_8193() {
+    for build in [PlayerBuild::Pc30002, PlayerBuild::Pc30101] {
+        let (m, index, claims) = map_fixture(build, 8, &[], &[38347]);
+        let rows = group_for_build(build, 2, 38347, 0);
+        let at = 0x200300000 + DEFEAT_MAP_OFFSET;
+        let defeat = TitleMap::read(&m, at, DEFEAT_MAP_MAX)
+            .unwrap()
+            .defeat_witness(&m, at, 38347)
+            .unwrap();
+        let base = policy_for_build(build, &rows, B).unwrap();
+        let plan = base.plan(1).unwrap();
+        let cost = defeat.checks.len() + claims.witness(&m, &plan).unwrap().checks.len();
+        let world = 8192 - cost;
+        assert_eq!(MAX_DISPATCH_GUARDS, 8192);
+        let test = |n| {
+            policy_for_build(build, &rows, B)?
+                .with_dispatch_limits(&DispatchBudget::new(&m, &m, &index, &claims, n))
+        };
+        assert!(test(world).unwrap().plan(1).is_ok());
+        assert_eq!(test(world + 1).unwrap_err(), Reason::Eligibility);
+
+        let rows = group_for_build(build, 0, 805, 5);
+        let evaluate = |n| {
+            policy_for_build(build, &rows, B)?
+                .with_dispatch_limits(&DispatchBudget::new(&m, &m, &index, &claims, n))
+        };
+        let world = 8192 - index.claim_map.insertion_cost();
+        assert!(evaluate(world).unwrap().plan(10).is_ok());
+        let limited = evaluate(world + 1).unwrap();
+        assert_eq!(limited.limit, 9);
+        assert_eq!(limited.plan(10), Err(ReviewError::TargetLimit));
+    }
+}
+
+#[test]
+fn large_empty_and_read_only_claim_maps_only_limit_targets_requiring_insertion() {
+    for build in [PlayerBuild::Pc30002, PlayerBuild::Pc30101] {
+        let event = group_for_build(build, 1, 101, 0);
+        let ordinary = group_for_build(build, 0, 805, 5);
+        for capacity in [8, 2048, 4096] {
+            let full = [1, 2, 3, 4, 5, 6, 7, 8];
+            let existing: &[u32] = if capacity == 8 { &full } else { &[] };
+            let (mut m, index, claims) = map_fixture(build, capacity, existing, &[]);
+            assert_eq!(
+                index.claim_map.insertion_cost(),
+                10 + capacity as usize * 2 + existing.len() * 3
+            );
+            for writable in [true, false] {
+                m.read_only = (!writable).then_some(index.claim_map.sentinel);
+                let budget = DispatchBudget::new(&m, &m, &index, &claims, 64);
+                let fits = capacity <= 2048 && writable;
+                let evaluate = |rows: &[Title]| {
+                    policy_for_build(build, rows, B)?
+                        .with_dispatch_limits(&budget)
+                        .map(|p| p.limit)
+                };
+                assert_eq!(evaluate(&ordinary), Ok(if fits { 30 } else { 9 }));
+                assert_eq!(
+                    evaluate(&event),
+                    if fits {
+                        Ok(1)
+                    } else {
+                        Err(Reason::Eligibility)
+                    }
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn read_only_defeat_counter_only_refuses_its_own_group() {
+    for build in [PlayerBuild::Pc30002, PlayerBuild::Pc30101] {
+        let (mut m, index, claims) = map_fixture(build, 8, &[], &[38347]);
+        let defeat = group_for_build(build, 2, 38347, 0);
+        let ordinary = group_for_build(build, 0, 805, 5);
+        for writable in [false, true] {
+            m.read_only = (!writable).then_some(index.defeats[&38347].address + 0x18);
+            let budget = DispatchBudget::new(&m, &m, &index, &claims, 64);
+            let evaluate = |rows: &[Title]| {
+                policy_for_build(build, rows, B)?
+                    .with_dispatch_limits(&budget)
+                    .map(|p| p.limit)
+            };
+            assert_eq!(evaluate(&ordinary), Ok(30));
+            assert_eq!(
+                evaluate(&defeat),
+                if writable {
+                    Ok(3)
+                } else {
+                    Err(Reason::Counter)
+                }
+            );
+        }
+    }
+}
+
 #[test]
 fn mixed_masks_clamp_only_unclaimed_thresholds_and_refuse_overdue_awards() {
     fn masked(

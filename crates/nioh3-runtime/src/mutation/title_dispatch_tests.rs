@@ -56,7 +56,7 @@ impl Evidence for Hooks {
         true
     }
     fn observe(&mut self, _: Completion) -> bool {
-        true
+        self.valid
     }
 }
 fn event(tid: u32) -> DebugEvent {
@@ -259,6 +259,48 @@ fn title_dispatch_ack_requires_instance_nonce_marker_and_replay() {
         assert_eq!(s.read(M + L.dispatch_rva, 7).unwrap(), L.dispatch_signature);
     }
 }
+#[test]
+fn title_dispatch_failed_observation_preserves_only_bound_pre_write_stops() {
+    for (block, expected) in [
+        (result(1, 0, 0, 0), Completion::BlockedUnobserved),
+        (result(2, 0, 0, 0), Completion::StaleUnobserved),
+        (result(2, 0, 0, 1), Completion::StaleUnobserved),
+        (result(4, 0, 0, 1), Completion::Mixed),
+        (result(4, 1, 0, 1), Completion::Mixed),
+        (result(3, 3, 1, 1), Completion::Mixed),
+    ] {
+        for same_base in [true, false] {
+            let (mut s, mut f, mut h) = fixture();
+            hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+            let at = f.allocation.unwrap() + 0x800;
+            h.valid = false;
+            if !same_base {
+                s.base += 0x10000;
+            }
+            for bad in [result(2, 1, 0, 1), result(1, 0, 1, 0)] {
+                s.memory.write(at, &bad);
+                hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+                assert!(!f.acknowledged);
+            }
+            s.memory.write(at, &block);
+            hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+            f.release(&mut s).unwrap();
+            let report = f.report(true, &h.cancel);
+            assert!(report.acknowledged && report.attempted && report.released);
+            assert_eq!(report.marker.unwrap().as_slice(), block);
+            assert_eq!(
+                report.completion,
+                if same_base {
+                    expected
+                } else {
+                    Completion::Mixed
+                }
+            );
+            assert_eq!(h.calls, 1);
+        }
+    }
+}
+
 #[test]
 fn title_dispatch_dr1_context_retry_owns_the_same_stop_until_classified() {
     for failures in [1, 4] {

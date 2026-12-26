@@ -251,8 +251,11 @@ export function playerReceiptDisposition(
   if (!receipt || !id || receipt.operation_id !== id) return "mismatch";
   const { field, clan_id, before, after, state } = receipt;
   if (field === null) {
-    if (source === "edit" || clan_id !== 0 || before !== null || after !== null || receipt.error !== null) return "mismatch";
-    return state === "uncertain" ? "missing" : state === "not_applied" ? "sealed" : "mismatch";
+    if (source !== "observation" || clan_id !== 0 || before !== null || after !== null) return "mismatch";
+    if (state === "uncertain" && receipt.error === null) return "missing";
+    if (state === "not_applied" && (receipt.error === null ||
+        (typeof receipt.error === "string" && Object.hasOwn(playerResourceMessages, receipt.error)))) return "sealed";
+    return "mismatch";
   }
   if (!decimal(before) || !decimal(after) || before === after ||
       (receipt.error !== null && typeof receipt.error !== "string") ||
@@ -400,7 +403,6 @@ export function playerResourceCause(error: unknown): string | null {
 }
 
 export function formatPlayerResourcesError(error: unknown, hasPending: boolean): string {
-  return localize(playerResourceCause(error) ?? (hasPending
-    ? "操作结果尚未确认，请先核对上次操作，不要重复写入。"
-    : GENERIC_PLAYER_RESOURCES_ERROR));
+  if (hasPending) return localize("操作结果尚未确认，请先核对上次操作，不要重复写入。");
+  return localize(playerResourceCause(error) ?? GENERIC_PLAYER_RESOURCES_ERROR);
 }

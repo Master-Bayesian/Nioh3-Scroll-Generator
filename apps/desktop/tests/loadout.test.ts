@@ -5,8 +5,10 @@ import type {
   LoadoutDetail, LoadoutEquipBlocker, LoadoutEquipPreview, LoadoutExclusion,
   LoadoutPresetBlocker, LoadoutPresetPreview, LoadoutReview, LocalId,
 } from "../../../packages/contracts/loadout";
-import type { OperationReceipt, SaveInventory, SavePlan } from "../../../packages/contracts/protected-responses";
-import { isSavePreIntentRefusal, matchesInstalledSave, saveReceiptFacts, SaveSession } from "../src/save-session";
+import type { OperationReceipt, ProtectedJob, SaveInventory, SavePlan } from "../../../packages/contracts/protected-responses";
+import { isSavePreIntentRefusal, matchesInstalledSave, saveGateway, saveReceiptFacts, SaveSession } from "../src/save-session";
+import { OperationController, OperationJobFailureError } from "../src/operation-controller";
+import type { OperationsApi, ProtectedResult, PublicOperationJob } from "../src/operations-api";
 import {
   canPrepare, canPrepareEquip, canPreparePreset, coverageText, defaultWriteMode,
   directEquipCounts, equipBlockerText, equipBlockers, equipPrepareParams, equipReviewBlockers, exclusionReasonText,
@@ -186,51 +188,173 @@ test("direct equip counts actual clears by style and bank, including a core-only
   assert.deepEqual(equipReviewBlockers(["missing_items"], mixed), ["missing_items"]);
 });
 
-test("only a pre-intent refusal releases the provisional fence, and it never reinstates the consumed plan", async () => {
-  for (const [reason, refused] of [
-    ["SAVE_PRE_INTENT_REFUSED: Could not read the selected save", true],
-    ["SAVE_PRE_INTENT_REFUSED: Could not create operation directory", true],
-    ["OPERATION_FAILED: SAVE_PRE_INTENT_REFUSED: wrapped transport detail", false],
-    ["SAVE_PRE_INTENT_REFUSED_EXTRA: not the code", false],
-    ["OPERATION_FAILED: Could not write intent temporary file", false],
-    ["Unknown operation ID", false],
-    ["lost reply", false],
-  ] as const) {
-    const calls: string[] = [];
-    const plan: SavePlan = { kind: "edit", plan_id: "intent", save_id: target.save_id,
-      source_sha256: target.source_sha256, expires_in_seconds: 60, preview: {} };
+const reference = { save_id: target.save_id, account_id: "test", path: "fixture", save_slot: 0 };
+const deletePlan: SavePlan = { kind: "delete", plan_id: "intent", save_id: target.save_id,
+  source_sha256: target.source_sha256, expires_in_seconds: 60, preview: {} };
+const refusal = { code: "SAVE_PRE_INTENT_REFUSED", message: "Could not read the selected save" };
+const failedCommit: PublicOperationJob = { job_id: "commit-job", kind: "save.commit", state: "failed",
+  sequence: 2, cancellable: false, progress: null, result: null, error: refusal };
+
+function observedSave(commit: () => Promise<ProtectedResult>, snapshot: () => Promise<PublicOperationJob> = async () => failedCommit,
+  plan: SavePlan = deletePlan) {
+  const calls: string[] = [];
+  const completed = (kind: ProtectedJob["kind"], result: ProtectedJob["result"]): ProtectedJob => ({
+    kind, result, job_id: "read-" + calls.length, state: "completed", error: null,
+    sequence: 1, cancellable: false, progress: null,
+  });
+  const api: Pick<OperationsApi, "execute" | "prepareInstall" | "current" | "snapshot" | "cancel"> = {
+    execute: async command => {
+      calls.push(command.method);
+      if (command.method === "save.inventory") return completed(command.method, target);
+      if (command.method === "save.operations") return completed(command.method, { operations: [] });
+      if (command.method === "save.prepare_delete") return completed(command.method, plan);
+      if (command.method === "save.discard") return completed(command.method, { discarded: true });
+      if (command.method === "save.commit" || command.method === "save.operation") {
+        assert.equal(command.params.plan_id, plan.plan_id);
+        return commit();
+      }
+      throw Error("Unexpected command " + command.method);
+    },
+    prepareInstall: async () => { throw Error("unexpected install"); },
+    current: async () => ({ job: null, busy: false }),
+    snapshot, cancel: async () => { throw Error("unexpected cancel"); },
+  };
+  const observer = new OperationController("save", api, 1);
+  const session = new SaveSession(saveGateway(api, observer));
+  return { session, observer, calls };
+}
+
+test("only a matching original failed commit can release the fence without reusing the plan", async () => {
+  const running = { ...failedCommit, state: "running" as const, sequence: 1, error: null };
+  for (const mode of ["raw", "wrong job", "wrong kind", "recovered", "consumed", "refused"]) {
+    let polls = 0;
+    const { session, observer, calls } = observedSave(async () => {
+      if (mode === "raw") return Promise.reject("SAVE_PRE_INTENT_REFUSED: lost reply");
+      if (mode === "wrong job" || mode === "recovered") return running;
+      if (mode === "wrong kind") return { ...failedCommit, kind: "save.operation" };
+      if (mode === "consumed") return { ...failedCommit,
+        error: { code: "OPERATION_FAILED", message: "Plan expired; prepare a new plan" } };
+      return failedCommit;
+    }, async () => {
+      if (mode === "recovered") {
+        if (++polls === 1) throw Error("lost snapshot");
+        return failedCommit;
+      }
+      return { ...failedCommit, job_id: "other-job" };
+    });
+    try {
+      await session.select(reference);
+      const { plan_id } = await session.prepareDelete([0]);
+      const refused = mode === "refused";
+      await assert.rejects(session.commit(plan_id), (error: unknown) => {
+        if (mode === "raw" || mode === "wrong job" || mode === "recovered") {
+          assert.equal(observer.getSnapshot().phase, "interrupted");
+          assert.ok(!(error instanceof OperationJobFailureError));
+        } else {
+          assert.ok(error instanceof OperationJobFailureError);
+          assert.equal(error.jobId, failedCommit.job_id);
+          assert.equal(error.operationId, plan_id);
+          assert.equal(error.recovered, false);
+          assert.equal(isSavePreIntentRefusal(error, "different-plan"), false);
+        }
+        return isSavePreIntentRefusal(error, plan_id) === refused;
+      });
+      assert.equal(session.getSnapshot().plan, null);
+      assert.equal(session.getSnapshot().receipt, null);
+      assert.equal(session.getSnapshot().inventory, null);
+      if (mode === "recovered") {
+        await observer.recover();
+        await assert.rejects(observer.waitForResult(), (error: unknown) =>
+          error instanceof OperationJobFailureError && error.recovered &&
+          error.operationId === plan_id && error.code === refusal.code && !isSavePreIntentRefusal(error, plan_id));
+      }
+      assert.equal(session.getSnapshot().uncertainOperationId, refused ? null : plan_id);
+      if (refused) {
+        await session.refresh();
+        await assert.rejects(session.commit(plan_id), /REVIEWED_PLAN_REQUIRED/);
+        await session.prepareDelete([0]);
+      } else {
+        await assert.rejects(session.commit(plan_id), /UNCERTAIN_OPERATION/);
+        await assert.rejects(session.prepareDelete([0]), /UNCERTAIN_OPERATION/);
+      }
+      assert.equal(calls.filter(method => method === "save.commit").length, 1);
+      assert.equal(calls.includes("save.operation"), false);
+    } finally { observer.dispose(); }
+  }
+});
+
+test("unstructured transport errors stay fenced after refresh and an unknown receipt", async () => {
+  for (const reason of [
+    "SAVE_PRE_INTENT_REFUSED: Could not read the selected save",
+    "SAVE_PRE_INTENT_REFUSED: Could not create operation directory",
+    "OPERATION_FAILED: SAVE_PRE_INTENT_REFUSED: wrapped transport detail",
+    "SAVE_PRE_INTENT_REFUSED_EXTRA: not the code",
+    "OPERATION_FAILED: Could not write intent temporary file",
+    "Unknown operation ID",
+    "lost reply",
+  ]) {
+    let commits = 0;
     const session = new SaveSession({
-      prepareInstall: async () => { throw Error("unexpected"); },
+      prepareInstall: async () => { throw Error("unexpected install"); },
       execute: async (command, id) => {
-        calls.push(command.method);
         if (command.method === "save.inventory") return target;
         if (command.method === "save.operations") return { operations: [] };
-        if (command.method === "save.prepare_loadout_items") return plan;
-        assert.equal(id, plan.plan_id);
-        if (command.method === "save.commit") throw Error(reason);
+        if (command.method === "save.prepare_delete") return deletePlan;
+        assert.equal(id, deletePlan.plan_id);
+        if (command.method === "save.commit") { commits++; throw Error(reason); }
         if (command.method === "save.operation") throw Error("Unknown operation ID");
-        throw Error("unexpected");
+        throw Error("Unexpected command " + command.method);
       },
     });
-    await session.select({ save_id: target.save_id, account_id: "test", path: "fixture", save_slot: 0 });
-    const items = { review_ref: review.review_ref, family: "equipment" as const, selected_refs: ["r01" as const] };
-    await session.prepareLoadoutItems(target, items);
-    await assert.rejects(session.commit(plan.plan_id), (error: unknown) => isSavePreIntentRefusal(error) === refused);
-    assert.equal(session.getSnapshot().plan, null);
-    assert.equal(session.getSnapshot().receipt, null);
-    assert.equal(session.getSnapshot().inventory, null);
-    assert.equal(session.getSnapshot().uncertainOperationId, refused ? null : plan.plan_id);
+    await session.select(reference);
+    const { plan_id } = await session.prepareDelete([0]);
+    await assert.rejects(session.commit(plan_id), { message: reason });
     await session.refresh();
-    if (refused) {
-      await assert.rejects(session.commit(plan.plan_id), /REVIEWED_PLAN_REQUIRED/);
-      await session.prepareLoadoutItems(target, { ...items, review_ref: "b".repeat(64) });
-      assert.equal(calls.includes("save.operation"), false);
-    } else {
-      await assert.rejects(session.recoverReceipt(), /Unknown operation ID/);
-      assert.equal(session.getSnapshot().uncertainOperationId, plan.plan_id);
-      await assert.rejects(session.prepareLoadoutItems(target, items), /UNCERTAIN_OPERATION/);
+    await assert.rejects(session.recoverReceipt(), /Unknown operation ID/);
+    assert.equal(session.getSnapshot().uncertainOperationId, plan_id);
+    await assert.rejects(session.prepareDelete([0]), /UNCERTAIN_OPERATION/);
+    assert.equal(commits, 1);
+  }
+});
+
+test("a wrong plan kind is discarded before it can become a reviewed deletion", async () => {
+  const { session, observer, calls } = observedSave(async () => failedCommit, undefined, { ...deletePlan, kind: "edit" });
+  try {
+    await session.select(reference);
+    const observed: SavePlan[] = [];
+    session.subscribe(() => { const plan = session.getSnapshot().plan; if (plan) observed.push(plan); });
+    await assert.rejects(session.prepareDelete([0]), /SAVE_PLAN_IDENTITY_MISMATCH/);
+    assert.deepEqual(observed, []);
+    assert.equal(calls.at(-1), "save.discard");
+    assert.equal(calls.includes("save.commit"), false);
+  } finally { observer.dispose(); }
+});
+
+test("the real gateway tolerates absent or null receipt details without inventing installation proof", async () => {
+  for (const status of ["committed", "executing", "unknown"] as const) {
+    for (const payload of [{}, { details: null }]) {
+      let inspections = 0;
+      const { session, observer, calls } = observedSave(async () => {
+        const lookup = inspections++ > 0;
+        const result = { operation_id: deletePlan.plan_id, save_id: target.save_id, warning: null,
+          commit_status: lookup ? "committed" : status, ...payload } as unknown as OperationReceipt;
+        return { ...failedCommit, kind: lookup ? "save.operation" : "save.commit", state: "completed",
+          job_id: lookup ? "receipt-job" : "commit-job", error: null, result };
+      });
+      try {
+        await session.select(reference);
+        const { plan_id } = await session.prepareDelete([0]);
+        const receipt = await session.commit(plan_id);
+        assert.equal(receipt.commit_status, status);
+        assert.equal(matchesInstalledSave(receipt, target), false);
+        assert.equal(session.getSnapshot().uncertainOperationId, status === "committed" ? null : plan_id);
+        if (status !== "committed") {
+          assert.equal(matchesInstalledSave(await session.recoverReceipt(), target), false);
+          assert.equal(session.getSnapshot().uncertainOperationId, null);
+        }
+        assert.equal(calls.filter(method => method === "save.commit").length, 1);
+      } finally { observer.dispose(); }
     }
-    assert.equal(calls.filter(method => method === "save.commit").length, 1);
   }
 });
 

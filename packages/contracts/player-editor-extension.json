@@ -2153,7 +2153,122 @@
             "before",
             "after",
             "error"
-          ]
+          ],
+          "if": {
+            "properties": {
+              "field": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "clan_id": {
+                "const": 0
+              },
+              "before": {
+                "type": "null"
+              },
+              "after": {
+                "type": "null"
+              }
+            },
+            "oneOf": [
+              {
+                "properties": {
+                  "operation_id": {
+                    "type": "null"
+                  },
+                  "state": {
+                    "const": "rejected"
+                  },
+                  "error": {
+                    "type": "null"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "operation_id": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "const": "uncertain"
+                  },
+                  "error": {
+                    "type": "null"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "operation_id": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "const": "not_applied"
+                  },
+                  "error": {
+                    "enum": [
+                      null,
+                      "PLAYER_RESOURCE_UNSUPPORTED",
+                      "PLAYER_RESOURCE_PROCESS_ABSENT",
+                      "PLAYER_RESOURCE_AMBIGUOUS_PROCESS",
+                      "PLAYER_RESOURCE_OPEN_DENIED",
+                      "PLAYER_RESOURCE_CHARACTER_UNLOADED",
+                      "PLAYER_RESOURCE_LAYOUT_UNAVAILABLE",
+                      "PLAYER_RESOURCE_MODULE_UNAVAILABLE",
+                      "PLAYER_RESOURCE_INGOT_ABSENT",
+                      "PLAYER_RESOURCE_INGOT_UNAVAILABLE",
+                      "PLAYER_RESOURCE_GLORY_DESYNC",
+                      "PLAYER_RESOURCE_CLAN_RECORD_MISSING",
+                      "PLAYER_RESOURCE_CLAN_MIRROR_MISMATCH",
+                      "PLAYER_RESOURCE_CLAN_CLOCK_UNAVAILABLE",
+                      "PLAYER_RESOURCE_CLAN_TENURE_BLOCKS_RANK",
+                      "PLAYER_RESOURCE_VALUE_OUT_OF_RANGE",
+                      "PLAYER_RESOURCE_NO_CHANGE",
+                      "PLAYER_RESOURCE_SNAPSHOT_STALE",
+                      "PLAYER_RESOURCE_REFUSED"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          "else": {
+            "properties": {
+              "operation_id": {
+                "type": "string"
+              },
+              "before": {
+                "type": "string"
+              },
+              "after": {
+                "type": "string"
+              }
+            },
+            "if": {
+              "properties": {
+                "field": {
+                  "const": "clan_rank"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "clan_id": {
+                  "minimum": 1
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "clan_id": {
+                  "const": 0
+                }
+              }
+            }
+          }
         }
       },
       "required": [

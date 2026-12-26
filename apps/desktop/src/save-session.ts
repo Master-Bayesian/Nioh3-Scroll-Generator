@@ -2,7 +2,7 @@ import type { SaveInventory, SavePlan, SaveReference, OperationReceipt, Protecte
 import type { SaveShuraJade, ShuraJadeChange, ShuraJadeReview } from "../../../packages/contracts/player-editor";
 import type { ProtectedParams } from './protected-client';
 import type { EquipmentUnlockOptions, OperationsApi, PublicOperation } from './operations-api';
-import { OperationController } from './operation-controller';
+import { OperationController, OperationJobFailureError } from './operation-controller';
 
 type Result = NonNullable<ProtectedJob['result']>;
 
@@ -23,13 +23,9 @@ function isSaveInventoryResult(value: unknown): value is SaveInventory {
     });
 }
 
-// The failed job, not a transport exception or a receipt lookup, is the
-// authority for legacy workers that predate the dedicated refusal code.
-class LegacyPlanRefusal extends Error {}
-
-export function isSavePreIntentRefusal(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return error instanceof LegacyPlanRefusal || message.startsWith('SAVE_PRE_INTENT_REFUSED: ');
+export function isSavePreIntentRefusal(error: unknown, operationId: string): boolean {
+  return error instanceof OperationJobFailureError && error.kind === 'save.commit' &&
+    error.code === 'SAVE_PRE_INTENT_REFUSED' && error.operationId === operationId && !error.recovered;
 }
 
 export interface SaveGateway {
@@ -37,7 +33,8 @@ export interface SaveGateway {
   prepareInstall(params: Parameters<OperationsApi['prepareInstall']>[0]): Promise<Result>;
   resign?(params: Parameters<OperationsApi['resignSave']>[0]): Promise<Result | null>;
 }
-export function saveGateway(api: Pick<OperationsApi, 'execute' | 'prepareInstall'> & Partial<Pick<OperationsApi, 'resignSave'>>, observer: OperationController): SaveGateway {
+export function saveGateway(api: Pick<OperationsApi, 'execute' | 'prepareInstall'> & Partial<Pick<OperationsApi, 'resignSave'>>,
+  observer: OperationController, workerProtocol: 'current' | 'legacy' = 'current'): SaveGateway {
   return {
     execute: async (command, operationId) => {
       if (command.method === 'save.operation' && !observer.canStart() &&
@@ -48,13 +45,17 @@ export function saveGateway(api: Pick<OperationsApi, 'execute' | 'prepareInstall
       try {
         return await observer.run(() => api.execute(command), operationId) as Result;
       } catch (error) {
+        // The current worker also uses generic expiry for a consumed plan. Only
+        // explicitly identified legacy workers lack the dedicated refusal code.
+        if (workerProtocol !== 'legacy' || !(error instanceof OperationJobFailureError)) throw error;
         const { phase, job, recovered, operationId: observed } = observer.getSnapshot();
         if (command.method === 'save.commit' && observed === command.params.plan_id &&
             phase === 'failed' && !recovered && job?.kind === 'save.commit' && job.error &&
+            error.jobId === job.job_id && error.operationId === observed && !error.recovered &&
             (job.error.code === 'OPERATION_REJECTED' || job.error.code === 'OPERATION_FAILED') &&
             (job.error.message === 'Save changed after preparation; no write attempted' ||
              job.error.message === 'Plan expired; prepare a new plan')) {
-          throw new LegacyPlanRefusal(job.error.message);
+          throw new OperationJobFailureError(job, { ...job.error, code: 'SAVE_PRE_INTENT_REFUSED' }, observed, recovered);
         }
         throw error;
       }
@@ -198,7 +199,7 @@ export class SaveSession {
   refresh() {
     return this.perform(async () => { await this.discardPlan(); this.update({ inventory: null }); return this.loadInventory(); });
   }
-  private async prepare(action: (snapshot: SaveInventory) => Promise<Result>, view?: ViewSnapshot,
+  private async prepare(expectedKind: SavePlan['kind'], action: (snapshot: SaveInventory) => Promise<Result>, view?: ViewSnapshot,
     matchesReview?: (plan: SavePlan) => boolean) {
     return this.perform(async () => {
       this.requireReviewedOutcome();
@@ -210,7 +211,7 @@ export class SaveSession {
         throw new Error('SAVE_PLAN_IDENTITY_MISMATCH');
       }
       // Never expose a contradictory plan as committable, even during discard.
-      if (matchesReview && !matchesReview(result)) {
+      if (result.kind !== expectedKind || (matchesReview && !matchesReview(result))) {
         await this.gateway.execute({ method: 'save.discard', params: { plan_id: result.plan_id } });
         throw new Error('SAVE_PLAN_IDENTITY_MISMATCH');
       }
@@ -220,42 +221,42 @@ export class SaveSession {
   }
   prepareEdit(edits: ProtectedParams<'save.prepare_edit'>['edits'], view?: ViewSnapshot) {
     const draft = structuredClone(edits);
-    return this.prepare(snapshot => this.gateway.execute({ method: 'save.prepare_edit', params: {
+    return this.prepare('edit', snapshot => this.gateway.execute({ method: 'save.prepare_edit', params: {
       save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id, edits: draft } }), view);
   }
   prepareDelete(slots: ProtectedParams<'save.prepare_delete'>['slots'], view?: ViewSnapshot) {
     const selected = structuredClone(slots);
-    return this.prepare(snapshot => this.gateway.execute({ method: 'save.prepare_delete', params: {
+    return this.prepare('delete', snapshot => this.gateway.execute({ method: 'save.prepare_delete', params: {
       save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id, slots: selected } }), view);
   }
   /** Pick another save and plan replacing the selected one with it, re-signed to this account. */
   /** Throws RESIGN_CANCELLED when the player closes the picker. */
   prepareResign() {
-    return this.prepare(async snapshot => {
+    return this.prepare('resign', async snapshot => {
       const result = await this.gateway.resign?.({ save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id });
       if (!result) throw new Error('RESIGN_CANCELLED');
       return result;
     });
   }
   prepareRestore(backupId: string) {
-    return this.prepare(snapshot => this.gateway.execute({ method: 'save.prepare_restore', params: {
+    return this.prepare('restore', snapshot => this.gateway.execute({ method: 'save.prepare_restore', params: {
       save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id, backup_id: backupId } }));
   }
   prepareInstall(candidate: Omit<Parameters<OperationsApi['prepareInstall']>[0], 'save_id' | 'snapshot_id'>) {
     const selected = structuredClone(candidate);
-    return this.prepare(snapshot => this.gateway.prepareInstall({ ...selected, save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id }));
+    return this.prepare('install', snapshot => this.gateway.prepareInstall({ ...selected, save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id }));
   }
-  prepareCart(action:(snapshot:SaveInventory)=>Promise<Result>){return this.prepare(action)}
+  prepareCart(action: (snapshot: SaveInventory) => Promise<Result>) { return this.prepare('install_many', action); }
   /** Currency and modded equipment edits, bound to the inventory snapshot's source digest. */
   prepareCharacterEdit(edit: Omit<ProtectedParams<'save.prepare_character_edit'>, 'save_id' | 'source_sha256'>) {
     const draft = structuredClone(edit);
-    return this.prepare(snapshot => this.gateway.execute({ method: 'save.prepare_character_edit', params: {
+    return this.prepare('edit', snapshot => this.gateway.execute({ method: 'save.prepare_character_edit', params: {
       ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256 } }));
   }
   prepareLoadoutItems(view: ViewSnapshot, request: Omit<import('../../../packages/contracts/loadout').LoadoutParams['save.prepare_loadout_items'], 'save_id' | 'source_sha256'>) {
     if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');
     const draft = structuredClone(request);
-    return this.prepare(snapshot => this.gateway.execute({ method: 'save.prepare_loadout_items', params: {
+    return this.prepare(draft.family === 'scroll' ? 'install_many' : 'edit', snapshot => this.gateway.execute({ method: 'save.prepare_loadout_items', params: {
       ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256,
     } }), view);
   }
@@ -265,14 +266,13 @@ export class SaveSession {
   ) {
     if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');
     const draft = structuredClone(request);
-    const plan = await this.prepare(snapshot => this.gateway.execute({
+    const plan = await this.prepare('edit', snapshot => this.gateway.execute({
       method: 'save.prepare_loadout_preset',
       params: { ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256 },
     }), view);
     const preview = (plan.preview as { loadout_preset?: import('../../../packages/contracts/loadout').LoadoutPresetPreview }).loadout_preset;
     const expectedName = draft.preset_name.replace(/^ +| +$/g, '');
     if (
-      plan.kind !== 'edit' ||
       !preview ||
       preview.preset_index !== draft.preset_index ||
       preview.preset_name !== expectedName ||
@@ -291,12 +291,12 @@ export class SaveSession {
     if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');
     const draft = structuredClone(request);
     const expected = structuredClone(reviewed);
-    const plan = await this.prepare(snapshot => this.gateway.execute({
+    const plan = await this.prepare('edit', snapshot => this.gateway.execute({
       method: 'save.prepare_loadout_equip',
       params: { ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256 },
     }), view, candidate => {
       const preview = candidate.preview?.loadout_equip as import('../../../packages/contracts/loadout').LoadoutEquipPreview | undefined;
-      return candidate.kind === 'edit' && !!preview &&
+      return !!preview &&
         preview.positions_written === expected.positions &&
         inRange(preview.equipment_changed, expected.equipment) &&
         inRange(preview.scrolls_changed, expected.scrolls) &&
@@ -311,7 +311,7 @@ export class SaveSession {
     const snapshot = this.snapshot();
     if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');
     if (saveId !== snapshot.save_id || source !== snapshot.source_sha256) throw new Error('SAVE_VIEW_STALE');
-    return this.prepare(view => this.gateway.execute({ method: 'save.prepare_equipment_batch', params: {
+    return this.prepare('edit', view => this.gateway.execute({ method: 'save.prepare_equipment_batch', params: {
       save_id: view.save_id, source_sha256: view.source_sha256, ...selection,
     } }), snapshot);
   }
@@ -319,12 +319,12 @@ export class SaveSession {
     const snapshot = this.snapshot();
     if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');
     if (saveId !== snapshot.save_id || source !== snapshot.source_sha256) throw new Error('SAVE_VIEW_STALE');
-    return this.prepare(view => this.gateway.execute({ method: 'save.prepare_equipment_unlock_all', params: {
+    return this.prepare('edit', view => this.gateway.execute({ method: 'save.prepare_equipment_unlock_all', params: {
       save_id: view.save_id, source_sha256: view.source_sha256, options,
     } }), snapshot);
   }
   async prepareShuraJade(edit: ShuraJadeChange, reviewed: SaveShuraJade) {
-    const plan = await this.prepare(snapshot => {
+    const plan = await this.prepare('edit', snapshot => {
       if (snapshot.save_id !== reviewed.save_id || snapshot.source_sha256 !== reviewed.source_sha256) {
         throw new Error('STALE_SHURA_JADE_REVIEW');
       }
@@ -353,7 +353,7 @@ export class SaveSession {
       } catch (error) {
         // Only a proven refusal can release this provisional fence. The plan
         // stays consumed and another inventory read is required before prepare.
-        if (isSavePreIntentRefusal(error)) this.update({ uncertainOperationId: null, receipt: null });
+        if (isSavePreIntentRefusal(error, plan.plan_id)) this.update({ uncertainOperationId: null, receipt: null });
         throw error;
       }
       return this.acceptReceipt(result, plan.plan_id);

@@ -156,56 +156,53 @@ pub(super) fn extract_reshade64_from_sfx(
     expected_dll_sha256: &str,
 ) -> Result<Vec<u8>, String> {
     if !is_valid_sha256_hex(expected_dll_sha256) {
-        return Err(invalid("VISUAL_RESHADE_ARCHIVE_INVALID"));
+        return Err(invalid("VISUAL_DOWNLOAD_INVALID"));
     }
     let count = raw_directory(setup_bytes, entry_name.as_bytes())
-        .ok_or_else(|| invalid("VISUAL_RESHADE_ARCHIVE_INVALID"))?;
+        .ok_or_else(|| invalid("VISUAL_DOWNLOAD_INVALID"))?;
     let mut archive = zip::ZipArchive::new(Cursor::new(setup_bytes))
-        .map_err(|_| invalid("VISUAL_RESHADE_ARCHIVE_INVALID"))?;
+        .map_err(|_| invalid("VISUAL_DOWNLOAD_INVALID"))?;
     if archive.len() != count {
-        return Err(invalid("VISUAL_RESHADE_ARCHIVE_INVALID"));
+        return Err(invalid("VISUAL_DOWNLOAD_INVALID"));
     }
     let target_path = Path::new(entry_name);
     let mut matched_index: Option<usize> = None;
     for index in 0..archive.len() {
         let entry = archive
             .by_index(index)
-            .map_err(|_| invalid("VISUAL_RESHADE_ARCHIVE_INVALID"))?;
+            .map_err(|_| invalid("VISUAL_DOWNLOAD_INVALID"))?;
         if entry.name() == entry_name && entry.enclosed_name().as_deref() == Some(target_path) {
             if matched_index.is_some() {
-                return Err(invalid("VISUAL_RESHADE_ARCHIVE_INVALID"));
+                return Err(invalid("VISUAL_DOWNLOAD_INVALID"));
             }
             matched_index = Some(index);
         }
     }
-    let index = matched_index.ok_or_else(|| invalid("VISUAL_RESHADE_ARCHIVE_INVALID"))?;
+    let index = matched_index.ok_or_else(|| invalid("VISUAL_DOWNLOAD_INVALID"))?;
     let entry = archive
         .by_index(index)
-        .map_err(|_| invalid("VISUAL_RESHADE_ARCHIVE_INVALID"))?;
+        .map_err(|_| invalid("VISUAL_DOWNLOAD_INVALID"))?;
     if entry.is_dir()
         || entry.is_symlink()
         || entry.size() == 0
         || entry.size() > RESHADE_DOWNLOAD_LIMIT
     {
-        return Err(invalid("VISUAL_RESHADE_ARCHIVE_INVALID"));
+        return Err(invalid("VISUAL_DOWNLOAD_INVALID"));
     }
     let mut dll_bytes = Vec::with_capacity(entry.size().min(RESHADE_DOWNLOAD_LIMIT) as usize);
     let size = entry.size();
     entry
         .take(RESHADE_DOWNLOAD_LIMIT + 1)
         .read_to_end(&mut dll_bytes)
-        .map_err(|_| invalid("VISUAL_RESHADE_ARCHIVE_INVALID"))?;
-    if dll_bytes.len() as u64 != size {
-        return Err(invalid("VISUAL_RESHADE_ARCHIVE_INVALID"));
-    }
-    if !digest(&dll_bytes).eq_ignore_ascii_case(expected_dll_sha256) {
-        return Err(invalid("VISUAL_HASH_MISMATCH"));
-    }
-    if !matches!(
-        DxgiStatus::new(Some(&dll_bytes)),
-        DxgiStatus::ReshadeAddon { .. }
-    ) {
-        return Err(invalid("VISUAL_RESHADE_ARCHIVE_INVALID"));
+        .map_err(|_| invalid("VISUAL_DOWNLOAD_INVALID"))?;
+    if dll_bytes.len() as u64 != size
+        || !digest(&dll_bytes).eq_ignore_ascii_case(expected_dll_sha256)
+        || !matches!(
+            DxgiStatus::new(Some(&dll_bytes)),
+            DxgiStatus::ReshadeAddon { .. }
+        )
+    {
+        return Err(invalid("VISUAL_DOWNLOAD_INVALID"));
     }
     Ok(dll_bytes)
 }
@@ -258,7 +255,7 @@ where
         .content_length()
         .is_some_and(|size| size > max_bytes)
     {
-        return Err(invalid("VISUAL_FILE_INVALID"));
+        return Err(invalid("VISUAL_DOWNLOAD_INVALID"));
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response
@@ -267,7 +264,7 @@ where
         .map_err(|_| invalid("VISUAL_NETWORK_FAILED"))?
     {
         if (bytes.len() + chunk.len()) as u64 > max_bytes {
-            return Err(invalid("VISUAL_FILE_INVALID"));
+            return Err(invalid("VISUAL_DOWNLOAD_INVALID"));
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -290,7 +287,7 @@ pub(super) async fn download_reshade_addon(manifest: &ReshadeManifest) -> Result
     )
     .await?;
     if !digest(&setup_bytes).eq_ignore_ascii_case(manifest.setup_sha256) {
-        return Err(invalid("VISUAL_HASH_MISMATCH"));
+        return Err(invalid("VISUAL_DOWNLOAD_INVALID"));
     }
     let manifest = *manifest;
     tokio::task::spawn_blocking(move || {
@@ -298,6 +295,13 @@ pub(super) async fn download_reshade_addon(manifest: &ReshadeManifest) -> Result
     })
     .await
     .map_err(super::io)?
+}
+
+pub(super) fn verify_downloaded_addon(bytes: &[u8], expected: &str) -> Result<(), String> {
+    if !digest(bytes).eq_ignore_ascii_case(expected) || !addon(bytes) {
+        return Err(invalid("VISUAL_DOWNLOAD_INVALID"));
+    }
+    Ok(())
 }
 
 pub(super) async fn download_pinned_renodx(manifest: &RenodxManifest) -> Result<Vec<u8>, String> {
@@ -316,11 +320,6 @@ pub(super) async fn download_pinned_renodx(manifest: &RenodxManifest) -> Result<
         "VISUAL_DOWNLOAD_INVALID",
     )
     .await?;
-    if !digest(&bytes).eq_ignore_ascii_case(manifest.sha256) {
-        return Err(invalid("VISUAL_HASH_MISMATCH"));
-    }
-    if !addon(&bytes) {
-        return Err(invalid("VISUAL_ADDON_INVALID"));
-    }
+    verify_downloaded_addon(&bytes, manifest.sha256)?;
     Ok(bytes)
 }

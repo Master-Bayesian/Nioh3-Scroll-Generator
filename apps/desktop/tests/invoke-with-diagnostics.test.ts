@@ -665,6 +665,7 @@ test("visual, startup, methodless and loadout failures keep safe codes without p
   for (const [channel, input, reason, expected] of [
     ["review:visual-addon", { action: "quick_install", path: privatePath }, new Error(`VISUAL_LOADER_CONFLICT: ${privatePath}`), "VISUAL_LOADER_CONFLICT"],
     ["review:visual-addon", { action: privatePath }, { code: "VISUAL_UNKNOWN_CANARY" }, "REQUEST_REJECTED"],
+    ["core:start", { query: privatePath }, { code: "SEARCH_INVALID_REQUEST", message: privatePath }, "SEARCH_INVALID_REQUEST"],
     ["core:catalog", null, `WORKER_START_FAILED: ${privatePath}`, "WORKER_START_FAILED"],
     ["core:handshake", null, "WORKER_START_FAILED: origin=host phase=spawn os_error=5", "origin=host phase=spawn os_error=5"],
     ["core:catalog", null, "PC30001_INVALID_DATA: archive 03 member 351 origin=catalog phase=archive_member", "phase=archive_member member=351"],

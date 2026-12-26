@@ -238,6 +238,19 @@ fn put_state(fixture: &Fixture, state: &Value) {
     fs::write(state_path(fixture), serde_json::to_vec(state).unwrap()).unwrap();
 }
 
+fn test_target(store: &Store) -> Target {
+    Target {
+        executable: store.game.join("fixture.bin"),
+        executable_id: FileId("0".repeat(48)),
+        len: 1,
+        modified: std::time::UNIX_EPOCH,
+        directory: store.directory.clone(),
+        profile: store.game.clone(),
+        selection: None,
+        version: "fixture".into(),
+    }
+}
+
 fn simple_plan(name: &str, bytes: &[u8]) -> Plan {
     Plan {
         name: name.into(),
@@ -325,18 +338,21 @@ fn addon_requires_package_strings_and_explicit_replacement_consent() {
 
 #[test]
 fn verifies_external_addon_when_requested() {
-    let Some(path) = std::env::var_os("NIOH3_TEST_RENODX_ADDON").map(PathBuf::from) else {
-        return;
-    };
-    assert!(path.is_file(), "Configured external fixture is missing");
-    {
+    let path = std::env::var_os("NIOH3_TEST_RENODX_ADDON").map(PathBuf::from);
+    let expected = usize::from(path.is_some());
+    let mut executed = 0;
+    if let Some(path) = path {
+        assert!(path.is_file(), "Configured external fixture is missing");
         let bytes = fs::read(path).unwrap();
         assert_eq!(digest(&bytes), install_source::RENODX_MANIFEST.sha256);
         assert!(matches!(
             AddonStatus::new(Some(&bytes), None),
             AddonStatus::Installed { .. }
         ));
+        executed += 1;
     }
+    eprintln!("RenoDX native probes executed: {executed}/{expected}");
+    assert_eq!(executed, expected);
 }
 
 #[test]
@@ -373,7 +389,11 @@ fn dxgi_classifies_full_addon_standard_unknown_flavor_and_non_reshade() {
 
 #[test]
 fn real_reshade_sfx_probe_when_present() {
-    if let Some(addon_path) = std::env::var_os("NIOH3_TEST_RESHADE_ADDON_EXE").map(PathBuf::from) {
+    let addon = std::env::var_os("NIOH3_TEST_RESHADE_ADDON_EXE").map(PathBuf::from);
+    let standard = std::env::var_os("NIOH3_TEST_RESHADE_STD_EXE").map(PathBuf::from);
+    let expected = usize::from(addon.is_some()) + usize::from(standard.is_some());
+    let mut executed = 0;
+    if let Some(addon_path) = addon {
         assert!(
             addon_path.is_file(),
             "Configured external fixture is missing"
@@ -396,9 +416,10 @@ fn real_reshade_sfx_probe_when_present() {
                 DxgiStatus::ReshadeAddon { ref version, .. } if version.as_deref() == Some("6.9.1.2251")
             ));
         }
+        executed += 1;
     }
 
-    if let Some(std_path) = std::env::var_os("NIOH3_TEST_RESHADE_STD_EXE").map(PathBuf::from) {
+    if let Some(std_path) = standard {
         assert!(std_path.is_file(), "Configured external fixture is missing");
         {
             let setup_bytes = fs::read(&std_path).unwrap();
@@ -420,10 +441,13 @@ fn real_reshade_sfx_probe_when_present() {
                     &digest(&dll)
                 )
                 .unwrap_err(),
-                "VISUAL_RESHADE_ARCHIVE_INVALID"
+                "VISUAL_DOWNLOAD_INVALID"
             );
         }
+        executed += 1;
     }
+    eprintln!("ReShade native probes executed: {executed}/{expected}");
+    assert_eq!(executed, expected);
 }
 
 #[test]
@@ -446,11 +470,11 @@ fn sfx_extractor_validates_bounds_zip_slip_duplicates_and_flavor() {
         install_source::extract_reshade64_from_sfx(&valid_sfx, "ReShade64.dll", &dll_sha).unwrap();
     assert_eq!(extracted, dll);
 
-    // Wrong hash fails with VISUAL_HASH_MISMATCH.
+    // Wrong hash fails with VISUAL_DOWNLOAD_INVALID.
     assert_eq!(
         install_source::extract_reshade64_from_sfx(&valid_sfx, "ReShade64.dll", &"0".repeat(64))
             .unwrap_err(),
-        "VISUAL_HASH_MISMATCH"
+        "VISUAL_DOWNLOAD_INVALID"
     );
 
     // Zip-slip entry rejected.
@@ -458,7 +482,7 @@ fn sfx_extractor_validates_bounds_zip_slip_duplicates_and_flavor() {
     assert_eq!(
         install_source::extract_reshade64_from_sfx(&slip_sfx, "ReShade64.dll", &dll_sha)
             .unwrap_err(),
-        "VISUAL_RESHADE_ARCHIVE_INVALID"
+        "VISUAL_DOWNLOAD_INVALID"
     );
 
     // Missing ReShade64.dll rejected.
@@ -466,7 +490,7 @@ fn sfx_extractor_validates_bounds_zip_slip_duplicates_and_flavor() {
     assert_eq!(
         install_source::extract_reshade64_from_sfx(&missing_sfx, "ReShade64.dll", &dll_sha)
             .unwrap_err(),
-        "VISUAL_RESHADE_ARCHIVE_INVALID"
+        "VISUAL_DOWNLOAD_INVALID"
     );
 
     // >32 entries rejected.
@@ -482,7 +506,7 @@ fn sfx_extractor_validates_bounds_zip_slip_duplicates_and_flavor() {
     assert_eq!(
         install_source::extract_reshade64_from_sfx(&too_many, "ReShade64.dll", &dll_sha)
             .unwrap_err(),
-        "VISUAL_RESHADE_ARCHIVE_INVALID"
+        "VISUAL_DOWNLOAD_INVALID"
     );
 
     // Standard ReShade DLL inside SFX rejected.
@@ -495,14 +519,14 @@ fn sfx_extractor_validates_bounds_zip_slip_duplicates_and_flavor() {
             &digest(&standard)
         )
         .unwrap_err(),
-        "VISUAL_RESHADE_ARCHIVE_INVALID"
+        "VISUAL_DOWNLOAD_INVALID"
     );
 
     // Corrupted bytes rejected.
     assert_eq!(
         install_source::extract_reshade64_from_sfx(b"not a zip archive", "ReShade64.dll", &dll_sha)
             .unwrap_err(),
-        "VISUAL_RESHADE_ARCHIVE_INVALID"
+        "VISUAL_DOWNLOAD_INVALID"
     );
 }
 
@@ -570,7 +594,7 @@ async fn fetch_bounded_enforces_redirects_status_and_size_caps() {
     let base = format!("http://{addr}");
 
     let server = tokio::spawn(async move {
-        for _ in 0..8 {
+        for _ in 0..9 {
             let Ok((mut socket, _)) = listener.accept().await else {
                 break;
             };
@@ -599,6 +623,7 @@ async fn fetch_bounded_enforces_redirects_status_and_size_caps() {
                 }
                 "/404" => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     .to_vec(),
+                "/stream" => b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n0123456789abcdef".to_vec(),
                 "/big" => b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n0123456789abcdef"
                     .to_vec(),
                 _ => b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -689,9 +714,47 @@ async fn fetch_bounded_enforces_redirects_status_and_size_caps() {
     )
     .await
     .unwrap_err();
-    assert_eq!(err, "VISUAL_FILE_INVALID");
+    assert_eq!(err, "VISUAL_DOWNLOAD_INVALID");
 
+    let err = install_source::fetch_bounded(
+        reqwest::Url::parse(&format!("{base}/stream")).unwrap(),
+        1,
+        allow_local,
+        8,
+        "VISUAL_RESHADE_DOWNLOAD_UNAVAILABLE",
+        "VISUAL_RESHADE_DOWNLOAD_UNAVAILABLE",
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err, "VISUAL_DOWNLOAD_INVALID");
     let _ = server.await;
+}
+
+#[test]
+fn downloaded_artifact_errors_are_distinct_from_local_import_and_budget_errors() {
+    let valid = sdr_image();
+    install_source::verify_downloaded_addon(&valid, &digest(&valid)).unwrap();
+    for (bytes, hash) in [
+        (&valid[..], digest(b"wrong")),
+        (&b"invalid"[..], digest(b"invalid")),
+    ] {
+        assert_eq!(
+            install_source::verify_downloaded_addon(bytes, &hash).unwrap_err(),
+            "VISUAL_DOWNLOAD_INVALID"
+        );
+    }
+    assert_eq!(
+        validate_sources(&Sources {
+            dxgi: None,
+            sdr: Some(b"invalid".to_vec())
+        })
+        .unwrap_err(),
+        "VISUAL_ADDON_INVALID"
+    );
+    assert_eq!(
+        transaction::add_size(0, FILE_LIMIT + 1).unwrap_err(),
+        "VISUAL_FILE_INVALID"
+    );
 }
 
 #[tokio::test]
@@ -1166,29 +1229,33 @@ fn asset_redirect_checks_raw_authority_before_url_normalization() {
 }
 
 #[test]
-fn optional_inspection_token_round_trips_and_binds_target_selection_and_inputs() {
-    for action in [
-        "inspect",
-        "live_status",
-        "recover",
-        "uninstall",
-        "quick_install",
-        "install",
-        "update",
-    ] {
-        let legacy: VisualAddonRequest = serde_json::from_value(json!({"action": action})).unwrap();
-        assert!(legacy.inspection_token.is_none());
-        let current: VisualAddonRequest =
-            serde_json::from_value(json!({"action":action,"inspection_token":"expected"})).unwrap();
-        assert_eq!(current.inspection_token.as_deref(), Some("expected"));
+fn mutations_require_displayed_token_and_bind_target_selection_and_inputs() {
+    for action in ["inspect", "live_status", "recover"] {
+        let read: VisualAddonRequest = serde_json::from_value(json!({"action":action})).unwrap();
+        read.require_binding().unwrap();
     }
     let preset = settings::Settings::preset(settings::Preset::One);
-    for raw in [
-        json!({"action":"save_settings","settings":preset,"inspection_token":"a"}),
-        json!({"action":"apply_preset","preset":"one","inspection_token":"a"}),
+    for mut raw in [
+        json!({"action":"quick_install"}),
+        json!({"action":"install"}),
+        json!({"action":"update"}),
+        json!({"action":"uninstall"}),
+        json!({"action":"save_settings","settings":preset}),
+        json!({"action":"apply_preset","preset":"one"}),
     ] {
-        let req: VisualAddonRequest = serde_json::from_value(raw).unwrap();
-        assert_eq!(req.inspection_token.as_deref(), Some("a"));
+        for invalid in [
+            Value::Null,
+            json!(""),
+            json!("unavailable"),
+            json!("refresh_required"),
+        ] {
+            raw["inspection_token"] = invalid;
+            let req: VisualAddonRequest = serde_json::from_value(raw.clone()).unwrap();
+            assert_eq!(req.require_binding().unwrap_err(), "VISUAL_FILES_CHANGED");
+        }
+        raw["inspection_token"] = json!(digest(b"target"));
+        let current: VisualAddonRequest = serde_json::from_value(raw).unwrap();
+        current.require_binding().unwrap();
     }
     let one = Fixture::new();
     let two = Fixture::new();
@@ -1201,7 +1268,10 @@ fn optional_inspection_token_round_trips_and_binds_target_selection_and_inputs()
     two.put("Nioh3.exe", b"fixture");
     let original = capture(&one);
     assert_eq!(original.len(), 64);
-    verify_token(None, &original).unwrap();
+    assert_eq!(
+        verify_token(None, &original).unwrap_err(),
+        "VISUAL_FILES_CHANGED"
+    );
     verify_token(Some(&original), &capture(&one)).unwrap();
     assert_eq!(
         verify_token(Some(&original), &capture(&two)).unwrap_err(),
@@ -1216,7 +1286,7 @@ fn optional_inspection_token_round_trips_and_binds_target_selection_and_inputs()
     assert_eq!(result["active_backup"], "test");
 
     let mut last = original;
-    for name in [DXGI, ADDON, "test.AddOn", "ReShade.ini", settings::NAME] {
+    for name in [DXGI, ADDON, "test.addon", "ReShade.ini", settings::NAME] {
         one.put(name, b"changed");
         let next = capture(&one);
         assert_ne!(next, last);
@@ -1232,6 +1302,115 @@ fn optional_inspection_token_round_trips_and_binds_target_selection_and_inputs()
     .unwrap();
     one.put("Nioh3.exe", b"fixture");
     assert_ne!(previous, capture(&one));
+}
+
+#[tokio::test]
+async fn same_target_poll_and_preset_serialize_without_opening_a_second_store() {
+    let ops = VisualOperations::default();
+    let Fixture {
+        store,
+        _cleanup: cleanup,
+    } = Fixture::new();
+    let game = store.game.clone();
+    let key = Some(store.directory.clone());
+    let poll = ops
+        .reserve(ops.enter().unwrap(), key.clone())
+        .await
+        .unwrap();
+    let mut write = Box::pin(ops.reserve(ops.enter().unwrap(), key));
+    tokio::select! {
+        biased;
+        _ = &mut write => panic!("write overtook the live poll"),
+        () = tokio::task::yield_now() => {}
+    }
+    let independent = ops
+        .reserve(ops.enter().unwrap(), Some(FileId("different".into())))
+        .await
+        .unwrap();
+    drop(independent);
+    assert_eq!(settings::inspect(&game).status, settings::Status::Missing);
+    drop(store);
+    drop(poll);
+    let admitted = write.await.unwrap();
+    let writer = Store::open(game.clone(), &cleanup.0).unwrap();
+    let before = settings::inspect(&writer.game);
+    let off = settings::Settings::preset(settings::Preset::Off);
+    settings::save_checked(&writer.game, &off, &before, false).unwrap();
+    assert_eq!(settings::load(&game).unwrap(), Some(off));
+    assert_eq!(fs::read_dir(&game).unwrap().count(), 1);
+    drop(writer);
+    drop(admitted);
+    assert!(ops.shutdown().await);
+}
+
+#[tokio::test]
+async fn shutdown_cancels_queued_wait_download_and_late_picker_before_mutation() {
+    let ops = VisualOperations::default();
+    let first = ops.reserve(ops.enter().unwrap(), None).await.unwrap();
+    let waiting = ops.reserve(ops.enter().unwrap(), None);
+    let (late_picker, receiver) = tokio::sync::oneshot::channel::<()>();
+    let picker = ops.enter().unwrap();
+    let cancel = async move {
+        let result = picker.cancellable(receiver).await;
+        assert_eq!(result.unwrap_err(), "APPLICATION_CLOSING");
+    };
+    let download = async move {
+        let result = first
+            .operation
+            .cancellable(std::future::pending::<()>())
+            .await;
+        assert_eq!(result.unwrap_err(), "APPLICATION_CLOSING");
+    };
+    let (queued, (), (), idle) = tokio::join!(biased; waiting, download, cancel, ops.shutdown());
+    assert!(matches!(queued, Err(ref err) if err == "APPLICATION_CLOSING"));
+    assert!(late_picker.send(()).is_err());
+    assert!(idle);
+    assert!(ops.enter().is_err());
+    assert!(ops.shutdown().await);
+}
+
+#[tokio::test]
+async fn shutdown_drains_detached_settings_worker_even_if_refresh_fails() {
+    let ops = VisualOperations::default();
+    let fixture = Fixture::new();
+    let game = fixture.store.game.clone();
+    let admitted = ops
+        .reserve(ops.enter().unwrap(), Some(fixture.store.directory.clone()))
+        .await
+        .unwrap();
+    let (started, running) = tokio::sync::oneshot::channel();
+    let (finish, gate) = std::sync::mpsc::channel();
+    let (done, result) = tokio::sync::oneshot::channel();
+    let worker = tokio::task::spawn_blocking(move || {
+        admitted.operation.ensure_open().unwrap();
+        started.send(()).unwrap();
+        gate.recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        let one = settings::Settings::preset(settings::Preset::One);
+        settings::save(&game, &one).unwrap();
+        done.send(committed(transaction::Receipt::default(), Err(changed())))
+            .unwrap();
+        drop(admitted);
+    });
+    running.await.unwrap();
+    drop(worker);
+    let mut shutdown = Box::pin(ops.shutdown());
+    tokio::select! {
+        biased;
+        _ = &mut shutdown => panic!("shutdown left a settings save in progress"),
+        () = tokio::task::yield_now() => {}
+    }
+    assert!(ops.enter().is_err());
+    finish.send(()).unwrap();
+    assert!(shutdown.await);
+    assert_eq!(
+        result.await.unwrap()["outcome"],
+        "committed_inspection_pending"
+    );
+    assert_eq!(
+        settings::inspect(&fixture.store.game).status,
+        settings::Status::Valid
+    );
 }
 
 #[test]
@@ -1265,11 +1444,43 @@ fn preflight_revalidates_reused_dll_and_loader_inventory_under_lock() {
 }
 
 #[test]
+fn final_loader_change_after_process_check_reverses_promotion() {
+    let fixture = Fixture::new();
+    let files = Inventory::read(&fixture.store.game).unwrap();
+    let calls = std::cell::Cell::new(0);
+    let redirect = || {
+        calls.set(calls.get() + 1);
+        if calls.get() == 3 {
+            fixture.put("ReShade.ini", b"[INSTALL]\nBasePath=..\n");
+        }
+        Ok(())
+    };
+    let result = commit_install(
+        &fixture.store,
+        &files,
+        vec![simple_plan(DXGI, &pe_reshade_addon())],
+        false,
+        &redirect,
+    );
+    assert_eq!(result.unwrap_err(), "VISUAL_FILES_CHANGED");
+    assert!(fixture.get(DXGI).is_none());
+    assert_eq!(
+        fixture.get("ReShade.ini").unwrap(),
+        b"[INSTALL]\nBasePath=..\n"
+    );
+    assert!(!fixture.store.pending().unwrap());
+    assert!(fixture.store.active().unwrap().is_none());
+}
+
+#[test]
 fn loader_checks_both_extensions_custom_roots_and_disabled_targets_read_only() {
     let fixture = Fixture::new();
     let game = &fixture.store.game;
-    fixture.put("A.AdDoN", b"first");
-    fixture.put("B.ADDON64", b"second");
+    fixture.put("A.addon", b"first");
+    fixture.put("B.addon64", b"second");
+    fixture.put("C.AdDoN", b"case differs");
+    fixture.put("D.ADDON64", b"case differs");
+    fixture.put(".addon", b"no file extension");
     fixture.put("ignore.addon32", b"not loaded");
     let others = other_addons(game).unwrap();
     assert_eq!(others.len(), 2);
@@ -1283,16 +1494,19 @@ fn loader_checks_both_extensions_custom_roots_and_disabled_targets_read_only() {
         ("AddonPath=..\\external", LoaderConflict::CustomPath),
         ("AddonPath=mods", LoaderConflict::CustomPath),
         (
-            "DisabledAddons=Other,Name@RENODX-NIOH3-SDR.ADDON64",
+            "DisabledAddons=Other,Name@renodx-nioh3-sdr.addon64",
             LoaderConflict::Disabled,
         ),
         (
             "DisabledAddons=RenoDX for Nioh 3 SDR",
             LoaderConflict::Disabled,
         ),
-        ("AddonPath=.\nAddonPath=.", LoaderConflict::InvalidConfig),
+        (
+            "DisabledAddons=@renodx-nioh3-sdr.addon64",
+            LoaderConflict::Disabled,
+        ),
     ] {
-        let ini = format!("\u{feff}[aDdOn]\r\n{entry}\r\n");
+        let ini = format!("\u{feff}[ADDON]\r\n{entry}\r\n");
         fixture.put("ReShade.ini", ini.as_bytes());
         let files = Inventory::read(game).unwrap();
         assert_eq!(files.loader.conflict, Some(reason));
@@ -1328,7 +1542,11 @@ fn loader_checks_both_extensions_custom_roots_and_disabled_targets_read_only() {
         .strip_prefix(r"\\?\")
         .unwrap_or(&canonical_game.to_string_lossy())
         .to_owned();
-    for explicit_path in [plain_game.clone(), format!("{plain_game}\\")] {
+    for explicit_path in [
+        plain_game.clone(),
+        format!("{plain_game}\\"),
+        format!("{plain_game}\\."),
+    ] {
         let ini = format!("[ADDON]\r\nAddonPath={explicit_path}\r\n");
         fixture.put("ReShade.ini", ini.as_bytes());
         let files = Inventory::read(game).unwrap();
@@ -1351,11 +1569,197 @@ fn loader_checks_both_extensions_custom_roots_and_disabled_targets_read_only() {
 }
 
 #[test]
+fn loader_decodes_only_effective_keys_and_uses_first_scalar_and_all_disabled_entries() {
+    let fixture = Fixture::new();
+    let game = fixture._cleanup.0.join("Games,East").join("仁王三");
+    fs::create_dir_all(&game).unwrap();
+    let path = game.to_string_lossy().replace(',', ",,");
+    assert_eq!(
+        expand_base(
+            "Games%%East/%NIOH3_FIXTURE:plugins%",
+            LoaderSetting::BasePath
+        )
+        .unwrap(),
+        "Games%East/plugins"
+    );
+    let parsed =
+        parse_ini(b"[ADDON]\nAddonPath=D:\\Games,,East\\Nioh3\nAddonPath=mods,other\n").unwrap();
+    assert_eq!(
+        parsed.addon,
+        [
+            br"D:\Games,East\Nioh3".to_vec(),
+            b"mods".to_vec(),
+            b"other".to_vec()
+        ]
+    );
+    for bom in ["", "\u{feff}"] {
+        let mut ini = format!("{bom}[GENERAL]\nName=").into_bytes();
+        ini.extend_from_slice(b"\xce\xd2\xb5\xc4\r\n[ADDON]\nOpaque=\xce\xd2\xb5\xc4\n\xff=bad\n");
+        ini.extend_from_slice(b"// AddonPath=mods\n/ ignored\n;DisabledAddons=RenoDX for Nioh 3 SDR\n#comment\nBare\nAddonPath\nAddonPath=\n");
+        ini.extend_from_slice(format!("AddonPath={path}\\.\r\nAddonPath=mods\n").as_bytes());
+        ini.extend_from_slice(b"DisabledAddons=Other,,Name,Other@x.addon\nDisabledAddons=RenoDX for Nioh 3 SDR@old.addon64\n");
+        ini.extend_from_slice(
+            b"DisabledAddons=renodx-nioh3-sdr.addon64,Name@RENODX-NIOH3-SDR.ADDON64\n",
+        );
+        fs::write(game.join("ReShade.ini"), &ini).unwrap();
+        let result = loader_with_override(&game, None);
+        assert_eq!(result.conflict, None, "{result:?}");
+        assert_eq!(result.addon_id, Some(directory_identity(&game).unwrap()));
+        assert_eq!(fs::read(game.join("ReShade.ini")).unwrap(), ini);
+        ini.extend_from_slice(
+            b"DisabledAddons=Other,RenoDX for Nioh 3 SDR@renodx-nioh3-sdr.addon64\n",
+        );
+        fs::write(game.join("ReShade.ini"), ini).unwrap();
+        let result = loader_with_override(&game, None);
+        assert_eq!(result.conflict, Some(LoaderConflict::Disabled));
+        assert_eq!(result.setting, Some(LoaderSetting::DisabledAddons));
+    }
+}
+
+#[test]
+fn loader_reports_the_exact_undecodable_setting_and_honors_case() {
+    let fixture = Fixture::new();
+    let game = &fixture.store.game;
+    for (bytes, setting, field) in [
+        (
+            &b"[INSTALL]\nBasePath=\xff"[..],
+            LoaderSetting::BasePath,
+            "base_path",
+        ),
+        (
+            &b"[ADDON]\nAddonPath=\xff"[..],
+            LoaderSetting::AddonPath,
+            "addon_path",
+        ),
+        (
+            &b"[ADDON]\nDisabledAddons=\xff"[..],
+            LoaderSetting::DisabledAddons,
+            "disabled_addons",
+        ),
+        (
+            &b"\xff\xfe[\0A\0"[..],
+            LoaderSetting::ReShadeIni,
+            "reshade_ini",
+        ),
+    ] {
+        fixture.put("ReShade.ini", bytes);
+        let loader = loader_with_override(game, None);
+        assert_eq!(loader.conflict, Some(LoaderConflict::InvalidConfig));
+        assert_eq!(loader.setting, Some(setting));
+        assert_eq!(json!(loader.setting), field);
+    }
+    fixture.put(
+        "ReShade.ini",
+        b"[aDdOn]\nAddonPath=external\n[ADDON]\naddonpath=external\n",
+    );
+    assert_eq!(loader_with_override(game, None).conflict, None);
+}
+
+#[test]
+fn loader_resolves_existing_base_before_environment_and_binds_redirected_ini_and_directory() {
+    let fixture = Fixture::new();
+    let game = &fixture.store.game;
+    let base = fixture._cleanup.0.join("external");
+    let plugins = base.join("plugins");
+    fs::create_dir_all(&plugins).unwrap();
+    let second = base.join("ReShade.ini");
+    fs::write(&second, b"[ADDON]\nAddonPath=plugins\n").unwrap();
+    fs::write(plugins.join("external.addon"), b"leave alone").unwrap();
+    fixture.put(
+        "ReShade.ini",
+        b"[INSTALL]\nBasePath=../external\n[ADDON]\nAddonPath=.\n",
+    );
+    let files = Inventory::read(game).unwrap();
+    assert!(files.others.is_empty());
+    assert_eq!(files.loader.setting, Some(LoaderSetting::BasePath));
+    assert_eq!(files.loader.conflict, Some(LoaderConflict::CustomPath));
+    assert_eq!(
+        files.loader.base_id,
+        Some(directory_identity(&base).unwrap())
+    );
+    assert_eq!(
+        files.loader.addon_id,
+        Some(directory_identity(&plugins).unwrap())
+    );
+    assert_eq!(files.loader.addon_path.as_deref(), Some("plugins"));
+    assert_eq!(
+        files.consent(&InstallOptions::default()).unwrap_err(),
+        "VISUAL_LOADER_CONFLICT"
+    );
+    let target = test_target(&fixture.store);
+    let before = token(&target, &fixture.store, &files).unwrap();
+    fs::write(&second, b"[ADDON]\nAddonPath=plugins\n// changed\n").unwrap();
+    let changed = Inventory::read(game).unwrap();
+    assert_ne!(files.loader.global_revision, changed.loader.global_revision);
+    assert_ne!(before, token(&target, &fixture.store, &changed).unwrap());
+    assert_eq!(
+        fs::read(plugins.join("external.addon")).unwrap(),
+        b"leave alone"
+    );
+
+    fixture.put(
+        "ReShade.ini",
+        b"[INSTALL]\nBasePath=.\\\n[ADDON]\nAddonPath=.\n",
+    );
+    let same = loader_with_override(game, Some(base.as_os_str()));
+    assert_eq!(same.conflict, None);
+    assert_eq!(same.base_id, same.addon_id);
+    let inspected = Inventory::read(game).unwrap();
+    fixture.put("ReShade.ini", b"[INSTALL]\nBasePath=missing-directory\n");
+    assert!(inspected.guard(game, true, true, true).is_err());
+    let redirected = loader_with_override(game, Some(base.as_os_str()));
+    assert_eq!(redirected.setting, Some(LoaderSetting::BasePathOverride));
+    assert_eq!(json!(redirected.setting), "base_path_override");
+    assert_eq!(
+        redirected.addon_id,
+        Some(directory_identity(&plugins).unwrap())
+    );
+    let local = loader_with_override(game, Some(game.as_os_str()));
+    assert_eq!(local.conflict, None);
+    assert_ne!(redirected.override_digest, local.override_digest);
+    let equivalent = loader_with_override(game, Some(std::ffi::OsStr::new(".")));
+    assert_eq!(local.base_id, equivalent.base_id);
+    assert_ne!(local.override_digest, equivalent.override_digest);
+    let absent = loader_with_override(game, Some(std::ffi::OsStr::new("missing")));
+    assert_eq!(absent.conflict, None);
+    let before = Inventory::read(game).unwrap();
+    fs::create_dir(game.join("missing-directory")).unwrap();
+    assert_eq!(
+        before.guard(game, false, false, false).unwrap_err(),
+        "VISUAL_FILES_CHANGED"
+    );
+}
+
+#[test]
+fn loader_conflicts_do_not_block_local_settings_or_verified_uninstall() {
+    let fixture = Fixture::new();
+    let game = &fixture.store.game;
+    fixture
+        .store
+        .apply(vec![simple_plan(DXGI, b"owned")], false, &|| Ok(()))
+        .unwrap();
+    fixture.put("ReShade.ini", b"[ADDON]\nAddonPath=mods\n");
+    let files = Inventory::read(game).unwrap();
+    assert_eq!(files.loader.setting, Some(LoaderSetting::AddonPath));
+    assert!(files.consent(&InstallOptions::default()).is_err());
+    let off = settings::Settings::preset(settings::Preset::Off);
+    settings::save_checked(game, &off, &files.settings, false).unwrap();
+    fixture.store.uninstall(&|| Ok(())).unwrap();
+    assert_eq!(settings::load(game).unwrap(), Some(off));
+    assert!(fixture.get(DXGI).is_none());
+    assert_eq!(
+        fixture.get("ReShade.ini").unwrap(),
+        b"[ADDON]\nAddonPath=mods\n"
+    );
+}
+
+#[test]
 fn preinstall_tuning_reinstall_and_stale_settings_preserve_the_last_edit() {
     let fixture = Fixture::new();
     let game = &fixture.store.game;
     let off = settings::Settings::preset(settings::Preset::Off);
     let empty = settings::inspect(game);
+    assert!(empty.reset_supported());
     settings::save(game, &off).unwrap();
     assert_eq!(
         settings::initialize(game, &empty).unwrap_err(),
@@ -1397,6 +1801,7 @@ fn explicit_reset_quarantines_invalid_and_oversized_settings_and_refuses_unreada
         fixture.put(settings::NAME, &bytes);
         let probe = settings::inspect(game);
         assert_eq!(probe.status, status);
+        assert!(probe.reset_supported());
         assert!(settings::initialize(game, &probe).is_err());
         assert!(settings::save_checked(game, &one, &probe, false).is_err());
         assert_eq!(fixture.get(settings::NAME).unwrap(), bytes);
@@ -1405,14 +1810,89 @@ fn explicit_reset_quarantines_invalid_and_oversized_settings_and_refuses_unreada
             .file_name()
             .to_string_lossy()
             .ends_with(".bak")
-            && fs::read(e.path()).unwrap() == bytes));
+            && fs::read(e.path()).unwrap() == bytes
+            && revision(&e.path(), FILE_LIMIT).unwrap() == probe.revision));
     }
     fs::remove_file(game.join(settings::NAME)).unwrap();
     fs::create_dir(game.join(settings::NAME)).unwrap();
     let unreadable = settings::inspect(game);
     assert_eq!(unreadable.status, settings::Status::Unreadable);
+    assert!(!unreadable.reset_supported());
     assert!(settings::save_checked(game, &one, &unreadable, true).is_err());
     assert!(game.join(settings::NAME).is_dir());
+}
+
+#[test]
+fn oversized_settings_without_a_revision_never_offer_reset() {
+    let fixture = Fixture::new();
+    let game = &fixture.store.game;
+    let file = File::create_new(game.join(settings::NAME)).unwrap();
+    file.set_len(FILE_LIMIT + 1).unwrap();
+    drop(file);
+    let probe = settings::inspect(game);
+    assert_eq!(probe.status, settings::Status::Oversized);
+    assert!(probe.revision.is_none());
+    assert!(!probe.reset_supported());
+    assert_eq!(
+        settings::save_checked(game, &probe.displayed(), &probe, true).unwrap_err(),
+        "VISUAL_SETTINGS_INVALID"
+    );
+    assert_eq!(
+        fs::metadata(game.join(settings::NAME)).unwrap().len(),
+        FILE_LIMIT + 1
+    );
+    assert_eq!(fs::read_dir(game).unwrap().count(), 1);
+}
+
+#[test]
+fn settings_publication_keeps_an_active_revision_before_and_after_replacement() {
+    let fixture = Fixture::new();
+    let game = &fixture.store.game;
+    let one = settings::Settings::preset(settings::Preset::One);
+    let off = settings::Settings::preset(settings::Preset::Off);
+    let path = game.join(settings::NAME);
+    let backup = game.join("fixture.bak");
+    let temp = game.join("fixture.tmp");
+    settings::save(game, &one).unwrap();
+    let old = settings::inspect(game).revision.unwrap();
+    fs::write(&temp, serde_json::to_vec_pretty(&off).unwrap()).unwrap();
+    let staged = revision(&temp, FILE_LIMIT).unwrap().unwrap();
+    // Abrupt stop before the syscall or an existing backup must leave the
+    // original visible. In particular no first move may vacate the path.
+    fs::write(&backup, b"unrelated").unwrap();
+    assert_eq!(
+        settings::replace_existing(&path, &temp, &backup, &old, &staged).unwrap_err(),
+        "VISUAL_FILES_CHANGED"
+    );
+    assert_eq!(revision(&path, FILE_LIMIT).unwrap().as_ref(), Some(&old));
+    assert_eq!(fs::read(&backup).unwrap(), b"unrelated");
+    fs::remove_file(&backup).unwrap();
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        let deny_delete = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&path)
+            .unwrap();
+        assert!(settings::replace_existing(&path, &temp, &backup, &old, &staged).is_err());
+        drop(deny_delete);
+        assert_eq!(revision(&path, FILE_LIMIT).unwrap().as_ref(), Some(&old));
+        assert_eq!(revision(&temp, FILE_LIMIT).unwrap().as_ref(), Some(&staged));
+    }
+
+    settings::replace_existing(&path, &temp, &backup, &old, &staged).unwrap();
+    // Model a stop immediately after replacement, before backup disposal.
+    assert_eq!(settings::load(game).unwrap(), Some(off));
+    assert_eq!(revision(&path, FILE_LIMIT).unwrap(), Some(staged));
+    assert_eq!(revision(&backup, FILE_LIMIT).unwrap(), Some(old));
+    assert!(!temp.exists());
+    settings::save(game, &one).unwrap();
+    assert_eq!(settings::load(game).unwrap(), Some(one));
+    assert_eq!(fs::read_dir(game).unwrap().count(), 2);
+    assert!(backup.is_file());
 }
 
 #[test]
@@ -1420,17 +1900,12 @@ fn committed_install_retains_restore_when_settings_or_refresh_fails() {
     let fixture = Fixture::new();
     let store = &fixture.store;
     let game = &store.game;
+    // Inject an unreadable settings path before inspection so the final
+    // pre-commit guard stays stable while post-commit initialization fails.
+    fs::create_dir(game.join(settings::NAME)).unwrap();
     let files = Inventory::read(game).unwrap();
     let plans = vec![simple_plan(DXGI, b"proxy")];
-    let count = std::cell::Cell::new(0);
-    let after_guard = || {
-        count.set(count.get() + 1);
-        if count.get() == 3 {
-            fs::create_dir(game.join(settings::NAME)).unwrap();
-        }
-        Ok(())
-    };
-    let receipt = commit_install(store, &files, plans, true, &after_guard).unwrap();
+    let receipt = commit_install(store, &files, plans, true, &|| Ok(())).unwrap();
     assert!(receipt.settings_pending && store.receipt().unwrap().settings_pending);
     let id = store.active().unwrap().unwrap().id;
     let partial = committed(receipt.clone(), Ok(json!({"inspection_token":"ready"})));
@@ -1534,6 +2009,119 @@ fn interrupted_install(fixture: &Fixture, cut: u32) {
         RUNNING
     );
     assert!(fixture.store.pending().unwrap());
+}
+
+#[cfg(windows)]
+#[test]
+fn restart_with_locked_unrelated_addon_allows_partial_recovery_and_bound_retry() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let fixture = Fixture::new();
+    interrupted_install(&fixture, 4);
+    let game = fixture.store.game.clone();
+    fixture.put("unrelated.addon", b"external");
+    let locked = OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(game.join("unrelated.addon"))
+        .unwrap();
+    fs::rename(game.join(ADDON), game.join("displaced.bin")).unwrap();
+    fixture.put(ADDON, b"another writer");
+    let Fixture {
+        store,
+        _cleanup: cleanup,
+    } = fixture;
+    drop(store);
+    let reopened = Store::open(game.clone(), &cleanup.0).unwrap();
+    let target = test_target(&reopened);
+    assert!(Inventory::read(&game).is_err());
+    let view = pending_inspection(&reopened, &target, None, false).unwrap();
+    assert_eq!(view["recovery_only"], true);
+    assert_eq!(view["pending_recovery"], true);
+    assert_eq!(
+        view["recovery_blocked_files"],
+        json!([ADDON, "unrelated.addon"])
+    );
+    let supplied = view["inspection_token"].as_str();
+    let mut different = target.clone();
+    different.executable_id = FileId("1".repeat(48));
+    assert_eq!(
+        recover_checked(&reopened, &different, supplied, &|| Ok(())).unwrap_err(),
+        "VISUAL_FILES_CHANGED"
+    );
+    assert_eq!(
+        recover_checked(&reopened, &target, supplied, &|| Err(invalid(RUNNING))).unwrap_err(),
+        RUNNING
+    );
+    assert!(game.join(DXGI).exists());
+    assert_eq!(
+        recover_checked(&reopened, &target, supplied, &|| Ok(())).unwrap_err(),
+        "VISUAL_RECOVERY_REQUIRED"
+    );
+    assert!(!game.join(DXGI).exists());
+    assert_eq!(fs::read(game.join(ADDON)).unwrap(), b"another writer");
+    let retry = pending_inspection(&reopened, &target, None, false).unwrap();
+    assert_ne!(retry["inspection_token"], view["inspection_token"]);
+    assert_eq!(
+        recover_checked(&reopened, &target, supplied, &|| Ok(())).unwrap_err(),
+        "VISUAL_FILES_CHANGED"
+    );
+    drop(locked);
+    fs::rename(game.join(ADDON), game.join("external.bin")).unwrap();
+    fs::rename(game.join("displaced.bin"), game.join(ADDON)).unwrap();
+    let receipt = recover_checked(
+        &reopened,
+        &target,
+        retry["inspection_token"].as_str(),
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert!(!receipt.pending_recovery);
+    assert!(!game.join(ADDON).exists());
+    assert_eq!(
+        fs::read(game.join("external.bin")).unwrap(),
+        b"another writer"
+    );
+    assert_eq!(fs::read(game.join("unrelated.addon")).unwrap(), b"external");
+}
+
+#[test]
+fn recovery_limited_inventory_is_not_install_authority_and_does_not_gate_rollback() {
+    let fixture = Fixture::new();
+    interrupted_install(&fixture, 4);
+    let store = &fixture.store;
+    let target = test_target(store);
+    let full = Inventory::read(&store.game).unwrap();
+    let ordinary = token(&target, store, &full).unwrap();
+    for i in 0..=transaction::MAX_FILES {
+        fixture.put(&format!("extra-{i}.addon"), b"unchanged");
+    }
+    assert_eq!(
+        Inventory::read(&store.game).err().unwrap(),
+        "VISUAL_FILE_INVALID"
+    );
+    let view = pending_inspection(store, &target, None, false).unwrap();
+    assert_eq!(view["recovery_only"], true);
+    assert_eq!(view["pending_recovery"], true);
+    assert!(!view["recovery_blocked_files"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let binding = view["inspection_token"].as_str();
+    assert_eq!(
+        verify_token(binding, &ordinary).unwrap_err(),
+        "VISUAL_FILES_CHANGED"
+    );
+    assert_eq!(
+        store
+            .apply(vec![simple_plan("new.addon", b"no")], false, &|| Ok(()))
+            .unwrap_err(),
+        "VISUAL_RECOVERY_REQUIRED"
+    );
+    let receipt = recover_checked(store, &target, binding, &|| Ok(())).unwrap();
+    assert!(!receipt.pending_recovery);
+    assert!(fixture.get(DXGI).is_none());
+    assert!(fixture.get(ADDON).is_none());
+    assert_eq!(fixture.get("extra-0.addon").unwrap(), b"unchanged");
 }
 
 #[test]
@@ -1673,7 +2261,41 @@ fn pending_rejects_legacy_unbound_records_cross_target_history_and_duplicate_nam
 }
 
 #[test]
-fn profile_pointer_keeps_restore_bound_across_data_root_changes() {
+fn legacy_pending_is_guidance_only_and_never_adopted_on_reopen() {
+    let fixture = Fixture::new();
+    fixture.put(DXGI, b"unattributed");
+    let old = json!({"active_backup":null,"pending":{
+        "id":"20261225T120000000-0123456789abcdef0123456789abcdef",
+        "changes":[{"name":DXGI,"before":null,"after":null}]
+    }});
+    put_state(&fixture, &old);
+    let path = state_path(&fixture);
+    let Fixture {
+        store,
+        _cleanup: cleanup,
+    } = fixture;
+    let game = store.game.clone();
+    drop(store);
+    let reopened = Store::open(game.clone(), &cleanup.0).unwrap();
+    let target = test_target(&reopened);
+    let view = pending_inspection(&reopened, &target, None, false).unwrap();
+    assert_eq!(view["legacy_pending_unbound"], true);
+    assert_eq!(view["pending_recovery"], true);
+    assert_eq!(view["inspection_token"], "unavailable");
+    assert!(!path.with_extension("owner.json").exists());
+    assert_eq!(
+        recover_checked(&reopened, &target, None, &|| Ok(())).unwrap_err(),
+        "VISUAL_RECOVERY_REQUIRED"
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap(),
+        old
+    );
+    assert_eq!(fs::read(game.join(DXGI)).unwrap(), b"unattributed");
+}
+
+#[test]
+fn profile_pointer_keeps_active_restore_bound_and_retires_after_verified_uninstall() {
     let fixture = Fixture::new();
     let Fixture {
         store,
@@ -1689,6 +2311,11 @@ fn profile_pointer_keeps_restore_bound_across_data_root_changes() {
         .apply(vec![simple_plan(DXGI, b"managed")], false, &|| Ok(()))
         .unwrap();
     drop(first);
+    let offline = cleanup.0.join("unavailable");
+    fs::rename(&a, &offline).unwrap();
+    assert!(Store::open_profile(game.clone(), &profile, &b).is_err());
+    assert!(!b.join("visual-addon").exists());
+    fs::rename(&offline, &a).unwrap();
     let second = Store::open_profile(game.clone(), &profile, &b).unwrap();
     assert_eq!(
         second.receipt().unwrap().active_backup,
@@ -1697,9 +2324,55 @@ fn profile_pointer_keeps_restore_bound_across_data_root_changes() {
     second.uninstall(&|| Ok(())).unwrap();
     assert!(!game.join(DXGI).exists());
     drop(second);
-    fs::rename(&a, cleanup.0.join("unavailable")).unwrap();
-    assert!(Store::open_profile(game, &profile, &b).is_err());
-    assert!(!b.join("visual-addon").exists());
+    fs::rename(&a, &offline).unwrap();
+    let rebound = Store::open_profile(game.clone(), &profile, &b).unwrap();
+    assert!(rebound.active().unwrap().is_none());
+    drop(rebound);
+    fs::rename(&game, cleanup.0.join("old-game")).unwrap();
+    fs::create_dir(&game).unwrap();
+    let recreated = Store::open_profile(game.clone(), &profile, &b).unwrap();
+    let huge = File::create_new(game.join("oversized.addon")).unwrap();
+    huge.set_len(FILE_LIMIT + 1).unwrap();
+    drop(huge);
+    assert!(recreated
+        .apply(vec![simple_plan(DXGI, b"new")], false, &|| Ok(()))
+        .is_err());
+    assert!(!game.join(DXGI).exists());
+    fs::remove_file(game.join("oversized.addon")).unwrap();
+    let installed = recreated
+        .apply(vec![simple_plan(DXGI, b"new")], false, &|| Ok(()))
+        .unwrap();
+    assert!(installed.active_backup.is_some());
+    drop(recreated);
+    let last = Store::open_profile(game.clone(), &profile, &a).unwrap();
+    assert_eq!(
+        last.receipt().unwrap().active_backup,
+        installed.active_backup
+    );
+    last.uninstall(&|| Ok(())).unwrap();
+    assert!(!game.join(DXGI).exists());
+}
+
+#[test]
+fn interrupted_uninstall_cleanup_must_finish_before_retirement() {
+    let fixture = Fixture::new();
+    let store = &fixture.store;
+    store
+        .apply(vec![simple_plan(DXGI, b"owned")], false, &|| Ok(()))
+        .unwrap();
+    // staging, pending, intent, applied, commit, then cleanup.
+    store.fail_state_write.set(Some(5));
+    let receipt = store.uninstall(&|| Ok(())).unwrap();
+    assert!(receipt.pending_recovery);
+    let owner = state_path(&fixture).with_extension("owner.json");
+    let ownership = || {
+        serde_json::from_slice::<Value>(&fs::read(&owner).unwrap()).unwrap()["ownership"].clone()
+    };
+    assert_eq!(ownership(), "Bound");
+    store.recover(&|| Ok(())).unwrap();
+    assert_eq!(ownership(), "Retired");
+    assert_eq!(state_value(&fixture)["ownership"], "Retired");
+    assert!(!store.pending().unwrap());
 }
 
 #[test]
@@ -1920,7 +2593,7 @@ fn sfx_rejects_physical_duplicate_names_before_zip_index_consolidation() {
         assert_eq!(
             install_source::extract_reshade64_from_sfx(&sfx, "ReShade64.dll", &digest(&dll))
                 .unwrap_err(),
-            "VISUAL_RESHADE_ARCHIVE_INVALID"
+            "VISUAL_DOWNLOAD_INVALID"
         );
     }
 }
@@ -1980,6 +2653,8 @@ fn hdr_xml_validates_complete_path_attributes_comments_and_encoding() {
         "<settings><!-- <HDR>ON</HDR> --></settings>",
         "<settings><![CDATA[<HDR>ON</HDR>]]></settings>",
         "<settings><HDR><![CDATA[ON]]></HDR></settings>",
+        "<settings><HDR>OFF<![CDATA[ON]]></HDR></settings>",
+        "<settings><HDR><![CDATA[OFF]]>ON</HDR></settings>",
         "<settings><HDR>ON</HDR>",
         "<settings><HDR>ON</HDR></settings><x/>",
         "<settings><other><HDR>ON</HDR></other></settings>",
@@ -2161,6 +2836,55 @@ fn final_process_check_cannot_publish_ownership_of_a_swapped_file() {
     assert!(fixture.store.active().unwrap().is_none());
     assert_eq!(fixture.get(DXGI).unwrap(), b"same");
     assert_eq!(fixture.get("installed.bin").unwrap(), b"same");
+}
+
+#[test]
+fn interrupted_idle_cleanup_discards_only_verified_partial_scratch_without_touching_backup() {
+    let fixture = Fixture::new();
+    let store = &fixture.store;
+    let id = "20261225T120000000-0123456789abcdef0123456789abcdef";
+    let incoming = "20261225T120000000-1123456789abcdef0123456789abcdef";
+    let backup = fixture
+        ._cleanup
+        .0
+        .join("visual-addon/backups")
+        .join(incoming);
+    fs::create_dir_all(&backup).unwrap();
+    let owned = format!(".nioh3-{id}-0.tmp");
+    let external = format!(".nioh3-{id}-1.tmp");
+    let unknown = format!(".nioh3-{id}-2.tmp");
+    fixture.put(&owned, b"sta");
+    fixture.put(&external, b"foreign");
+    fixture.put(&unknown, b"sta");
+    let record = |name: &str, file: &str| {
+        fs::write(backup.join(name), b"staged payload").unwrap();
+        let identity = revision(&store.game.join(file), FILE_LIMIT)
+            .unwrap()
+            .unwrap()
+            .id;
+        json!({"name":name,"before":null,"after":{
+            "backup":incoming,"sha256":digest(b"staged payload"),"identity":identity
+        }})
+    };
+    let stage = json!({
+        "id":id,"incoming":incoming,"game_dir":store.game,"directory":store.directory,
+        "changes":[record(DXGI, &owned),record(ADDON, &external)]
+    });
+    put_state(
+        &fixture,
+        &json!({"active_backup":null,"pending":null,"staging":stage}),
+    );
+    store.fail_state_write.set(Some(0));
+    assert!(store.recover(&|| Ok(())).is_err());
+    assert_eq!(fixture.get(&owned).unwrap(), b"sta");
+    assert_eq!(state_value(&fixture)["staging"], stage);
+    store.recover(&|| Ok(())).unwrap();
+    assert!(!store.pending().unwrap());
+    assert!(fixture.get(&owned).is_none());
+    assert_eq!(fixture.get(&external).unwrap(), b"foreign");
+    assert_eq!(fixture.get(&unknown).unwrap(), b"sta");
+    assert_eq!(fs::read(backup.join(DXGI)).unwrap(), b"staged payload");
+    assert_eq!(fs::read(backup.join(ADDON)).unwrap(), b"staged payload");
 }
 
 #[test]

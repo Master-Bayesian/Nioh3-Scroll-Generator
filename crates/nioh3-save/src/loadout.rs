@@ -1024,15 +1024,114 @@ pub fn validate_hell_destinations(indices: &[u16]) -> WriteResult<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The save crate is a dependency of the PC adapter. Authenticate its three
+/// headerless table slices before trusting *any* caller-supplied destinations.
+/// Pins and row semantics match Resources::materialize, item_fits_slot_and_style
+/// and hell_skill_binding_map (archive 03, ordinals 282, 351 and 1329).
+pub struct VerifiedEquipTables<'a> {
+    items: &'a [[u8; 416]],
+    skills: &'a [[u8; 196]],
+    commands: &'a [[u8; 20]],
+}
+
+impl<'a> VerifiedEquipTables<'a> {
+    pub fn from_installed_rows(
+        items: &'a [[u8; 416]],
+        skills: &'a [[u8; 196]],
+        commands: &'a [[u8; 20]],
+    ) -> WriteResult<Self> {
+        fn digest<const N: usize>(rows: &[[u8; N]]) -> String {
+            use sha2::{Digest, Sha256};
+            let mut hash = Sha256::new();
+            hash.update([0, 34, 4, 32]);
+            hash.update((rows.len() as u32).to_le_bytes());
+            hash.update(rows.as_flattened());
+            format!("{:x}", hash.finalize())
+        }
+        // Both supported item tables have the same schema. The skill and
+        // command tables are byte-identical across these PC releases.
+        if items.len() != 3785
+            || skills.len() != 1191
+            || commands.len() != 78
+            || !matches!(
+                digest(items).as_str(),
+                "b2ec71979b9df3bc4914a58d323b29d8b4a4ac0cecf04e5cf54111c3e940d6db"
+                    | "fe0769e66fe9d669a926b3d74d786dacfd4db8fe63610eeec4b46069bdc14be2"
+            )
+            || digest(skills) != "945eca33a27290b8ad60f937d5092f32a2779603c43dd55137e1c297b8411a10"
+            || digest(commands)
+                != "4f4fcede424f01cd67eb3667fa22da2f78df2ec4fc11d2a2e6bca895085bddaa"
+        {
+            return Err(WriteError::EquipIncompatible);
+        }
+        Ok(Self {
+            items,
+            skills,
+            commands,
+        })
+    }
+
+    fn fits(&self, id: u16, position: usize) -> bool {
+        let Some(item) = self.items.iter().find(|row| s(*row, 338) == id) else {
+            return false;
+        };
+        if matches!(position, 10 | 21) {
+            return item[0x182] == 0x12 && UserLayout::Pc30001.difficulty(id).is_some();
+        }
+        let style = if position < 11 { 0x800 } else { 0x1000 };
+        if u(item, 0xb0) & style == 0 {
+            return false;
+        }
+        match position % 11 {
+            0 | 1 => item[0x182] == 1 && u(item, 0x58) != 0,
+            2 => item[0x182] == 2 && u(item, 0x5c) != 0,
+            slot @ 3..=9 => {
+                const ARMOR_OR_ACCESSORY: [u32; 7] =
+                    [0xdf9, 0x2b2f, 0x7b7, 0x403b, 0x9a9, 0x2d32, 0x2d32];
+                item[0x182] == 3 && u(item, 0x60) == ARMOR_OR_ACCESSORY[slot - 3]
+            }
+            _ => false,
+        }
+    }
+
+    fn destinations(&self, skill: u16) -> Option<Vec<u16>> {
+        self.skills.iter().rev().find_map(|row| {
+            let command = s(row, 0x2c);
+            let weapon = u16::from(row[0xac]);
+            let stances = &row[0xba..0xbe];
+            if skill == 0
+                || s(row, 0x18) != skill
+                || !(1..0x40).contains(&command)
+                || weapon > 0x16
+                || stances.iter().all(|&v| v == 0)
+            {
+                return None;
+            }
+            let entry = self
+                .commands
+                .iter()
+                .rfind(|r| u(*r, 0x10) == u32::from(command))?;
+            let base = ((weapon << 6) + command) * 4;
+            Some(
+                (0..4u16)
+                    .filter(|&i| entry[0x0c] & 1 != 0 || stances[usize::from(i)] != 0)
+                    .map(|i| base + i)
+                    .collect(),
+            )
+        })
+    }
+}
+
+/// Only the verified constructor below can issue an in-memory replay plan.
+/// Deserialization would bypass the resource and slot checks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LoadoutEquipWritePlan {
-    pub expected_plaintext_sha256: String,
-    pub equipment_positions: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT],
+    expected_plaintext_sha256: String,
+    equipment_positions: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT],
     /// Pre-verified `0xBAD30588` binding index map (`hell_skill -> indices in 0..5888`)
     /// derived from `ord 351` + `ord 1329` for unmastered Hell weapons equipped by this plan.
-    #[serde(default)]
-    pub hell_skill_bindings: BTreeMap<u16, Vec<u16>>,
-    pub expected_output_plaintext_sha256: String,
+    hell_skill_bindings: BTreeMap<u16, Vec<u16>>,
+    expected_output_plaintext_sha256: String,
 }
 
 impl LoadoutEquipWritePlan {
@@ -1105,7 +1204,7 @@ pub fn apply_loadout_equip(
     plan: &LoadoutEquipWritePlan,
 ) -> WriteResult<EquipWriteOutcome> {
     plan.validate_frozen()?;
-    let outcome = build_equip_output(plain, plan)?;
+    let outcome = build_equip_output(plain, plan, None)?;
     if !outcome
         .plaintext_sha256
         .eq_ignore_ascii_case(&plan.expected_output_plaintext_sha256)
@@ -1119,6 +1218,7 @@ pub fn apply_loadout_equip(
 fn build_equip_output(
     plain: &[u8],
     plan: &LoadoutEquipWritePlan,
+    tables: Option<&VerifiedEquipTables<'_>>,
 ) -> WriteResult<EquipWriteOutcome> {
     if plain.len() != USER_SAVE_BYTES {
         return Err(WriteError::Layout);
@@ -1231,6 +1331,9 @@ fn build_equip_output(
         if !payload.preset_eligible(role) {
             return Err(WriteError::MissingItems);
         }
+        if tables.is_some_and(|catalog| !catalog.fits(payload.id(), pos)) {
+            return Err(WriteError::EquipIncompatible);
+        }
         new_equipment[style][code] = r.slot_index as u32;
     }
 
@@ -1341,6 +1444,14 @@ fn build_equip_output(
             if let Some(new_sk) =
                 unmastered_hell_skill(plain, &held_range, new_idx, &learned_skills)?
             {
+                if let Some(catalog) = tables {
+                    let expected = catalog
+                        .destinations(new_sk)
+                        .ok_or(WriteError::EquipIncompatible)?;
+                    if plan.hell_skill_bindings.get(&new_sk) != Some(&expected) {
+                        return Err(WriteError::EquipIncompatible);
+                    }
+                }
                 target_skills.insert(new_sk);
                 if new_idx != old_row[code] || unbound_skills.contains(&new_sk) {
                     let indices = plan
@@ -1427,14 +1538,33 @@ fn build_equip_output(
     })
 }
 
-/// Pure in-memory dry-run of [`apply_loadout_equip`] that freezes
-/// `expected_output_plaintext_sha256` for atomic commit replay.
+/// Authenticate all selected slots and the complete, possibly sparse stance
+/// set for every unmastered skill before freezing the output digest.
 pub fn prepare_loadout_equip(
+    plain: &[u8],
+    equipment_positions: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT],
+    hell_skill_bindings: BTreeMap<u16, Vec<u16>>,
+    tables: &VerifiedEquipTables<'_>,
+) -> WriteResult<(LoadoutEquipWritePlan, EquipWritePreview)> {
+    let mut plan = LoadoutEquipWritePlan {
+        expected_plaintext_sha256: crate::sha256_hex(plain),
+        equipment_positions,
+        hell_skill_bindings,
+        expected_output_plaintext_sha256: String::new(),
+    };
+    plan.validate_bindings()?;
+    let outcome = build_equip_output(plain, &plan, Some(tables))?;
+    plan.expected_output_plaintext_sha256 = outcome.plaintext_sha256;
+    Ok((plan, outcome.preview))
+}
+
+#[cfg(test)]
+fn prepare_fixture_equip(
     plain: &[u8],
     mut plan: LoadoutEquipWritePlan,
 ) -> WriteResult<(LoadoutEquipWritePlan, EquipWritePreview)> {
     plan.validate_bindings()?;
-    let outcome = build_equip_output(plain, &plan)?;
+    let outcome = build_equip_output(plain, &plan, None)?;
     plan.expected_output_plaintext_sha256 = outcome.plaintext_sha256;
     Ok((plan, outcome.preview))
 }
@@ -2157,7 +2287,7 @@ mod tests {
         positions[10] = Some(make_ref(&base, LocalBank::ScrollMain, 2)?);
         let mut hell_map = BTreeMap::new();
         hell_map.insert(0x99afu16, vec![12u16, 13u16]);
-        let (frozen, preview) = prepare_loadout_equip(
+        let (frozen, preview) = prepare_fixture_equip(
             &base,
             LoadoutEquipWritePlan {
                 expected_plaintext_sha256: crate::sha256_hex(&base),
@@ -2216,7 +2346,7 @@ mod tests {
         let mut pos2: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
         pos2[0] = Some(make_ref(&step1.plaintext, LocalBank::Held, 3)?);
         pos2[10] = Some(make_ref(&step1.plaintext, LocalBank::ScrollMain, 2)?);
-        let (frozen2, prev2) = prepare_loadout_equip(
+        let (frozen2, prev2) = prepare_fixture_equip(
             &step1.plaintext,
             LoadoutEquipWritePlan {
                 expected_plaintext_sha256: step1.plaintext_sha256.clone(),
@@ -2239,7 +2369,7 @@ mod tests {
         let mut pos3: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
         pos3[0] = Some(make_ref(&step2.plaintext, LocalBank::Held, 4)?);
         pos3[10] = Some(make_ref(&step2.plaintext, LocalBank::ScrollMain, 2)?);
-        let (_, prev3) = prepare_loadout_equip(
+        let (_, prev3) = prepare_fixture_equip(
             &step2.plaintext,
             LoadoutEquipWritePlan {
                 expected_plaintext_sha256: step2.plaintext_sha256.clone(),
@@ -2280,7 +2410,7 @@ mod tests {
         let mut st_pos: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
         st_pos[3] = Some(make_ref(&base, LocalBank::Storage, 5)?);
         assert_eq!(
-            prepare_loadout_equip(&base, mk_plan(&base, st_pos)),
+            prepare_fixture_equip(&base, mk_plan(&base, st_pos)),
             Err(WriteError::ItemsInStorage)
         );
 
@@ -2290,7 +2420,7 @@ mod tests {
         dup_pos[0] = Some(w.clone());
         dup_pos[1] = Some(w);
         assert_eq!(
-            prepare_loadout_equip(&base, mk_plan(&base, dup_pos)),
+            prepare_fixture_equip(&base, mk_plan(&base, dup_pos)),
             Err(WriteError::EquipIncompatible)
         );
 
@@ -2298,14 +2428,14 @@ mod tests {
         let mut hell_pos: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
         hell_pos[0] = Some(make_ref(&base, LocalBank::Held, 2)?);
         assert_eq!(
-            prepare_loadout_equip(&base, mk_plan(&base, hell_pos)),
+            prepare_fixture_equip(&base, mk_plan(&base, hell_pos)),
             Err(WriteError::EquipIncompatible)
         );
 
         // 4. No-op (identical to current active empty slots) refused cleanly.
         let empty_pos: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
         assert_eq!(
-            prepare_loadout_equip(&base, mk_plan(&base, empty_pos)),
+            prepare_fixture_equip(&base, mk_plan(&base, empty_pos)),
             Err(WriteError::NoChanges)
         );
 
@@ -2316,16 +2446,77 @@ mod tests {
         let mut sc_pos: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
         sc_pos[10] = Some(make_ref(&unrev, LocalBank::ScrollMain, 2)?);
         assert_eq!(
-            prepare_loadout_equip(&unrev, mk_plan(&unrev, sc_pos)),
+            prepare_fixture_equip(&unrev, mk_plan(&unrev, sc_pos)),
             Err(WriteError::MissingItems)
         );
 
         // 6. Tampered output digest refused with Stale on commit replay.
         let mut ok_pos: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
         ok_pos[0] = Some(make_ref(&base, LocalBank::Held, 0)?);
-        let (mut frozen, _) = prepare_loadout_equip(&base, mk_plan(&base, ok_pos))?;
+        let (mut frozen, _) = prepare_fixture_equip(&base, mk_plan(&base, ok_pos))?;
         frozen.expected_output_plaintext_sha256 = "0".repeat(64);
         assert_eq!(apply_loadout_equip(&base, &frozen), Err(WriteError::Stale));
+        Ok(())
+    }
+
+    #[test]
+    fn equip_freeze_checks_sparse_stances_and_slot_style_against_the_catalog(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let mut plain = synthetic_save_with_fb0387e4()?;
+        let held = UserLayout::Pc30001.equipment(0).ok_or("held")?;
+        let skill = 0x99afu16;
+        plain[held + 0x10..held + 0x12].copy_from_slice(&skill.to_le_bytes());
+        u32_at(&mut plain, held + 0x18, HELL_WEAPON_FLAG | 0x80);
+        patch_user_checksum(&mut plain)?;
+        let selected = make_ref(&plain, LocalBank::Held, 0)?;
+        let mut item = [0u8; 416];
+        item[338..340].copy_from_slice(&selected.item_id.to_le_bytes());
+        item[0x182] = 1;
+        u32_at(&mut item, 0xb0, 0x800);
+        u32_at(&mut item, 0x58, 1);
+        let mut row = [0u8; 196];
+        row[0x18..0x1a].copy_from_slice(&skill.to_le_bytes());
+        row[0x2c] = 3;
+        row[0xba..0xbe].copy_from_slice(&[1, 0, 0, 1]);
+        let mut command = [0u8; 20];
+        u32_at(&mut command, 0x10, 3);
+        // Private test rows cannot mint a catalog through the public API.
+        assert!(VerifiedEquipTables::from_installed_rows(&[item], &[row], &[command]).is_err());
+        let tables = VerifiedEquipTables {
+            items: &[item],
+            skills: &[row],
+            commands: &[command],
+        };
+        let prepare = |position: usize, indices: Vec<u16>| {
+            let mut positions = std::array::from_fn(|_| None);
+            positions[position] = Some(selected.clone());
+            prepare_loadout_equip(
+                &plain,
+                positions,
+                BTreeMap::from([(skill, indices)]),
+                &tables,
+            )
+        };
+        for indices in [vec![12], vec![12, 13], vec![16, 19], vec![12, 13, 14, 15]] {
+            validate_hell_destinations(&indices)?;
+            assert_eq!(prepare(0, indices), Err(WriteError::EquipIncompatible));
+        }
+        for wrong_slot in [2, 11] {
+            assert_eq!(
+                prepare(wrong_slot, vec![12, 15]),
+                Err(WriteError::EquipIncompatible)
+            );
+        }
+        let (verified, preview) = prepare(0, vec![12, 15])?;
+        assert_eq!(preview.hell_bindings_updated, 2);
+        let output = apply_loadout_equip(&plain, &verified)?;
+        let start = equip_layout(&plain, &tag_ranges(&plain)?)?
+            .hell_bindings
+            .start;
+        assert_eq!(
+            [12, 13, 14, 15].map(|i| s(&output.plaintext, start + 2 * i)),
+            [skill, 0, 0, skill]
+        );
         Ok(())
     }
 
@@ -2347,7 +2538,7 @@ mod tests {
             expected_output_plaintext_sha256: String::new(),
         };
         assert_eq!(apply_loadout_equip(&plain, &draft), Err(WriteError::Stale));
-        let (frozen, preview) = prepare_loadout_equip(&plain, draft)?;
+        let (frozen, preview) = prepare_fixture_equip(&plain, draft)?;
         assert_eq!(preview.hell_bindings_updated, 2);
         let output = apply_loadout_equip(&plain, &frozen)?;
         let layout = equip_layout(&plain, &tag_ranges(&plain)?)?;
@@ -2361,7 +2552,7 @@ mod tests {
             let mut changed = frozen.clone();
             changed.hell_skill_bindings.insert(skill, indices);
             assert_eq!(apply_loadout_equip(&plain, &changed), Err(error));
-            assert_eq!(prepare_loadout_equip(&plain, changed), Err(error));
+            assert_eq!(prepare_fixture_equip(&plain, changed), Err(error));
         }
         let mut missing = frozen.clone();
         missing.hell_skill_bindings.clear();
@@ -2391,7 +2582,7 @@ mod tests {
         let ranges = tag_ranges(&plain)?;
         let mut positions = std::array::from_fn(|_| None);
         positions[10] = Some(make_ref(&plain, LocalBank::ScrollMain, 2)?);
-        let (frozen, _) = prepare_loadout_equip(
+        let (frozen, _) = prepare_fixture_equip(
             &plain,
             LoadoutEquipWritePlan {
                 expected_plaintext_sha256: crate::sha256_hex(&plain),
@@ -2427,7 +2618,7 @@ mod tests {
         let mut positions: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
         positions[0] = Some(make_ref(&plain, LocalBank::Held, 0)?);
         positions[10] = Some(make_ref(&plain, LocalBank::ScrollMain, 2)?);
-        let (plan_data, preview) = prepare_loadout_equip(
+        let (plan_data, preview) = prepare_fixture_equip(
             &plain,
             LoadoutEquipWritePlan {
                 expected_plaintext_sha256: crate::sha256_hex(&plain),
@@ -2502,6 +2693,7 @@ mod tests {
         else {
             return Ok(());
         };
+        let mut executed = 0usize;
         for name in ["set1_SAVEDATA.dec", "set2_SAVEDATA.dec"] {
             let path = dir.join(name);
             if !path.is_file() {
@@ -2533,7 +2725,7 @@ mod tests {
             } else {
                 positions[21] = None;
             }
-            let (frozen, preview) = prepare_loadout_equip(
+            let (frozen, preview) = prepare_fixture_equip(
                 &plain,
                 LoadoutEquipWritePlan {
                     expected_plaintext_sha256: crate::sha256_hex(&plain),
@@ -2551,7 +2743,13 @@ mod tests {
                 inspect(&applied.plaintext, SourceSelection::Active).map_err(WriteError::from)?;
             assert_eq!(after.coverage, Coverage::Complete);
             assert_eq!(after.cores, before.cores);
+            executed += 1;
         }
+        eprintln!("loadout decrypted-save round trips executed={executed}");
+        assert!(
+            executed > 0,
+            "NIOH3_TEST_DECRYPTED_SAVES_DIR contains no supported fixtures"
+        );
         Ok(())
     }
 }

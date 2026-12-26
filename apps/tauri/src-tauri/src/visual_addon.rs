@@ -13,11 +13,11 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
-    time::Duration,
+    sync::{Arc, Mutex, OnceLock, Weak},
 };
 use tauri_plugin_dialog::DialogExt;
-use transaction::{Plan, Store};
+use tokio::sync::{watch, Mutex as AsyncMutex, OwnedMutexGuard};
+use transaction::{Plan, Recovery, Store};
 
 const DXGI: &str = "dxgi.dll";
 const ADDON: &str = "renodx-nioh3-sdr.addon64";
@@ -71,7 +71,7 @@ fn changed() -> String {
     invalid("VISUAL_FILES_CHANGED")
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 struct FileId(String);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -236,8 +236,8 @@ fn read_file(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
     Ok(read_versioned(path, limit)?.map(|(_, bytes)| bytes))
 }
 
-// Replacement is reserved for Studio's locked internal metadata. Game files
-// always move without replacement, including rollback and explicit resets.
+// This helper is reserved for Studio's locked internal metadata. Settings
+// have a separate replacement protocol that verifies the displaced object.
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let replace = revision(path, FILE_LIMIT)?.is_some();
     let temp = path.with_file_name(format!(".nioh3-{}.tmp", uuid::Uuid::new_v4()));
@@ -666,148 +666,288 @@ enum LoaderConflict {
     InvalidConfig,
 }
 
-#[derive(Default, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum LoaderSetting {
+    BasePath,
+    BasePathOverride,
+    AddonPath,
+    DisabledAddons,
+    #[serde(rename = "reshade_ini")]
+    ReShadeIni,
+}
+
+#[derive(Default, Debug, PartialEq, Eq, Serialize)]
 struct Loader {
     conflict: Option<LoaderConflict>,
+    setting: Option<LoaderSetting>,
     addon_path: Option<String>,
-    revision: Option<Revision>,
+    local_revision: Option<Revision>,
+    global_revision: Option<Revision>,
+    override_digest: Option<String>,
+    base_id: Option<FileId>,
+    addon_id: Option<FileId>,
 }
 
-fn normalize_dir_for_compare(raw: &str) -> String {
-    let trimmed = raw
-        .trim()
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .unwrap_or(raw.trim());
-    let stripped = trimmed
-        .strip_prefix(r"\\?\")
-        .or_else(|| trimmed.strip_prefix("//?/"))
-        .unwrap_or(trimmed);
-    let normalized = stripped.replace('/', "\\");
-    let trimmed_end = normalized.trim_end_matches('\\');
-    if trimmed_end.is_empty() && !normalized.is_empty() {
-        "\\".into()
-    } else if cfg!(windows) {
-        trimmed_end.to_ascii_lowercase()
-    } else {
-        trimmed_end.to_owned()
-    }
+#[derive(Default)]
+struct Ini {
+    base: Vec<Vec<u8>>,
+    addon: Vec<Vec<u8>>,
+    disabled: Vec<Vec<u8>>,
 }
 
-fn is_same_game_dir(value: &str, game: &Path) -> bool {
-    let candidate = normalize_dir_for_compare(value);
-    if candidate.is_empty() {
-        return false;
-    }
-    let matches_path = |path: &Path| {
-        path.to_str()
-            .is_some_and(|text| normalize_dir_for_compare(text) == candidate)
-    };
-    matches_path(game) || game.canonicalize().is_ok_and(|canon| matches_path(&canon))
-}
-
-fn parse_ini(bytes: &[u8], game: &Path) -> Result<Loader, LoaderConflict> {
+// ReShade 6.9.1 ini_file::load uses byte strings, case-sensitive keys and
+// append-only lists. Bare keys and empty assignments add no elements.
+fn parse_ini(bytes: &[u8]) -> Result<Ini, LoaderSetting> {
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     if bytes.contains(&0) {
-        return Err(LoaderConflict::InvalidConfig);
+        return Err(LoaderSetting::ReShadeIni);
     }
-    let mut loader = Loader::default();
-    let mut in_addon = false;
-    let mut disabled = false;
-    for raw_line in bytes.split(|&b| b == b'\n') {
-        let line = raw_line
-            .strip_suffix(b"\r")
-            .unwrap_or(raw_line)
-            .trim_ascii();
-        if line.is_empty() || matches!(line[0], b';' | b'#') {
+    let mut ini = Ini::default();
+    let mut section: &[u8] = b"";
+    for raw in bytes.split(|&b| b == b'\n') {
+        let line = raw.trim_ascii();
+        if line.is_empty() || matches!(line[0], b'/' | b';' | b'#') {
             continue;
         }
-        if let Some(section) = line.strip_prefix(b"[") {
-            let pos = section
-                .iter()
-                .position(|&b| b == b']')
-                .ok_or(LoaderConflict::InvalidConfig)?;
-            let trailing = section[pos + 1..].trim_ascii();
-            if !trailing.is_empty() && !matches!(trailing[0], b';' | b'#') {
-                return Err(LoaderConflict::InvalidConfig);
+        if line[0] == b'[' {
+            section = line.split(|&b| b == b']').next().unwrap_or_default();
+            while matches!(section.first().copied(), Some(b'[' | b' ' | b'\t')) {
+                section = &section[1..];
             }
-            in_addon = section[..pos].trim_ascii().eq_ignore_ascii_case(b"ADDON");
+            section = section.trim_ascii_end();
             continue;
         }
-        if !in_addon {
+        let Some(equal) = line.iter().position(|&b| b == b'=') else {
+            continue;
+        };
+        let values = match (section, line[..equal].trim_ascii()) {
+            (b"INSTALL", b"BasePath") => &mut ini.base,
+            (b"ADDON", b"AddonPath") => &mut ini.addon,
+            (b"ADDON", b"DisabledAddons") => &mut ini.disabled,
+            _ => continue,
+        };
+        let value = line[equal + 1..].trim_ascii();
+        if value.is_empty() {
             continue;
         }
-        let text = std::str::from_utf8(line).map_err(|_| LoaderConflict::InvalidConfig)?;
-        let (key, raw) = text.split_once('=').ok_or(LoaderConflict::InvalidConfig)?;
-        let value = raw.trim();
-        if key.trim().eq_ignore_ascii_case("AddonPath") {
-            if loader.addon_path.is_some() {
-                return Err(LoaderConflict::InvalidConfig);
+        let mut element = Vec::new();
+        let mut iter = value.iter().copied().peekable();
+        while let Some(byte) = iter.next() {
+            if byte == b',' && iter.next_if_eq(&b',').is_none() {
+                values.push(std::mem::take(&mut element));
+            } else {
+                element.push(byte);
             }
-            loader.addon_path = Some(value.into());
-            // Any custom search root needs review. Do not enumerate or move
-            // files outside the game directory, or rewrite the user's INI.
-            if !matches!(value, "" | "." | ".\\" | "./") && !is_same_game_dir(value, game) {
-                loader.conflict = Some(LoaderConflict::CustomPath);
+        }
+        values.push(element);
+    }
+    Ok(ini)
+}
+
+fn read_ini(dir: &Path, revision: &mut Option<Revision>) -> Result<Ini, LoaderSetting> {
+    match read_versioned(&dir.join("ReShade.ini"), 1024 * 1024) {
+        Ok(None) => Ok(Ini::default()),
+        Ok(Some((rev, bytes))) => {
+            *revision = Some(rev);
+            parse_ini(&bytes)
+        }
+        Err(_) => Err(LoaderSetting::ReShadeIni),
+    }
+}
+
+fn scalar(values: &[Vec<u8>], setting: LoaderSetting) -> Result<Option<&str>, LoaderSetting> {
+    values
+        .first()
+        .map(|bytes| std::str::from_utf8(bytes).map_err(|_| setting))
+        .transpose()
+}
+
+fn loader_path(base: &Path, value: &str) -> PathBuf {
+    #[cfg(not(windows))]
+    let value = value.replace('\\', "/");
+    // Normalize dot components even on canonical Windows verbatim paths.
+    base.join(value).components().collect()
+}
+
+// ReShade expands environment macros for BasePath, but never for AddonPath.
+// Keep expansions private, non-recursive and within Windows path limits.
+fn expand_base(mut value: &str, setting: LoaderSetting) -> Result<String, LoaderSetting> {
+    let mut expanded = String::new();
+    while let Some((left, rest)) = value.split_once('%') {
+        let Some((expression, tail)) = rest.split_once('%') else {
+            break;
+        };
+        expanded.push_str(left);
+        if expression.is_empty() {
+            expanded.push('%');
+        } else {
+            let (name, format) = expression
+                .split_once(':')
+                .map_or((expression, None), |(name, format)| (name, Some(format)));
+            let variable = std::env::var_os(name).unwrap_or_default();
+            let text = variable.to_str().filter(|s| s.len() < 511).ok_or(setting)?;
+            match format {
+                Some(format) => expanded.push_str(&format.replacen('$', text, 1)),
+                None => expanded.push_str(text),
             }
-        } else if key.trim().eq_ignore_ascii_case("DisabledAddons") {
+        }
+        if expanded.len() > 4 * 32767 {
+            return Err(setting);
+        }
+        value = tail;
+    }
+    expanded.push_str(value);
+    Ok(expanded)
+}
+
+fn existing_base(
+    game: &Path,
+    value: &str,
+    setting: LoaderSetting,
+) -> Result<Option<PathBuf>, LoaderSetting> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let literal = expand_base(value, setting)?;
+    match loader_path(game, &literal).canonicalize() {
+        Ok(path) => Ok(fs::metadata(&path)
+            .map_err(|_| setting)?
+            .is_dir()
+            .then_some(path)),
+        Err(err)
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(_) => Err(setting),
+    }
+}
+
+fn directory_identity(dir: &Path) -> Result<FileId, String> {
+    file_id(&hold_directory(dir)?)
+}
+
+impl Loader {
+    fn resolve(&mut self, game: &Path, env: Option<&std::ffi::OsStr>) -> Result<(), LoaderSetting> {
+        use LoaderSetting::{AddonPath, BasePath, BasePathOverride, DisabledAddons, ReShadeIni};
+        let local = read_ini(game, &mut self.local_revision)?;
+        let game_id = directory_identity(game).map_err(|_| ReShadeIni)?;
+        // get_base_path tries the executable-side INI first. Only a missing
+        // or nonexistent directory falls through to the environment.
+        let configured = scalar(&local.base, BasePath)?.unwrap_or_default();
+        let (base, source) = if let Some(path) = existing_base(game, configured, BasePath)? {
+            (path, BasePath)
+        } else {
+            self.override_digest = env.map(|s| digest(s.as_encoded_bytes()));
+            let value = env.unwrap_or_default().to_str().ok_or(BasePathOverride)?;
+            let path = existing_base(game, value, BasePathOverride)?;
+            (path.unwrap_or_else(|| game.to_owned()), BasePathOverride)
+        };
+        let base_id = directory_identity(&base).map_err(|_| source)?;
+        let external = base_id != game_id;
+        self.base_id = Some(base_id);
+        let global = if external {
+            // Only read the redirected configuration. Never inventory or
+            // mutate the contents of an external add-on directory.
+            self.conflict = Some(LoaderConflict::CustomPath);
+            self.setting = Some(source);
+            read_ini(&base, &mut self.global_revision)?
+        } else {
+            self.global_revision = self.local_revision.clone();
+            local
+        };
+        let path = scalar(&global.addon, AddonPath)?;
+        self.addon_path = path.map(str::to_owned);
+        let root = loader_path(&base, path.unwrap_or_default());
+        self.addon_id = root
+            .canonicalize()
+            .ok()
+            .and_then(|p| directory_identity(&p).ok());
+        if external {
+            return Ok(());
+        }
+        if self.addon_id.as_ref() != Some(&game_id) {
+            self.conflict = Some(LoaderConflict::CustomPath);
+            self.setting = Some(AddonPath);
+            return Ok(());
+        }
+        for item in global.disabled {
+            let name = std::str::from_utf8(&item).map_err(|_| DisabledAddons)?;
+            // Enumeration skips any matching qualified filename. Without
+            // '@', registration checks the exact exported name only.
+            let disabled = match name.split_once('@') {
+                Some((_, file)) => file == ADDON,
+                None => name == "RenoDX for Nioh 3 SDR",
+            };
             if disabled {
-                return Err(LoaderConflict::InvalidConfig);
-            }
-            disabled = true;
-            if value.split([',', ';', '@']).map(str::trim).any(|part| {
-                let part = part.trim_matches('"');
-                part.eq_ignore_ascii_case(ADDON)
-                    || part.eq_ignore_ascii_case("RenoDX for Nioh 3 SDR")
-            }) {
-                loader.conflict = Some(LoaderConflict::Disabled);
+                self.conflict = Some(LoaderConflict::Disabled);
+                self.setting = Some(DisabledAddons);
+                break;
             }
         }
+        Ok(())
     }
-    Ok(loader)
+}
+
+fn loader_with_override(game: &Path, env: Option<&std::ffi::OsStr>) -> Loader {
+    let mut loader = Loader::default();
+    if let Err(setting) = loader.resolve(game, env) {
+        loader.conflict.get_or_insert(LoaderConflict::InvalidConfig);
+        loader.setting.get_or_insert(setting);
+    }
+    loader
 }
 
 fn loader_config(game: &Path) -> Loader {
-    match read_versioned(&game.join("ReShade.ini"), 1024 * 1024) {
-        Ok(None) => Loader::default(),
-        Ok(Some((rev, bytes))) => {
-            let mut loader = parse_ini(&bytes, game).unwrap_or_else(|conflict| Loader {
-                conflict: Some(conflict),
-                ..Default::default()
-            });
-            loader.revision = Some(rev);
-            loader
-        }
-        Err(_) => Loader {
-            conflict: Some(LoaderConflict::InvalidConfig),
-            ..Default::default()
-        },
-    }
+    loader_with_override(
+        game,
+        std::env::var_os("RESHADE_BASE_PATH_OVERRIDE").as_deref(),
+    )
 }
 
 fn addon_inventory(game: &Path) -> Result<Vec<(String, Revision)>, String> {
+    scan_addons(game, &mut Vec::new())
+}
+
+fn scan_addons(game: &Path, blocked: &mut Vec<String>) -> Result<Vec<(String, Revision)>, String> {
     let mut found = Vec::new();
     let mut total = 0;
     let mut names = std::collections::BTreeSet::new();
     for entry in fs::read_dir(game).map_err(io)? {
         let entry = entry.map_err(io)?;
-        let name = entry
-            .file_name()
+        let file_name = entry.file_name();
+        if !matches!(
+            Path::new(&file_name)
+                .extension()
+                .and_then(|ext| ext.to_str()),
+            Some("addon" | "addon64")
+        ) {
+            continue;
+        }
+        let name = file_name
             .into_string()
             .map_err(|_| invalid("VISUAL_FILE_INVALID"))?;
         let lower = name.to_lowercase();
-        if !(lower.ends_with(".addon") || lower.ends_with(".addon64")) || lower == ADDON {
+        if lower == ADDON {
             continue;
         }
-        transaction::checked_name(&name)?;
         if found.len() >= transaction::MAX_FILES - 2 || !names.insert(lower) {
+            blocked.push(name);
             return Err(invalid("VISUAL_FILE_INVALID"));
         }
-        let rev = revision(
-            &entry.path(),
-            FILE_LIMIT.min(transaction::MAX_TOTAL - total),
-        )?
-        .ok_or_else(changed)?;
+        let rev = transaction::checked_name(&name)
+            .and_then(|()| {
+                revision(
+                    &entry.path(),
+                    FILE_LIMIT.min(transaction::MAX_TOTAL - total),
+                )
+            })
+            .and_then(|rev| rev.ok_or_else(changed))
+            .inspect_err(|_| blocked.push(name.clone()))?;
         total += rev.len;
         found.push((name, rev));
     }
@@ -841,9 +981,16 @@ struct Inventory {
 
 impl Inventory {
     fn read(game: &Path) -> Result<Self, String> {
-        let dxgi = revision(&game.join(DXGI), FILE_LIMIT)?;
-        let addon = revision(&game.join(ADDON), FILE_LIMIT)?;
-        let others = addon_inventory(game)?;
+        Self::read_tracked(game, &mut Vec::new())
+    }
+
+    fn read_tracked(game: &Path, blocked: &mut Vec<String>) -> Result<Self, String> {
+        let mut component = |name: &str| {
+            revision(&game.join(name), FILE_LIMIT).inspect_err(|_| blocked.push(name.to_owned()))
+        };
+        let dxgi = component(DXGI)?;
+        let addon = component(ADDON)?;
+        let others = scan_addons(game, blocked)?;
         let total = dxgi
             .iter()
             .chain(&addon)
@@ -894,7 +1041,7 @@ impl Inventory {
         write_addon: bool,
     ) -> Result<(), String> {
         let loader = loader_config(game);
-        if loader.conflict.is_some() || loader.revision != self.loader.revision {
+        if loader.conflict.is_some() || loader != self.loader {
             return Err(changed());
         }
         let others = addon_inventory(game)?;
@@ -1255,10 +1402,37 @@ fn token(target: &Target, store: &Store, files: &Inventory) -> Result<String, St
 }
 
 fn verify_token(supplied: Option<&str>, actual: &str) -> Result<(), String> {
-    if supplied.is_some_and(|requested| requested != actual) {
+    if supplied != Some(actual) {
         return Err(changed());
     }
     Ok(())
+}
+
+fn recovery_token(target: &Target, store: &Store) -> Result<String, String> {
+    // Binding deliberately excludes volatile public files. Each reversal
+    // independently verifies the recorded before/after image and identity.
+    Ok(digest(
+        &serde_json::to_vec(&("recover", target, store.revision()?)).map_err(io)?,
+    ))
+}
+
+impl VisualAddonRequest {
+    fn require_binding(&self) -> Result<(), String> {
+        match self.action {
+            Request::Inspect | Request::LiveStatus | Request::Recover => Ok(()),
+            Request::QuickInstall { .. }
+            | Request::Install { .. }
+            | Request::Update { .. }
+            | Request::Uninstall
+            | Request::SaveSettings { .. }
+            | Request::ApplyPreset { .. } => self
+                .inspection_token
+                .as_deref()
+                .filter(|token| install_source::is_valid_sha256_hex(token))
+                .map(|_| ())
+                .ok_or_else(changed),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1269,43 +1443,23 @@ struct Sources {
 
 struct Prepared {
     token: String,
-    target: Target,
     sources: Sources,
     download: Option<QuickInstallPreflight>,
 }
 
 fn preflight(
-    profile: &Path,
+    target: &Target,
     root: &Path,
     request: &VisualAddonRequest,
 ) -> Result<Prepared, String> {
+    request.require_binding()?;
     stopped()?;
-    let target = match Target::resolve(profile) {
-        Ok(Some(target)) => target,
-        _ if request.inspection_token.is_some() => return Err(changed()),
-        Ok(None) => return Err(invalid("VISUAL_GAME_DIR_REQUIRED")),
-        Err(error) => return Err(error),
-    };
     let store = target.open(root)?;
     if store.receipt()?.pending_recovery {
-        if let Some(supplied) = &request.inspection_token {
-            verify_token(
-                Some(supplied),
-                &token(&target, &store, &Inventory::read(&store.game)?)?,
-            )?;
-            // A token-bearing caller must explicitly recover, then inspect
-            // again. Automatic recovery would invalidate its own consent.
-            return Err(invalid("VISUAL_RECOVERY_REQUIRED"));
-        }
-        store.recover(&|| {
-            if Target::resolve(profile)?.as_ref() != Some(&target) {
-                return Err(changed());
-            }
-            stopped()
-        })?;
+        return Err(invalid("VISUAL_RECOVERY_REQUIRED"));
     }
     let files = Inventory::read(&store.game)?;
-    let token = token(&target, &store, &files)?;
+    let token = token(target, &store, &files)?;
     verify_token(request.inspection_token.as_deref(), &token)?;
     let active = store.active()?;
     let drift = store.drift(active.as_ref())?;
@@ -1344,7 +1498,6 @@ fn preflight(
     };
     Ok(Prepared {
         token,
-        target,
         sources,
         download,
     })
@@ -1377,6 +1530,114 @@ enum Request {
     },
 }
 
+#[derive(Clone, Copy, Default)]
+struct Activity {
+    closing: bool,
+    active: usize,
+}
+
+struct VisualOperations {
+    activity: watch::Sender<Activity>,
+    targets: Mutex<HashMap<Option<FileId>, Weak<AsyncMutex<()>>>>,
+}
+
+impl Default for VisualOperations {
+    fn default() -> Self {
+        Self {
+            activity: watch::channel(Activity::default()).0,
+            targets: Mutex::default(),
+        }
+    }
+}
+
+struct Operation(watch::Sender<Activity>);
+
+struct Reservation {
+    operation: Arc<Operation>,
+    _guard: OwnedMutexGuard<()>,
+}
+
+impl VisualOperations {
+    fn enter(&self) -> Result<Arc<Operation>, String> {
+        let admitted = self.activity.send_if_modified(|state| {
+            if state.closing {
+                return false;
+            }
+            state.active += 1;
+            true
+        });
+        if !admitted {
+            return Err(invalid("APPLICATION_CLOSING"));
+        }
+        Ok(Arc::new(Operation(self.activity.clone())))
+    }
+
+    async fn reserve(
+        &self,
+        operation: Arc<Operation>,
+        directory: Option<FileId>,
+    ) -> Result<Arc<Reservation>, String> {
+        let queue = {
+            let mut targets = self.targets.lock().unwrap_or_else(|e| e.into_inner());
+            targets.retain(|_, queue| queue.strong_count() > 0);
+            let slot = targets.entry(directory).or_default();
+            slot.upgrade().unwrap_or_else(|| {
+                let queue = Arc::new(AsyncMutex::new(()));
+                *slot = Arc::downgrade(&queue);
+                queue
+            })
+        };
+        let guard = operation.cancellable(queue.lock_owned()).await?;
+        Ok(Arc::new(Reservation {
+            operation,
+            _guard: guard,
+        }))
+    }
+
+    async fn shutdown(&self) -> bool {
+        let mut listener = self.activity.subscribe();
+        self.activity.send_modify(|state| state.closing = true);
+        let idle = listener.wait_for(|state| state.active == 0).await;
+        idle.is_ok()
+    }
+}
+
+impl Operation {
+    fn ensure_open(&self) -> Result<(), String> {
+        if self.0.borrow().closing {
+            return Err(invalid("APPLICATION_CLOSING"));
+        }
+        Ok(())
+    }
+
+    async fn cancellable<T>(
+        &self,
+        future: impl std::future::Future<Output = T>,
+    ) -> Result<T, String> {
+        let mut listener = self.0.subscribe();
+        tokio::select! {
+            biased;
+            _ = listener.wait_for(|state| state.closing) => Err(invalid("APPLICATION_CLOSING")),
+            result = future => Ok(result),
+        }
+    }
+}
+
+impl Drop for Operation {
+    fn drop(&mut self) {
+        self.0.send_modify(|state| state.active -= 1);
+    }
+}
+
+fn operations() -> &'static VisualOperations {
+    static OPERATIONS: OnceLock<VisualOperations> = OnceLock::new();
+    OPERATIONS.get_or_init(VisualOperations::default)
+}
+
+pub(crate) async fn shutdown() -> bool {
+    operations().shutdown().await
+}
+
 pub(crate) async fn request(
     app: &tauri::AppHandle,
     profile: &Path,
@@ -1385,8 +1646,26 @@ pub(crate) async fn request(
 ) -> Result<Value, String> {
     let request: VisualAddonRequest =
         serde_json::from_value(value).map_err(|_| invalid("VISUAL_REQUEST_INVALID"))?;
+    request.require_binding()?;
+    let active = operations().enter()?;
     let profile = profile.to_owned();
     let root = root.to_owned();
+    let resolving = active.clone();
+    let selection = profile.clone();
+    let resolved = tokio::task::spawn_blocking(move || {
+        resolving.ensure_open()?;
+        Target::resolve(&selection)
+    })
+    .await
+    .map_err(io)?;
+    if request.inspection_token.is_some() && !matches!(resolved, Ok(Some(_))) {
+        return Err(changed());
+    }
+    let target = resolved?;
+    let key = target.as_ref().map(|target| target.directory.clone());
+    // All polls and writes for one physical directory share the same FIFO.
+    // The reservation spans source selection, but no OS lock survives preflight.
+    let reservation = operations().reserve(active, key).await?;
     let mut sources = Sources::default();
     let mut captured = None;
 
@@ -1394,91 +1673,109 @@ pub(crate) async fn request(
         request.action,
         Request::QuickInstall { .. } | Request::Install { .. } | Request::Update { .. }
     ) {
-        let (profile_check, root_check) = (profile.clone(), root.clone());
+        let selected = target.clone().ok_or_else(changed)?;
+        let root_check = root.clone();
         let for_check = request.clone();
-        // No disk or live lock survives a network request or native file picker.
-        let prepared =
-            tokio::task::spawn_blocking(move || preflight(&profile_check, &root_check, &for_check))
-                .await
-                .map_err(io)??;
-        captured = Some((prepared.target, prepared.token));
-        sources = prepared.sources;
-        if let Some(plan) = prepared.download {
-            match (plan.need_reshade, plan.need_addon) {
-                (true, true) => {
-                    let (dxgi, sdr) = tokio::try_join!(
-                        install_source::download_reshade_addon(&install_source::RESHADE_MANIFEST),
-                        install_source::download_pinned_renodx(&install_source::RENODX_MANIFEST),
-                    )?;
-                    sources.dxgi = Some(dxgi);
-                    sources.sdr = Some(sdr);
-                }
-                (true, false) => {
-                    sources.dxgi = Some(
-                        install_source::download_reshade_addon(&install_source::RESHADE_MANIFEST)
-                            .await?,
-                    )
-                }
-                (false, true) => {
-                    sources.sdr = Some(
-                        install_source::download_pinned_renodx(&install_source::RENODX_MANIFEST)
-                            .await?,
-                    )
-                }
-                (false, false) => {}
-            }
-        } else if let Some(options) = request_options(&request.action) {
-            if options.import_addon && options.download.is_some() {
-                return Err(invalid("VISUAL_REQUEST_INVALID"));
-            }
-            if options.import_reshade {
-                let handle = app.clone();
-                sources.dxgi = tokio::task::spawn_blocking(move || {
-                    pick(&handle, "ReShade64.dll / dxgi.dll", "dll")
-                })
-                .await
-                .map_err(io)??;
-                if sources.dxgi.is_none() {
-                    return Ok(Value::Null);
-                }
-            }
-            if options.import_addon {
-                let handle = app.clone();
-                sources.sdr = tokio::task::spawn_blocking(move || {
-                    pick(&handle, "RenoDX SDR add-on", "addon64")
-                })
-                .await
-                .map_err(io)??;
-                if sources.sdr.is_none() {
-                    return Ok(Value::Null);
-                }
-            } else if let Some(download) = &options.download {
-                sources.sdr = Some(download_asset(download).await?);
-            }
-        }
+        let checking = reservation.clone();
+        let prepared = tokio::task::spawn_blocking(move || {
+            checking.operation.ensure_open()?;
+            preflight(&selected, &root_check, &for_check)
+        })
+        .await
+        .map_err(io)??;
+        captured = Some(prepared.token.clone());
+        let Some(selected) = reservation
+            .operation
+            .cancellable(select_sources(app, &request.action, prepared, &reservation))
+            .await??
+        else {
+            return Ok(Value::Null);
+        };
+        sources = selected;
     }
     tokio::task::spawn_blocking(move || {
-        // Parse all local/imported payloads before taking the commit lock.
-        if let Some(bytes) = &sources.dxgi {
-            match DxgiStatus::new(Some(bytes)) {
-                DxgiStatus::ReshadeAddon { .. } => {}
-                DxgiStatus::ReshadeStandard { .. } => {
-                    return Err(invalid("VISUAL_RESHADE_STANDARD_UNSUPPORTED"))
-                }
-                DxgiStatus::Missing
-                | DxgiStatus::ReshadeUnknownFlavor { .. }
-                | DxgiStatus::UnknownNonReshade { .. } => {
-                    return Err(invalid("VISUAL_RESHADE_INVALID"));
-                }
-            }
-        }
-        if sources.sdr.as_deref().is_some_and(|bytes| !addon(bytes)) {
-            return Err(invalid("VISUAL_ADDON_INVALID"));
-        }
-        run(&profile, &root, request, sources, captured)
+        // Keep the reservation in the worker even if the caller disconnects.
+        // After admission to run(), shutdown drains the entire durable operation.
+        validate_sources(&sources)?;
+        reservation.operation.ensure_open()?;
+        run(&profile, &root, request, sources, captured, target)
     })
     .await
     .map_err(io)?
+}
+
+async fn select_sources(
+    app: &tauri::AppHandle,
+    action: &Request,
+    prepared: Prepared,
+    reservation: &Arc<Reservation>,
+) -> Result<Option<Sources>, String> {
+    let mut sources = prepared.sources;
+    if let Some(plan) = prepared.download {
+        match (plan.need_reshade, plan.need_addon) {
+            (true, true) => {
+                let (dxgi, sdr) = tokio::try_join!(
+                    install_source::download_reshade_addon(&install_source::RESHADE_MANIFEST),
+                    install_source::download_pinned_renodx(&install_source::RENODX_MANIFEST),
+                )?;
+                sources.dxgi = Some(dxgi);
+                sources.sdr = Some(sdr);
+            }
+            (true, false) => {
+                sources.dxgi = Some(
+                    install_source::download_reshade_addon(&install_source::RESHADE_MANIFEST)
+                        .await?,
+                )
+            }
+            (false, true) => {
+                sources.sdr = Some(
+                    install_source::download_pinned_renodx(&install_source::RENODX_MANIFEST)
+                        .await?,
+                )
+            }
+            (false, false) => {}
+        }
+    } else if let Some(options) = request_options(action) {
+        if options.import_addon && options.download.is_some() {
+            return Err(invalid("VISUAL_REQUEST_INVALID"));
+        }
+        if options.import_reshade {
+            sources.dxgi = pick(app, "ReShade64.dll / dxgi.dll", "dll", reservation).await?;
+            if sources.dxgi.is_none() {
+                return Ok(None);
+            }
+        }
+        if options.import_addon {
+            sources.sdr = pick(app, "RenoDX SDR add-on", "addon64", reservation).await?;
+            if sources.sdr.is_none() {
+                return Ok(None);
+            }
+        } else if let Some(download) = &options.download {
+            sources.sdr = Some(download_asset(download).await?);
+        }
+    }
+    Ok(Some(sources))
+}
+
+fn validate_sources(sources: &Sources) -> Result<(), String> {
+    // Parse all local/imported payloads before taking the commit lock.
+    if let Some(bytes) = &sources.dxgi {
+        match DxgiStatus::new(Some(bytes)) {
+            DxgiStatus::ReshadeAddon { .. } => {}
+            DxgiStatus::ReshadeStandard { .. } => {
+                return Err(invalid("VISUAL_RESHADE_STANDARD_UNSUPPORTED"))
+            }
+            DxgiStatus::Missing
+            | DxgiStatus::ReshadeUnknownFlavor { .. }
+            | DxgiStatus::UnknownNonReshade { .. } => {
+                return Err(invalid("VISUAL_RESHADE_INVALID"));
+            }
+        }
+    }
+    if sources.sdr.as_deref().is_some_and(|bytes| !addon(bytes)) {
+        return Err(invalid("VISUAL_ADDON_INVALID"));
+    }
+    Ok(())
 }
 
 fn request_options(request: &Request) -> Option<&InstallOptions> {
@@ -1488,13 +1785,22 @@ fn request_options(request: &Request) -> Option<&InstallOptions> {
     }
 }
 
-fn pick(app: &tauri::AppHandle, label: &str, extension: &str) -> Result<Option<Vec<u8>>, String> {
-    let Some(selected) = app
-        .dialog()
+async fn pick(
+    app: &tauri::AppHandle,
+    label: &str,
+    extension: &str,
+    reservation: &Arc<Reservation>,
+) -> Result<Option<Vec<u8>>, String> {
+    // A cancelled receiver discards a late native selection. No blocking
+    // worker or file handle waits for the user to dismiss the dialog.
+    let (send, receive) = tokio::sync::oneshot::channel();
+    app.dialog()
         .file()
         .add_filter(label, &[extension])
-        .blocking_pick_file()
-    else {
+        .pick_file(move |path| {
+            let _ = send.send(path);
+        });
+    let Some(selected) = receive.await.map_err(io)? else {
         return Ok(None);
     };
     let path = selected.into_path().map_err(io)?;
@@ -1505,9 +1811,15 @@ fn pick(app: &tauri::AppHandle, label: &str, extension: &str) -> Result<Option<V
     {
         return Err(invalid("VISUAL_FILE_INVALID"));
     }
-    read_file(&path, FILE_LIMIT)?
-        .map(Some)
-        .ok_or_else(|| invalid("VISUAL_FILE_INVALID"))
+    let reading = reservation.clone();
+    tokio::task::spawn_blocking(move || {
+        reading.operation.ensure_open()?;
+        read_file(&path, FILE_LIMIT)?
+            .map(Some)
+            .ok_or_else(|| invalid("VISUAL_FILE_INVALID"))
+    })
+    .await
+    .map_err(io)?
 }
 
 fn release_url(url: &reqwest::Url) -> bool {
@@ -1550,57 +1862,16 @@ async fn download_asset(source: &Download) -> Result<Vec<u8>, String> {
     if !release_url(&url) || !install_source::is_valid_sha256_hex(&source.sha256) {
         return Err(invalid("VISUAL_DOWNLOAD_INVALID"));
     }
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(90))
-        .user_agent("Nioh3Studio")
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| invalid("VISUAL_NETWORK_FAILED"))?;
-    let mut url = url;
-    let mut redirects = 0;
-    let mut response = loop {
-        let response = client
-            .get(url)
-            .send()
-            .await
-            .map_err(|_| invalid("VISUAL_NETWORK_FAILED"))?;
-        if !response.status().is_redirection() {
-            if !response.status().is_success() {
-                return Err(invalid("VISUAL_ADDON_RELEASE_UNAVAILABLE"));
-            }
-            break response;
-        }
-        if redirects == 2 || !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
-            return Err(invalid("VISUAL_DOWNLOAD_INVALID"));
-        }
-        url = response
-            .headers()
-            .get(reqwest::header::LOCATION)
-            .and_then(|header| header.to_str().ok())
-            .and_then(asset_redirect)
-            .ok_or_else(|| invalid("VISUAL_DOWNLOAD_INVALID"))?;
-        redirects += 1;
-    };
-    if response
-        .content_length()
-        .is_some_and(|size| size > FILE_LIMIT)
-    {
-        return Err(invalid("VISUAL_DOWNLOAD_INVALID"));
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| invalid("VISUAL_NETWORK_FAILED"))?
-    {
-        if (bytes.len() + chunk.len()) as u64 > FILE_LIMIT {
-            return Err(invalid("VISUAL_FILE_INVALID"));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    if !digest(&bytes).eq_ignore_ascii_case(&source.sha256) {
-        return Err(invalid("VISUAL_HASH_MISMATCH"));
-    }
+    let bytes = install_source::fetch_bounded(
+        url,
+        2,
+        asset_redirect,
+        FILE_LIMIT,
+        "VISUAL_ADDON_RELEASE_UNAVAILABLE",
+        "VISUAL_DOWNLOAD_INVALID",
+    )
+    .await?;
+    install_source::verify_downloaded_addon(&bytes, &source.sha256)?;
     Ok(bytes)
 }
 
@@ -1615,19 +1886,30 @@ fn with_latest<T>(executable: &Path, update: impl FnOnce(&mut live::LatestPublis
     update(tracked.entry(executable.to_owned()).or_default())
 }
 
+fn recover_checked(
+    store: &Store,
+    target: &Target,
+    supplied: Option<&str>,
+    check_stopped: &impl Fn() -> Result<(), String>,
+) -> Result<transaction::Receipt, String> {
+    if supplied.is_some() {
+        verify_token(supplied, &recovery_token(target, store)?)?;
+    }
+    check_stopped()?;
+    store.recover(check_stopped)
+}
+
 fn run(
     profile: &Path,
     root: &Path,
     request: VisualAddonRequest,
     sources: Sources,
-    captured: Option<(Target, String)>,
+    captured: Option<String>,
+    target: Option<Target>,
 ) -> Result<Value, String> {
+    request.require_binding()?;
     let supplied = request.inspection_token.as_deref();
-    let resolved = Target::resolve(profile);
-    if (supplied.is_some() || captured.is_some()) && !matches!(resolved, Ok(Some(_))) {
-        return Err(changed());
-    }
-    let Some(target) = resolved? else {
+    let Some(target) = target else {
         if matches!(request.action, Request::Inspect | Request::LiveStatus) {
             return Ok(json!({
                 "game_dir": null, "inspection_token": "unavailable",
@@ -1638,12 +1920,6 @@ fn run(
         }
         return Err(invalid("VISUAL_GAME_DIR_REQUIRED"));
     };
-    if captured
-        .as_ref()
-        .is_some_and(|(original, _)| *original != target)
-    {
-        return Err(changed());
-    }
     let executable = &target.executable;
     if matches!(request.action, Request::LiveStatus) && supplied.is_none() {
         let ids = pids()?;
@@ -1663,20 +1939,32 @@ fn run(
         confirm_target()?;
         stopped()
     };
-    // Recovery must be able to reverse accessible rows even if an unrelated
-    // locked file prevents a complete inspection. Supplied tokens are always
-    // checked against a full scan before any entry can be touched.
-    if matches!(request.action, Request::Recover) && supplied.is_none() {
-        let receipt = store.recover(&check_stopped)?;
+    if matches!(request.action, Request::Recover) {
+        let receipt = recover_checked(&store, &target, supplied, &check_stopped)?;
         let refreshed = confirm_target()
             .and_then(|()| Inventory::read(game))
             .and_then(|files| inspect(&store, &target, &files));
         return Ok(committed(receipt, refreshed));
     }
+    if store.receipt()?.pending_recovery {
+        return match request.action {
+            Request::Inspect => pending_inspection(&store, &target, supplied, !pids()?.is_empty()),
+            Request::LiveStatus => {
+                verify_token(supplied, &recovery_token(&target, &store)?)?;
+                let ids = pids()?;
+                Ok(with_latest(executable, |latest| {
+                    live_status(executable, &ids, latest)
+                }))
+            }
+            _ => Err(invalid("VISUAL_RECOVERY_REQUIRED")),
+        };
+    }
     let files = Inventory::read(game)?;
     let actual = token(&target, &store, &files)?;
-    verify_token(supplied, &actual)?;
-    if let Some((_, initial)) = &captured {
+    if supplied.is_some() || !matches!(request.action, Request::Inspect | Request::LiveStatus) {
+        verify_token(supplied, &actual)?;
+    }
+    if let Some(initial) = &captured {
         verify_token(Some(initial), &actual)?;
     }
     let mut saved = None;
@@ -1709,7 +1997,7 @@ fn run(
             commit_install(&store, &files, plans, quick, &check_stopped)?
         }
         Request::Uninstall => store.uninstall(&check_stopped)?,
-        Request::Recover => store.recover(&check_stopped)?,
+        Request::Recover => unreachable!("recovery is handled before inventory"),
         Request::SaveSettings { .. } | Request::ApplyPreset { .. } => {
             let (settings, reset) = match &request.action {
                 Request::SaveSettings { settings } => (settings.clone(), false),
@@ -1741,13 +2029,13 @@ fn run(
                 || after.dxgi != files.dxgi
                 || after.addon != files.addon
                 || after.others != files.others
-                || after.loader.revision != files.loader.revision
-                || after.loader.conflict != files.loader.conflict
+                || after.loader != files.loader
             {
                 return Err(changed());
             }
             status["settings"] = json!(settings);
             status["settings_invalid"] = json!(false);
+            status["settings_reset_supported"] = json!(after.settings.reset_supported());
             status["settings_status"] = json!(after.settings.status);
             status["inspection_token"] = json!(token(&target, &store, &after)?);
             Ok(status)
@@ -1813,6 +2101,51 @@ fn live_status(executable: &Path, pids: &[u32], latest: &live::LatestPublish) ->
     })
 }
 
+fn pending_inspection(
+    store: &Store,
+    target: &Target,
+    supplied: Option<&str>,
+    running: bool,
+) -> Result<Value, String> {
+    let (legacy, mut blocked) = match store.recovery_status()? {
+        Recovery::Idle => return Err(changed()),
+        Recovery::LegacyUnbound => (true, Vec::new()),
+        Recovery::Bound { blocked } => (false, blocked),
+    };
+    let binding = if legacy {
+        "unavailable".to_owned()
+    } else {
+        recovery_token(target, store)?
+    };
+    if supplied.is_some() {
+        verify_token(supplied, &binding)?;
+    }
+    let receipt = store.receipt()?;
+    let mut view = if legacy {
+        None
+    } else {
+        Inventory::read_tracked(&store.game, &mut blocked)
+            .and_then(|files| inspect(store, target, &files))
+            .ok()
+    }
+    .unwrap_or_else(|| {
+        json!({
+            "game_dir": store.game.to_string_lossy().trim_start_matches(r"\\?\"),
+            "game_running": running,
+            "active_backup": receipt.active_backup,
+            "pending_recovery": true,
+            "settings_pending": receipt.settings_pending,
+            "recovery_only": true,
+        })
+    });
+    blocked.sort();
+    blocked.dedup();
+    view["inspection_token"] = json!(binding);
+    view["recovery_blocked_files"] = json!(blocked);
+    view["legacy_pending_unbound"] = json!(legacy);
+    Ok(view)
+}
+
 fn inspect(store: &Store, target: &Target, files: &Inventory) -> Result<Value, String> {
     let game = &store.game;
     let pids = pids()?;
@@ -1827,7 +2160,11 @@ fn inspect(store: &Store, target: &Target, files: &Inventory) -> Result<Value, S
         latest.status(|expected| live::acknowledged(&target.executable, &pids, expected))
     });
     serde_json::to_value(VisualAddonInspection {
-        inspection_token: token(target, store, files)?,
+        inspection_token: if receipt.pending_recovery {
+            recovery_token(target, store)?
+        } else {
+            token(target, store, files)?
+        },
         fields: json!({
             "game_dir": game.to_string_lossy().trim_start_matches(r"\\?\"),
             "game_running": !pids.is_empty(),
@@ -1835,14 +2172,19 @@ fn inspect(store: &Store, target: &Target, files: &Inventory) -> Result<Value, S
             "addon": addon,
             "other_addons": public_addons(&files.others),
             "loader_conflict": files.loader.conflict,
+            "loader_conflict_setting": files.loader.setting,
             "addon_path": files.loader.addon_path,
             "active_backup": receipt.active_backup,
             "pending_recovery": receipt.pending_recovery,
+            "recovery_only": false,
+            "recovery_blocked_files": [],
+            "legacy_pending_unbound": false,
             "managed_missing": drift.missing,
             "managed_modified": drift.modified,
             "settings_pending": receipt.settings_pending,
             "settings_status": files.settings.status,
             "settings_invalid": files.settings.invalid(),
+            "settings_reset_supported": files.settings.reset_supported(),
             "settings": files.settings.displayed(),
             "live_sync": live,
             "hdr": hdr::detect(),

@@ -180,6 +180,7 @@ pub(crate) fn safe_code(error: &str) -> Option<&str> {
             | "SAVE_UNREADABLE"
             | "SAVE_VIEW_STALE"
             | "SEARCH_FAILED"
+            | "SEARCH_INVALID_REQUEST"
             | "SOURCE_STALE"
             | "TITLE_PROGRESS_CANCELLED"
             | "TITLE_PROGRESS_DISPATCH_UNCERTAIN"
@@ -438,20 +439,50 @@ fn field(key: &str, value: &str) -> Option<String> {
                 | "panicked"
                 | "other"
         ),
+        // Mirror knownChannels in invoke-with-diagnostics.ts. Reprojection
+        // accepts only the two canonical spellings emitted for JSON booleans.
+        "saved" | "revealed" => matches!(value, "true" | "false"),
         "channel" => matches!(
             value,
-            "operations:execute"
+            "core:start"
+                | "core:cancel"
+                | "core:restart"
+                | "operations:select"
+                | "operations:prepare-count"
+                | "operations:prepare-scroll-edit"
+                | "operations:install"
+                | "operations:live-add"
+                | "operations:generate"
+                | "operations:native-search"
+                | "operations:capture-grace"
+                | "operations:bind-cache"
+                | "operations:execute"
+                | "operations:cancel"
+                | "review:prepare-cart"
+                | "review:visual-addon"
+                | "review:update"
                 | "operations:snapshot"
                 | "operations:current"
-                | "operations:cancel"
-                | "review:visual-addon"
+                | "operations:resign"
+                | "core:catalog"
+                | "core:snapshot"
+                | "core:current"
+                | "core:handshake"
+                | "core:recommended-level"
+                | "core:feasibility"
+                | "pc30001:catalog"
+                | "review:game-installation"
+                | "review:favorites"
+                | "review:auxiliary"
+                | "review:preview"
+                | "review:retain"
+                | "review:release"
+                | "support:ready"
+                | "support:reset"
+                | "support:diagnostics"
+                | "support:export"
                 | "review:export-loadout"
                 | "review:reveal-exported-loadout"
-                | "core:handshake"
-                | "core:catalog"
-                | "support:ready"
-                | "pc30001:catalog"
-                | "core:restart"
         ),
         "request" | "elapsed_ms" | "frame_bytes" | "rows" | "bytes" | "sequence" | "count"
         | "generation" | "dropped_bytes" | "omitted" | "member" | "os_error" | "attempts" => {
@@ -563,6 +594,11 @@ fn metadata(message: &str) -> String {
                 .or_else(|| item.as_u64().and_then(|n| field(key, &n.to_string())))
             {
                 parts.push(token);
+            }
+        }
+        for key in ["saved", "revealed"] {
+            if let Some(outcome) = value[key].as_bool() {
+                parts.push(format!("{key}={outcome}"));
             }
         }
     }

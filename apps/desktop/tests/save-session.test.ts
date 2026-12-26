@@ -194,7 +194,7 @@ function observedCommitFailure(error: NonNullable<ProtectedJob['error']>) {
   };
   const observer = new OperationController('save', api);
   // The renderer's TTL has not expired when the host rejects the plan.
-  const session = new SaveSession(saveGateway(api, observer), () => 100);
+  const session = new SaveSession(saveGateway(api, observer, 'legacy'), () => 100);
   return { calls, session, observer, setPlan: (value: SavePlan) => { returnedPlan = value; } };
 }
 
