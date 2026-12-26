@@ -1,6 +1,6 @@
 # Product feature catalog
 
-## [v0.8.27](releases/v0.8.27.md) (RC1 candidate under verification)
+## [v0.8.27](releases/v0.8.27.md) (published stable)
 
 - **Hardening sweep across Eye Comfort, Loadout, Player Resources, Title Progress, and Host/Diagnostics:**
   - **One-Click Eye Comfort Mode (`VISUAL-SDR`):** Byte-level ReShade `6.9.1` INI parsing (`//`/`;`/`#` comments, bare keys, `,,` escapes, repeated lists, raw-byte `DisabledAddons` `@` matching so unrelated GBK entries do not block), effective `[INSTALL] BasePath` / `RESHADE_BASE_PATH_OVERRIDE` resolution and root-identity binding, reachable unknown-flavor ReShade digest consent on quick/manual/DLL-only flows (DLL-only retains RenoDX without unnecessary consent), atomic Windows `ReplaceFileW` settings updates with `.bak` preservation for malformed resets, `settings_reset_supported` gating for oversized files without a recoverable revision, isolated `recovery_only` view when unrelated add-ons are locked, safe retired ownership after verified uninstall, CDATA-safe HDR parsing, per-target poll/write serialization, `VISUAL_DOWNLOAD_INVALID` phase separation, and `shutdown()`/`reopen()` lifecycle wiring.

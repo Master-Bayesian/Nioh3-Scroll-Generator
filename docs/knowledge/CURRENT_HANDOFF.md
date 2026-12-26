@@ -1,8 +1,34 @@
 # Current release checkpoint — 2026-12-26
 
-[0.8.26](../product/releases/v0.8.26.md) remains the **published** stable release, superseding [0.8.25](../product/releases/v0.8.25.md). **[0.8.27](../product/releases/v0.8.27.md)** is now in local RC1 hardening verification (not yet pushed, tagged, or published). Tag immutability is project release policy verified at release time rather than a claim of server-side enforcement.
+[0.8.27](../product/releases/v0.8.27.md) is the **published** stable release, superseding [0.8.26](../product/releases/v0.8.26.md). Tag immutability is project release policy verified at release time rather than a claim of server-side enforcement.
 
-## Published release evidence
+## Published release evidence (`v0.8.27`)
+
+- [GitHub Release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/tag/v0.8.27) · [Outer single-file EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.27/Nioh3Studio-0.8.27-win-x64.exe) · [Stable update feed](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest/download/tauri-update.json)
+- Published at `2026-12-26T07:12:48Z` with release ID `498144758`, `draft=false` and `prerelease=false`. The immutable tag `v0.8.27` and ZIP source both resolve to `25dc05320ed6956208d1ccd6e496410ce95e7cea` with `dirty=false`.
+- [Signed build 51912312963](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/51912312963) succeeded on `main` (`37/38` steps succeeded, `1` failure-only retention step skipped, `extended_search=false`).
+- [Full Tests 51912314106](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/51912314106) succeeded on `main` (`123/123` reference tasks verified against `ci-final-evidence-a1`, `ci-complete` passed, zero failed jobs).
+- The read-only plan passed `39/39` checks. Public download verification passed `55/55` checks (Ed25519 signature, ZIP CRC, exact byte equality for all 6 assets, `releases/latest` and stable feed aligned at `0.8.27`).
+
+| Asset | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `Nioh3Studio-0.8.27-win-x64.exe` | `16619425` | `97f4157c137991cac0eb8008f1e8678a3af5866a85d3fb23c716c84f7ea3a01d` |
+| `Nioh3Studio-0.8.27-win-x64.exe.sha256` | `98` | `5ca28bc63c5780e2ca1cf325b86c426acfa30b83f61c236f0ac3d38e7346108c` |
+| `Nioh3Studio-0.8.27-win-x64.sha256` | `98` | `300c7ea5ecc3b8694e8f9b6402ed5841ce5d63a87bee969316bae30d43d1ed66` |
+| `Nioh3Studio-0.8.27-win-x64.zip` | `15974249` | `5f42830353008a1f01fb7c281ca890fa9670484e496c9af4f88aebf870bf3fe0` |
+| `tauri-update.json` | `4509` | `5bf82168930dfb0cd1ecdf6a00da5a3578782c6c4d3583560299fcdd43bd7baf` |
+| `test-inventory.json` | `2937` | `3b493c1680e3417059e6c5cf3c7ba430c146f1ba3b37776ea507960c5492487d` |
+
+## Acceptance boundaries
+
+`v0.8.27` closes the 6-module `v0.8.26` deep-audit findings across Eye Comfort, Loadout direct equip / save transactions, Player Resources, Title Progress, and host/worker diagnostics, and integrates PR #80 (`RUAAVICTOR`, merged on `main` at `9535a011`). Local RC1 (`a41dc67a`) completed the disposable-sandbox real-download Eye Comfort install/settings/uninstall check (`dxgi.dll` + `renodx-nioh3-sdr.addon64`, zero shader packs, no `ReShade.ini`); local RC2 (`f92f96fc`, post-PR #80) completed zero-skip `npm test` (`342/342`), TLA+ (`229/229`), live PC `3.1.1.0` acceptance (with independent `8/8` Soul Core + untouched slots/shortcuts/configuration readbacks and exact `SAVEDATA02` backup restore), and 3-locale outer-EXE WebView2 walkthrough (`18/18` screenshots, editable unacquired title review opened without commit in all 3 locales, `player_resources_max_bytes=247`, `PRIVACY_LEAK_COUNT=0`). Signed CI product commit `25dc0532` differs only in 4 non-worker test/diagnostic files (`onefile.rs` test wait, `verify-host-package.mjs` startup race, 18 missing closed codes in `invoke-with-diagnostics.ts`, and `verify-live-equipment-add.mjs`).
+
+- Remaining open boundaries: live-game ReShade/RenoDX loading inside a running Nioh 3 process, Soul Core direct equip (Module B Scope 2), absent defeat rows, Glory online-sync persistence, live PC `3.1.1.0` title mutation (review verified only; live write verified previously on PC `3.0.2.0`), and PC `2.0.2.0` live resource/prestige writes remain outside live-game acceptance.
+- All 8 frozen base contract anchors and the base raw schema SHA-256 (`e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7`) remain unchanged.
+
+## Historical release checkpoint (`v0.8.26`)
+
+[0.8.26](../product/releases/v0.8.26.md) (previous published stable release, superseded by `v0.8.27`).
 
 - [GitHub Release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/tag/v0.8.26) · [Outer single-file EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.26/Nioh3Studio-0.8.26-win-x64.exe) · [Stable update feed](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest/download/tauri-update.json)
 - Published at `2026-12-25T23:27:01Z` with release ID `497826777`, `draft=false` and `prerelease=false`. The immutable tag `v0.8.26` and ZIP source both resolve to `9369f6c2f9fa11e6b5cc0f84673800e63170f5f1` with `dirty=false`.
