@@ -81,7 +81,15 @@ export type CustomEncounter = {
   version: 1;
   revision: 1 | 2;
   difficulty: 1 | 2 | 3 | 4;
-} & ({ waves: number[][]; all_wraith?: boolean; spawn_interval?: number; skip_wait?: boolean; recommended_level?: number } | { waves?: never; recommended_level: number });
+} & ({
+  waves: number[][];
+  enemy_levels?: (number | null)[];
+  growth?: "native" | "full";
+  all_wraith?: boolean;
+  spawn_interval?: number;
+  skip_wait?: boolean;
+  recommended_level?: number;
+} | { waves?: never; recommended_level: number });
 export type TemporaryProfile = ProtectedParams<'runtime.start_override'>['profile'] & {
   revision?: 1 | 2;
   encounter?: CustomEncounter;

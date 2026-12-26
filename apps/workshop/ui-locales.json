@@ -12952,9 +12952,109 @@
       "Choose waves, a higher level or both.",
       "ウェーブ編集か推奨レベルの上限突破を選択してください。"
     ],
+    "敌人战斗等级 {level}": [
+      "Enemy combat level {level}",
+      "敵の戦闘レベル {level}"
+    ],
+    "任务等级": [
+      "Mission level",
+      "任務レベル"
+    ],
+    "设为 30 万": [
+      "Set 300,000",
+      "30万に設定"
+    ],
+    "默认跟随任务": [
+      "Use mission level",
+      "任務レベルに戻す"
+    ],
+    "低等级按游戏曲线取不低于输入值的最近等级。": [
+      "Low levels round up to the nearest value on the game's curve.",
+      "低レベルはゲームの成長曲線に合わせて、指定値以上の最も近いレベルになります。"
+    ],
+    "默认敌人等级": [
+      "Default enemy level",
+      "敵の既定レベル"
+    ],
+    "沿用任务": [
+      "Mission",
+      "任務に従う"
+    ],
+    "统一等级": [
+      "Use default for all",
+      "全員を既定値に戻す"
+    ],
+    "选中位置等级": [
+      "Selected slot level",
+      "選択した枠のレベル"
+    ],
+    "跟随默认": [
+      "Use default",
+      "既定値に戻す"
+    ],
+    "原生成长": [
+      "Native growth",
+      "標準成長"
+    ],
+    "完整成长": [
+      "Full growth",
+      "完全成長"
+    ],
+    "成长方式": [
+      "Stat growth",
+      "成長方式"
+    ],
+    "可填 {min}–{max}。留空沿用任务等级，也可逐个指定。": [
+      "Enter {min}–{max} or leave blank for the mission level. You can override individual slots.",
+      "{min}～{max} を入力します。空欄は任務レベルを使います。枠ごとに個別指定もできます。"
+    ],
+    "请输入 {min}–{max} 的整数，或留空。": [
+      "Enter a whole number from {min} to {max}, or leave blank.",
+      "{min}～{max} の整数を入力するか、空欄にしてください。"
+    ],
+    "原生成长仅使用内部等级的低 16 位，超过 {limit} 级会从头计算。": [
+      "Native growth uses the low 16 bits of the internal level and wraps above level {limit}.",
+      "標準成長は内部レベルの下位16ビットを使うため、レベル {limit} を超えると値が一周します。"
+    ],
+    "完整成长按完整内部等级计算基础体力、攻击和防御。其他属性仍可能受限。": [
+      "Full growth uses the entire internal level for base Life, Attack and Defense. Other stats can still be capped.",
+      "完全成長では体力・攻撃力・防御力の基礎値を内部レベル全体で計算します。他の能力には上限が残る場合があります。"
+    ],
+    "成长计算值 {rank}": [
+      "Growth input {rank}",
+      "成長計算値 {rank}"
+    ],
+    "自定义敌人等级": [
+      "Custom enemy levels",
+      "敵の個別レベル"
+    ],
     "全员地狱附身": [
       "Give every enemy Wraith status",
       "全員を地獄憑きにする"
+    ],
+    "挑战预设": [
+      "Challenge presets",
+      "挑戦プリセット"
+    ],
+    "单挑{enemy}": [
+      "Duel {enemy}",
+      "{enemy}と一対一"
+    ],
+    "{enemy} × 25 · 同波间隔 1 秒": [
+      "{enemy} × 25 · 1 s apart per wave",
+      "{enemy} × 25・各ウェーブで1秒間隔"
+    ],
+    "绘卷外的{enemy}曾在出场后消失。推荐使用同名的高手版本。": [
+      "The outside-scroll version of {enemy} disappeared shortly after spawning in a playtest. Choose the High pool version for combat.",
+      "絵巻外の{enemy}は実機で出現直後に消えることがありました。同名の「高位の枠」をおすすめします。"
+    ],
+    "实测可交战": [
+      "Combat tested",
+      "交戦確認済み"
+    ],
+    "可能消失": [
+      "May despawn",
+      "消失の恐れ"
     ],
     "绘卷外": [
       "Outside scrolls",

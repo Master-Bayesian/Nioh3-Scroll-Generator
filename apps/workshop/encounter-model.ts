@@ -6,9 +6,16 @@ export const intervals = schema.properties.spawn_interval.enum;
 export const waveLimit = schema.properties.waves.maxItems;
 export const slotLimit = schema.properties.waves.items.maxItems;
 export const challengeLevels = schema.properties.recommended_level;
+export const enemyLevels = schema.properties.enemy_levels.items;
+export type Growth = "native" | "full";
+// The installed table's final interval starts at raw 1000 / displayed 750.
+// Only levels beyond this interval can wrap at a native word conversion.
+const rankOffset = 1000 - 750;
+export const lastUnwrapped = 0xffff - rankOffset;
 
 export type Formation = {
   waves: number[][];
+  levels?: string[][];
   row: number;
   slot: number;
 };
@@ -26,6 +33,8 @@ export type ChallengeDraft = {
   formation?: Formation;
   scope: keyof typeof scopes;
   allWraith: boolean;
+  enemyLevel: string;
+  growth: Growth;
   spawnInterval: number;
   skipWait: boolean;
   level: string;
@@ -44,7 +53,7 @@ export function initialChallenge(waves: number[][] | undefined, catalog: Catalog
     ? { waves: waves.map(wave => [...wave]), row: 0, slot: 0 }
     : undefined;
   return {
-    kind: "standard", formation, scope: "waves", allWraith: false, spawnInterval: intervals[0], skipWait: false,
+    kind: "standard", formation, scope: "waves", allWraith: false, enemyLevel: "", growth: "native", spawnInterval: intervals[0], skipWait: false,
     level: String(challengeLevels.minimum + 1),
   };
 }
@@ -52,6 +61,8 @@ export function initialChallenge(waves: number[][] | undefined, catalog: Catalog
 export type FormationAction =
   | { type: "focus"; row: number; slot: number }
   | { type: "place"; key: number }
+  | { type: "slot-level"; text: string }
+  | { type: "clear-levels" }
   | { type: "add-slot" | "remove-slot" | "new-wave" | "duplicate" | "remove-wave" }
   | { type: "earlier" | "later" | "fill" | "duel" }
   | { type: "replace"; waves: number[][] };
@@ -67,49 +78,84 @@ export function compose(current: Formation | undefined, action: FormationAction,
     return action.type === "place" ? { waves: [[action.key]], row: 0, slot: 0 } : current;
   }
   const { row, slot } = current;
-  const waves = current.waves.map(wave => [...wave]);
-  const wave = waves[row];
+  if (action.type === "focus") {
+    return current.waves[action.row]?.[action.slot] === undefined ? current :
+      { ...current, row: action.row, slot: action.slot };
+  }
+  // Keep each temporary level attached to its occurrence through every move,
+  // clone and removal. Blank means inherit, including after a default edit.
+  const cells = current.waves.map((wave, i) => wave.map((key, j) =>
+    ({ key, level: current.levels?.[i]?.[j] ?? "" })));
+  const wave = cells[row];
   const active = wave[slot];
+  function result(row: number, slot: number, roster = cells): Formation {
+    const levels = roster.map(wave => wave.map(cell => cell.level));
+    return { waves: roster.map(wave => wave.map(cell => cell.key)), row, slot,
+      ...(levels.some(wave => wave.some(Boolean)) ? {levels} : {}) };
+  }
   switch (action.type) {
-    case "focus":
-      return waves[action.row]?.[action.slot] === undefined ? current :
-        { waves: current.waves, row: action.row, slot: action.slot };
     case "place":
-      wave[slot] = action.key;
-      return { waves, row, slot };
+      wave[slot] = {...active, key: action.key};
+      return result(row, slot);
+    case "slot-level":
+      wave[slot] = {...active, level: action.text};
+      return result(row, slot);
+    case "clear-levels":
+      return {waves: current.waves, row, slot};
     case "add-slot":
       if (wave.length === slotLimit) return current;
       wave.push(active);
-      return { waves, row, slot: wave.length - 1 };
+      return result(row, wave.length - 1);
     case "remove-slot":
       if (wave.length === 1) return current;
       wave.splice(slot, 1);
-      return { waves, row, slot: Math.min(slot, wave.length - 1) };
+      return result(row, Math.min(slot, wave.length - 1));
     case "new-wave":
     case "duplicate":
-      if (waves.length === waveLimit) return current;
-      waves.splice(row + 1, 0, action.type === "new-wave" ? [active] : [...wave]);
-      return { waves, row: row + 1, slot: 0 };
+      if (cells.length === waveLimit) return current;
+      cells.splice(row + 1, 0, action.type === "new-wave" ? [active] : [...wave]);
+      return result(row + 1, 0);
     case "remove-wave":
-      if (waves.length === 1) return current;
-      waves.splice(row, 1);
-      return { waves, row: Math.min(row, waves.length - 1), slot: 0 };
+      if (cells.length === 1) return current;
+      cells.splice(row, 1);
+      return result(Math.min(row, cells.length - 1), 0);
     case "earlier":
     case "later": {
       const next = row + (action.type === "earlier" ? -1 : 1);
-      if (!waves[next]) return current;
-      [waves[row], waves[next]] = [waves[next], wave];
-      return { waves, row: next, slot };
+      if (!cells[next]) return current;
+      [cells[row], cells[next]] = [cells[next], wave];
+      return result(next, slot);
     }
     case "fill":
-      return { waves: Array.from({length: waveLimit}, () => Array<number>(slotLimit).fill(active)), row: 0, slot: 0 };
+      return result(0, 0, Array.from({length: waveLimit}, () => Array.from({length:slotLimit}, () => active)));
     case "duel":
-      return { waves: [[active]], row: 0, slot: 0 };
+      return result(0, 0, [[active]]);
     default: {
       const unexpected: never = action;
       return unexpected;
     }
   }
+}
+
+// These PC 3.1.1.0 keys were matched to live actors. Names alone also
+// match other variants. Keep the full catalog and every explicit selection.
+export const testedBosses = {
+  shuten: 0xb68fa,
+  yoshinobu: 0x41a50,
+} as const;
+export const transientShuten = 0x65c66;
+
+export function bossPreset(
+  draft: ChallengeDraft, boss: keyof typeof testedBosses, catalog: Catalog,
+): ChallengeDraft {
+  const key = testedBosses[boss];
+  if (draft.kind !== "challenge" || !scopes[draft.scope].changeWaves ||
+      catalog.get(key)?.source !== "高手") return draft;
+  const single = compose(undefined, {type:"place", key}, catalog);
+  if (!single) return draft;
+  if (boss === "shuten") return {...draft, formation:single};
+  // Reuse first-wave spawn points with the tested one-second stagger.
+  return {...draft, formation:compose(single, {type:"fill"}, catalog), spawnInterval:60};
 }
 
 // Draft-only shuffle. The ordered result is visible before applying and has
@@ -147,6 +193,29 @@ export function validLevel(value: string) {
   return /^[0-9]+$/.test(value) && Number(value) >= challengeLevels.minimum && Number(value) <= challengeLevels.maximum;
 }
 
+export function validEnemyLevel(value: string) {
+  return value === "" || (/^[0-9]+$/.test(value) &&
+    Number(value) >= enemyLevels.minimum && Number(value) <= enemyLevels.maximum);
+}
+
+export function combatLevel(draft: ChallengeDraft, row: number, slot: number) {
+  return draft.formation?.levels?.[row]?.[slot] || draft.enemyLevel;
+}
+
+// Below 750 the worker resolves the installed curve. No UI approximation.
+export function growthInput(value: string, growth: Growth): number | undefined {
+  if (!validEnemyLevel(value) || Number(value) < 750) return undefined;
+  const raw = Number(value) + rankOffset;
+  return growth === "full" ? raw : raw & 0xffff;
+}
+
+export function hasHighLevel(draft: ChallengeDraft) {
+  return draft.formation?.waves.some((wave, i) => wave.some((_, j) => {
+    const text = combatLevel(draft, i, j);
+    return validEnemyLevel(text) && Number(text) > lastUnwrapped;
+  })) ?? false;
+}
+
 export function encounterRequest(
   draft: ChallengeDraft, revision: number | undefined, playthrough: number, catalog: Catalog,
 ): CustomEncounter | undefined {
@@ -165,9 +234,19 @@ export function encounterRequest(
   }
   const waves = draft.formation?.waves;
   if (!waves || !validWaves(waves, catalog) || !intervals.includes(draft.spawnInterval)) throw Error("SCROLL_ENCOUNTER_INVALID");
+  const levels = draft.formation?.levels;
+  if (!validEnemyLevel(draft.enemyLevel) || !schema.properties.growth.enum.includes(draft.growth) ||
+      (levels && (levels.length !== waves.length || levels.some((w,i) =>
+        w.length !== waves[i].length || !w.every(validEnemyLevel))))) throw Error("SCROLL_ENCOUNTER_INVALID");
+  const resolved = waves.flatMap((wave, i) => wave.map((_, j) => {
+    const text = combatLevel(draft, i, j);
+    return text === "" ? null : Number(text);
+  }));
   return {version: 1, revision, difficulty, waves: waves.map(wave => [...wave]),
     ...(draft.spawnInterval ? {spawn_interval: draft.spawnInterval} : {}),
     ...(draft.skipWait ? {skip_wait: true} : {}),
+    ...(resolved.some(n => n !== null) ? {enemy_levels: resolved} : {}),
+    ...(draft.growth === "full" && hasHighLevel(draft) ? {growth: draft.growth} : {}),
     ...(draft.allWraith ? {all_wraith: true} : {}),
     ...(changeLevel ? {recommended_level: level} : {})};
 }

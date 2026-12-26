@@ -25,6 +25,8 @@ pub struct Occupant {
     pub role: u8,
     pub position: u8,
     pub wraith: bool,
+    /// Resolved from the requested display scale. None inherits the mission rank.
+    pub combat_rank: Option<u32>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wave {
@@ -35,6 +37,12 @@ pub struct Wave {
     pub spawn_interval: u32,
     pub flag: u8,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Growth {
+    Native,
+    Full,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Encounter {
     pub seed: u32,
@@ -45,6 +53,7 @@ pub struct Encounter {
     /// None preserves the incoming vector, including every native occurrence.
     pub waves: Option<Vec<Wave>>,
     pub recommended: Option<u16>,
+    pub growth: Growth,
 }
 
 fn invalid() -> RuntimeError {
@@ -54,12 +63,38 @@ fn invalid() -> RuntimeError {
 }
 
 impl Encounter {
+    fn occupants(&self) -> impl Iterator<Item = &Occupant> {
+        self.waves.iter().flatten().flat_map(|wave| &wave.enemies)
+    }
+
+    pub(crate) fn custom_combatants(&self) -> bool {
+        self.occupants().any(|e| e.combat_rank.is_some())
+    }
+
+    pub fn full_growth(&self) -> bool {
+        self.growth == Growth::Full
+            && self
+                .occupants()
+                .any(|e| e.combat_rank.is_some_and(|rank| rank > u32::from(u16::MAX)))
+    }
+
     pub(crate) fn validate(&self) -> Result<(), RuntimeError> {
         let limits = schema();
         let props = &limits["properties"];
         if !matches!(self.revision, 1 | 2)
             || !(1..=4).contains(&self.difficulty)
             || (self.waves.is_none() && self.recommended.is_none())
+        {
+            return Err(invalid());
+        }
+        let max = props["enemy_levels"]["items"]["maximum"]
+            .as_u64()
+            .ok_or_else(invalid)?;
+        if (self.growth == Growth::Full && !self.full_growth())
+            || self
+                .occupants()
+                .filter_map(|e| e.combat_rank)
+                .any(|rank| rank == 0 || u64::from(rank) > max + u64::from(RANK_OFFSET))
         {
             return Err(invalid());
         }
@@ -128,6 +163,25 @@ fn roster(waves: &[Wave], address: u64) -> Vec<u8> {
     groups
 }
 
+// The spawn allocation owns a one-way enable word immediately before its
+// published vector. The host closes it before detaching any grouped sites.
+// A late registration can publish a pointer, but can never reopen the group.
+pub(crate) fn enable_address(binding: u64) -> Result<u64, RuntimeError> {
+    binding.checked_sub(8).ok_or_else(invalid)
+}
+
+fn require_enabled(
+    b: &mut super::CodeBuilder,
+    binding: u64,
+    miss: &str,
+) -> Result<(), RuntimeError> {
+    b.emit(&[0x48, 0xb8]);
+    b.emit(&enable_address(binding)?.to_le_bytes());
+    b.emit(&[0x48, 0x83, 0x38, 1]); // cmp qword ptr [rax],1
+    b.branch(&[0x0f, 0x85], miss);
+    Ok(())
+}
+
 // At 24C0AF1 the caller has already populated RCX (manager), RDX (descriptor)
 // and R8D (mission). Keep the existing Windows session and restoration protocol.
 // The private frame contains the 32-byte shadow space and a 56-byte descriptor.
@@ -137,11 +191,32 @@ pub(crate) fn build(
     base: u64,
     allocation: u64,
     counter: u64,
+    binding: Option<u64>,
 ) -> Result<Vec<u8>, RuntimeError> {
     use super::CodeBuilder;
     plan.validate()?;
     let mut b = CodeBuilder::new();
     b.emit(&[0x48, 0x83, 0xec, 0x60]); // sub rsp,60h, preserve call alignment
+    if binding.is_some() != plan.custom_combatants() {
+        return Err(invalid());
+    }
+    if let Some(slot) = binding {
+        b.emit(&[0x48, 0xc7, 0x44, 0x24, 0x58, 0, 0, 0, 0]); // saved holder
+        require_enabled(&mut b, slot, "register")?;
+        // Disarm the previous entry even on a revision or mission mismatch.
+        b.emit(&[0x48, 0xb8]);
+        b.emit(&slot.to_le_bytes());
+        b.emit(&[0x48, 0xc7, 0x00, 0, 0, 0, 0]); // [slot] = null
+        if plan.full_growth() {
+            b.emit(&[0x49, 0xbb]);
+            b.emit(&actors(slot)?.to_le_bytes());
+            for index in 0..plan.occupants().count() {
+                b.emit(&[0x49, 0xc7, 0x83]);
+                b.emit(&((index * 8) as u32).to_le_bytes());
+                b.emit(&[0; 4]);
+            }
+        }
+    }
     b.emit(&[0x41, 0x81, 0xf8, 0x96, 0xcc, 0, 0]); // scroll mission
     b.branch(&[0x0f, 0x85], "register");
     b.emit(&[0x81, 0x7a, 0x34]);
@@ -190,11 +265,28 @@ pub(crate) fn build(
     }
     b.emit(&[0x48, 0xb8]);
     b.emit(&counter.to_le_bytes());
+    if binding.is_some() {
+        b.emit(&[0x48, 0x89, 0x4c, 0x24, 0x58]); // matched holder, beyond the 56-byte header
+    }
     b.emit(&[0xf0, 0x48, 0xff, 0x00]); // count matched dispatches only
     b.mark("register")?;
     b.emit(&[0x48, 0xb8]);
     b.emit(&(base + REGISTER).to_le_bytes());
-    b.emit(&[0xff, 0xd0, 0x48, 0x83, 0xc4, 0x60]); // original call exactly once
+    b.emit(&[0xff, 0xd0]); // original call exactly once
+    if let Some(slot) = binding {
+        // Publish the game's own group-vector identity after the deep copy.
+        // Do not hold a reference into the caller's frame or the private roster.
+        b.emit(&[0x4c, 0x8b, 0x54, 0x24, 0x58, 0x4d, 0x85, 0xd2]);
+        b.branch(&[0x0f, 0x84], "registered");
+        b.emit(&[0x4d, 0x8b, 0x12, 0x4d, 0x85, 0xd2]);
+        b.branch(&[0x0f, 0x84], "registered");
+        b.emit(&[0x4d, 0x8b, 0x92, 0xf0, 0x2b, 0, 0]); // r10 = [manager + 2bf0h]
+        b.emit(&[0x49, 0xbb]);
+        b.emit(&slot.to_le_bytes());
+        b.emit(&[0x4d, 0x89, 0x13]); // [r11] = r10
+        b.mark("registered")?;
+    }
+    b.emit(&[0x48, 0x83, 0xc4, 0x60]);
     b.emit(&[0xff, 0x25, 0, 0, 0, 0]);
     b.emit(&(base + SITE + CALL.len() as u64).to_le_bytes());
     if let Some(waves) = &plan.waves {
@@ -217,9 +309,10 @@ const PARAMS: u64 = 0x48F1630;
 const MANAGER: u64 = 0x48F1640;
 const LAST_RAW: u32 = 2600;
 pub const LAST_RECOMMENDED: u16 = 2350;
+pub const RANK_OFFSET: u32 = LAST_RAW - LAST_RECOMMENDED as u32;
 
 fn raw_rank(level: u16) -> u32 {
-    LAST_RAW + u32::from(level) - u32::from(LAST_RECOMMENDED)
+    u32::from(level) + RANK_OFFSET
 }
 
 pub(crate) fn rank_result(plan: &Encounter, base: u64) -> Result<Vec<u8>, RuntimeError> {
@@ -249,6 +342,26 @@ pub(crate) fn rank_result(plan: &Encounter, base: u64) -> Result<Vec<u8>, Runtim
     b.emit(&[0x48, 0x39, 0x28]); // cmp [rax], rbp
     b.branch(&[0x0f, 0x85], "resume");
 
+    active_manager(&mut b, plan, base);
+    for (offset, value) in [
+        (0x2c18u32, raw),
+        (0x2c1c, u32::from(level)),
+        (0x2c24, plan.seed),
+    ] {
+        b.emit(&[0x81, 0xb8]);
+        b.emit(&offset.to_le_bytes());
+        b.emit(&value.to_le_bytes());
+        b.branch(&[0x0f, 0x85], "resume");
+    }
+    b.emit(&[0x41, 0xc7, 0x42, 0x58]);
+    b.emit(&(raw | (u32::from(level) << 16)).to_le_bytes());
+    b.mark("resume")?;
+    b.emit(&[0xff, 0x25, 0, 0, 0, 0]);
+    b.emit(&(base + RANK_SITE + RANK_STORE.len() as u64).to_le_bytes());
+    b.finish()
+}
+
+fn active_manager(b: &mut super::CodeBuilder, plan: &Encounter, base: u64) {
     // 5880CC's active scroll manager must still own this precise descriptor.
     b.emit(&[0x48, 0xa1]);
     b.emit(&(base + MANAGER).to_le_bytes());
@@ -267,20 +380,102 @@ pub(crate) fn rank_result(plan: &Encounter, base: u64) -> Result<Vec<u8>, Runtim
         b.emit(&[value]);
         b.branch(&[0x0f, 0x85], "resume");
     }
-    for (offset, value) in [
-        (0x2c18u32, raw),
-        (0x2c1c, u32::from(level)),
-        (0x2c24, plan.seed),
-    ] {
-        b.emit(&[0x81, 0xb8]);
-        b.emit(&offset.to_le_bytes());
-        b.emit(&value.to_le_bytes());
-        b.branch(&[0x0f, 0x85], "resume");
+}
+
+// At 1E2A5BB the ordinary scroll spawn calls 6F5790(actor, task, null, raw).
+// This is not the separate auxiliary task path. Preserve the native Windows
+// x64 caller frame, including its shadow space. Only R9D changes on a match.
+pub(crate) const SPAWN_SITE: u64 = 0x1E2A5BB;
+pub(crate) const SPAWN_CALL: [u8; 5] = [0xE8, 0xD0, 0xB1, 0x8C, 0xFE];
+const INIT_ACTOR: u64 = 0x6F5790;
+
+pub(crate) fn combatant(
+    plan: &Encounter,
+    base: u64,
+    binding: u64,
+) -> Result<Vec<u8>, RuntimeError> {
+    use super::CodeBuilder;
+    plan.validate()?;
+    if !plan.custom_combatants() {
+        return Err(invalid());
     }
-    b.emit(&[0x41, 0xc7, 0x42, 0x58]);
-    b.emit(&(raw | (u32::from(level) << 16)).to_le_bytes());
+    let count = plan.occupants().count();
+    let mut b = CodeBuilder::new();
+    require_enabled(&mut b, binding, "resume")?;
+    active_manager(&mut b, plan, base);
+    b.emit(&[0x81, 0xb8, 0x24, 0x2c, 0, 0]); // seed
+    b.emit(&plan.seed.to_le_bytes());
+    b.branch(&[0x0f, 0x85], "resume");
+    b.emit(&[0x44, 0x39, 0x88, 0x18, 0x2c, 0, 0]); // original raw in r9d
+    b.branch(&[0x0f, 0x85], "resume");
+    b.emit(&[0x49, 0xba]);
+    b.emit(&binding.to_le_bytes());
+    b.emit(&[0x4d, 0x8b, 0x12, 0x4d, 0x85, 0xd2]); // r10 = published vector
+    b.branch(&[0x0f, 0x84], "resume");
+    b.emit(&[0x4c, 0x39, 0x90, 0xf0, 0x2b, 0, 0]);
+    b.branch(&[0x0f, 0x85], "resume");
+
+    // The registrar stores the task ID both in the task header and its
+    // own entry. Do not apply the level to another key reusing the ID.
+    for test in [[0x48, 0x85, 0xc9], [0x48, 0x85, 0xd2]] {
+        b.emit(&test);
+        b.branch(&[0x0f, 0x84], "resume");
+    }
+    b.emit(&[0x4d, 0x85, 0xc0]); // third argument must be null
+    b.branch(&[0x0f, 0x85], "resume");
+    b.emit(&[0x81, 0x7a, 0x24, 0x96, 0xcc, 0, 0]);
+    b.branch(&[0x0f, 0x85], "resume");
+    b.emit(&[0x8b, 0x42, 0x20, 0x39, 0x82, 0x80, 0, 0, 0]);
+    b.branch(&[0x0f, 0x85], "resume");
+    b.emit(&[0x2d]);
+    b.emit(&FIRST_TASK.to_le_bytes());
+    b.emit(&[0x83, 0xf8, count as u8]);
+    b.branch(&[0x0f, 0x83], "resume"); // unsigned, including underflow
+    b.branch(&[0x4c, 0x8d, 0x15], "keys");
+    b.emit(&[0x45, 0x8b, 0x1c, 0xc2]); // r11d = entries[eax].key
+    b.emit(&[0x44, 0x39, 0x9a, 0x84, 0, 0, 0]);
+    b.branch(&[0x0f, 0x85], "resume");
+    b.emit(&[0x44, 0x8b, 0x11, 0x41, 0xc1, 0xea, 4, 0x45, 0x39, 0xd3]); // actor key
+    b.branch(&[0x0f, 0x85], "resume");
+    b.branch(&[0x4c, 0x8d, 0x15], "keys");
+    b.emit(&[0x45, 0x8b, 0x5c, 0xc2, 4, 0x45, 0x85, 0xdb]); // zero means inherit
+    b.branch(&[0x0f, 0x84], "resume");
+    if plan.full_growth() {
+        b.emit(&[0x49, 0xba]);
+        b.emit(&actors(binding)?.to_le_bytes());
+        b.emit(&[0x49, 0x89, 0x0c, 0xc2]); // bind this occurrence before initialization
+    }
+    b.emit(&[0x45, 0x89, 0xd9]); // mov r9d,r11d
     b.mark("resume")?;
-    b.emit(&[0xff, 0x25, 0, 0, 0, 0]);
-    b.emit(&(base + RANK_SITE + RANK_STORE.len() as u64).to_le_bytes());
+    b.emit(&[0x48, 0xb8]);
+    b.emit(&(base + INIT_ACTOR).to_le_bytes());
+    b.emit(&[0xff, 0xd0, 0xff, 0x25, 0, 0, 0, 0]);
+    b.emit(&(base + SPAWN_SITE + SPAWN_CALL.len() as u64).to_le_bytes());
+    b.mark("keys")?;
+    for enemy in plan.occupants() {
+        b.emit(&enemy.key.to_le_bytes());
+        b.emit(&enemy.combat_rank.unwrap_or_default().to_le_bytes());
+    }
+    if plan.full_growth() {
+        if b.code.len() > ACTORS_OFFSET {
+            return Err(invalid());
+        }
+        b.code.resize(ACTORS_OFFSET + count * 8, 0);
+    }
+    if b.code.len() > super::TRAMPOLINE_CAPACITY - 8 {
+        return Err(invalid());
+    }
     b.finish()
 }
+
+const ACTORS_OFFSET: usize = 0x400;
+
+fn actors(binding: u64) -> Result<u64, RuntimeError> {
+    binding
+        .checked_sub((super::TRAMPOLINE_CAPACITY - ACTORS_OFFSET) as u64)
+        .ok_or_else(invalid)
+}
+
+#[path = "encounter_growth.rs"]
+mod growth;
+pub(crate) use growth::{growth, GROWTH_LOAD, GROWTH_SITE};

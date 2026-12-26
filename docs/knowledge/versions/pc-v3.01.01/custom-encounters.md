@@ -5,11 +5,12 @@ This opt-in experiment changes the roster consumed during mission entry. It keep
 ## Playing a challenge
 
 1. Select a scroll in the desktop editor and open the temporary mission controls. Wait for its preview. If you changed the ID or journey, preview the target again.
-2. Choose **Custom challenge**. Select a cell, search for an enemy in any supported language and choose a result. The pool label identifies its source. Try a duel first. Duplicate, remove or move waves, fill all 25 slots from the selection, roll a 1-to-5 boss rush or shuffle the current filter. The roll is a visible, undoable draft. Applying sends the ordered keys once.
-3. Optionally give all members Wraith status, space out reinforcements, skip the wait after clearing a wave or raise the mission's recommended level. Turn off custom waves to change only the level. The side panel separates this draft from regular edits.
-4. Apply outside the mission and enter the matching scroll. Stop the override and leave the mission to return to normal. A copied roster already registered in a running mission can outlive the override. A hit counts a matching call, never the number of actors on screen.
+2. Choose **Custom challenge**. Select a cell, search for an enemy in any supported language and choose a result. The pool label identifies its source. The named presets select the tested Shuten Doji duel or 25 Tokugawa Yoshinobu with a one-second stagger. The other Shuten Doji remains selectable with a disappearance warning. Duplicate, remove or move waves, fill all 25 slots from the selection, roll a 1-to-5 boss rush or shuffle the current filter. The roll is a visible, undoable draft. Applying sends the ordered keys once.
+3. Leave the default enemy level blank to follow the mission or enter any integer from 1 to 1,000,000. Select a slot to give that occurrence a different level. **Use default** clears just that slot. **Use default for all** clears individual levels. The side panel groups the same enemy at different levels separately.
+4. For a 300,000 duel, choose **Duel Shuten Doji**, select **Set 300,000**, then choose **Native growth** or **Full growth**. Optionally give all enemies Wraith status, space out reinforcements, skip the wait after clearing a wave or raise the mission's recommended level. Turn off custom waves to change only the mission level.
+5. Apply outside the mission and enter the matching scroll. Stop the override and leave the mission to return to normal. A copied roster already registered in a running mission can outlive the override. A hit counts a matching call, never the number of actors on screen.
 
-Use offline. Journeys 4 and 5 both pass difficulty 4. Matching copies can be affected together. The existing optional rule control matches the seed and the capacity control matches seed and revision. Leave them off to change only the encounter. The first wave has three eligible points, so five simultaneous enemies can overlap. Unusual variants may lack models, AI, events or completion conditions in a scroll. No live spawn, multiplayer, reward or completion acceptance is claimed.
+Use offline. Journeys 4 and 5 both pass difficulty 4. Matching copies can be affected together. The existing optional rule control matches the seed and the capacity control matches seed and revision. Leave them off to change only the encounter. The first wave has three eligible points, so five simultaneous enemies can overlap. Unusual variants may lack models, AI, events or completion conditions in a scroll. The single-player guidance is advisory. No online-session detection or multiplayer compatibility is claimed. See the limited playtest results below.
 
 ## Why change the consumer
 
@@ -37,10 +38,13 @@ The [model](../../../../spec/scroll_encounter/ScrollEncounter.tla) abstracts one
 | Installing | Finish or fail | Successful group or confirmed reverse rollback | Armed, restored or recovery | An ambiguous rollback retains ownership |
 | Armed or observed | Enter | Mission, seed, revision, difficulty, mode and terrain match | Observed on hit, unchanged on miss | Single original call, replacement on hit only |
 | Observed | Resolve rank | Exact table, requested rank, terminal pair and active manager match | Observed | Edit only the returned rank pair |
-| Active or recovery | Stop | All owned bytes confirmed | Restored or recovery | Stop in reverse order. Keep conflicts for retry |
+| Observed | Spawn | Published vector and verified task, actor and level | Observed | Adjust only the matched initializer argument. Null inherits the mission |
+| Observed | Rebuild | Full growth, exact call sites, table and registered actor | Observed | Use the full rank for three base stats only |
+| Active or recovery | Stop | Confirmed closed switch for paired readers | Detaching or recovery | Retain all handles on failed disarm |
+| Detaching | Restore | Original site bytes read back or process exit confirmed | Restored or recovery | Restore in reverse order. Keep conflicts for retry. Status is unknown until confirmed |
 | Any | Other event | Unsupported in current state | Unchanged | No additional write |
 
-The model checks freshness, original terrain, confirmed stop, mission and rank scope, retained ownership and duplicate count. Each guard has a deliberate fault in the adjacent negative-control file. Native state after entry and asynchronous actor creation are outside the finite model.
+The model maps Preview, Status, StopPrior and Start to the editor, Armed to group installation, Enter to registration, Spawn to actor initialization and Rebuild to base stats. Close disables the shared reader switch. Restore covers both normal stop and failed installation. A stale pointer may remain in a retired allocation, but neither reader can reuse it after Close. A stop failure retains an explicit fault and blocks replacement even if the counters remain readable. Eleven deliberate faults cover freshness, terrain, confirmed prior stop, mission, rank, ownership, duplicates, stale binding, actor identity, growth and disarming. Calls already in flight and the lifetime of game-owned actors are outside this finite model.
 
 ## Bounds and admission
 
@@ -51,11 +55,13 @@ The [versioned request schema](../../../../packages/contracts/scroll-encounter.v
 | Standard | Existing tier-filtered replacements | Unchanged except terrain lock | Existing profile | Standard editor and worker | Existing errors | Legacy temporary session |
 | Custom waves | Natural seed, pool, budget and eligibility | 1–5 ordered waves of 1–5 installed named keys, repetitions allowed | u32 IDs, observed task range 3000–3500 | Schema and ordinal 1155 | `SCROLL_ENCOUNTER_INVALID` | Editor, broker, worker, registrar |
 | Enemy options | Natural group timing and flags | Whole roster Wraith switch, 0/60/180 tick spacing, optional zero wait | u8 flag, u32 ticks, f32 wait | Schema, `1E3D69C`, `7390C0` | `SCROLL_ENCOUNTER_INVALID` | Same, waves required |
-| Level | Last knot 2600 raw / 2350 displayed | 2350–3950 displayed, with or without waves | u16 at the narrowest consumer | Schema, ordinal 1346 | `SCROLL_ENCOUNTER_INVALID` | Same plus rank lookup |
+| Mission level | Last knot 2600 raw / 2350 displayed | 2350–3950 displayed, with or without waves | u16 at the narrowest consumer | Schema, ordinal 1346 | `SCROLL_ENCOUNTER_INVALID` | Same plus rank lookup |
+| Enemy levels | Inherit the mission | 1–1,000,000 displayed or null for each occurrence, waves required | u32 raw initialization input | Schema, ordinal 1346, `1E2A5BB`, `6F5D66` | `SCROLL_ENCOUNTER_INVALID` | Editor, broker, worker, spawn |
+| Growth | Native low word | Native or full for requested ranks above 65535 | u32 raw input to selected calculations | Ordinal 294, `315898`, `315CB1` | `SCROLL_ENCOUNTER_INVALID` or `SCROLL_ENCOUNTER_UNSUPPORTED` | Worker, scoped growth lookup |
 | Terrain | Original only | No replacement | u8 in descriptor | Protected admission | `SCROLL_TERRAIN_LOCKED` | All temporary profiles |
 | Compatibility | Existing standard support | PC 3.1.1.0 with matching installed data | Revision 1 or 2, difficulty 1–4 | Native profile and selector | `SCROLL_ENCOUNTER_UNSUPPORTED` | Editor, host and session |
 
-The renderer provides no raw position, role, selector, addresses or native bytes. Custom and standard enemy lists cannot be combined. A missing wave list preserves the entire incoming vector. A missing level preserves both rank fields. Neither omission means zero. A missing enemy key or malformed roster is rejected. Catalog roles are metadata for the challenge picker only.
+The renderer provides no raw position, role, selector, addresses or native bytes. Custom and standard enemy lists cannot be combined. A missing wave list preserves the entire incoming vector. A missing mission level preserves both manager rank fields. Neither omission means zero. A missing enemy key or malformed roster is rejected. Catalog roles are metadata for the challenge picker only.
 
 ## Native evidence
 
@@ -72,6 +78,34 @@ The renderer provides no raw position, role, selector, addresses or native bytes
 Ordinal 1155 has 1,163 rows. The two scroll rosters supply 554 distinct named keys. The challenge-only projection adds 541 named keys. Tokugawa Yoshinobu `41A50` has role 5. Shuten Doji `B68FA` has an expanded roster row with a zero difficulty mask. His other entry `65C66` is outside both rosters. A database name alone cannot establish spawnability.
 
 The last two rank knots are (1000, 750) and (2600, 2350). Continuing that slope by one more interval gives a deliberately bounded experiment, raw = displayed + 250. A rank-only request never replaces enemies. Some attributes use separate coefficients read via `6F60A8`. Those coefficients remain at the last row. The level control makes no promise about proportional damage, loot, rewards, progression or menu labels.
+
+## Combat level and growth
+
+There are two independent settings. The temporary **mission level** changes the recommended value on entry and the manager's raw value together. It also affects enemies that inherit the mission level. **Enemy level** changes an individual actor during creation. A level 760 scroll can therefore host a level 300,000 challenge without passing a six-digit value to mission or reward consumers.
+
+`enemy_levels` has one element per occurrence in wave order. Each integer is on the display scale. A null inherits the mission. The UI expands the roster default before sending the request. It omits an entirely blank list. The worker rejects an empty override, a missing roster or a length mismatch. A level follows the slot through a replacement and follows the copied enemy through a duplicate, duel or fill. A new preset or shuffle clears per-slot overrides and keeps the roster default. Changing the default preserves explicit overrides until **Use default for all** is selected.
+
+Below 750, the installed display curve has gaps and plateaus. The worker finds the first positive raw rank reaching the requested display value. From 750 onward the raw rank is the requested level plus 250. Native growth uses the low 16 bits of the raw value for three base stats. A displayed enemy level of 65,285 still fits. The next one wraps to zero. For higher levels the UI shows both growth modes and the calculation input. It submits `growth: "full"` only when at least one requested rank exceeds 65,535. Native remains the default. One million is the upper experimental limit checked by the editor and bounded replay. It is not a claim of universal actor compatibility.
+
+- The consumer at `1E2A5BB` calls `6F5790` with the actor, task, null and raw rank. The ordinary call's argument reaches R12D at `6F57BA`, then the positive-level branch at `6F5D66` stores the dword at actor → +3A0 → +34. A request never changes the mission rank to carry an enemy-only value.
+- The registrar invalidates its old binding on entry. Only a matching copy publishes manager +2BF0 after the original call. Spawn requires the active manager, mode, terrain, difficulty, seed, matching vector, incoming manager rank, mission CC96, both copies of the task ID and the expected actor key. The task index selects the requested occurrence even for identical enemies. A missing rank passes through.
+- At `315898`, the game loads the full rank through `6FC830` and `6FC818`. The HP, weapon attack and defense paths narrow that value at `69A35A`, `315C26` and `3142D2`. The opt-in consumer at `315CB1` restores the full input only for those nested calls to columns 2, 3 and 4 of ordinal 294. It checks all three return addresses, table holder, stride, header, active manager and vector, registered actor, key, stats owner, exact rank and incoming low word. Other calls keep the native input. The original lookup extrapolates beyond row 3533 at `1AEA8E2` using the last two rows.
+- HP at panel +18 reaches the maximum at stats +50 via `25893C` and `25887C`. Panel +24/+28 form a pair of base attack values in each of six 0x40-byte records. Panel +1C8 supplies defense. The attack pair is not added together to predict hit damage. The narrow rank lookup at `6F6209` and other coefficients can still use the native curve. No direct damage multiplier is applied.
+
+## Single-player observations
+
+The following trials used the same scroll on PC 3.1.1.0 with its original terrain. The first four used the original PR build. The final two used development workers. The fifth used an earlier single-value input. The sixth used the per-occurrence array and full growth. All six stopped cleanly, and the original instruction bytes were read back. No multiplayer, all-wave clear, reward or settlement result is inferred.
+
+| Trial | Observation | Limit |
+| --- | --- | --- |
+| Outside-roster Shuten Doji, `65C66` | Visible briefly. The task lost its actor after about 2.8 seconds | The first observer tracked the task's pointer only. The cause of removal remains unknown |
+| Expanded Shuten Doji, `B68FA` | The player locked on and fought for over ten seconds. This is the duel preset | Only this variant and scene were confirmed |
+| Tokugawa Yoshinobu, `41A50`, 5 × 5, 60 ticks | The game registered 25 tasks. Five first-wave actors were linked concurrently. The player saw multiple enemies attacking together | Later waves have scheduler replay evidence only |
+| Recommended level 3000 | The active manager held 3250/3000. The linked actor retained 3250 | No evidence of proportional damage scaling |
+| Enemy level 300,000, native growth | Actor rank 300,250. Growth input 38,106. Maximum HP 4,153,239 | A respawn after stopping in the same mission returned to rank 1010 and 289,562 HP |
+| Enemy level 300,000, full growth | Actor rank and growth input 300,250. Maximum HP 31,416,214, base attack 784,790, defense 305,301. Six readings across 10.1 seconds agreed with the fixed-row replay | The mission stayed at 1010/760 in both enemy-only trials |
+
+The player reported a club hit falling from tens of thousands to about 2,000 on the ordinary respawn and one hit above 170,000 in full mode. These are individual observations. There was no controlled comparison of move, defense, buffs or hit location.
 
 ## Reproducing the evidence
 
@@ -92,10 +126,11 @@ cargo test --locked --offline --manifest-path crates/nioh3-protected/Cargo.toml 
 ./tools/run_python_tests.ps1 -ScriptPath tools/verify_scroll_encounters.py -ScriptArgument @($env:NIOH3_PRIVATE_SECTIONS,$out,"$out/rank.private.bin","--editor")
 ```
 
-- The installed Rust tests project all named actors across both revisions and all four internal difficulty values. The fake process verifies the exact group installation and stop paths, failed installation rollback and foreign bytes during stop. The base request rejects the extension.
+- The installed Rust tests project all named actors across both revisions and all four internal difficulty values. The fake process verifies the exact group installation and stop paths, failed rollback ownership, retry after failed readback, an invalid switch and foreign bytes during stop. The worker exports private test fixtures for the rank and growth tables and the fixed actor row only when the evidence directory is set. The base request rejects the extension.
 - The [browser check](../../../../apps/workshop/verify-scroll-encounters.mjs) uses the built read-only worker's real catalog and preview. The save and operations are fixtures. It writes screenshots, a JSON receipt and the four submitted profiles. The installed test feeds those profiles through the real request schema and resolver, verifies the preview identity and roster order, then exports the resulting session fixtures. The native replay uses the protected test's actual emitted session code and pinned game instructions inside a bounded emulator with synthetic inputs.
-- The [native check](../../../../tools/verify_scroll_encounters.py) covers 30 cases with the editor receipts. Twelve rosters or levels each run with empty and reusable destination vectors. Six identity mismatches pass through. The 25-member cases include normal, Wraith, 60-tick and 180-tick reinforcement lineups. Each activated 25 independent tasks. A mixed 3/1/2 roster includes both Shuten variants. Native wait, launch and advance run at `738AE0`, `7390C0` and `738C04`. A synthetic no-actor completion flag drives each clearance. Each case reaches the end callback once.
+- The [native check](../../../../tools/verify_scroll_encounters.py) covers 54 cases with the editor receipts. Seventeen rosters or levels each run with empty and reusable destination vectors. Six identity mismatches each run for three profiles. Two disabled groups exercise same-address reuse. The 25-member cases include normal, Wraith, 60-tick and 180-tick reinforcement lineups. Each activated 25 independent tasks. A mixed 3/1/2 roster includes both Shuten variants. Native wait, launch and advance run at `738AE0`, `7390C0` and `738C04`. A synthetic no-actor completion flag drives each clearance. Each case reaches the end callback once.
 - Rank controls at 2601, 3250 and 4200 all returned 2600/2350 without projection. With projection the display values were 2351, 3000 and 3950, including repeated queries. Wrong manager, descriptor fields, rank or source table kept the terminal row. The original table and the other 140 result bytes stayed intact.
+- The stat check uses the installed Shuten Doji row as a fixed input for every synthetic actor and a controlled 1.3 HP factor calibrated against the first two HP observations. It executes the native base-stat calculation through the defense store, checks all six attack pairs and the maximum HP update, and compares the results with a separate float32 calculation. The third live result agreed exactly. A copied key on an unrelated actor, inactive manager, stale group, unrelated column or caller and disabled readers preserve the native input.
 - Stub boundaries include natural roster generation, heap services, database lookup, task storage, presentation, secondary decorators and completion. The scene check stops at the independent selector. The positive combatant assignment runs in isolation. These checks do not simulate gameplay, actor asset loading, a network session, repeated retries in the same scene, shrine creation, or mission rewards.
 
 ### Player experience parity
@@ -106,6 +141,7 @@ This is an owner request with no outside contributor scenario.
 | --- | --- | --- | --- |
 | Repeated boss | Select one actor and fill five full waves | 25 visible cells and 25 ordered request entries | Chinese, English and Japanese browser receipt |
 | Non-roster variant | Find both names, distinguish their source and mix them | Separate high-pool and outside-scroll entries | Same locales, installed catalog |
+| Mixed levels | Give position 8 of 25 level 3000, use 300,000 elsewhere, choose full growth | 3250 in the selected slot and 300250 in the other 24, native and full preview checked, undo preserves the level | Same locales and native replay |
 | Level only | Disable waves and preserve native formation | No wave, Wraith or timing fields sent | Same locales, request assertions |
 | Stale preview or status | Keep a pending or failed operation out of the success state | Stale or mismatched previews and inconclusive replies rejected | Same locales, delayed replies and synthetic inventory refresh |
 | Terrain | Inspect original scene only | No editor write control and non-null requests rejected | All modes and protected admission test |

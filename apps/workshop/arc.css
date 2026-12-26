@@ -1203,6 +1203,7 @@ html .effect-picker-list button.effect-variant-toggle:hover{background:var(--a-s
 
 /* Temporary mission composition stays within the editor column. */
 html .editor-page .encounter-mode,
+html .editor-page .encounter-featured,
 html .editor-page .encounter-actions,
 html .editor-page .encounter-toggles,
 html .editor-page .encounter-heading,
@@ -1231,6 +1232,31 @@ html .editor-page .encounter-level {
   display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; padding:8px;
   background:var(--a-fill); border-radius:8px;
 }
+html .editor-page .encounter-combat {
+  display:grid; gap:6px; padding:8px; background:var(--a-fill); border-radius:8px; min-width:0;
+}
+html .editor-page .encounter-level-controls,
+html .editor-page .encounter-growth {
+  display:flex; gap:6px 9px; align-items:center; flex-wrap:wrap; min-width:0;
+}
+html .editor-page .encounter-level-controls label,
+html .editor-page .encounter-growth label {flex-wrap:wrap}
+html .editor-page .encounter-level-controls input {
+  width:96px; height:30px; min-width:0; font-size:.8125rem; font-variant-numeric:tabular-nums;
+}
+html .editor-page .encounter-level-controls input[aria-invalid=true] {border-color:var(--a-danger)}
+html .editor-page .encounter-level-controls button {
+  font-size:.75rem; min-height:28px; height:auto; padding:4px 8px; white-space:normal;
+}
+html .editor-page .encounter-growth {border-top:1px solid var(--a-line); padding-top:6px}
+html .editor-page .encounter-growth p {flex:1 1 180px}
+html .editor-page .encounter-growth select {height:30px; width:auto; max-width:100%; font-size:.75rem}
+html .editor-page .encounter-calculation,html .editor-page .encounter button small.encounter-custom-level,
+html .editor-review .encounter-summary-level {
+  color:color-mix(in srgb,var(--k-blue) 62%,var(--a-text)); font-variant-numeric:tabular-nums; font-weight:550;
+}
+html .editor-page .encounter-calculation {font-size:.75rem}
+html .editor-review .encounter-summary-level {display:block; margin-top:2px; overflow-wrap:anywhere}
 html .editor-page .encounter-level input {width:88px; font-variant-numeric:tabular-nums}
 html .editor-page .encounter-level input[aria-invalid=true] {border-color:var(--a-danger)}
 html .editor-page .encounter p,
@@ -1262,12 +1288,23 @@ html .editor-page .encounter-results button {
 html .editor-page .encounter-wave button {
   flex-direction:column; justify-content:center; gap:1px; padding:5px 3px;
 }
-html .editor-page .encounter-wave button span,html .editor-page .encounter-results button span {
+html .editor-page .encounter-wave button span,
+html .editor-page .encounter-results button span {
   display:block; max-width:100%; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+html .editor-page .encounter-wave button span {
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
+  white-space:normal; text-wrap:balance; overflow-wrap:anywhere;
 }
 html .editor-page .encounter button small {
   color:var(--a-mute); font-size:.6875rem; font-weight:400; flex:none; max-width:100%;
   overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+html .editor-page .encounter-results button:has(.encounter-observation) {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; text-align:start; row-gap:1px;
+}
+html .editor-page .encounter-results button .encounter-observation {
+  grid-column:1/-1; color:var(--a-text2); white-space:normal; font-size:.6875rem;
 }
 html .editor-page .encounter-wave button:hover,html .editor-page .encounter-results button:hover {
   background:var(--a-fill); border-color:var(--a-line2);
@@ -1276,6 +1313,7 @@ html .editor-page .encounter button[aria-pressed=true] {
   background:color-mix(in srgb,var(--k-blue) 10%,var(--a-card)); border-color:var(--k-blue);
   box-shadow:inset 0 0 0 .5px var(--k-blue);
 }
+html .editor-page .encounter-featured button,
 html .editor-page .encounter-actions button {
   font-size:.75rem; min-height:28px; height:auto; white-space:normal; line-height:1.4; padding:4px 8px;
 }
@@ -1304,7 +1342,7 @@ html .editor-review .encounter-summary {
 html .editor-review .encounter-summary h3 {margin:0 0 6px; color:var(--k-blue)}
 html .editor-review .encounter-summary p {margin:4px 0; color:var(--a-text); font-size:.8125rem}
 html .editor-review .encounter-summary ul {
-  display:grid; padding:0; margin:8px 0 0; gap:4px; overflow:auto; max-height:150px;
+  display:grid; padding:0; margin:8px 0 0; gap:4px; overflow:auto; max-height:clamp(180px,24vh,270px);
 }
 html .editor-review .encounter-summary li {
   display:flex; gap:6px; justify-content:space-between; margin:0;

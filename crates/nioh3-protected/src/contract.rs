@@ -1855,10 +1855,15 @@ fn encounter_is_an_installed_only_closed_request() -> Result<(), String> {
     let mut q = json!({"protocol":1,"id":"challenge","method":"runtime.start_override","params":{"profile":{
         "seed":0xdead_beefu32,"enemy_keys":[],"terrain_value":null,"special_rule_keys":null,
         "challenge_capacity":null,"encounter":{"version":1,"revision":2,"difficulty":4,
-        "waves":vec![vec![0x41a50;5];5],"all_wraith":true,"spawn_interval":180,"skip_wait":true,"recommended_level":3950}}}});
+        "waves":vec![vec![0x41a50;5];5],"all_wraith":true,"spawn_interval":180,"skip_wait":true,"recommended_level":3950,"enemy_levels":vec![300000;25],"growth":"full"}}}});
     assert!(!c.request_valid(&q));
     c.enable_pc30001()?;
     assert!(c.request_valid(&q));
+    let mut mixed = q.clone();
+    let roster = &mut mixed["params"]["profile"]["encounter"];
+    roster["waves"] = json!([[747770, 747770], [268880]]);
+    roster["enemy_levels"] = json!([null, 1, 1000000]);
+    assert!(c.request_valid(&mixed));
     for (name, v) in [
         ("version", json!(2)),
         ("difficulty", json!(5)),
@@ -1870,6 +1875,13 @@ fn encounter_is_an_installed_only_closed_request() -> Result<(), String> {
         ("waves", json!(vec![vec![1]; 6])),
         ("recommended_level", json!(2349)),
         ("recommended_level", json!(3951)),
+        ("enemy_level", json!(300000)),
+        ("enemy_levels", json!([1000001])),
+        ("enemy_levels", json!(0)),
+        ("enemy_levels", json!([0])),
+        ("enemy_levels", json!(vec![1; 26])),
+        ("enemy_levels", json!(["38106"])),
+        ("growth", json!("other")),
         ("all_wraith", json!(1)),
         ("skip_wait", json!(1)),
         ("spawn_interval", json!(59)),
@@ -1889,6 +1901,9 @@ fn encounter_is_an_installed_only_closed_request() -> Result<(), String> {
     q["params"]["profile"]["encounter"] =
         json!({"version":1,"revision":1,"difficulty":3,"recommended_level":2351});
     assert!(c.request_valid(&q));
+    let mut missing_waves = q.clone();
+    missing_waves["params"]["profile"]["encounter"]["enemy_levels"] = json!([300000]);
+    assert!(!c.request_valid(&missing_waves));
     q["params"]["profile"]["encounter"] = json!({"version":1,"revision":1,"difficulty":3});
     assert!(!c.request_valid(&q));
     Ok(())

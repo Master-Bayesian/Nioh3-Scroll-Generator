@@ -1023,6 +1023,14 @@ fn pc3_protected_schemas_preserve_base_digest() -> Result<(), String> {
         "waves":vec![vec![0x41a50;5];5],"all_wraith":true,"recommended_level":3950}}}});
     assert!(!legacy.request.is_valid(&challenge));
     assert!(installed.request.is_valid(&challenge));
+    let mut mixed = challenge.clone();
+    mixed["params"]["profile"]["encounter"]["waves"] = json!([[747770, 747770], [268880]]);
+    mixed["params"]["profile"]["encounter"]["enemy_levels"] = json!([300000, null, 1]);
+    mixed["params"]["profile"]["encounter"]["growth"] = json!("full");
+    assert!(installed.request.is_valid(&mixed));
+    assert!(!legacy.request.is_valid(&mixed));
+    mixed["params"]["profile"]["encounter"]["enemy_levels"] = json!([300000, null, 0]);
+    assert!(!installed.request.is_valid(&mixed));
     challenge["params"]["profile"]["encounter"]["waves"] = json!([[1, 2, 3, 4, 5, 6]]);
     assert!(!installed.request.is_valid(&challenge));
     let mut inventory = json!({

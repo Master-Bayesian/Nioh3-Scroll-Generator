@@ -77,6 +77,8 @@ pub enum SessionSite {
     DescriptorComplete,
     MissionRegistration,
     MissionRank,
+    MissionCombatant,
+    MissionGrowth,
     /// The PC v2.01 challenge capacity getter.
     ChallengeCapacity,
 }
@@ -103,6 +105,8 @@ enum SessionCode {
     Auxiliary(OverrideProfile),
     Encounter(Encounter),
     MissionRank(Encounter),
+    MissionCombatant(Encounter),
+    MissionGrowth(Encounter),
     Challenge(ChallengeOverrideProfile),
     Pc30001Challenge(ChallengeOverrideProfile, u8),
 }
@@ -195,6 +199,49 @@ impl<F: SessionMemory> OverrideSession<F> {
             runtime_profile,
             factory,
         )))
+    }
+
+    /// An inert spawn consumer until its paired registration publishes a roster.
+    pub fn combatant(
+        plan: &Encounter,
+        pid: u32,
+        runtime_profile: NativeRuntimeProfile,
+        factory: F,
+    ) -> Result<Option<Self>, RuntimeError> {
+        plan.validate()?;
+        if !plan.custom_combatants() {
+            return Ok(None);
+        }
+        if runtime_profile.display_version != crate::pc30001::V30101_DISPLAY {
+            return Err(RuntimeError::InvalidOverrideProfile {
+                detail: "SCROLL_ENCOUNTER_UNSUPPORTED".into(),
+            });
+        }
+        Ok(Some(Self::new(
+            SessionCode::MissionCombatant(plan.clone()),
+            SessionSite::MissionCombatant,
+            pid,
+            GAME_MODULE_NAME.to_owned(),
+            runtime_profile,
+            factory,
+        )))
+    }
+
+    pub fn growth(
+        plan: &Encounter,
+        pid: u32,
+        runtime_profile: NativeRuntimeProfile,
+        factory: F,
+    ) -> Result<Self, RuntimeError> {
+        if !plan.full_growth() {
+            return Err(RuntimeError::InvalidOverrideProfile {
+                detail: "SCROLL_ENCOUNTER_INVALID".into(),
+            });
+        }
+        let mut session = Self::encounter(plan.clone(), pid, runtime_profile, factory)?;
+        session.code = SessionCode::MissionGrowth(plan.clone());
+        session.site = SessionSite::MissionGrowth;
+        Ok(session)
     }
 
     /// Challenge capacity session for a version with a verified getter.
@@ -329,7 +376,9 @@ impl<F: SessionMemory> OverrideSession<F> {
     /// `hit_count`: zero while no hook is installed, otherwise the counter the
     /// trampoline increments.
     pub fn hit_count(&mut self) -> Result<u64, RuntimeError> {
-        if !self.active() {
+        // The spawn consumer uses its reserved word for the active roster
+        // pointer. Count only matched registrations, never that address.
+        if !self.active() || self.site == SessionSite::MissionCombatant {
             return Ok(0);
         }
         let counter = self.counter_address;
@@ -342,6 +391,62 @@ impl<F: SessionMemory> OverrideSession<F> {
 
     /// Port of `start`. Fails closed before any write, then installs.
     pub fn start(&mut self) -> Result<(), RuntimeError> {
+        self.start_after(&[])
+    }
+
+    fn shared_binding(
+        &self,
+        previous: &[Self],
+        module_base: u64,
+        creation: u64,
+    ) -> Result<Option<u64>, RuntimeError> {
+        let reject = || RuntimeError::InvalidOverrideProfile {
+            detail: "SCROLL_ENCOUNTER_INVALID".into(),
+        };
+        let verified = |s: &Self, site: u64| {
+            s.active()
+                && s.hook_address == module_base + site
+                && s.identity()
+                    == Some(ProcessIdentity {
+                        pid: self.pid,
+                        creation_filetime: creation,
+                    })
+        };
+        // Bind only adjacent peers in this group and process instance. The
+        // registrar is always installed last so neither reader starts armed.
+        let (plan, earlier) = match &self.code {
+            SessionCode::MissionGrowth(plan) => (plan, previous),
+            SessionCode::Encounter(plan) if plan.custom_combatants() => {
+                if plan.full_growth() {
+                    let (growth, rest) = previous.split_last().ok_or_else(reject)?;
+                    if !verified(growth, encounter::GROWTH_SITE)
+                        || !matches!(&growth.code,SessionCode::MissionGrowth(other) if other==plan)
+                    {
+                        return Err(reject());
+                    }
+                    (plan, rest)
+                } else {
+                    (plan, previous)
+                }
+            }
+            SessionCode::Auxiliary(_)
+            | SessionCode::Encounter(_)
+            | SessionCode::MissionRank(_)
+            | SessionCode::MissionCombatant(_)
+            | SessionCode::Challenge(_)
+            | SessionCode::Pc30001Challenge(..) => return Ok(None),
+        };
+        let spawn = earlier
+            .last()
+            .filter(|s| {
+                verified(s, encounter::SPAWN_SITE)
+                    && matches!(&s.code,SessionCode::MissionCombatant(other) if other==plan)
+            })
+            .ok_or_else(reject)?;
+        Ok(Some(spawn.counter_address()))
+    }
+
+    fn start_after(&mut self, previous: &[Self]) -> Result<(), RuntimeError> {
         if self.active() {
             return Ok(());
         }
@@ -363,6 +468,7 @@ impl<F: SessionMemory> OverrideSession<F> {
                 });
             }
         }
+        let binding = self.shared_binding(previous, module_base, creation)?;
         let mut process = self.factory.open(self.pid)?;
         let on_handle = match process.creation_filetime() {
             Ok(creation) => creation,
@@ -406,7 +512,7 @@ impl<F: SessionMemory> OverrideSession<F> {
         });
         self.memory = Some(process);
 
-        match self.install() {
+        match self.install(binding) {
             Ok(()) => Ok(()),
             Err(error) => {
                 self.rollback_start();
@@ -415,7 +521,7 @@ impl<F: SessionMemory> OverrideSession<F> {
         }
     }
 
-    fn install(&mut self) -> Result<(), RuntimeError> {
+    fn install(&mut self, binding: Option<u64>) -> Result<(), RuntimeError> {
         let hook_bytes = self.hook_bytes.clone();
         let memory = self.memory.as_mut().ok_or(RuntimeError::SessionNotOpen)?;
         let allocation =
@@ -427,11 +533,22 @@ impl<F: SessionMemory> OverrideSession<F> {
             SessionCode::MissionRank(plan) => {
                 encounter::rank_result(plan, self.hook_address - encounter::RANK_SITE)?
             }
+            SessionCode::MissionGrowth(plan) => encounter::growth(
+                plan,
+                self.hook_address - encounter::GROWTH_SITE,
+                binding.ok_or(RuntimeError::SessionNotOpen)?,
+            )?,
+            SessionCode::MissionCombatant(plan) => encounter::combatant(
+                plan,
+                self.hook_address - encounter::SPAWN_SITE,
+                self.counter_address,
+            )?,
             SessionCode::Encounter(plan) => encounter::build(
                 plan,
                 self.hook_address - encounter::SITE,
                 allocation,
                 self.counter_address,
+                binding,
             )?,
             SessionCode::Auxiliary(profile) => build_override_trampoline(
                 profile,
@@ -470,6 +587,16 @@ impl<F: SessionMemory> OverrideSession<F> {
             .as_mut()
             .ok_or(RuntimeError::SessionNotOpen)?
             .write(self.counter_address, &[0u8; COUNTER_RESERVE])?;
+        if self.site == SessionSite::MissionCombatant {
+            let gate = encounter::enable_address(self.counter_address)?;
+            let memory = self.memory.as_mut().ok_or(RuntimeError::SessionNotOpen)?;
+            memory.write(gate, &1u64.to_le_bytes())?;
+            if memory.read(gate, 8)? != 1u64.to_le_bytes() {
+                return Err(RuntimeError::HookRestoreUnverified {
+                    detail: "Encounter activation readback mismatch".into(),
+                });
+            }
+        }
         let patch = build_relative_jump(self.hook_address, allocation)?;
         self.patch = Some(patch.clone());
         self.installed_once = true;
@@ -479,7 +606,41 @@ impl<F: SessionMemory> OverrideSession<F> {
     fn write_hook(&mut self, data: &[u8]) -> Result<(), RuntimeError> {
         let address = self.hook_address;
         let memory = self.memory.as_mut().ok_or(RuntimeError::SessionNotOpen)?;
-        memory.write_code(address, data)
+        memory.write_code(address, data)?;
+        if memory.read(address, data.len())? != data {
+            return Err(RuntimeError::HookRestoreUnverified {
+                detail: "Temporary override readback mismatch".into(),
+            });
+        }
+        Ok(())
+    }
+
+    // Only the combatant owns the shared switch. All users have the same
+    // process identity, and none can open this switch from game code.
+    fn disarm_combatants(&mut self) -> Result<(), RuntimeError> {
+        if self.site != SessionSite::MissionCombatant || !self.active() {
+            return Ok(());
+        }
+        let gate = encounter::enable_address(self.counter_address)?;
+        let memory = self.memory.as_mut().ok_or(RuntimeError::SessionNotOpen)?;
+        let current = match memory.read(gate, 8) {
+            Ok(bytes) => bytes,
+            Err(_) if memory.exited()? => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if current == 0u64.to_le_bytes() {
+            return Ok(());
+        }
+        if current != 1u64.to_le_bytes() {
+            return Err(RuntimeError::HookModified { address: gate });
+        }
+        memory.write(gate, &0u64.to_le_bytes())?;
+        if memory.read(gate, 8)? != 0u64.to_le_bytes() {
+            return Err(RuntimeError::HookRestoreUnverified {
+                detail: "Encounter deactivation readback mismatch".into(),
+            });
+        }
+        Ok(())
     }
 
     /// Port of `_rollback_start`. A read failure or a foreign hook is left
@@ -495,7 +656,9 @@ impl<F: SessionMemory> OverrideSession<F> {
             match read {
                 Some(Ok(current)) => {
                     if Some(current.as_slice()) == self.patch.as_deref() {
-                        let _ = self.write_hook(&hook_bytes);
+                        if self.write_hook(&hook_bytes).is_err() {
+                            return;
+                        }
                     } else if current != hook_bytes {
                         // Another writer owns the hook now. Freeing the
                         // trampoline could leave a dangling executable jump.
@@ -578,6 +741,12 @@ impl<F: SessionMemory> OverrideSession<F> {
             SessionCode::MissionRank(_) => {
                 Ok((encounter::RANK_SITE, encounter::RANK_STORE.to_vec()))
             }
+            SessionCode::MissionCombatant(_) => {
+                Ok((encounter::SPAWN_SITE, encounter::SPAWN_CALL.to_vec()))
+            }
+            SessionCode::MissionGrowth(_) => {
+                Ok((encounter::GROWTH_SITE, encounter::GROWTH_LOAD.to_vec()))
+            }
             SessionCode::Encounter(_) => Ok((encounter::SITE, encounter::CALL.to_vec())),
             SessionCode::Auxiliary(_) => Ok((
                 self.runtime_profile.descriptor_complete.rva,
@@ -605,6 +774,8 @@ impl<F: SessionMemory> OverrideSession<F> {
             SessionSite::DescriptorComplete => "descriptor_complete",
             SessionSite::MissionRegistration => "scroll_mission_registration",
             SessionSite::MissionRank => "scroll_mission_rank",
+            SessionSite::MissionCombatant => "scroll_mission_combatant",
+            SessionSite::MissionGrowth => "scroll_mission_growth",
             SessionSite::ChallengeCapacity => "capacity",
         }
     }
@@ -613,11 +784,15 @@ impl<F: SessionMemory> OverrideSession<F> {
 /// Port of `runtime_challenge_override.OverrideGroup`.
 pub struct OverrideGroup<F: SessionMemory> {
     sessions: Vec<OverrideSession<F>>,
+    recovery: Option<RuntimeError>,
 }
 
 impl<F: SessionMemory> OverrideGroup<F> {
     pub fn new(sessions: Vec<OverrideSession<F>>) -> Self {
-        Self { sessions }
+        Self {
+            sessions,
+            recovery: None,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -629,14 +804,28 @@ impl<F: SessionMemory> OverrideGroup<F> {
     }
 
     pub fn start(&mut self) -> Result<(), RuntimeError> {
-        for session in self.sessions.iter_mut() {
-            session.start()?;
+        if let Some(error) = &self.recovery {
+            return Err(error.clone());
+        }
+        for i in 0..self.sessions.len() {
+            let (previous, rest) = self.sessions.split_at_mut(i);
+            rest[0].start_after(previous)?;
         }
         Ok(())
     }
 
-    /// Every owner is stopped, newest first; the last failure is reported.
+    /// Do not detach the registrar until its readers are disabled. A partial
+    /// restore is a recovery state even if all remaining counters still read.
     pub fn stop(&mut self) -> Result<(), RuntimeError> {
+        let result = self.restore();
+        self.recovery = result.as_ref().err().cloned();
+        result
+    }
+
+    fn restore(&mut self) -> Result<(), RuntimeError> {
+        for session in &mut self.sessions {
+            session.disarm_combatants()?;
+        }
         let mut last_error = None;
         for session in self.sessions.iter_mut().rev() {
             if let Err(error) = session.stop() {
@@ -650,6 +839,9 @@ impl<F: SessionMemory> OverrideGroup<F> {
     }
 
     pub fn hit_count(&mut self) -> Result<u64, RuntimeError> {
+        if let Some(error) = &self.recovery {
+            return Err(error.clone());
+        }
         let mut total = 0u64;
         for session in self.sessions.iter_mut() {
             total += session.hit_count()?;

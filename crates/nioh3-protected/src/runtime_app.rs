@@ -2800,6 +2800,31 @@ mod imp {
                 {
                     sessions.push(rank);
                 }
+                if let Some(spawn) = OverrideSession::combatant(
+                    &plan,
+                    pid,
+                    runtime_profile.clone(),
+                    WindowsSessionMemory,
+                )
+                .map_err(|_| {
+                    HostError::coded("SCROLL_ENCOUNTER_INVALID", "Invalid combatant settings")
+                })? {
+                    sessions.push(spawn);
+                }
+                if plan.full_growth() {
+                    crate::encounter::verify_growth_table()?;
+                    sessions.push(
+                        OverrideSession::growth(
+                            &plan,
+                            pid,
+                            runtime_profile.clone(),
+                            WindowsSessionMemory,
+                        )
+                        .map_err(|_| {
+                            HostError::coded("SCROLL_ENCOUNTER_INVALID", "Invalid growth mode")
+                        })?,
+                    );
+                }
                 sessions.push(
                     OverrideSession::encounter(
                         plan,
