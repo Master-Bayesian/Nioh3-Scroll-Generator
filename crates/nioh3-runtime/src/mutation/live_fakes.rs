@@ -84,6 +84,7 @@ pub struct InventoryFixture {
     pub profile_id: &'static str,
     pub base: u64,
     pub memory: ByteMemory,
+    pub pid: u32,
     pub creation_time: u64,
 }
 
@@ -143,6 +144,7 @@ impl InventoryFixture {
             profile_id,
             base,
             memory,
+            pid: FIXTURE_PID,
             creation_time: FIXTURE_CREATION,
         };
         fixture.refresh_index()?;
@@ -203,6 +205,7 @@ impl InventoryFixture {
             profile_id,
             base,
             memory,
+            pid: FIXTURE_PID,
             creation_time: FIXTURE_CREATION,
         }
     }
@@ -367,7 +370,7 @@ pub fn fixture_view(fixture: &InventoryFixture) -> FixtureView<'_> {
 
 impl InventoryProcess for FixtureView<'_> {
     fn pid(&self) -> u32 {
-        FIXTURE_PID
+        self.fixture.pid
     }
 
     fn module_base(&self) -> u64 {
@@ -438,6 +441,9 @@ pub struct FakeLiveAddExecutor {
     /// fake builder applies the PC v2.02 bit-25 rule to its own output instead
     /// of echoing the reviewed record.
     pub ambient_identity: Option<u64>,
+    /// Apply a one-shot observed change at a specific inspection boundary.
+    pub inspection_change: Option<(usize, &'static str, Value)>,
+    inspections: usize,
 }
 
 impl FakeLiveAddExecutor {
@@ -450,6 +456,8 @@ impl FakeLiveAddExecutor {
             current_creation_time: current,
             submissions: Vec::new(),
             ambient_identity: None,
+            inspection_change: None,
+            inspections: 0,
         }
     }
 
@@ -469,7 +477,7 @@ impl FakeLiveAddExecutor {
         let serial = self.fixture.serial_counter()?;
         let slot = self.fixture.first_empty_slot()?;
         let mut context = json!({
-            "pid": FIXTURE_PID,
+            "pid": self.fixture.pid,
             "profile_id": self.fixture.profile_id,
             "manager": manager,
             "data": data,
@@ -631,7 +639,7 @@ impl FakeLiveAddExecutor {
             inventory.acquisition_order_counter,
             &self.fixture.layout,
             self.fixture.profile_id,
-            FIXTURE_PID,
+            self.fixture.pid,
             plan.get("process_creation_time")
                 .and_then(Value::as_str)
                 .unwrap_or(self.current_creation_time.as_str()),
@@ -652,7 +660,13 @@ impl LiveAddExecutor for FakeLiveAddExecutor {
             let serial = self.fixture.serial_counter()?;
             self.fixture.set_u64(data + 8, serial + 1);
         }
-        let context = self.context()?;
+        let mut context = self.context()?;
+        self.inspections += 1;
+        if let Some((step, field, value)) = &self.inspection_change {
+            if *step == self.inspections {
+                context[*field] = value.clone();
+            }
+        }
         let (inventory, index) = self.fixture.capture()?;
         Ok((context, inventory, index))
     }
@@ -670,7 +684,7 @@ impl LiveAddExecutor for FakeLiveAddExecutor {
             let receipt = preview_rejection_receipt(
                 &operation_id,
                 plan.get("parent_operation_id").and_then(Value::as_str),
-                FIXTURE_PID,
+                self.fixture.pid,
                 plan.get("process_creation_time")
                     .and_then(Value::as_str)
                     .unwrap_or(self.current_creation_time.as_str()),

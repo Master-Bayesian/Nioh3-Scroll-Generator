@@ -1,0 +1,6 @@
+[
+  {"name":"transient-restart","overrides":{"GuardExpiry":false},"expected":"Invariant OnlyReviewedLifetime is violated"},
+  {"name":"replace-at-replan","overrides":{"GuardRefresh":false},"expected":"Invariant OnlyReviewedLifetime is violated"},
+  {"name":"replace-at-dispatch","overrides":{"GuardDispatch":false},"expected":"Invariant OnlyReviewedLifetime is violated"},
+  {"name":"follow-new-process","overrides":{"GuardNext":false},"expected":"Invariant OnlyReviewedLifetime is violated"}
+]

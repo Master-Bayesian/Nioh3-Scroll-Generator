@@ -433,6 +433,43 @@ impl LiveAddOwnership {
     }
 }
 
+enum Preparation<'a> {
+    New,
+    Continue(&'a str),
+    RefreshFirst(&'a Value),
+}
+
+enum DispatchScope {
+    Single,
+    Batch,
+}
+
+// All children inherit one process lifetime. Inventory slots and counters are
+// deliberately excluded because normal pickups can advance them between reads.
+fn same_batch_process(reviewed: &Value, current: &Value) -> bool {
+    [
+        "pid",
+        "process_creation_time",
+        "profile_id",
+        "manager",
+        "data",
+        "scheduler_owner",
+    ]
+    .iter()
+    .all(|&field| {
+        reviewed
+            .get(field)
+            .is_some_and(|value| !value.is_null() && Some(value) == current.get(field))
+    })
+}
+
+fn same_batch_target(reviewed: &Value, current: &Value) -> bool {
+    same_batch_process(reviewed, current)
+        && ["function_address", "builder_code_hex", "insertion_code_hex"]
+            .iter()
+            .all(|&field| reviewed.get(field) == current.get(field))
+}
+
 /// One prepared, reviewed live-addition application.
 pub struct LiveAddApplication {
     state_root: PathBuf,
@@ -503,8 +540,59 @@ impl LiveAddApplication {
         save_path: &Path,
         previous_operation_id: Option<&str>,
     ) -> Result<PreparedLiveAdd, RuntimeError> {
+        self.prepare_owned(
+            payload,
+            save_path,
+            previous_operation_id.map_or(Preparation::New, Preparation::Continue),
+        )
+    }
+
+    /// Replan only an expired first item, never a later or dispatched item.
+    pub(super) fn refresh_batch_first(
+        &mut self,
+        payload: &Value,
+        save_path: &Path,
+        operation_id: &str,
+        reviewed_digest: &str,
+    ) -> Result<PreparedLiveAdd, RuntimeError> {
+        let (digest, reviewed) = self.operations.plan(operation_id)?;
+        if digest != reviewed_digest
+            || self.cancel(operation_id)?.state != OperationState::Cancelled
+        {
+            return Err(rejected("Reviewed live-add plan digest differs"));
+        }
+        self.prepare_owned(payload, save_path, Preparation::RefreshFirst(&reviewed))
+    }
+
+    fn prepare_owned(
+        &mut self,
+        payload: &Value,
+        save_path: &Path,
+        owner: Preparation<'_>,
+    ) -> Result<PreparedLiveAdd, RuntimeError> {
         let (candidate, _reviewed) = self.validate_candidate(payload)?;
         let (context, before, index_before) = self.executor.inspect()?;
+        let source = save_path.canonicalize().map_err(|error| RuntimeError::Io {
+            path: save_path.display().to_string(),
+            detail: error.to_string(),
+        })?;
+        let previous_operation_id = match owner {
+            Preparation::New => None,
+            Preparation::Continue(id) => Some(id),
+            Preparation::RefreshFirst(reviewed) => {
+                // This is a separate observation after expiry. A restart here
+                // must stop before a new checkpoint or preview is created.
+                if !same_batch_target(reviewed, &context) {
+                    return Err(rejected("Batch process context changed"));
+                }
+                if reviewed.get("source_save_path").and_then(Value::as_str)
+                    != Some(source.display().to_string().as_str())
+                {
+                    return Err(rejected("Batch source save changed"));
+                }
+                None
+            }
+        };
         // The builder metadata depends on the inspected process (PC v2.02 sets
         // bit 25 only for its ambient identity), so the record every native
         // gate compares is built from this plan's context, never a constant.
@@ -568,10 +656,6 @@ impl LiveAddApplication {
             ));
         }
         let operation_id = new_operation_id()?;
-        let source = save_path.canonicalize().map_err(|error| RuntimeError::Io {
-            path: save_path.display().to_string(),
-            detail: error.to_string(),
-        })?;
         let raw = read_bytes(&source)?;
         let checkpoint = self.backup.checkpoint(&source, &raw, &operation_id)?;
         let source_sha256 = sha256_hex(&raw);
@@ -614,17 +698,8 @@ impl LiveAddApplication {
             // the new checkpoint as its own baseline instead of refusing.
             let save_moved = parent.get("source_save_sha256").and_then(Value::as_str)
                 != Some(source_sha256.as_str());
-            for field in [
-                "pid",
-                "process_creation_time",
-                "profile_id",
-                "manager",
-                "data",
-                "scheduler_owner",
-            ] {
-                if parent.get(field) != context.get(field) {
-                    return Err(rejected("Batch process context changed"));
-                }
+            if !same_batch_process(&parent, &context) {
+                return Err(rejected("Batch process context changed"));
             }
             // Pickups or sales between items are ordinary play: this item reads
             // its own live inventory and index above and is verified against
@@ -843,6 +918,23 @@ impl LiveAddApplication {
         operation_id: &str,
         plan_digest: &str,
     ) -> Result<OperationSnapshot, RuntimeError> {
+        self.execute_owned(operation_id, plan_digest, DispatchScope::Single)
+    }
+
+    pub(super) fn execute_batch_child(
+        &mut self,
+        operation_id: &str,
+        plan_digest: &str,
+    ) -> Result<OperationSnapshot, RuntimeError> {
+        self.execute_owned(operation_id, plan_digest, DispatchScope::Batch)
+    }
+
+    fn execute_owned(
+        &mut self,
+        operation_id: &str,
+        plan_digest: &str,
+        scope: DispatchScope,
+    ) -> Result<OperationSnapshot, RuntimeError> {
         let snapshot = self.operations.snapshot(operation_id)?;
         if snapshot.plan_digest != plan_digest {
             return Err(rejected("Reviewed live-add plan digest differs"));
@@ -860,6 +952,10 @@ impl LiveAddApplication {
         }
         let (_digest, plan) = self.operations.plan(operation_id)?;
         let (current, _inventory, _index) = self.executor.inspect()?;
+        if matches!(scope, DispatchScope::Batch) && !same_batch_target(&plan, &current) {
+            self.cancel(operation_id)?;
+            return Err(rejected("Batch process context changed"));
+        }
         for field in [
             "pid",
             "process_creation_time",

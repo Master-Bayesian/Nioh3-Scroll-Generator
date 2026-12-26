@@ -184,14 +184,17 @@ impl LiveAddBatch {
             let child_path = directory.join(format!("child-{index:03}.json"));
             exclusive_json(&child_path, &child)?;
             let (mut operation_id, mut child_digest) = ids(&child)?;
-            let result = match application.execute(&operation_id, &child_digest) {
-                // The first item was prepared at review; pickups or sales since
-                // then expire it before any claim. Prepare it again against the
-                // current game instead of failing the whole batch.
+            let result = match application.execute_batch_child(&operation_id, &child_digest) {
+                // Only inventory drift may refresh the first child. Both the
+                // expiring observation and the fresh read must match its owner.
                 Err(RuntimeError::LiveAddPlanExpired) if index == 0 => {
-                    application.cancel(&operation_id)?;
                     child = application
-                        .prepare(candidate, Path::new(save_path), None)?
+                        .refresh_batch_first(
+                            candidate,
+                            Path::new(save_path),
+                            &operation_id,
+                            &child_digest,
+                        )?
                         .to_json();
                     let staged = child_path.with_extension("json.staged");
                     let _ = std::fs::remove_file(&staged);
@@ -201,7 +204,7 @@ impl LiveAddBatch {
                         detail: error.to_string(),
                     })?;
                     (operation_id, child_digest) = ids(&child)?;
-                    application.execute(&operation_id, &child_digest)?
+                    application.execute_batch_child(&operation_id, &child_digest)?
                 }
                 other => other?,
             };

@@ -946,6 +946,63 @@ fn a_batch_over_a_diverged_disk_checkpoint_verifies_every_item() {
 }
 
 #[test]
+fn batch_binds_the_reviewed_process_at_each_pre_dispatch_boundary() {
+    // Inspection 1 is review, 2 is the first execution. With inventory drift,
+    // 3 prepares a replacement and 4 executes it. Without drift 3 begins item 2.
+    for (step, pickup, field, value, verified) in [
+        (2, false, "pid", json!(9876), 0),
+        (2, false, "process_creation_time", json!("9999"), 0),
+        (2, false, "profile_id", json!("changed"), 0),
+        (2, false, "manager", json!(51), 0),
+        (2, false, "data", json!(52), 0),
+        (2, false, "scheduler_owner", json!(53), 0),
+        (3, true, "process_creation_time", json!("9999"), 0),
+        (3, true, "pid", json!(9876), 0),
+        (4, true, "scheduler_owner", json!(53), 0),
+        (3, false, "manager", json!(51), 1),
+    ] {
+        let root = scratch("live-batch-owner");
+        let save = save_path(&root);
+        let fixture = InventoryFixture::new_for_layout(
+            PC_V30101_INVENTORY_LAYOUT,
+            &[(0, 0x7000, 0x77)],
+            0x7001,
+            3,
+        );
+        std::fs::write(&save, decrypted_save(&fixture).expect("save")).expect("save");
+        let mut executor = FakeLiveAddExecutor::new(fixture);
+        executor.faults.pickup_after_preview = pickup;
+        executor.inspection_change = Some((step, field, value));
+        let mut app = fixture_application(&root, executor, FakeSaveBackup::new(&root));
+        let prepared =
+            LiveAddBatch::prepare(&mut app, &batch_candidates(2), &save).expect("review");
+        let id = prepared["batch_id"].as_str().expect("id");
+        let digest = prepared["plan_digest"].as_str().expect("digest");
+        let execute = |app: &mut LiveAddApplication| {
+            LiveAddBatch::execute(app, id, digest, &mut || false, &mut |_| {})
+        };
+        let error = execute(&mut app).expect_err("changed owner must stop the batch");
+        assert!(
+            error.message().contains("Batch process context changed"),
+            "{step} {field} {error:?}"
+        );
+        let status = LiveAddBatch::status(&app, id).expect("durable status");
+        let children = status["children"].as_array().expect("children");
+        assert_eq!(children.len(), 1);
+        assert_eq!(
+            children[0]["state"],
+            if verified == 1 {
+                "verified"
+            } else {
+                "cancelled"
+            }
+        );
+        assert!(execute(&mut app).is_err());
+        assert_eq!(LiveAddBatch::status(&app, id).expect("no replay"), status);
+    }
+}
+
+#[test]
 fn a_pickup_between_review_and_confirm_reprepares_the_first_batch_item() {
     let root = scratch("live-batch-pickup");
     let save = save_path(&root);
