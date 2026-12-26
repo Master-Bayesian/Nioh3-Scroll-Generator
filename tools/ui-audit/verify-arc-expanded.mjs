@@ -99,7 +99,7 @@ const evidence = {
     saveManagement: ".backup-page, .backup-list, .backup-confirm, .resign-panel",
     equipment: ".equipment-page.character-page, .character-table-wrap, .character-sections",
     cartHistory: "dialog[open] .cart-review, dialog[open] .history-pages",
-    settings: ".side-popup.settings-menu, [data-theme-choice]",
+    settings: ".side-popup.settings-menu, .appearance-choice button[data-choice]",
     protectedCancel: ".backup-confirm button, [data-action=discard-character-plan]",
   },
 };
@@ -611,9 +611,22 @@ async function runExpanded(page, matrix, locale, theme) {
     const settingsRoute = await page.locator(".topbar .icon-button.settings").click();
     await page.locator(".side-popup.settings-menu").waitFor({ state: "visible", timeout: 3000 });
     const settingsState = await capture(page, run, "settings-popup", matrix, locale, theme, { recoveryGeometrySettings: await recoveryGeometry(page) });
-    await reachability(page, "settings-popup", [".side-popup.settings-menu [data-theme-choice]", ".side-popup.settings-menu [data-action='open-about']"]);
-    check(`${locale}/${theme}/${matrix.label}: current theme choice is marked`, await page.locator(`.side-popup.settings-menu [data-theme-choice='${theme}']`).getAttribute("aria-checked") === "true");
-    await page.locator(`.side-popup.settings-menu [data-theme-choice='${theme}']`).click();
+    await reachability(page, "settings-popup", [".side-popup.settings-menu .appearance-choice button[data-choice]", ".side-popup.settings-menu [data-action='open-about']"]);
+    // Dark mode is disabled. A stored dark preference must still open in light mode.
+    const root = page.locator("html");
+    check(`${locale}/${theme}/${matrix.label}: light theme is active`, await root.getAttribute("data-theme") === "light");
+    for (const kind of ["accent", "style"]) {
+      const value = await root.getAttribute("data-" + kind);
+      const current = page.locator(`.settings-menu .appearance-choice button[data-choice="${value}"]`);
+      const group = page.locator(".settings-menu .appearance-choice").filter({ has: page.locator(`button[data-choice="${value}"]`) });
+      check(`${locale}/${theme}/${matrix.label}: active ${kind} is marked`, await current.getAttribute("aria-pressed") === "true" && await group.locator('[aria-pressed="true"]').count() === 1);
+      const next = group.locator('button[aria-pressed="false"]').first();
+      const choice = await next.getAttribute("data-choice");
+      await next.click();
+      check(`${locale}/${theme}/${matrix.label}: ${kind} change applied`, await root.getAttribute("data-" + kind) === choice && await current.getAttribute("aria-pressed") === "false");
+      await current.click();
+      check(`${locale}/${theme}/${matrix.label}: ${kind} restored`, await root.getAttribute("data-" + kind) === value);
+    }
     await page.keyboard.press("Escape");
     await page.locator(".side-popup.settings-menu").waitFor({ state: "hidden", timeout: 5000 });
   } catch (error) {
@@ -673,7 +686,7 @@ async function runExpanded(page, matrix, locale, theme) {
     const rowCount = await page.locator('.character-page:visible .character-table tbody tr[data-row^="equipment-"]').count();
     check(`${locale}/${theme}/${matrix.label}: populated equipment list has approximately 1,500 records`, rowCount >= 1500, rowCount, "data-volume");
     await capture(page, run, "equipment-list-1500", matrix, locale, theme, { rowCount });
-    await reachability(page, "equipment-list-1500", [".character-sections [role=tab]", ".character-modes button", ".character-filters input", ".character-table thead", ".character-table tbody tr:first-child"]);
+    await reachability(page, "equipment-list-1500", [".character-sections > button[aria-pressed]", ".character-modes button", ".character-filters input", ".character-table thead", ".character-table tbody tr:first-child"]);
     const listReach = await page.locator(".character-page:visible .character-table-wrap").evaluate(wrap => {
       const first = wrap.querySelector("tbody tr:first-child"), last = wrap.querySelector("tbody tr:last-child");
       const original = wrap.scrollTop; wrap.scrollTop = wrap.scrollHeight;
@@ -684,7 +697,7 @@ async function runExpanded(page, matrix, locale, theme) {
     const lastReachable = !!listReach.last && listReach.last.top >= listReach.wrap.top - 1 && listReach.last.bottom <= listReach.wrap.bottom + 1;
     check(`${locale}/${theme}/${matrix.label}: last populated row is reachable after list scroll`, lastReachable, listReach, "geometry");
 
-    await page.locator(".character-page:visible .character-sections [role=tab]").nth(1).click();
+    await page.locator(".character-page:visible .character-sections > button[aria-pressed]").nth(1).click();
     await page.locator('.character-page:visible .character-list [data-row^="add-"]').first().waitFor({ state: "visible", timeout: 10000 });
     await page.locator('.character-page:visible .character-list [data-row^="add-"]').first().click();
     await page.locator(".character-page:visible .character-detail").waitFor({ state: "visible", timeout: 10000 });
