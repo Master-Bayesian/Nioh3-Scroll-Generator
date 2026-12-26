@@ -43,6 +43,69 @@ pub enum PlayerResourceError {
 }
 
 impl PlayerResourceError {
+    /// Preserve the same public cause at discovery, reader and writer admission.
+    /// Only an actual Win32 access denial warrants suggesting a permissions change.
+    pub fn from_runtime(error: RuntimeError) -> Self {
+        const ERROR_ACCESS_DENIED: u32 = 5;
+        const ERROR_BAD_LENGTH: u32 = 24;
+        const ERROR_INVALID_PARAMETER: u32 = 87;
+        if let RuntimeError::PlayerResource(resource) = error {
+            return resource;
+        }
+        if matches!(error, RuntimeError::UnsupportedPlatform) {
+            return Self::Unsupported;
+        }
+        if matches!(
+            error,
+            RuntimeError::ProcessAbsent { .. }
+                | RuntimeError::ProcessGone { .. }
+                | RuntimeError::OpenProcess {
+                    code: ERROR_INVALID_PARAMETER,
+                    ..
+                }
+        ) {
+            return Self::ProcessAbsent;
+        }
+        if matches!(error, RuntimeError::AmbiguousProcess { .. }) {
+            return Self::AmbiguousProcess;
+        }
+        if matches!(error, RuntimeError::ProcessInstanceChanged { .. }) {
+            return Self::SnapshotStale;
+        }
+        if matches!(
+            error,
+            RuntimeError::OpenProcess {
+                code: ERROR_ACCESS_DENIED,
+                ..
+            } | RuntimeError::ModuleSnapshot {
+                code: ERROR_ACCESS_DENIED,
+                ..
+            } | RuntimeError::ProcessQuery {
+                code: ERROR_ACCESS_DENIED,
+                ..
+            } | RuntimeError::QueryImageName {
+                code: ERROR_ACCESS_DENIED,
+                ..
+            }
+        ) {
+            return Self::OpenDenied;
+        }
+        if matches!(
+            error,
+            RuntimeError::ModuleSnapshot {
+                code: ERROR_BAD_LENGTH,
+                ..
+            } | RuntimeError::ModuleNotFound { .. }
+        ) {
+            return Self::LayoutUnavailable {
+                detail: "The running module could not be enumerated".into(),
+            };
+        }
+        Self::Refused {
+            detail: "Could not verify the running game or resource target".into(),
+        }
+    }
+
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Unsupported => "PLAYER_RESOURCE_UNSUPPORTED",

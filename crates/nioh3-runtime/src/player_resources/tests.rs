@@ -11,6 +11,8 @@ pub const OWNER: u64 = 0x200000000;
 pub const ACCOUNT: u64 = 0x400000000;
 pub const NOW: u64 = 1_800_000_000;
 
+type GuardChange = (u64, Vec<u8>);
+
 pub struct Memory {
     inner: InnerMemory,
     build: PlayerBuild,
@@ -18,6 +20,11 @@ pub struct Memory {
     pub ingot_owned: bool,
     pub fail_read_container: Option<LiveItemContainer>,
     pub reads: RefCell<Vec<(u64, usize)>>,
+    pub read_fault: std::cell::Cell<Option<u64>>,
+    pub guard_change: RefCell<Option<GuardChange>>,
+    pub guard_read_fault: std::cell::Cell<Option<u64>>,
+    pub bad_page: std::cell::Cell<Option<u64>>,
+    pub pages: RefCell<Vec<(u64, usize)>>,
 }
 
 impl Memory {
@@ -40,6 +47,11 @@ impl Memory {
             ingot_owned: true,
             fail_read_container: None,
             reads: RefCell::new(Vec::new()),
+            read_fault: std::cell::Cell::new(None),
+            guard_change: RefCell::new(None),
+            guard_read_fault: std::cell::Cell::new(None),
+            bad_page: std::cell::Cell::new(None),
+            pages: RefCell::new(Vec::new()),
         };
         for &(rva, bytes) in offsets.all_sites() {
             m.put(BASE + rva, bytes);
@@ -86,6 +98,9 @@ impl InventoryMemory for Memory {
     }
     fn read(&self, at: u64, n: usize) -> Result<Vec<u8>, RuntimeError> {
         self.reads.borrow_mut().push((at, n));
+        if self.read_fault.get() == Some(at) {
+            return Err(injected_error("injected unreadable target"));
+        }
         let mut original = None;
         for container in LiveItemContainer::ALL {
             let kind = match container {
@@ -135,12 +150,31 @@ impl InventoryMemory for Memory {
     }
 }
 
+impl ResourceWriteView for Memory {
+    fn check_private_data(&self, address: u64, size: usize) -> Result<(), RuntimeError> {
+        self.pages.borrow_mut().push((address, size));
+        if self.bad_page.get() == Some(address) {
+            return Err(RuntimeError::RegionNotReadable { address, size });
+        }
+        if let Some((at, bytes)) = self.guard_change.borrow_mut().take() {
+            self.put(at, &bytes);
+        }
+        if let Some(at) = self.guard_read_fault.take() {
+            self.read_fault.set(Some(at));
+        }
+        Ok(())
+    }
+}
+
 pub struct Writer<'a> {
     pub m: &'a Memory,
     pub writes: Vec<(u64, Vec<u8>)>,
     pub birth: u64,
     pub fail_at: Option<usize>,
     pub drop_write: bool,
+    pub after_first: Option<GuardChange>,
+    pub query_error: Option<u32>,
+    pub protect_after_first: Option<u64>,
 }
 
 impl<'a> Writer<'a> {
@@ -151,6 +185,9 @@ impl<'a> Writer<'a> {
             birth: 77,
             fail_at: None,
             drop_write: false,
+            after_first: None,
+            query_error: None,
+            protect_after_first: None,
         }
     }
 }
@@ -171,6 +208,12 @@ impl TargetProcess for Writer<'_> {
         if !self.drop_write {
             self.m.put(a, d);
         }
+        if self.writes.len() == 1 {
+            if let Some((at, bytes)) = self.after_first.take() {
+                self.m.put(at, &bytes);
+            }
+            self.m.bad_page.set(self.protect_after_first);
+        }
         Ok(())
     }
     fn write_code(&mut self, _: u64, _: &[u8]) -> Result<(), RuntimeError> {
@@ -183,6 +226,16 @@ impl TargetProcess for Writer<'_> {
         panic!("allocation forbidden")
     }
     fn exited(&mut self) -> Result<bool, RuntimeError> {
+        Ok(false)
+    }
+    fn exited_for_edit(&mut self) -> Result<bool, RuntimeError> {
+        if let Some(code) = self.query_error {
+            return Err(RuntimeError::ProcessQuery {
+                pid: self.pid(),
+                code,
+                detail: "GetExitCodeProcess",
+            });
+        }
         Ok(false)
     }
     fn creation_filetime(&mut self) -> Result<Option<u64>, RuntimeError> {
@@ -982,4 +1035,299 @@ fn partial_request_only_populates_requested_modules_and_marks_others_not_request
     assert_eq!(json["player_resources"]["glory_editable"], false);
     assert_eq!(json["player_resources"]["current_clan_id"], 0);
     assert_eq!(json["player_resources"]["clans"], json!([]));
+}
+
+#[test]
+fn cold_clock_signed_domain_rollbacks_and_fractional_ticks() {
+    let overflow = Err(ClockUnavailableReason::ClockArithmeticOutOfBounds);
+    // The low signed multiply would produce 999 instead of the wide 1000.
+    assert_eq!(
+        compute_clock_seconds(9_500_000_000, 10_000_000_000, 500_000_000, 1_000),
+        overflow
+    );
+    assert_eq!(compute_clock_seconds(5, 3, 666_666_666, 10), Ok(11));
+    assert_eq!(compute_clock_seconds(5, 3, 666_666_667, 10), Ok(10));
+    assert_eq!(compute_clock_seconds(0, 3, 999_999_999, 2), Ok(2));
+    assert_eq!(compute_clock_seconds(0, 3, 1_000_000_000, 2), Ok(1));
+    assert_eq!(compute_clock_seconds(0, 3, 1_000_000_000, 0), overflow);
+    assert_eq!(compute_clock_seconds(0, 3, i64::MIN, 1), overflow);
+    assert_eq!(
+        compute_clock_seconds(0, 3, -i64::MAX, u32::MAX),
+        Ok(13_518_339_331)
+    );
+    assert_eq!(
+        compute_clock_seconds(i64::MAX / 100 + 1, 10_000_000, 100, 0),
+        overflow
+    );
+    assert_eq!(
+        compute_clock_seconds(100, -1, 0, 0),
+        Err(ClockUnavailableReason::ClockFrequencyInvalid)
+    );
+}
+
+#[cfg(test)]
+struct Transition<'a> {
+    memory: &'a Memory,
+    trigger: u64,
+    changes: RefCell<Vec<GuardChange>>,
+}
+
+#[cfg(test)]
+impl InventoryMemory for Transition<'_> {
+    fn module_base(&self) -> u64 {
+        BASE
+    }
+    fn process(&self) -> InventoryProcess {
+        self.memory.process()
+    }
+    fn recheck_creation_filetime(&self) -> Result<u64, RuntimeError> {
+        Ok(77)
+    }
+    fn read(&self, at: u64, size: usize) -> Result<Vec<u8>, RuntimeError> {
+        let bytes = self.memory.read(at, size)?;
+        if at == self.trigger {
+            for (address, replacement) in self.changes.take() {
+                self.memory.put(address, &replacement);
+            }
+        }
+        Ok(bytes)
+    }
+}
+
+#[test]
+fn same_process_readable_old_inventory_manager_and_player_do_not_authorize_an_ingot_edit() {
+    let build = PlayerBuild::Pc30101;
+    let layout = build.character_layout();
+    let manager = BASE + layout.inventory_pointer_rva;
+    let player = BASE + layout.player_pointer_rva;
+    let old_manager = 0x300000000;
+    let new_data = 0x320000000u64;
+    let new_player = 0x220000000u64;
+    let new_manager = 0x330000000u64;
+    for (address, replacement) in [
+        (old_manager, new_data),
+        (manager, new_manager),
+        (player, new_player),
+    ] {
+        let memory = Memory::for_build(build);
+        let reviewed = read_module_at(&memory, NOW, build, ResourceModule::Ingot).unwrap();
+        memory.put(
+            new_manager,
+            &crate::prestige::test_fixture::m_data(build).to_le_bytes(),
+        );
+        memory.put(
+            new_player,
+            &(BASE + layout.player_vtable_rva.unwrap()).to_le_bytes(),
+        );
+        for kind in [
+            crate::pc30001::Container::Equipment,
+            crate::pc30001::Container::ScrollMain,
+        ] {
+            let (offset, stride, count) = kind.layout();
+            memory.put(
+                new_data + offset + (stride * count) as u64,
+                &(count as u64).to_le_bytes(),
+            );
+        }
+        let old = memory.read(address, 8).unwrap();
+        let transition = Transition {
+            memory: &memory,
+            trigger: OWNER + 0x30,
+            changes: RefCell::new(vec![(address, replacement.to_le_bytes().to_vec())]),
+        };
+        assert!(read_ingot(&transition, build).is_err());
+        if address == manager {
+            let current = read_ingot(&memory, build).unwrap();
+            assert!(current.ingot_owned);
+            assert_ne!(current.id(), reviewed.id());
+        }
+        memory.put(address, &old);
+        assert_eq!(read_ingot(&memory, build).unwrap().id(), reviewed.id());
+        *memory.guard_change.borrow_mut() = Some((address, replacement.to_le_bytes().to_vec()));
+        let mut writer = Writer::new(&memory);
+        assert!(matches!(
+            apply_module_at(&memory, &mut writer, &reviewed, "ingot", 0, 10, NOW),
+            LiveEditOutcome::Rejected(_)
+        ));
+        assert!(writer.writes.is_empty());
+    }
+}
+
+#[test]
+fn legacy_requires_two_whole_passes_and_shared_bindings() {
+    let build = PlayerBuild::Pc202;
+    let m = Memory::fixture();
+    let ingot = read_module_at(&m, NOW, build, ResourceModule::Ingot).unwrap();
+    // v0.8.26 did not include inventory identity in the module digest.
+    assert_eq!(
+        ingot.previous_receipt_id(),
+        "96fff9820900d39420dbe75e8232df121d643eadcc266b90fca8b37b8c2cffdb"
+    );
+    assert_ne!(ingot.previous_receipt_id(), ingot.receipt_id(0));
+    // Independently hashed in a9380721 Snapshot/Clan field order with the
+    // fixture's decimal addresses, join value and three rank rows.
+    assert_eq!(
+        legacy_snapshot_id_at(&m, NOW, build).unwrap().unwrap().2,
+        "e0ff00cab0e4bd872f4233fc66264f6345bf4785d2128d7d585bf871678fb465"
+    );
+    m.put(OWNER + 0x20, &99u32.to_le_bytes());
+    let torn = Transition {
+        memory: &m,
+        trigger: OWNER + 0x30,
+        changes: RefCell::new(vec![
+            (OWNER + 0x30, 13u64.to_le_bytes().to_vec()),
+            (OWNER + 0x20, 12345u32.to_le_bytes().to_vec()),
+        ]),
+    };
+    assert_eq!(legacy_snapshot_id_at(&torn, NOW, build).unwrap(), None);
+    let wrapper = 0x300002000u64;
+    m.put(wrapper, &OWNER.to_le_bytes());
+    let moved = Transition {
+        memory: &m,
+        trigger: OWNER + 0x30,
+        changes: RefCell::new(vec![(
+            BASE + build.wrapper_rva(),
+            wrapper.to_le_bytes().to_vec(),
+        )]),
+    };
+    assert_eq!(legacy_snapshot_id_at(&moved, NOW, build).unwrap(), None);
+}
+
+#[test]
+fn guard_rejects_before_attempt_one_and_retains_uncertainty_after_it() {
+    for build in ALL_BUILDS {
+        let offsets = PlayerOffsets::for_build(build);
+        for (at, data) in [
+            (ACCOUNT + 0x21268, 89u64.to_le_bytes().to_vec()),
+            (OWNER + offsets.sequence, 89u64.to_le_bytes().to_vec()),
+            (BASE + offsets.account, (ACCOUNT + 8).to_le_bytes().to_vec()),
+            (BASE + build.wrapper_rva(), 0u64.to_le_bytes().to_vec()),
+            (ACCOUNT + 0x21274, 17u32.to_le_bytes().to_vec()),
+            (OWNER + offsets.glory, 17u32.to_le_bytes().to_vec()),
+        ] {
+            let m = Memory::for_build(build);
+            let before = read_module_at(&m, NOW, build, ResourceModule::Glory).unwrap();
+            let mut w = Writer::new(&m);
+            w.after_first = Some((at, data.clone()));
+            assert!(matches!(
+                apply_module_at(&m, &mut w, &before, "glory", 0, 42, NOW),
+                LiveEditOutcome::Uncertain(_)
+            ));
+            assert_eq!(
+                w.writes,
+                vec![(ACCOUNT + 0x21274, 42u32.to_le_bytes().to_vec())]
+            );
+            let m = Memory::for_build(build);
+            let mut w = Writer::new(&m);
+            *m.guard_change.borrow_mut() = Some((at, data));
+            assert!(matches!(
+                apply_module_at(&m, &mut w, &before, "glory", 0, 42, NOW),
+                LiveEditOutcome::Rejected(_)
+            ));
+            assert!(w.writes.is_empty());
+        }
+        let m = Memory::for_build(build);
+        let mut w = Writer::new(&m);
+        let before = read_module_at(&m, NOW, build, ResourceModule::Glory).unwrap();
+        m.bad_page.set(Some(OWNER + offsets.glory));
+        assert!(matches!(
+            apply_module_at(&m, &mut w, &before, "glory", 0, 42, NOW),
+            LiveEditOutcome::Rejected(_)
+        ));
+        assert!(w.writes.is_empty());
+        m.bad_page.set(None);
+        w.protect_after_first = Some(OWNER + offsets.glory);
+        assert!(matches!(
+            apply_module_at(&m, &mut w, &before, "glory", 0, 42, NOW),
+            LiveEditOutcome::Uncertain(_)
+        ));
+        assert_eq!(w.writes.len(), 1);
+
+        let m = Memory::for_build(build);
+        let mut w = Writer::new(&m);
+        let before = read_module_at(&m, NOW, build, ResourceModule::Clans).unwrap();
+        *m.guard_change.borrow_mut() = Some((ACCOUNT + 0x21380, 4u32.to_le_bytes().to_vec()));
+        assert!(matches!(
+            apply_module_at(&m, &mut w, &before, "clan_rank", 3, 9, NOW),
+            LiveEditOutcome::Rejected(_)
+        ));
+        assert!(w.writes.is_empty());
+    }
+}
+
+#[test]
+fn non_current_table_ignores_clock_code_join_and_pointer_even_when_current_is_present() {
+    for build in ALL_BUILDS {
+        let m = Memory::for_build(build);
+        let offsets = PlayerOffsets::for_build(build);
+        let review = read_module_at(&m, NOW, build, ResourceModule::Clans).unwrap();
+        let clock_site = BASE + offsets.clock_sites[0].0;
+        let corrupt = m.read(clock_site, 1).unwrap()[0] ^ 1;
+        let transition = Transition {
+            memory: &m,
+            trigger: clock_site,
+            changes: RefCell::new(vec![(clock_site, vec![corrupt])]),
+        };
+        let during =
+            snapshot_modules_at(&transition, NOW, build, &[ResourceModule::Clans]).unwrap();
+        let table = during.clans.as_available().unwrap();
+        assert_eq!(
+            table.clock_reason,
+            Some(ClockUnavailableReason::ClockChangedWhileReading)
+        );
+        assert!(table.plan(3, 9).is_ok());
+        assert!(table.plan(7, 9).is_err());
+        m.read_fault.set(Some(ACCOUNT + 0x21280));
+        let blocked = read_clans(&m, build).unwrap();
+        assert_eq!(
+            blocked.current_clan_state,
+            CurrentClanState::TenureClockUnavailable
+        );
+        assert!(blocked.plan(3, 9).is_ok());
+        assert!(blocked.plan(7, 9).is_err());
+        assert!(!review.matches_review(7, &blocked.id()));
+        m.reads.borrow_mut().clear();
+        let mut writer = Writer::new(&m);
+        let focused = read_for_edit(&m, build, ResourceModule::Clans, 3).unwrap();
+        assert!(focused.matches_review(3, &review.id()));
+        assert!(focused.matches_review(3, &blocked.id()));
+        assert!(focused.matches_review(3, &table.id()));
+        let mut altered = review.id();
+        let digit = if altered.ends_with('0') { "1" } else { "0" };
+        altered.replace_range(63.., digit);
+        assert!(!focused.matches_review(3, &altered));
+        assert_eq!(
+            apply_module(&m, &mut writer, &review, "clan_rank", 3, 9),
+            LiveEditOutcome::Verified
+        );
+        assert_eq!(
+            writer.writes,
+            vec![(ACCOUNT + 0x21390, 60_000u64.to_le_bytes().to_vec())]
+        );
+        assert!(m
+            .reads
+            .borrow()
+            .iter()
+            .all(|&(at, _)| at != BASE + offsets.clock_root
+                && at != ACCOUNT + 0x21280
+                && offsets.clock_sites.iter().all(|(rva, _)| at != BASE + rva)));
+    }
+}
+
+#[test]
+fn unknown_writer_exit_status_never_admits_a_write() {
+    let m = Memory::fixture();
+    let target = read_module_at(&m, NOW, PlayerBuild::Pc202, ResourceModule::Fragments).unwrap();
+    let mut writer = Writer::new(&m);
+    for (code, expected) in [
+        (5, "PLAYER_RESOURCE_OPEN_DENIED"),
+        (50, "PLAYER_RESOURCE_REFUSED"),
+    ] {
+        writer.query_error = Some(code);
+        assert_eq!(writer.exited(), Ok(false));
+        assert!(
+            matches!(apply_module(&m, &mut writer, &target, "fragments", 0, 42), LiveEditOutcome::Rejected(reason) if reason.starts_with(expected))
+        );
+        assert!(writer.writes.is_empty());
+    }
 }

@@ -143,8 +143,15 @@ type Header = { index: number; occupied: boolean; level: number; name: string | 
 export type LoadoutIndex = {
   snapshot_ref: string; build: LoadoutBuild; active: Character; coverage: Coverage[];
   presets: [...Eight<Header>, ...Eight<Header>, Header, Header, Header, Header];
-  capabilities: LoadoutCapability[];
-} & ({ source_kind: "save"; source_sha256: string } | { source_kind: "runtime"; source_sha256: null });
+} & (
+  | { source_kind: "save"; source_sha256: string; capabilities: LoadoutCapability[] }
+  | {
+      source_kind: "runtime";
+      source_sha256: null;
+      // Callers may query the full vocabulary without advertising a save-only operation.
+      capabilities: Exclude<LoadoutCapability, "prepare_equip">[] & Pick<LoadoutCapability[], "includes">;
+    }
+);
 export type LoadoutDetail = Pick<LoadoutV1, "styles" | "cores" | "coverage"> & {
   selection: Selection;
   summary: { character: Character; default_branch_skills: number | null; prestige_cost: number | null };

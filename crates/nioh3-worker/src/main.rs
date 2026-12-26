@@ -22,6 +22,7 @@ use std::io::{self, BufReader, BufWriter};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use nioh3_worker::engine::StartupPhase;
 use nioh3_worker::engine::{ContextSelection, Engine, Outcome};
 use nioh3_worker::protocol::{parse_request, request_id};
 use nioh3_worker::transport::{read_frame, write_frame};
@@ -60,16 +61,16 @@ struct Options {
 fn suppress_critical_error_dialogs() {
     #[link(name = "kernel32")]
     extern "system" {
+        fn GetErrorMode() -> u32;
         fn SetErrorMode(mode: u32) -> u32;
     }
     const SEM_FAILCRITICALERRORS: u32 = 0x0001;
     const SEM_NOOPENFILEERRORBOX: u32 = 0x8000;
-    let flags = SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX;
-    // SAFETY: process-wide Win32 error-mode configuration on the main thread
-    // before spawning worker threads or probing optional accelerator DLLs.
+    // SAFETY: establish the process mode on the main thread before any child
+    // or application threads start. Preserve all inherited bits in one set.
     unsafe {
-        let previous = SetErrorMode(flags);
-        SetErrorMode(previous | flags);
+        let previous = GetErrorMode();
+        SetErrorMode(previous | SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
     }
 }
 
@@ -81,6 +82,7 @@ fn main() -> ExitCode {
         Ok(Some(options)) => run(&options),
         Ok(None) => ExitCode::SUCCESS,
         Err(message) => {
+            StartupPhase::Arguments.report();
             eprintln!("{message}\n\n{USAGE}");
             ExitCode::from(2)
         }
@@ -141,7 +143,7 @@ fn parse_options(args: &[String]) -> Result<Option<Options>, String> {
                 );
             }
             "--legacy-test-context" => legacy_test_context = true,
-            other => return Err(format!("unknown argument: {other}")),
+            _ => return Err("unknown launch argument".into()),
         }
         index += 1;
     }
@@ -211,14 +213,15 @@ fn parse_options(args: &[String]) -> Result<Option<Options>, String> {
 fn parse_game_file_version(raw: &str) -> Result<GameFileVersion, String> {
     let parts: Vec<&str> = raw.split('.').collect();
     if parts.len() != 4 {
-        return Err(format!(
-            "--game-file-version must be a four-part version such as 2.0.2.0, not {raw}"
-        ));
+        return Err("--game-file-version must be a four-part version such as 2.0.2.0".into());
     }
     let mut numbers = [0u16; 4];
     for (index, part) in parts.iter().enumerate() {
         numbers[index] = part.parse::<u16>().map_err(|_| {
-            format!("--game-file-version part {part} is not a 16-bit number in {raw}")
+            format!(
+                "--game-file-version component {} must be a 16-bit number",
+                index + 1
+            )
         })?;
     }
     Ok(GameFileVersion(
@@ -231,18 +234,16 @@ fn run(options: &Options) -> ExitCode {
     if let Some(path) = &options.pc30001_executable {
         env::set_var("NIOH3_PC30001_EXECUTABLE", path);
     }
-    let mut engine = match Engine::load(
+    let mut engine = match Engine::load_for_startup(
         &options.data_root,
         &options.contract_dir,
         options.accelerator.clone(),
         options.selection,
     ) {
         Ok(engine) => engine,
-        Err(error) => {
-            eprintln!(
-                "read-only worker startup failed: {}: {}",
-                error.code, error.message
-            );
+        Err((phase, error)) => {
+            phase.report();
+            eprintln!("read-only worker startup failed: {}", error.code);
             return ExitCode::from(1);
         }
     };

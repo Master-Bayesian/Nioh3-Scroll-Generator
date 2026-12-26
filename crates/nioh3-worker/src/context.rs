@@ -552,8 +552,10 @@ fn resource_digest(data_root: &Path, pc2: bool) -> Result<String, ContextError> 
         )));
     }
 
-    let mut files = Vec::new();
-    collect_files(&root, &mut files)?;
+    // Resolve the root once. Redirected workspaces and package roots are valid.
+    let mut inventory = Inventory::new(&root);
+    inventory.collect(&root, Path::new(""))?;
+    let files = inventory.files;
     if files.is_empty() {
         return Err(ContextError::resource_mismatch(
             "runtime data directory is empty",
@@ -561,12 +563,8 @@ fn resource_digest(data_root: &Path, pc2: bool) -> Result<String, ContextError> 
     }
 
     let mut ordered: Vec<(String, String, PathBuf)> = Vec::with_capacity(files.len());
-    for path in files {
-        let relative = path
-            .strip_prefix(&root)
-            .expect("collected paths stay below the data root")
-            .to_string_lossy()
-            .replace('\\', "/");
+    for (logical, path) in files {
+        let relative = logical.to_string_lossy().replace('\\', "/");
         if pc2
             && matches!(
                 relative.as_str(),
@@ -597,45 +595,87 @@ fn resource_digest(data_root: &Path, pc2: bool) -> Result<String, ContextError> 
     Ok(hex_lower(&digest.finalize()))
 }
 
-fn collect_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), ContextError> {
-    let entries = fs::read_dir(directory).map_err(|error| {
-        ContextError::resource_mismatch(format!(
-            "runtime data directory is unreadable: {} ({error})",
-            directory.display()
-        ))
-    })?;
-    for entry in entries {
-        let entry = entry.map_err(|error| {
-            ContextError::resource_mismatch(format!(
-                "runtime data entry is unreadable: {} ({error})",
-                directory.display()
-            ))
-        })?;
-        let path = entry.path();
-        // `fs::metadata` follows symlinks, matching `Path.is_file()`.
-        let metadata = fs::metadata(&path).map_err(|error| {
-            ContextError::resource_mismatch(format!(
-                "runtime data entry is unreadable: {} ({error})",
-                path.display()
-            ))
-        })?;
-        if metadata.is_dir() {
-            collect_files(&path, files)?;
-        } else if metadata.is_file() {
-            files.push(path);
+const MAX_RESOURCE_ENTRIES: usize = 65_536;
+const MAX_RESOURCE_DEPTH: usize = 64;
+
+struct Inventory<'a> {
+    root: &'a Path,
+    ancestors: std::collections::HashSet<PathBuf>,
+    entries: usize,
+    // Preserve the lexical name in the digest even for an in-root alias.
+    files: Vec<(PathBuf, PathBuf)>,
+}
+
+impl<'a> Inventory<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            ancestors: Default::default(),
+            entries: 0,
+            files: Vec::new(),
         }
     }
-    Ok(())
+
+    fn collect(&mut self, directory: &Path, logical: &Path) -> Result<(), ContextError> {
+        if self.ancestors.len() >= MAX_RESOURCE_DEPTH {
+            return Err(ContextError::resource_mismatch(
+                "runtime data depth limit exceeded",
+            ));
+        }
+        if !self.ancestors.insert(directory.to_owned()) {
+            return Err(ContextError::resource_mismatch(
+                "runtime data directory cycle",
+            ));
+        }
+        let unreadable = |error| {
+            ContextError::resource_mismatch(format!("runtime data entry is unreadable: {error}"))
+        };
+        for entry in fs::read_dir(directory).map_err(unreadable)? {
+            self.entries += 1;
+            if self.entries > MAX_RESOURCE_ENTRIES {
+                return Err(ContextError::resource_mismatch(
+                    "runtime data entry limit exceeded",
+                ));
+            }
+            let entry = entry.map_err(unreadable)?;
+            let path = entry.path().canonicalize().map_err(unreadable)?;
+            if !path.starts_with(self.root) {
+                return Err(ContextError::resource_mismatch(
+                    "runtime data entry escapes root",
+                ));
+            }
+            let relative = logical.join(entry.file_name());
+            let metadata = fs::metadata(&path).map_err(unreadable)?;
+            if metadata.is_dir() {
+                self.collect(&path, &relative)?;
+            } else if metadata.is_file() {
+                self.files.push((relative, path));
+            } else {
+                return Err(ContextError::resource_mismatch(
+                    "unsupported runtime data entry",
+                ));
+            }
+        }
+        self.ancestors.remove(directory);
+        Ok(())
+    }
 }
 
 fn file_sha256(path: &Path) -> Result<[u8; 32], ContextError> {
-    let bytes = fs::read(path).map_err(|error| {
-        ContextError::resource_mismatch(format!(
-            "runtime data file is unreadable: {} ({error})",
-            path.display()
-        ))
-    })?;
-    Ok(Sha256::digest(&bytes).into())
+    use std::io::Read;
+    let unreadable = |error| {
+        ContextError::resource_mismatch(format!("runtime data file is unreadable: {error}"))
+    };
+    let mut file = fs::File::open(path).map_err(unreadable)?;
+    let mut digest = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buffer).map_err(unreadable)?;
+        if n == 0 {
+            return Ok(digest.finalize().into());
+        }
+        digest.update(&buffer[..n]);
+    }
 }
 
 /// Lower-case hex, matching `hashlib.hexdigest()`.
@@ -1112,6 +1152,74 @@ mod tests {
         let error = runtime_resource_digest(Path::new("definitely-not-present"))
             .expect_err("a missing data root must fail closed");
         assert_eq!(error.code, "RESOURCE_MISMATCH");
+    }
+
+    #[test]
+    fn bounded_inventory_preserves_order_and_streamed_bytes() -> std::io::Result<()> {
+        let base = std::env::temp_dir().join(format!(
+            "nioh3-inventory-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let root = base.join("root");
+        fs::create_dir_all(root.join("A"))?;
+        let large = vec![19_u8; 131_073];
+        fs::write(root.join("z"), b"last")?;
+        fs::write(root.join("A/first"), &large)?;
+        let mut expected = Sha256::new();
+        for (key, bytes) in [("A/first", large.as_slice()), ("z", b"last".as_slice())] {
+            expected.update((key.len() as u32).to_le_bytes());
+            expected.update(key.as_bytes());
+            expected.update(Sha256::digest(bytes));
+        }
+        let digest = hex_lower(&expected.finalize());
+        assert_eq!(
+            runtime_resource_digest(&root).as_deref(),
+            Ok(digest.as_str())
+        );
+        let resolved = root.canonicalize()?;
+        let mut inventory = Inventory::new(&resolved);
+        inventory.entries = MAX_RESOURCE_ENTRIES;
+        assert!(inventory.collect(&resolved, Path::new("")).is_err());
+        let mut inventory = Inventory::new(&resolved);
+        for depth in 0..MAX_RESOURCE_DEPTH {
+            inventory.ancestors.insert(resolved.join(depth.to_string()));
+        }
+        assert!(inventory.collect(&resolved, Path::new("")).is_err());
+        inventory.ancestors.clear();
+        inventory.ancestors.insert(resolved.clone());
+        assert!(inventory.collect(&resolved, Path::new("")).is_err());
+        #[cfg(any(unix, windows))]
+        {
+            #[cfg(unix)]
+            use std::os::unix::fs::symlink as link;
+            #[cfg(windows)]
+            use std::os::windows::fs::symlink_dir as link;
+            let alias = base.join("alias");
+            // Windows symlink creation may require Developer Mode.
+            match link(&base, &alias) {
+                Ok(()) => {
+                    assert_eq!(
+                        runtime_resource_digest(&alias.join("root")).as_deref(),
+                        Ok(digest.as_str())
+                    );
+                    link(&root, root.join("cycle"))?;
+                    assert!(runtime_resource_digest(&root).is_err());
+                    #[cfg(windows)]
+                    fs::remove_dir(root.join("cycle"))?;
+                    #[cfg(unix)]
+                    fs::remove_file(root.join("cycle"))?;
+                    link(&base, root.join("outside"))?;
+                    assert!(runtime_resource_digest(&root).is_err());
+                }
+                Err(error) if cfg!(windows) && error.raw_os_error() == Some(1314) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        fs::remove_dir_all(base)
     }
 
     fn product_data_root() -> PathBuf {

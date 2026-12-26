@@ -45,22 +45,39 @@ pub(crate) fn pending(root: &Path, namespace: &str) -> Result<Option<Value>, Hos
         return Ok(None);
     }
     let mut found = None;
-    for (count, file) in std::fs::read_dir(directory)
-        .map_err(|error| fail(error.to_string()))?
-        .enumerate()
-    {
-        if count >= 8192 {
-            return Err(fail("Player edit history exceeds bounds"));
-        }
+    let resources = namespace == crate::player_resources::NAMESPACE;
+    let limit = if resources {
+        crate::player_resources::MAX_HISTORY + 1
+    } else {
+        8192
+    };
+    let mut count = 0;
+    for file in std::fs::read_dir(directory).map_err(|error| fail(error.to_string()))? {
         let path = file.map_err(|error| fail(error.to_string()))?.path();
-        if path.extension().is_some_and(|ext| ext == "json") {
+        let receipt = path.extension().is_some_and(|ext| ext == "json");
+        // The old resource writer could leave 8,193 committed files. Keep
+        // discovery and recovery available while the next admission archives.
+        if !resources || receipt {
+            count += 1;
+            if count > limit {
+                return Err(fail("Player edit history exceeds bounds"));
+            }
+        }
+        if receipt {
             let record = load(&path)?;
+            if resources {
+                crate::player_resources::validate_active(&path, &record)?;
+            }
             if namespace == "title-progress" {
                 crate::title_progress::validate(&path, &record)?;
             }
             if record["state"] == "uncertain" {
-                if namespace != "title-progress" {
+                if !resources && namespace != "title-progress" {
                     return Ok(Some(record));
+                }
+                if resources && found.is_some() {
+                    // Keep discovery useful even for a restored profile with multiple fences.
+                    continue;
                 }
                 if found.replace(record).is_some() {
                     return Err(crate::title_progress::io());
@@ -108,7 +125,18 @@ pub(crate) fn load(path: &Path) -> Result<Value, HostError> {
     Ok(value)
 }
 pub(crate) fn store(root: &Path, namespace: &str, value: &Value) -> Result<(), HostError> {
-    let id = operation_id(value)?;
+    store_for_id(root, namespace, operation_id(value)?, value)
+}
+
+pub(crate) fn store_for_id(
+    root: &Path,
+    namespace: &str,
+    id: &str,
+    value: &Value,
+) -> Result<(), HostError> {
+    if operation_id(value)? != id {
+        return Err(fail("Player edit receipt identity changed"));
+    }
     let directory = root.join(namespace);
     std::fs::create_dir_all(&directory).map_err(|e| fail(e.to_string()))?;
     let target = directory.join(format!("{id}.json"));
@@ -146,6 +174,13 @@ pub(crate) fn store(root: &Path, namespace: &str, value: &Value) -> Result<(), H
         .map_err(|e| fail(e.to_string()))?;
     drop(file);
     std::fs::rename(temporary, &target).map_err(|e| fail(e.to_string()))?;
+    if matches!(
+        namespace,
+        crate::player_resources::NAMESPACE | crate::player_resources::SEALS
+    ) && load(&target)? != *value
+    {
+        return Err(fail("Resource receipt readback failed"));
+    }
     if namespace == "title-progress" && load(&target)? != *value {
         return Err(crate::title_progress::io());
     }

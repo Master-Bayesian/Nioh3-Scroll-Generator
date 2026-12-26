@@ -208,43 +208,35 @@ fn test_debug_port() -> Option<u16> {
         .filter(|port| *port != 0)
 }
 
-/// Log which worker graph each role resolved to, and where.
-///
-/// This is the host's own resolution, recorded before any worker starts, so a
-/// packaged acceptance can prove the argv the host would spawn without inferring
-/// it from a separately launched binary. A package that declares a backend it
-/// cannot run logs the refusal instead of falling back.
+/// Report the resolved backend and digest without paths or launch arguments.
 fn log_resolved_workers(root: &std::path::Path, data: &std::path::Path, packaged: bool) {
     for role in ["offline_search", "save", "runtime"] {
-        let (executable, arguments) = match worker::resolve_role_launch(root, role, packaged, data)
-        {
-            Ok(launch) => launch,
-            Err(error) => {
-                storage::log(
-                    data,
-                    "worker-backend",
-                    &format!("role={role} resolution failed: {error}"),
-                );
-                continue;
-            }
+        let line = match worker::role_launch(root, role, packaged) {
+            Ok(launch) => match launch.digest() {
+                Some(hash) => format!(
+                    "role={role} sha256={hash} backend={}",
+                    worker::backend_identifier(&launch)
+                ),
+                None => format!("role={role} error=RUST_WORKER_MISSING"),
+            },
+            Err(error) => format!("role={role} error={}", worker::launch_error(&error)),
         };
-        let digest = std::fs::read(&executable)
-            .ok()
-            .map(|bytes| {
-                use sha2::{Digest, Sha256};
-                format!("{:x}", Sha256::digest(&bytes))
-            })
-            .unwrap_or_else(|| "unavailable".into());
-        storage::log(
-            data,
-            "worker-backend",
-            &format!(
-                "role={role} executable={} sha256={digest} argv={}",
-                executable.display(),
-                arguments.join(" ")
-            ),
-        );
+        storage::log(data, "worker-backend", &line);
     }
+}
+
+fn diagnostic_installation(profile: &std::path::Path) -> Option<Value> {
+    let install = game_install::inspect(profile).ok()?;
+    let version = install["file_version"].as_str().filter(|s| {
+        s.split('.').count() == 4
+            && s.split('.')
+                .all(|n| n.len() <= 5 && n.parse::<u16>().is_ok())
+    });
+    let error = install["identity_error"]["code"]
+        .as_str()
+        .and_then(storage::safe_code);
+    Some(json!({"file_version":version,"source":install["source"],
+        "identity_error":error,"compatibility":{"status":install["compatibility"]["status"]}}))
 }
 
 #[tauri::command]
@@ -271,7 +263,11 @@ async fn desktop_request(
     }
     if let Some(binding) = &state.pc30001 {
         if channel == "pc30001:catalog" {
-            return binding.catalog(value).await;
+            let result = binding.catalog(value).await;
+            if let Err(error) = &result {
+                broker.log_startup_failure("catalog", "pc30001:catalog", error);
+            }
+            return result;
         }
         if !pc30001::allowed(&channel, &value) {
             return Err("PC30001_UNVERIFIED_OPERATION".to_owned());
@@ -282,7 +278,9 @@ async fn desktop_request(
             if state.packaged && !state.update_ready.load(Ordering::SeqCst) {
                 if state.pc30001.is_some() {
                     broker.dispatch("core:handshake", Value::Null).await?;
-                    broker.host("save").await?.handshake().await?;
+                    broker
+                        .negotiate("save", tokio::time::Instant::now() + worker::REQUEST_LIMIT)
+                        .await?;
                 } else {
                     broker.dispatch("core:handshake", Value::Null).await?;
                 }
@@ -514,7 +512,44 @@ async fn desktop_request(
             Ok(result)
         }
         "review:visual-addon" => {
-            visual_addon::request(&app, &broker.profile, &broker.data, value).await
+            let started = std::time::Instant::now();
+            let action = value["action"]
+                .as_str()
+                .filter(|action| {
+                    matches!(
+                        *action,
+                        "inspect"
+                            | "live_status"
+                            | "quick_install"
+                            | "install"
+                            | "update"
+                            | "uninstall"
+                            | "recover"
+                            | "save_settings"
+                            | "apply_preset"
+                    )
+                })
+                .map(str::to_owned);
+            let result = visual_addon::request(&app, &broker.profile, &broker.data, value).await;
+            if result.is_err() || action.as_deref() != Some("live_status") {
+                let status = match &result {
+                    Ok(_) => "status=ok".to_owned(),
+                    Err(error) => format!(
+                        "status=failed code={}",
+                        storage::safe_code(error).unwrap_or("REQUEST_REJECTED")
+                    ),
+                };
+                let action = action.as_deref().unwrap_or("unknown");
+                storage::log(
+                    &broker.data,
+                    "visual-addon",
+                    &format!(
+                        "channel=review:visual-addon action={action} {status} elapsed_ms={}",
+                        started.elapsed().as_millis()
+                    ),
+                );
+            }
+            result
         }
         "review:game-installation" => {
             let _guard = broker.storage.lock().await;
@@ -537,25 +572,18 @@ async fn desktop_request(
             }
         }
         "support:diagnostics" | "support:export" | "review:copy-log" | "review:feedback" => {
-            let verification = if state.packaged {
-                match package::verify(&broker.root) {
-                    Ok(m) => {
-                        json!({"ok":true,"version":m.version,"fileCount":m.files.len(),"signed":false,
-                        "sourceCommit":m.git.as_ref().map(|g|g.commit.as_str()),"sourceDirty":m.git.as_ref().map(|g|g.dirty),
-                        "manifestSha256":package::hash_file(&broker.root.join("build-manifest.json")).ok()})
-                    }
-                    Err(error) => json!({"ok":false,"error":error}),
-                }
-            } else {
-                Value::Null
-            };
+            let verification = state.packaged.then(|| package::diagnostic(&broker.root));
             let locale = std::fs::read(broker.profile.join("v2-preferences.json"))
                 .ok()
                 .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
                 .map(|v| v["locale"].clone())
+                .filter(|value| matches!(value.as_str(), Some("zh-CN" | "en-US" | "ja-JP")))
                 .unwrap_or(json!("zh-CN"));
-            let log_directory = broker.data.join("logs");
-            let report = json!({"schema":"nioh3-v2-diagnostics/v1","version":env!("CARGO_PKG_VERSION"),"packaged":state.packaged,"locale":locale,"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"dataDirectory":broker.data,"logDirectory":log_directory,"runtimeVersions":{"tauri":"2.11.5"},"packageVerification":verification,"workers":broker.diagnostics().await,"firstSessionFailure":storage::first_failure(&broker.data),"gameInstallation":game_install::inspect(&broker.profile).ok(),"executablePath":std::env::current_exe().ok().map(|p|p.to_string_lossy().into_owned()),"outerExecutable":std::env::var("NIOH3_ONEFILE_EXE").ok()});
+            let report = json!({"schema":"nioh3-v2-diagnostics/v1","version":env!("CARGO_PKG_VERSION"),
+                "packaged":state.packaged,"locale":locale,"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,
+                "runtimeVersions":{"tauri":"2.11.5"},"packageVerification":verification,
+                "workers":broker.diagnostics().await,"firstSessionFailure":storage::first_failure(&broker.data),
+                "gameInstallation":diagnostic_installation(&broker.profile)});
             if channel == "support:export" {
                 if let Some(path) = app
                     .dialog()
@@ -595,7 +623,7 @@ async fn desktop_request(
                 std::fs::write(
                     &path,
                     format!(
-                        "=== Nioh 3 Studio feedback ===\n{report}\n\n=== Latest live additions (expected and built records) ===\n{live_add}\n\n=== Operation log (latest 1000000 bytes, including rotated files) ===\n{tail}"
+                        "=== Nioh 3 Studio feedback ===\n{report}\n\n=== Latest live additions (record lengths and digests) ===\n{live_add}\n\n=== Operation log (latest 1000000 bytes, including rotated files) ===\n{tail}"
                     ),
                 )
                 .map_err(|e| e.to_string())?;
@@ -664,7 +692,26 @@ async fn desktop_request(
 /// this only gives an in-flight operation the chance to finish cleanly.
 const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(20);
 
+#[cfg(windows)]
+fn suppress_critical_error_dialogs() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetErrorMode() -> u32;
+        fn SetErrorMode(mode: u32) -> u32;
+    }
+    const SEM_FAILCRITICALERRORS: u32 = 0x0001;
+    const SEM_NOOPENFILEERRORBOX: u32 = 0x8000;
+    // SAFETY: establish the process mode on the main thread before any child
+    // or application threads start. Preserve all inherited bits in one set.
+    unsafe {
+        let previous = GetErrorMode();
+        SetErrorMode(previous | SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    suppress_critical_error_dialogs();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
@@ -741,17 +788,8 @@ fn main() {
             {
                 return Err("PACKAGE_VERSION_MISMATCH".into());
             }
-            if let Some(executable) = std::env::var_os("NIOH3_ONEFILE_EXE") {
-                storage::log(
-                    &data,
-                    "onefile-runtime",
-                    &format!(
-                        "executable={} runtime={} launcher_pid={}",
-                        std::path::Path::new(&executable).display(),
-                        root.display(),
-                        std::env::var("NIOH3_ONEFILE_PID").unwrap_or_default()
-                    ),
-                );
+            if std::env::var_os("NIOH3_ONEFILE_EXE").is_some() {
+                storage::log(&data, "onefile-runtime", "status=ok");
             }
             let updater = update::Updater::new(profile_root.join("updates"));
             let telemetry = telemetry::Telemetry::new(profile_root.clone());
@@ -792,15 +830,22 @@ fn main() {
                 let window = window.clone();
                 tauri::async_runtime::spawn(async move {
                     let state = app.state::<State>();
-                    let deadline = std::time::Instant::now() + CLOSE_GRACE;
-                    let mut clean = state.broker.shutdown().await;
+                    let deadline = tokio::time::Instant::now() + CLOSE_GRACE;
+                    let mut clean = tokio::time::timeout_at(deadline, state.broker.shutdown())
+                        .await
+                        .unwrap_or(false);
                     if !clean {
                         // The player asked to close: the window goes away now and
                         // an in-flight operation gets a bounded chance to finish.
                         let _ = window.hide();
-                        while !clean && std::time::Instant::now() < deadline {
-                            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                            clean = state.broker.shutdown().await;
+                        while !clean && tokio::time::Instant::now() < deadline {
+                            tokio::time::sleep_until(deadline.min(
+                                tokio::time::Instant::now() + std::time::Duration::from_millis(500),
+                            ))
+                            .await;
+                            clean = tokio::time::timeout_at(deadline, state.broker.shutdown())
+                                .await
+                                .unwrap_or(false);
                         }
                         if !clean {
                             storage::log(

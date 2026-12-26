@@ -1560,7 +1560,48 @@
                             "storage_unrecognized_item_flags"
                           ]
                         }
-                      }
+                      },
+                      "oneOf": [
+                        {
+                          "properties": {
+                            "ingot_ownership_state": {
+                              "const": "owned"
+                            },
+                            "ingot_owned": {
+                              "const": true
+                            },
+                            "ingot_ownership_reason": {
+                              "type": "null"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "ingot_ownership_state": {
+                              "const": "absent"
+                            },
+                            "ingot_owned": {
+                              "const": false
+                            },
+                            "ingot_ownership_reason": {
+                              "type": "null"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "ingot_ownership_state": {
+                              "const": "unavailable"
+                            },
+                            "ingot_owned": {
+                              "const": false
+                            },
+                            "ingot_ownership_reason": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      ]
                     }
                   ]
                 },
@@ -1690,7 +1731,29 @@
                             "mirror_mismatch"
                           ]
                         }
-                      }
+                      },
+                      "oneOf": [
+                        {
+                          "properties": {
+                            "editable": {
+                              "const": true
+                            },
+                            "edit_block_reason": {
+                              "type": "null"
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "editable": {
+                              "const": false
+                            },
+                            "edit_block_reason": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      ]
                     }
                   ]
                 },
@@ -1818,10 +1881,115 @@
                                   "tenure_clock_unavailable"
                                 ]
                               }
+                            },
+                            "oneOf": [
+                              {
+                                "properties": {
+                                  "editable": {
+                                    "const": true
+                                  },
+                                  "read_only_reason": {
+                                    "type": "null"
+                                  },
+                                  "rank": {
+                                    "type": "integer"
+                                  },
+                                  "tenure": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              {
+                                "properties": {
+                                  "editable": {
+                                    "const": false
+                                  },
+                                  "read_only_reason": {
+                                    "const": "tenure_clock_unavailable"
+                                  },
+                                  "rank": {
+                                    "type": "null"
+                                  },
+                                  "tenure": {
+                                    "type": "null"
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "oneOf": [
+                        {
+                          "properties": {
+                            "current_clan_state": {
+                              "const": "unaffiliated"
+                            },
+                            "current_clan_id": {
+                              "const": 0
+                            },
+                            "clock_reason": {
+                              "type": "null"
+                            },
+                            "clans": {
+                              "items": {
+                                "properties": {
+                                  "editable": {
+                                    "const": true
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "current_clan_state": {
+                              "enum": [
+                                "synced",
+                                "record_missing"
+                              ]
+                            },
+                            "current_clan_id": {
+                              "minimum": 1
+                            },
+                            "clock_reason": {
+                              "type": "null"
+                            },
+                            "clans": {
+                              "items": {
+                                "properties": {
+                                  "editable": {
+                                    "const": true
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "properties": {
+                            "current_clan_state": {
+                              "const": "tenure_clock_unavailable"
+                            },
+                            "current_clan_id": {
+                              "minimum": 1
+                            },
+                            "clock_reason": {
+                              "type": "string"
+                            },
+                            "clans": {
+                              "contains": {
+                                "properties": {
+                                  "editable": {
+                                    "const": false
+                                  }
+                                }
+                              }
                             }
                           }
                         }
-                      }
+                      ]
                     }
                   ]
                 }
@@ -1845,6 +2013,50 @@
             "glory_editable",
             "current_clan_id",
             "clans"
+          ],
+          "oneOf": [
+            {
+              "properties": {
+                "ingot_ownership_state": {
+                  "const": "owned"
+                },
+                "ingot_owned": {
+                  "const": true
+                },
+                "ingot_ownership_reason": {
+                  "type": "null"
+                }
+              }
+            },
+            {
+              "properties": {
+                "ingot_ownership_state": {
+                  "const": "absent"
+                },
+                "ingot_owned": {
+                  "const": false
+                },
+                "ingot_ownership_reason": {
+                  "type": "null"
+                }
+              }
+            },
+            {
+              "properties": {
+                "ingot_ownership_state": {
+                  "const": "unavailable"
+                },
+                "ingot_owned": {
+                  "const": false
+                },
+                "ingot_ownership_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
           ]
         }
       },
@@ -7623,6 +7835,48 @@
         "contribution_overflow",
         "state_changed_while_reading"
       ]
+    },
+    "ShuraJadePlan": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/SavePlan"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "edit"
+            },
+            "preview": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "shura_jade"
+              ],
+              "properties": {
+                "shura_jade": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "before",
+                    "after"
+                  ],
+                  "properties": {
+                    "before": {
+                      "$ref": "#/definitions/SaveShuraJade/properties/shura_jade"
+                    },
+                    "after": {
+                      "$ref": "#/definitions/SaveShuraJade/properties/shura_jade"
+                    },
+                    "intent": {
+                      "$ref": "#/definitions/ShuraJadeEdit/properties/shura_jade_edit/properties/intent"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   },
   "job_kinds": [
@@ -7639,5 +7893,29 @@
   ],
   "helper_definitions": [
     "PlayerResourceModuleReason"
-  ]
+  ],
+  "direct_results": [
+    "PrestigeSnapshot",
+    "PrestigeEdit",
+    "PlayerResources",
+    "PlayerEdit",
+    "SaveShuraJade",
+    "LiveShuraJade",
+    "ShuraJadeEdit",
+    "TitleProgressSnapshot",
+    "TitleProgressReview",
+    "TitleProgressEdit"
+  ],
+  "job_results": {
+    "runtime.prestige_recover": "PrestigeEdit",
+    "runtime.prestige_edit": "PrestigeEdit",
+    "runtime.player_recover": "PlayerEdit",
+    "runtime.player_edit": "PlayerEdit",
+    "runtime.shura_jade_edit": "ShuraJadeEdit",
+    "runtime.shura_jade_recover": "ShuraJadeEdit",
+    "save.shura_jade_snapshot": "SaveShuraJade",
+    "save.shura_jade_prepare": "ShuraJadePlan",
+    "runtime.title_progress_edit": "TitleProgressEdit",
+    "runtime.title_progress_recover": "TitleProgressEdit"
+  }
 }

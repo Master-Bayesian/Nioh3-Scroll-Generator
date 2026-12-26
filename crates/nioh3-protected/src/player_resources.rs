@@ -1,6 +1,6 @@
 //! Persistent resource edit receipts; recovery only reads the recorded target module.
 use crate::{
-    player_receipts::{load, operation_id, store},
+    player_receipts::{load, operation_id, store_for_id},
     HostError,
 };
 use nioh3_runtime::{
@@ -11,7 +11,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-const NAMESPACE: &str = "player-resources";
+pub(crate) const NAMESPACE: &str = "player-resources";
+pub(crate) const SEALS: &str = "player-resource-seals";
+const ARCHIVE: &str = "player-resource-archive";
+pub(crate) const MAX_HISTORY: usize = 8192;
 
 fn fail(text: impl Into<String>) -> HostError {
     HostError::coded("PLAYER_RESOURCE_REFUSED", text)
@@ -32,54 +35,233 @@ fn public(r: Value) -> Value {
     }})
 }
 
+fn missing(id: Option<&str>, state: &str) -> Value {
+    json!({"operation_id":id,"state":state,"field":null,"clan_id":0,"before":null,"after":null,"error":null})
+}
+
+fn seal(id: &str) -> Value {
+    let mut value = missing(Some(id), "not_applied");
+    value["scope"] = json!("not_admitted");
+    value["request_digest"] = json!(format!(
+        "{:x}",
+        Sha256::digest(json!({"operation_id":id}).to_string())
+    ));
+    value
+}
+
+fn invalid_receipt() -> HostError {
+    fail("Invalid resource edit receipt")
+}
+
+fn canonical(value: &Value) -> Option<&str> {
+    value.as_str().filter(|s| {
+        !s.is_empty()
+            && s.len() <= 20
+            && s.bytes().all(|b| b.is_ascii_digit())
+            && (*s == "0" || !s.starts_with('0'))
+    })
+}
+
+fn decimal(value: &Value) -> Option<u64> {
+    canonical(value)?.parse().ok()
+}
+
+fn hash(value: &Value) -> bool {
+    value.as_str().is_some_and(|s| {
+        s.len() == 64
+            && s.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scope {
+    Legacy,
+    Module(ResourceModule),
+    Sealed,
+}
+
+fn validate(file: &Path, requested: &str, record: &Value) -> Result<Scope, HostError> {
+    if file.file_stem().and_then(|v| v.to_str()) != Some(requested)
+        || operation_id(record).map_err(|_| invalid_receipt())? != requested
+    {
+        return Err(invalid_receipt());
+    }
+    if record["scope"] == "not_admitted" {
+        return if *record == seal(requested) {
+            Ok(Scope::Sealed)
+        } else {
+            Err(invalid_receipt())
+        };
+    }
+    let module = record["field"]
+        .as_str()
+        .and_then(ResourceModule::for_field)
+        .ok_or_else(invalid_receipt)?;
+    let selector = record["clan_id"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(invalid_receipt)?;
+    let in_range = |key: &str| decimal(&record[key]).is_some_and(|v| v <= module.max_value());
+    if !module.valid_selector(selector)
+        || !in_range("before")
+        || !in_range("after")
+        || record["before"] == record["after"]
+        || !record["process_id"]
+            .as_u64()
+            .is_some_and(|v| v > 0 && u32::try_from(v).is_ok())
+        || decimal(&record["process_birth"]).is_none_or(|v| v == 0)
+        || !["request_digest", "before_id", "after_id"]
+            .iter()
+            .all(|&k| hash(&record[k]))
+        || record["before_id"] == record["after_id"]
+        || !matches!(
+            record["state"].as_str(),
+            Some("verified" | "uncertain" | "rejected" | "expired" | "not_applied")
+        )
+        || !record
+            .get("error")
+            .is_some_and(|v| v.is_null() || v.is_string())
+        || !record["patches"].is_array()
+    {
+        return Err(invalid_receipt());
+    }
+    match record.get("scope") {
+        None if record.get("module").is_none() && record.get("guard_version").is_none() => {
+            Ok(Scope::Legacy)
+        }
+        Some(scope)
+            if scope == "module"
+                && record["module"] == module.as_str()
+                && record
+                    .get("guard_version")
+                    .is_none_or(|version| version == 3) =>
+        {
+            Ok(Scope::Module(module))
+        }
+        None | Some(_) => Err(invalid_receipt()),
+    }
+}
+
+pub(crate) fn validate_active(file: &Path, record: &Value) -> Result<(), HostError> {
+    let stem = file
+        .file_stem()
+        .and_then(|v| v.to_str())
+        .ok_or_else(invalid_receipt)?;
+    if validate(file, stem, record)? == Scope::Sealed {
+        return Err(invalid_receipt());
+    }
+    Ok(())
+}
+
+fn lookup(root: &Path, id: &str) -> Result<Option<(Scope, Value)>, HostError> {
+    let mut found = None;
+    for namespace in [NAMESPACE, ARCHIVE, SEALS] {
+        let file = root.join(namespace).join(format!("{id}.json"));
+        if !file.try_exists().map_err(|_| invalid_receipt())? {
+            continue;
+        }
+        let record = load(&file).map_err(|_| invalid_receipt())?;
+        let scope = validate(&file, id, &record)?;
+        if found.is_some()
+            || (scope == Scope::Sealed) != (namespace == SEALS)
+            || (namespace == ARCHIVE && record["state"] == "uncertain")
+        {
+            return Err(invalid_receipt());
+        }
+        found = Some((scope, record));
+    }
+    Ok(found)
+}
+
+fn persist(root: &Path, id: &str, record: &Value) -> Result<(), HostError> {
+    let namespace = if validate(&path(root, id), id, record)? == Scope::Sealed {
+        SEALS
+    } else {
+        NAMESPACE
+    };
+    store_for_id(root, namespace, id, record)
+        .map_err(|_| fail("Could not persist resource edit receipt"))
+}
+
+// The admission owner reserves a final JSON slot and a staging slot. Only
+// committed records count. An interrupted temp never admits dispatch. Move
+// settled files on the same volume and keep their exact replay identities.
+fn reserve(root: &Path, limit: usize) -> Result<(), HostError> {
+    let active = root.join(NAMESPACE);
+    let io = || fail("Could not reserve resource edit history");
+    if !active.try_exists().map_err(|_| io())? {
+        return Ok(());
+    }
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&active).map_err(|_| io())? {
+        let file = entry.map_err(|_| io())?.path();
+        if file.extension().is_some_and(|ext| ext == "json") {
+            if files.len() > limit {
+                return Err(io());
+            }
+            files.push(file);
+        }
+    }
+    if files.len() + 2 <= limit {
+        return Ok(());
+    }
+    let archive = root.join(ARCHIVE);
+    std::fs::create_dir_all(&archive).map_err(|_| io())?;
+    files.sort_by_cached_key(|file| std::fs::metadata(file).and_then(|m| m.modified()).ok());
+    let mut remaining = files.len();
+    // Amortize the sort on a busy profile; never evict a fence or a seal.
+    let target = limit.saturating_sub((limit / 16).max(2));
+    for file in files {
+        let record = load(&file)?;
+        validate_active(&file, &record)?;
+        if record["state"] == "uncertain" {
+            continue;
+        }
+        let destination = archive.join(file.file_name().ok_or_else(io)?);
+        if destination.try_exists().map_err(|_| io())? {
+            return Err(invalid_receipt());
+        }
+        std::fs::rename(&file, &destination).map_err(|_| io())?;
+        if load(&destination)? != record {
+            return Err(invalid_receipt());
+        }
+        remaining -= 1;
+        if remaining <= target {
+            break;
+        }
+    }
+    if remaining + 2 > limit {
+        return Err(io());
+    }
+    Ok(())
+}
+
 pub fn status(root: &Path, params: &Value) -> Result<Value, HostError> {
     if params.as_object().is_some_and(|p| p.is_empty()) {
-        let dir = root.join(NAMESPACE);
-        if dir.try_exists().map_err(|e| fail(e.to_string()))? {
-            for (count, file) in std::fs::read_dir(dir)
-                .map_err(|e| fail(e.to_string()))?
-                .enumerate()
-            {
-                if count >= 8192 {
-                    return Err(fail("Resource edit history exceeds bounds"));
-                }
-                let file = file.map_err(|e| fail(e.to_string()))?.path();
-                if file.extension().is_some_and(|e| e == "json") {
-                    let receipt = load(&file)?;
-                    if receipt["state"] == "uncertain" {
-                        return Ok(public(receipt));
-                    }
-                }
-            }
-        }
         return Ok(public(
-            json!({"operation_id":null,"state":"rejected","field":null,"clan_id":0,"before":null,"after":null,"error":null}),
+            crate::player_receipts::pending(root, NAMESPACE)?
+                .unwrap_or_else(|| missing(None, "rejected")),
         ));
     }
     let id = operation_id(params)?;
-    if !path(root, id)
-        .try_exists()
-        .map_err(|e| fail(e.to_string()))?
-    {
-        return Ok(public(
-            json!({"operation_id":id,"state":"rejected","field":null,"clan_id":0,
-            "before":null,"after":null,"error":"No recorded resource write"}),
-        ));
-    }
-    Ok(public(load(&path(root, id))?))
+    // A passive query can overtake a submission before it owns admission.
+    Ok(public(
+        lookup(root, id)?
+            .map(|(_, value)| value)
+            .unwrap_or_else(|| missing(Some(id), "uncertain")),
+    ))
 }
 
 pub fn replay(root: &Path, params: &Value) -> Result<Option<Value>, HostError> {
     let id = operation_id(params)?;
-    if !path(root, id)
-        .try_exists()
-        .map_err(|e| fail(e.to_string()))?
-    {
+    let Some((scope, r)) = lookup(root, id)? else {
         return Ok(None);
-    }
-    let r = load(&path(root, id))?;
-    if r["request_digest"] != format!("{:x}", Sha256::digest(params.to_string())) {
-        return Err(fail("Operation ID belongs to another request"));
+    };
+    if scope == Scope::Sealed
+        || r["request_digest"] != format!("{:x}", Sha256::digest(params.to_string()))
+    {
+        return Err(fail("Operation ID is sealed or belongs to another request"));
     }
     Ok(Some(public(r)))
 }
@@ -87,7 +269,7 @@ pub fn replay(root: &Path, params: &Value) -> Result<Option<Value>, HostError> {
 pub fn execute(
     root: &Path,
     params: &Value,
-    read_module: impl FnOnce(ResourceModule) -> Result<ModuleSnapshot, HostError>,
+    read_module: impl FnOnce(ResourceModule, Option<u32>) -> Result<ModuleSnapshot, HostError>,
     write: impl FnOnce(&ModuleSnapshot, &str, u32, u64) -> LiveEditOutcome,
 ) -> Result<Value, HostError> {
     let _lock = nioh3_runtime::mutation::native_executor::AdmissionLock::acquire(
@@ -110,21 +292,27 @@ pub fn execute(
         .as_u64()
         .and_then(|n| u32::try_from(n).ok())
         .ok_or_else(HostError::invalid_request)?;
-    let value = params["value"]
-        .as_str()
-        .filter(|s| {
-            !s.is_empty()
-                && s.len() <= 20
-                && s.bytes().all(|b| b.is_ascii_digit())
-                && (*s == "0" || !s.starts_with('0'))
-        })
-        .and_then(|s| s.parse::<u64>().ok())
-        .ok_or_else(HostError::invalid_request)?;
-    let before = read_module(target_module)?;
+    let out_of_range = || {
+        HostError::from_runtime(nioh3_runtime::RuntimeError::PlayerResource(
+            nioh3_runtime::player_resources::PlayerResourceError::ValueOutOfRange,
+        ))
+    };
+    // A wire-valid twenty-digit decimal can exceed u64 before the native cap.
+    let value = canonical(&params["value"])
+        .ok_or_else(HostError::invalid_request)?
+        .parse::<u64>()
+        .map_err(|_| out_of_range())?;
+    if value > target_module.max_value() || !target_module.valid_selector(clan) {
+        return Err(out_of_range());
+    }
+    reserve(root, MAX_HISTORY)?;
+    let before = read_module(target_module, Some(clan))?;
     if before.module() != target_module {
         return Err(fail("Loaded module scope does not match requested field"));
     }
-    if params["snapshot_id"] != before.id()
+    if !params["snapshot_id"]
+        .as_str()
+        .is_some_and(|id| before.matches_review(clan, id))
         || params["process_id"] != before.pid()
         || params["process_birth"]
             .as_str()
@@ -143,6 +331,7 @@ pub fn execute(
         "operation_id": id,
         "state": "uncertain",
         "scope": "module",
+        "guard_version": 3,
         "module": target_module.as_str(),
         "request_digest": format!("{:x}", Sha256::digest(params.to_string())),
         "process_id": before.pid(),
@@ -151,12 +340,12 @@ pub fn execute(
         "clan_id": clan,
         "before": original.to_string(),
         "after": value.to_string(),
-        "before_id": before.id(),
-        "after_id": after.id(),
+        "before_id": before.receipt_id(clan),
+        "after_id": after.receipt_id(clan),
         "patches": patches.iter().map(|p| json!({"before": p.before, "after": p.after})).collect::<Vec<_>>(),
         "error": null,
     });
-    store(root, NAMESPACE, &receipt)?;
+    persist(root, id, &receipt)?;
     match write(&before, field, clan, value) {
         LiveEditOutcome::Verified => receipt["state"] = json!("verified"),
         LiveEditOutcome::Rejected(error) => {
@@ -165,14 +354,14 @@ pub fn execute(
         }
         LiveEditOutcome::Uncertain(error) => receipt["error"] = json!(error),
     }
-    store(root, NAMESPACE, &receipt)?;
+    persist(root, id, &receipt)?;
     Ok(public(receipt))
 }
 
 pub fn recover(
     root: &Path,
     params: &Value,
-    read_module: impl FnOnce(ResourceModule) -> Result<ModuleSnapshot, HostError>,
+    read_module: impl FnOnce(ResourceModule, Option<u32>) -> Result<ModuleSnapshot, HostError>,
     read_legacy_id: impl FnOnce() -> Result<Option<(u32, u64, String)>, HostError>,
     process_gone: impl FnOnce(u32, u64) -> Result<bool, HostError>,
 ) -> Result<Value, HostError> {
@@ -181,56 +370,49 @@ pub fn recover(
     )
     .map_err(HostError::from_runtime)?;
     let id = operation_id(params)?;
-    if !path(root, id)
-        .try_exists()
-        .map_err(|e| fail(e.to_string()))?
-    {
-        return status(root, params);
-    }
-    let mut r = load(&path(root, id))?;
+    let Some((scope, mut r)) = lookup(root, id)? else {
+        // The serialized recovery job has retired the prior owner. The same
+        // admission lock covers lookup, durable seal, readback and late edits.
+        let sealed = seal(id);
+        persist(root, id, &sealed)?;
+        return Ok(public(sealed));
+    };
     if r["state"] != "uncertain" {
         return Ok(public(r));
     }
     let pid = r["process_id"]
         .as_u64()
         .and_then(|n| u32::try_from(n).ok())
-        .ok_or_else(HostError::invalid_request)?;
-    let birth = r["process_birth"]
-        .as_str()
-        .and_then(|s| s.parse::<u64>().ok())
-        .ok_or_else(HostError::invalid_request)?;
+        .ok_or_else(invalid_receipt)?;
+    let birth = decimal(&r["process_birth"]).ok_or_else(invalid_receipt)?;
     if process_gone(pid, birth)? {
         r["state"] = json!("expired");
-    } else if let Some(scope) = r.get("scope").and_then(Value::as_str) {
-        if scope != "module" {
-            return Err(fail("Unsupported resource receipt scope"));
-        }
-        let field = r["field"].as_str().ok_or_else(HostError::invalid_request)?;
-        let expected_module =
-            ResourceModule::for_field(field).ok_or_else(HostError::invalid_request)?;
-        let recorded_module = r["module"]
-            .as_str()
-            .and_then(ResourceModule::from_name)
-            .ok_or_else(HostError::invalid_request)?;
-        if recorded_module != expected_module {
-            return Err(fail("Recorded receipt module mismatches field"));
-        }
-        let actual = read_module(recorded_module)?;
-        if actual.pid() != pid || actual.birth() != birth {
-            return Err(fail("Recorded process differs"));
-        }
-        let actual_id = actual.id();
-        if r["after_id"] == actual_id {
-            r["state"] = json!("verified");
-        } else if r["before_id"] == actual_id {
-            r["state"] = json!("not_applied");
-        }
     } else {
-        // Legacy pre-0.8.26 receipt without "scope": never compare against a module
-        // snapshot_id; use legacy full-snapshot digest comparison only.
-        if let Some((actual_pid, actual_birth, actual_id)) = read_legacy_id()? {
+        let observed = match scope {
+            Scope::Sealed => return Err(invalid_receipt()),
+            Scope::Legacy => read_legacy_id()?,
+            Scope::Module(module) => {
+                let clan = r["clan_id"]
+                    .as_u64()
+                    .and_then(|v| u32::try_from(v).ok())
+                    .ok_or_else(invalid_receipt)?;
+                // A pre-v3 receipt used the entire old module, including the
+                // clock. Never substitute a new table-only proof for that ID.
+                let selector = r.get("guard_version").map(|_| clan);
+                let current = read_module(module, selector)?;
+                if current.module() != module {
+                    return Err(fail("Recorded module differs"));
+                }
+                let digest = match selector {
+                    Some(clan) => current.receipt_id(clan),
+                    None => current.previous_receipt_id(),
+                };
+                Some((current.pid(), current.birth(), digest))
+            }
+        };
+        if let Some((actual_pid, actual_birth, actual_id)) = observed {
             if actual_pid != pid || actual_birth != birth {
-                return Err(fail("Recorded process differs"));
+                return Err(stale("Recorded process differs"));
             }
             if r["after_id"] == actual_id {
                 r["state"] = json!("verified");
@@ -239,7 +421,7 @@ pub fn recover(
             }
         }
     }
-    store(root, NAMESPACE, &r)?;
+    persist(root, id, &r)?;
     Ok(public(r))
 }
 
@@ -303,7 +485,7 @@ mod tests {
         let result = execute(
             &root.0,
             &p,
-            |module| {
+            |module, _| {
                 assert_eq!(module, ResourceModule::Glory);
                 read_module_at(&m, NOW, PlayerBuild::Pc202, module).map_err(HostError::from_runtime)
             },
@@ -325,7 +507,7 @@ mod tests {
             execute(
                 &root.0,
                 &p,
-                |_| panic!("replay read"),
+                |_, _| panic!("replay read"),
                 |_, _, _, _| panic!("replay write")
             )
             .unwrap()
@@ -343,7 +525,7 @@ mod tests {
         execute(
             &root.0,
             &p,
-            |module| {
+            |module, _| {
                 read_module_at(&m, NOW, PlayerBuild::Pc202, module).map_err(HostError::from_runtime)
             },
             |_, _, _, _| LiveEditOutcome::Uncertain("response loss".into()),
@@ -358,7 +540,7 @@ mod tests {
         assert!(execute(
             &root.0,
             &fresh,
-            |_| panic!("pending read"),
+            |_, _| panic!("pending read"),
             |_, _, _, _| panic!("pending write")
         )
         .is_err());
@@ -383,7 +565,7 @@ mod tests {
         let recovered = recover(
             &root.0,
             &p,
-            |module| {
+            |module, _| {
                 assert_eq!(module, ResourceModule::Glory);
                 read_module_at(&m, NOW, PlayerBuild::Pc202, module).map_err(HostError::from_runtime)
             },
@@ -415,7 +597,7 @@ mod tests {
             assert!(execute(
                 &root.0,
                 &bad,
-                |module| {
+                |module, _| {
                     read_module_at(&m, NOW, PlayerBuild::Pc202, module)
                         .map_err(HostError::from_runtime)
                 },
@@ -434,7 +616,7 @@ mod tests {
         let r = execute(
             &root.0,
             &p,
-            |module| {
+            |module, _| {
                 read_module_at(&m, NOW, PlayerBuild::Pc202, module).map_err(HostError::from_runtime)
             },
             |s, f, c, v| {
@@ -449,7 +631,7 @@ mod tests {
         assert!(recover(
             &root.0,
             &p,
-            |_| Err(fail("unreadable")),
+            |_, _| Err(fail("unreadable")),
             || panic!("legacy read not needed"),
             |_, _| Ok(false),
         )
@@ -461,7 +643,7 @@ mod tests {
         let expired = recover(
             &root.0,
             &p,
-            |_| panic!("exited process read"),
+            |_, _| panic!("exited process read"),
             || panic!("exited process legacy read"),
             |_, _| Ok(true),
         )
@@ -479,7 +661,7 @@ mod tests {
         execute(
             &root.0,
             &p,
-            |module| {
+            |module, _| {
                 assert_eq!(module, ResourceModule::Fragments);
                 read_module_at(&m, NOW, PlayerBuild::Pc202, module).map_err(HostError::from_runtime)
             },
@@ -503,7 +685,7 @@ mod tests {
         let r = recover(
             &root.0,
             &p,
-            |module| {
+            |module, _| {
                 assert_eq!(module, ResourceModule::Fragments);
                 read_module_at(&m, NOW, PlayerBuild::Pc202, module).map_err(HostError::from_runtime)
             },
@@ -535,13 +717,13 @@ mod tests {
             "patches": [],
             "error": "legacy crash",
         });
-        store(&legacy_root.0, NAMESPACE, &legacy_receipt).unwrap();
+        persist(&legacy_root.0, legacy_op, &legacy_receipt).unwrap();
 
         // Legacy receipt recovers via legacy full-snapshot digest (never calling module reader).
         let rec_legacy = recover(
             &legacy_root.0,
             &json!({"operation_id": legacy_op}),
-            |_| panic!("legacy receipt must not compare against module snapshot_id"),
+            |_, _| panic!("legacy receipt must not compare against module snapshot_id"),
             || legacy_snapshot_id_at(&lm, NOW, PlayerBuild::Pc202).map_err(HostError::from_runtime),
             |_, _| Ok(false),
         )
@@ -551,11 +733,11 @@ mod tests {
         // Legacy receipt with mismatched scope (e.g. if current_clan record is missing so legacy ID is None)
         // stays uncertain while process is alive, and expires cleanly when process exits.
         let legacy_root2 = Scratch::new();
-        store(&legacy_root2.0, NAMESPACE, &legacy_receipt).unwrap();
+        persist(&legacy_root2.0, legacy_op, &legacy_receipt).unwrap();
         let stay_uncertain = recover(
             &legacy_root2.0,
             &json!({"operation_id": legacy_op}),
-            |_| panic!("legacy receipt must not use module reader"),
+            |_, _| panic!("legacy receipt must not use module reader"),
             || Ok(None),
             |_, _| Ok(false),
         )
@@ -564,11 +746,481 @@ mod tests {
         let expired_legacy = recover(
             &legacy_root2.0,
             &json!({"operation_id": legacy_op}),
-            |_| panic!("exited process must not read"),
+            |_, _| panic!("exited process must not read"),
             || panic!("exited process must not read legacy"),
             |_, _| Ok(true),
         )
         .unwrap();
         assert_eq!(expired_legacy["player_edit"]["state"], "expired");
+    }
+
+    #[test]
+    fn canonical_overflow_and_each_field_cap_fail_the_actual_job() {
+        use nioh3_runtime::player_resources::{FRAGMENTS_MAX, GLORY_MAX, INGOT_MAX, THRESHOLDS};
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts");
+        let contract = crate::Contract::load(&dir).unwrap();
+        let admitted = |params: &Value| {
+            contract.request_valid(&json!({
+                "protocol": 1, "id": "value", "method": "runtime.player_edit", "params": params
+            }))
+        };
+        for (field, clan, value) in [
+            ("glory", 0, u64::MAX.to_string()),
+            ("glory", 0, (u128::from(u64::MAX) + 1).to_string()),
+            ("ingot", 0, (INGOT_MAX + 1).to_string()),
+            ("fragments", 0, (FRAGMENTS_MAX + 1).to_string()),
+            ("glory", 0, (GLORY_MAX + 1).to_string()),
+            ("clan_rank", 3, THRESHOLDS.len().to_string()),
+        ] {
+            let root = Scratch::new();
+            let p = params_for(&Memory::fixture(), field, clan, &value);
+            assert!(admitted(&p));
+            let jobs = crate::jobs::ProtectedJobs::new();
+            let directory = root.0.clone();
+            let initial = jobs
+                .start("runtime.player_edit", false, move |_| {
+                    execute(
+                        &directory,
+                        &p,
+                        |_, _| panic!("over-cap read"),
+                        |_, _, _, _| panic!("over-cap write"),
+                    )
+                })
+                .unwrap();
+            jobs.join();
+            let job = jobs.snapshot(initial["job_id"].as_str().unwrap()).unwrap();
+            assert_eq!(job["state"], "failed");
+            assert_eq!(job["error"]["code"], "PLAYER_RESOURCE_VALUE_OUT_OF_RANGE");
+            assert!(!root.0.join(NAMESPACE).exists());
+        }
+        for value in [
+            json!(""),
+            json!("01"),
+            json!("+1"),
+            json!("184467440737095516160"),
+            json!(1),
+        ] {
+            let root = Scratch::new();
+            let mut p = params(&Memory::fixture());
+            p["value"] = value;
+            assert!(!admitted(&p));
+            assert_eq!(
+                execute(
+                    &root.0,
+                    &p,
+                    |_, _| panic!("malformed read"),
+                    |_, _, _, _| panic!("malformed write")
+                ),
+                Err(HostError::invalid_request())
+            );
+        }
+        let mut malformed = params(&Memory::fixture());
+        malformed["value"] = json!("18446744073709551616");
+        malformed["confirmed"] = json!(false);
+        assert!(!admitted(&malformed));
+    }
+
+    fn no_read_recovery(root: &Path, p: &Value) -> Result<Value, HostError> {
+        recover(
+            root,
+            p,
+            |_, _| panic!("unexpected resource read"),
+            || panic!("legacy read"),
+            |_, _| panic!("process probe"),
+        )
+    }
+
+    #[test]
+    fn delayed_submissions_and_seals_are_ordered_by_admission() {
+        for recover_first in [true, false] {
+            let root = Scratch::new();
+            let p = params(&Memory::fixture());
+            let id = operation_id(&p).unwrap();
+            let query = json!({"operation_id":id});
+            let (release, gate) = std::sync::mpsc::channel();
+            let (ready, paused) = std::sync::mpsc::channel();
+            let directory = root.0.clone();
+            let submission = p.clone();
+            let delayed = std::thread::spawn(move || {
+                assert!(replay(&directory, &submission).unwrap().is_none());
+                ready.send(()).unwrap();
+                gate.recv().unwrap();
+                let m = Memory::fixture();
+                let mut writer = Writer::new(&m);
+                let r = execute(
+                    &directory,
+                    &submission,
+                    |module, _| {
+                        read_module_at(&m, NOW, PlayerBuild::Pc202, module)
+                            .map_err(HostError::from_runtime)
+                    },
+                    |s, f, c, v| apply_module_at(&m, &mut writer, s, f, c, v, NOW),
+                );
+                (r, writer.writes.len())
+            });
+            paused.recv().unwrap();
+            assert_eq!(
+                status(&root.0, &query).unwrap(),
+                public(missing(Some(id), "uncertain"))
+            );
+            assert!(!path(&root.0, id).exists());
+            let held = crate::player_receipts::admission(&root.0).unwrap();
+            assert!(no_read_recovery(&root.0, &query).is_err());
+            assert_eq!(
+                status(&root.0, &query).unwrap()["player_edit"]["state"],
+                "uncertain"
+            );
+            drop(held);
+            if recover_first {
+                assert_eq!(
+                    no_read_recovery(&root.0, &query).unwrap(),
+                    public(missing(Some(id), "not_applied"))
+                );
+            }
+            release.send(()).unwrap();
+            let (result, writes) = delayed.join().unwrap();
+            if recover_first {
+                assert!(result.is_err());
+                assert_eq!(writes, 0);
+                assert!(replay(&root.0, &p).is_err());
+                assert_eq!(
+                    no_read_recovery(&root.0, &query).unwrap(),
+                    public(missing(Some(id), "not_applied"))
+                );
+            } else {
+                let verified = result.unwrap();
+                assert_eq!(writes, 2);
+                assert_eq!(verified["player_edit"]["state"], "verified");
+                assert_eq!(no_read_recovery(&root.0, &query).unwrap(), verified);
+            }
+            assert_eq!(
+                status(&root.0, &json!({})).unwrap(),
+                public(missing(None, "rejected"))
+            );
+        }
+    }
+
+    #[test]
+    fn receipt_corruption_cannot_expire_replay_or_overwrite_a_different_uuid() {
+        let root = Scratch::new();
+        let m = Memory::fixture();
+        let p = params(&m);
+        let id = operation_id(&p).unwrap();
+        execute(
+            &root.0,
+            &p,
+            |module, _| {
+                read_module_at(&m, NOW, PlayerBuild::Pc202, module).map_err(HostError::from_runtime)
+            },
+            |_, _, _, _| LiveEditOutcome::Uncertain("lost".into()),
+        )
+        .unwrap();
+        let active = path(&root.0, id);
+        let good = load(&active).unwrap();
+        let other = "22222222-2222-4222-8222-222222222222";
+        for (key, bad) in [
+            ("operation_id", json!(other)),
+            ("request_digest", json!("g".repeat(64))),
+            ("field", json!("unknown")),
+            ("clan_id", json!(3)),
+            ("clan_id", json!(-1)),
+            ("process_id", json!(0)),
+            ("process_birth", json!("01")),
+            ("process_birth", json!("18446744073709551616")),
+            ("scope", Value::Null),
+            ("scope", json!(3)),
+            ("scope", json!("bad")),
+            ("guard_version", json!(42)),
+            ("module", json!("ingot")),
+            ("state", json!("other")),
+            ("before_id", json!("a".repeat(63))),
+            ("after_id", json!("F".repeat(64))),
+            ("before", json!(12)),
+            ("after", json!("9999999999")),
+        ] {
+            let mut record = good.clone();
+            record[key] = bad;
+            std::fs::write(&active, record.to_string()).unwrap();
+            assert!(status(&root.0, &p).is_err(), "{key}");
+            assert!(status(&root.0, &json!({})).is_err(), "{key}");
+            assert!(replay(&root.0, &p).is_err(), "{key}");
+            assert!(no_read_recovery(&root.0, &p).is_err(), "{key}");
+            assert!(!path(&root.0, other).exists());
+            assert_eq!(
+                std::fs::read_to_string(&active).unwrap(),
+                record.to_string()
+            );
+        }
+        assert!(persist(&root.0, other, &good).is_err());
+        assert!(!path(&root.0, other).exists());
+    }
+
+    #[test]
+    fn pre_dispatch_changes_and_unreadable_first_target_persist_as_rejected() {
+        for changed in [Some(11u32), Some(12), None] {
+            let root = Scratch::new();
+            let m = Memory::fixture();
+            m.put(OWNER + 0x20, &10u32.to_le_bytes());
+            let p = params_for(&m, "fragments", 0, "11");
+            if let Some(value) = changed {
+                *m.guard_change.borrow_mut() = Some((OWNER + 0x20, value.to_le_bytes().to_vec()));
+            } else {
+                m.guard_read_fault.set(Some(OWNER + 0x20));
+            }
+            let mut w = Writer::new(&m);
+            let result = execute(
+                &root.0,
+                &p,
+                |module, _| {
+                    read_module_at(&m, NOW, PlayerBuild::Pc202, module)
+                        .map_err(HostError::from_runtime)
+                },
+                |s, f, c, v| apply_module_at(&m, &mut w, s, f, c, v, NOW),
+            )
+            .unwrap();
+            assert!(w.writes.is_empty());
+            assert_eq!(result["player_edit"]["state"], "rejected");
+            let expected = if changed.is_some() {
+                "PLAYER_RESOURCE_SNAPSHOT_STALE"
+            } else {
+                "PLAYER_RESOURCE_MODULE_UNAVAILABLE"
+            };
+            assert!(result["player_edit"]["error"]
+                .as_str()
+                .unwrap()
+                .starts_with(expected));
+            assert_eq!(replay(&root.0, &p).unwrap(), Some(result.clone()));
+            assert_eq!(no_read_recovery(&root.0, &p).unwrap(), result);
+            crate::player_receipts::assert_no_pending(&root.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn non_current_write_and_recovery_never_read_clock_or_joined_time() {
+        use nioh3_runtime::player_resources::read_for_edit;
+        let root = Scratch::new();
+        let m = Memory::fixture();
+        let p = params_for(&m, "clan_rank", 3, "9");
+        m.reads.borrow_mut().clear();
+        m.read_fault.set(Some(ACCOUNT + 0x21280));
+        let read = |module, selector: Option<u32>| {
+            assert_eq!(selector, Some(3));
+            read_for_edit(&m, PlayerBuild::Pc202, module, selector.unwrap())
+                .map_err(HostError::from_runtime)
+        };
+        execute(&root.0, &p, read, |s, f, c, v| {
+            let mut writer = Writer::new(&m);
+            assert_eq!(
+                apply_module_at(&m, &mut writer, s, f, c, v, NOW),
+                LiveEditOutcome::Verified
+            );
+            assert_eq!(writer.writes.len(), 1);
+            LiveEditOutcome::Uncertain("lost acknowledgement".into())
+        })
+        .unwrap();
+        m.put(BASE + 0x45c84f8, &ACCOUNT.to_le_bytes());
+        let recovered = recover(
+            &root.0,
+            &p,
+            read,
+            || panic!("legacy read"),
+            |_, _| Ok(false),
+        )
+        .unwrap();
+        assert_eq!(recovered["player_edit"]["state"], "verified");
+        assert!(m.reads.borrow().iter().all(|&(a, _)| a != ACCOUNT + 0x21280
+            && ![0x45c84f8, 0x5a7064, 0x5a7009]
+                .into_iter()
+                .any(|rva| a == BASE + rva)));
+    }
+
+    #[test]
+    fn history_reserves_staging_and_final_slots_without_losing_replay_or_fences() {
+        // Exercise the production reservation algorithm with a small directory,
+        // including the single over-limit file possible under the old writer.
+        assert_eq!(MAX_HISTORY, 8192);
+        for count in [2, 3, 4, 5] {
+            let root = Scratch::new();
+            let m = Memory::fixture();
+            let p = params(&m);
+            let sealed = json!({"operation_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"});
+            let seal_result = no_read_recovery(&root.0, &sealed).unwrap();
+            let mut requests = vec![];
+            for i in 0..count {
+                let mut request = p.clone();
+                request["operation_id"] = json!(format!("00000000-0000-4000-8000-{i:012}"));
+                let result = execute(
+                    &root.0,
+                    &request,
+                    |module, _| {
+                        read_module_at(&m, NOW, PlayerBuild::Pc202, module)
+                            .map_err(HostError::from_runtime)
+                    },
+                    |_, _, _, _| {
+                        if i + 1 == count {
+                            LiveEditOutcome::Uncertain("lost".into())
+                        } else {
+                            LiveEditOutcome::Verified
+                        }
+                    },
+                )
+                .unwrap();
+                requests.push((request, result));
+            }
+            let pending = &requests.last().unwrap().0;
+            let pending_file = path(&root.0, operation_id(pending).unwrap());
+            let before = std::fs::read(&pending_file).unwrap();
+            std::fs::write(pending_file.with_extension("tmp"), "crash").unwrap();
+            std::fs::write(root.0.join(NAMESPACE).join("unrelated.txt"), "keep").unwrap();
+            assert_eq!(
+                status(&root.0, &json!({})).unwrap()["player_edit"]["operation_id"],
+                pending["operation_id"]
+            );
+            let active = || {
+                std::fs::read_dir(root.0.join(NAMESPACE))
+                    .unwrap()
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+                    .count()
+            };
+            assert_eq!(active(), count);
+            if count >= 4 {
+                // Recovery must still replace a stale temp and persist the
+                // existing fence at (or one past) the active limit.
+                let observed = read_module_at(&m, NOW, PlayerBuild::Pc202, ResourceModule::Glory)
+                    .unwrap()
+                    .plan("glory", 0, 101)
+                    .unwrap()
+                    .0;
+                let unresolved = recover(
+                    &root.0,
+                    pending,
+                    |_, _| Ok(observed),
+                    || panic!("legacy"),
+                    |_, _| Ok(false),
+                )
+                .unwrap();
+                assert_eq!(unresolved["player_edit"]["state"], "uncertain");
+                assert_eq!(active(), count);
+                assert!(!pending_file.with_extension("tmp").exists());
+            }
+            {
+                let _lock = crate::player_receipts::admission(&root.0).unwrap();
+                reserve(&root.0, 4).unwrap();
+            }
+            assert_eq!(active(), 2);
+            assert_eq!(std::fs::read(&pending_file).unwrap(), before);
+            assert_eq!(status(&root.0, &sealed).unwrap(), seal_result);
+            assert!(replay(&root.0, &sealed).is_err());
+            for (request, result) in &requests {
+                assert_eq!(replay(&root.0, request).unwrap().as_ref(), Some(result));
+                assert_eq!(status(&root.0, request).unwrap(), *result);
+            }
+            assert_eq!(
+                recover(
+                    &root.0,
+                    pending,
+                    |_, _| panic!("expired"),
+                    || panic!("legacy"),
+                    |_, _| Ok(true)
+                )
+                .unwrap()["player_edit"]["state"],
+                "expired"
+            );
+            assert!(!pending_file.with_extension("tmp").exists());
+            crate::player_receipts::assert_no_pending(&root.0).unwrap();
+            assert_eq!(
+                execute(
+                    &root.0,
+                    &p,
+                    |module, _| read_module_at(&m, NOW, PlayerBuild::Pc202, module)
+                        .map_err(HostError::from_runtime),
+                    |_, _, _, _| LiveEditOutcome::Verified
+                )
+                .unwrap()["player_edit"]["state"],
+                "verified"
+            );
+        }
+    }
+
+    #[test]
+    fn resource_contract_accepts_real_wire_shapes_and_rejects_contradictions_and_job_swaps() {
+        use nioh3_runtime::player_resources::snapshot_at;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts");
+        let mut contract = crate::Contract::load(&dir).unwrap();
+        let id = "11111111-1111-4111-8111-111111111111";
+        let build = PlayerBuild::Pc30101;
+        let snapshot = snapshot_at(&Memory::for_build(build), NOW, build)
+            .unwrap()
+            .json();
+        for installed in [false, true] {
+            if installed {
+                contract.enable_pc30001().unwrap();
+            }
+            let valid = |result: &Value| {
+                contract.response_valid(
+                    &json!({"protocol":1,"id":"resource","ok":true,"result":result}),
+                )
+            };
+            assert!(valid(&snapshot));
+            for (path, value) in [
+                ("/glory/edit_block_reason", json!("mirror_mismatch")),
+                ("/glory/editable", json!(false)),
+                ("/ingot/ingot_owned", json!(false)),
+                (
+                    "/clans/clans/0/read_only_reason",
+                    json!("tenure_clock_unavailable"),
+                ),
+                ("/clans/clans/0/tenure", Value::Null),
+                ("/clans/clock_reason", json!("clock_pointer_invalid")),
+            ] {
+                let mut bad = snapshot.clone();
+                *bad["player_resources"]["modules"]
+                    .pointer_mut(path)
+                    .unwrap() = value;
+                assert!(!valid(&bad), "{path}");
+            }
+            for state in ["uncertain", "not_applied"] {
+                let status = public(missing(Some(id), state));
+                assert!(valid(&status));
+                let mut job = json!({"job_id":"b".repeat(32),"sequence":2,"kind":"runtime.player_recover",
+                    "state":"completed","result":status,"error":null,"progress":null,"cancellable":false});
+                assert!(valid(&job));
+                job["kind"] = json!("runtime.player_edit");
+                let mut edited = public(missing(Some(id), "verified"));
+                edited["player_edit"]["field"] = json!("glory");
+                edited["player_edit"]["before"] = json!("100");
+                edited["player_edit"]["after"] = json!("101");
+                job["result"] = edited;
+                assert!(valid(&job));
+                job["result"] = json!({"cache_json":"wrong kind"});
+                assert!(!valid(&job));
+                job["result"] = snapshot.clone();
+                assert!(!valid(&job));
+            }
+            let jade = json!({"owned":false,"quantity":null,"count_a":240,"unlocked":false,"count_b":231,"stat":"257"});
+            let mut job = json!({"job_id":"b".repeat(32),"sequence":2,"kind":"save.shura_jade_snapshot",
+                "state":"completed","result":{"save_id":"9".repeat(64),"source_sha256":"A".repeat(64),"shura_jade":jade},
+                "error":null,"progress":null,"cancellable":false});
+            assert!(valid(&job));
+            job["kind"] = json!("save.shura_jade_prepare");
+            job["result"] = json!({"save_id":"9".repeat(64),"plan_id":"p","kind":"edit","source_sha256":"A".repeat(64),
+                "expires_in_seconds":600,"preview":{"shura_jade":{"before":jade,"after":jade,"intent":{"field":"stat","value":"257"}}}});
+            assert!(valid(&job));
+            job["result"]["preview"] = json!({"other":{}});
+            assert!(!valid(&job));
+            if installed {
+                let presets: Vec<_> = (0..20).map(|i| json!({"index":i,"occupied":false,"level":0,"name":null,"utc_seconds":"0"})).collect();
+                let mut index = json!({"loadout_index":{"source_kind":"runtime","source_sha256":null,
+                    "snapshot_ref":"a".repeat(64),"build":"3.0.2.0","active":{"level":1,"attributes":[1,1,1,1,1,1,1]},
+                    "presets":presets,"coverage":[],"capabilities":["inspect","export"]}});
+                assert!(valid(&index));
+                index["loadout_index"]["capabilities"] = json!(["inspect", "prepare_equip"]);
+                assert!(!valid(&index));
+                index["loadout_index"]["source_kind"] = json!("save");
+                index["loadout_index"]["source_sha256"] = json!("a".repeat(64));
+                assert!(valid(&index));
+            }
+        }
     }
 }

@@ -1,10 +1,15 @@
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
-use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    process::{Child, ChildStdin, Command},
-    sync::{oneshot, Mutex},
+    process::{Child, Command},
+    sync::{oneshot, watch, Mutex},
+    time::Instant,
 };
 use uuid::Uuid;
 
@@ -26,7 +31,7 @@ pub const WORKER_BACKEND_MANIFEST: &str = "worker/worker-backend.json";
 /// The two roles one packaged manifest may map onto the staged binaries.
 const PROTECTED_ROLES: [&str; 2] = ["save", "runtime"];
 /// The refusal a protected host returns before starting a second job.
-const HOST_BUSY: &str = "BUSY: protected operation is still running";
+const HOST_BUSY: &str = "OPERATION_REJECTED: BUSY: protected operation is still running";
 /// Up to three seconds of waiting for a short background job to finish.
 const BUSY_RETRIES: u32 = 40;
 const INTERNAL_JOB_POLL_LIMIT: Duration = Duration::from_secs(180);
@@ -34,7 +39,10 @@ const INTERNAL_JOB_POLL_LIMIT: Duration = Duration::from_secs(180);
 fn worker_error(value: &Value) -> String {
     format!(
         "{}: {}",
-        value["code"].as_str().unwrap_or("WORKER_ERROR"),
+        value["code"]
+            .as_str()
+            .filter(|code| !code.contains(':'))
+            .unwrap_or("WORKER_ERROR"),
         value["message"].as_str().unwrap_or("")
     )
 }
@@ -96,6 +104,16 @@ pub enum RoleLaunch {
 }
 
 impl RoleLaunch {
+    pub(crate) fn digest(&self) -> Option<String> {
+        // Packaged resolution already read and verified these exact bytes.
+        // A development launch has no manifest and uses a best-effort digest.
+        let (verified, path) = match self {
+            Self::Search(item) => (&item.verified_sha256, &item.executable),
+            Self::Protected(item) => (&item.verified_sha256, &item.executable),
+        };
+        verified.clone().or_else(|| binary_digest(path))
+    }
+
     const fn mode(&self) -> RustLaunchMode {
         match self {
             Self::Search(launch) => launch.mode,
@@ -108,6 +126,7 @@ impl RoleLaunch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RustSearchLaunch {
     pub mode: RustLaunchMode,
+    verified_sha256: Option<String>,
     pub executable: std::path::PathBuf,
     pub data_root: std::path::PathBuf,
     pub contract_dir: std::path::PathBuf,
@@ -501,8 +520,10 @@ pub fn packaged_rust_launch(
             executable.display()
         ));
     }
+    let verified_sha256 = Some(verify_declared_binary(manifest, role, &executable)?);
     let launch = RustSearchLaunch {
         mode: RustLaunchMode::Packaged,
+        verified_sha256,
         executable: executable.clone(),
         data_root: manifest.data_root.clone(),
         contract_dir: manifest.contract_dir.clone(),
@@ -531,12 +552,11 @@ pub fn search_backend(
     if packaged {
         let manifest = staged_backend_manifest(root)?.ok_or(MISSING_MANIFEST)?;
         if crate::pc30001::installed().is_some() {
-            let (path, launch) = packaged_rust_launch(
+            let (_, launch) = packaged_rust_launch(
                 &manifest,
                 "offline_search",
                 crate::pc30001::installed_version().ok_or("GAME_VERSION_UNSUPPORTED")?,
             )?;
-            verify_declared_binary(&manifest, "offline_search", &path)?;
             return Ok(launch);
         }
         let version = packaged_game_file_version()?;
@@ -568,6 +588,7 @@ pub fn search_backend(
     };
     Ok(RustSearchLaunch {
         mode: RustLaunchMode::Development,
+        verified_sha256: None,
         executable,
         data_root: path(&env.data_root, "data"),
         contract_dir: path(&env.contract_dir, "packages/contracts"),
@@ -592,6 +613,7 @@ const MISSING_MANIFEST: &str = "WORKER_BACKEND_MISSING: the package declares no 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RustProtectedLaunch {
     pub mode: RustLaunchMode,
+    verified_sha256: Option<String>,
     pub executable: std::path::PathBuf,
     pub data_root: std::path::PathBuf,
     pub contract_dir: std::path::PathBuf,
@@ -683,12 +705,14 @@ pub fn protected_backend(
         let (_, search) = packaged_rust_launch(&manifest, "save", &version)?;
         // Both protected roles must resolve to the same declared binary and the
         // same roots, or the package is not internally consistent.
-        let (_, runtime) = packaged_rust_launch(&manifest, "runtime", &version)?;
-        if runtime.executable != search.executable {
+        if manifest.roles.get("runtime") != manifest.roles.get("save")
+            || manifest.binary_sha256.get("runtime") != manifest.binary_sha256.get("save")
+        {
             return Err("WORKER_BACKEND_ROLE_BINARY: protected roles disagree".into());
         }
         return Ok(RustProtectedLaunch {
             mode: search.mode,
+            verified_sha256: search.verified_sha256,
             executable: search.executable,
             data_root: search.data_root,
             contract_dir: search.contract_dir,
@@ -720,6 +744,7 @@ pub fn protected_backend(
     };
     Ok(RustProtectedLaunch {
         mode: RustLaunchMode::Development,
+        verified_sha256: None,
         executable,
         data_root: path(&env.data_root, "data"),
         contract_dir: path(&env.contract_dir, "packages/contracts"),
@@ -749,9 +774,9 @@ pub fn protected_backend_for_role(
                 role,
                 crate::pc30001::installed_version().ok_or("GAME_VERSION_UNSUPPORTED")?,
             )?;
-            verify_declared_binary(&manifest, role, &executable)?;
             return Ok(RustProtectedLaunch {
                 mode: launch.mode,
+                verified_sha256: launch.verified_sha256,
                 executable,
                 data_root: launch.data_root,
                 contract_dir: launch.contract_dir,
@@ -788,9 +813,10 @@ pub fn protected_backend_for_role(
         .ok_or_else(|| format!("WORKER_BACKEND_ROLE_MISSING: {role}"))?;
     // The broker uses this resolver directly, so actual launch admission also
     // verifies staged bytes rather than relying on the diagnostic resolver.
-    verify_declared_binary(&manifest, role, &executable)?;
+    let verified_sha256 = Some(verify_declared_binary(&manifest, role, &executable)?);
     Ok(RustProtectedLaunch {
         mode: RustLaunchMode::Packaged,
+        verified_sha256,
         executable,
         data_root: manifest.data_root,
         contract_dir: manifest.contract_dir,
@@ -817,82 +843,757 @@ pub(crate) fn isolate_packaged_worker_environment(command: &mut Command, package
     }
 }
 
-async fn record_early_exit(
-    child: &Mutex<Child>,
-    stderr_task: &mut tokio::task::JoinHandle<()>,
-    exit_data: &Path,
-    exit_role: &str,
-) {
-    let status = {
-        let mut child_guard = child.lock().await;
-        match child_guard.try_wait() {
-            Ok(Some(status)) => Some(status),
-            Ok(None) => tokio::time::timeout(Duration::from_millis(250), child_guard.wait())
-                .await
-                .ok()
-                .and_then(Result::ok),
-            Err(_) => None,
+const ACTIVE_LIMIT: usize = 8;
+const UNRESOLVED_LIMIT: usize = 32;
+const MAX_FRAME: usize = 4_194_304;
+pub(crate) const REQUEST_LIMIT: Duration = Duration::from_secs(30);
+pub(crate) const CLOSE_LIMIT: Duration = Duration::from_secs(5);
+const EVIDENCE_LIMIT: Duration = Duration::from_millis(250);
+const NOT_SENT: &str = "WORKER_NOT_SENT: request was not dispatched";
+const UNKNOWN: &str = "outcome unknown; inspect the operation receipt; do not replay writes";
+static NEXT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StartupOrigin {
+    Host,
+    Catalog,
+    OfflineSearch,
+    Save,
+    Runtime,
+}
+
+impl StartupOrigin {
+    fn worker(role: &str) -> Self {
+        match role {
+            "save" => Self::Save,
+            "runtime" => Self::Runtime,
+            "offline_search" => Self::OfflineSearch,
+            _ => Self::Host,
         }
-    };
-    let _ = tokio::time::timeout(Duration::from_millis(250), stderr_task).await;
-    if let Some(status) = status {
-        let detail = match status.code() {
-            Some(code) => format!("role={exit_role} exit_code=0x{:08x}", code as u32),
-            None => format!("role={exit_role} status={status}"),
-        };
-        crate::storage::log(exit_data, "worker-exit", &detail);
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Host => "host",
+            Self::Catalog => "catalog",
+            Self::OfflineSearch => "offline_search",
+            Self::Save => "save",
+            Self::Runtime => "runtime",
+        }
     }
 }
 
-fn spawn_stderr_drain(
-    mut stderr: tokio::process::ChildStderr,
-    data: std::path::PathBuf,
-    role: &str,
-) -> tokio::task::JoinHandle<()> {
-    // Drain bounded chunks. A full stderr pipe must never block a protected host.
-    let category = format!("{role}-stderr");
-    tokio::spawn(async move {
-        let mut b = [0; 8192];
-        let mut decoder = crate::storage::Utf8LogDecoder::default();
-        while let Ok(n) = stderr.read(&mut b).await {
-            if n == 0 {
-                break;
-            }
-            let text = decoder.push(&b[..n]);
-            if !text.is_empty() {
-                crate::storage::log(&data, &category, &text);
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StartupPhase {
+    Arguments,
+    ArchiveMember(u32),
+    ResourceContext,
+    BinaryIdentity,
+    Spawn,
+    Handshake,
+    Protocol,
+    Timeout,
+    UnknownExit,
+}
+
+impl StartupPhase {
+    fn from_marker(line: &str) -> Option<Self> {
+        match line.strip_prefix("NIOH3_STARTUP_V1 ")? {
+            "arguments" => Some(Self::Arguments),
+            "protocol" => Some(Self::Protocol),
+            "resource_context" => Some(Self::ResourceContext),
+            text => Some(Self::ArchiveMember(
+                text.strip_prefix("archive_member ")?.parse().ok()?,
+            )),
+        }
+    }
+
+    fn code(self) -> &'static str {
+        match self {
+            Self::Arguments => "WORKER_START_FAILED",
+            Self::ArchiveMember(_) => "PC30001_INVALID_DATA",
+            Self::ResourceContext => "RESOURCE_MISMATCH",
+            Self::BinaryIdentity => "RUST_WORKER_CHANGED",
+            Self::Spawn => "WORKER_START_FAILED",
+            Self::Handshake => "WORKER_HANDSHAKE_FAILED",
+            Self::Protocol => "CONTRACT_MISMATCH",
+            Self::Timeout => "WORKER_TIMEOUT",
+            Self::UnknownExit => "WORKER_EXIT_UNKNOWN",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Arguments => "arguments",
+            Self::ArchiveMember(_) => "archive_member",
+            Self::ResourceContext => "resource_context",
+            Self::BinaryIdentity => "binary_identity",
+            Self::Spawn => "spawn",
+            Self::Handshake => "handshake",
+            Self::Protocol => "protocol",
+            Self::Timeout => "timeout",
+            Self::UnknownExit => "unknown_exit",
+        }
+    }
+
+    fn diagnostic(self, origin: StartupOrigin) -> String {
+        let origin = origin.label();
+        let detail = match self {
+            Self::ArchiveMember(member) => format!("archive 03 member {member} "),
+            _ => String::new(),
+        };
+        format!(
+            "{}: {detail}origin={origin} phase={}",
+            self.code(),
+            self.label()
+        )
+    }
+}
+
+pub(crate) fn catalog_error(error: &str) -> String {
+    let phase = error
+        .split_once("PC30001_INVALID_DATA: archive 03 member ")
+        .and_then(|(_, rest)| rest.split_ascii_whitespace().next())
+        .and_then(|ordinal| ordinal.parse().ok())
+        .map_or(StartupPhase::ResourceContext, StartupPhase::ArchiveMember);
+    if phase == StartupPhase::ResourceContext {
+        if let Some(code) = crate::storage::safe_code(error).filter(|code| {
+            code.starts_with("GAME_")
+                || code.starts_with("PC30001_")
+                || *code == "UNSUPPORTED_GAME_VERSION"
+        }) {
+            return format!("{code}: origin=catalog phase=resource_context");
+        }
+    }
+    phase.diagnostic(StartupOrigin::Catalog)
+}
+
+pub(crate) fn launch_error(error: &str) -> String {
+    let code = error.split(':').next().unwrap_or("");
+    let phase = match code {
+        "WORKER_BACKEND_RESOURCE_MISSING"
+        | "WORKER_BACKEND_ROOTS_DISAGREE"
+        | "GAME_VERSION_UNAVAILABLE"
+        | "GAME_VERSION_UNREADABLE"
+        | "GAME_VERSION_UNSUPPORTED"
+        | "GAME_VERSION_UNSUPPORTED_PLATFORM"
+        | "GAME_EXECUTABLE_NOT_FOUND"
+        | "GAME_VERSION_MALFORMED"
+        | "GAME_EXECUTABLE_UNSUPPORTED"
+        | "GAME_EXECUTABLE_UNREADABLE"
+        | "GAME_EXECUTABLE_AMBIGUOUS"
+        | "GAME_EXECUTABLE_INVALID"
+        | "UNSUPPORTED_GAME_VERSION"
+        | "RESOURCE_MISMATCH" => StartupPhase::ResourceContext,
+        "RUST_WORKER_CHANGED"
+        | "RUST_WORKER_MISSING"
+        | "RUST_PROTECTED_WORKER_MISSING"
+        | "WORKER_BACKEND_MISSING"
+        | "WORKER_BACKEND_MALFORMED"
+        | "WORKER_BACKEND_UNREADABLE"
+        | "WORKER_BACKEND_ROLE_BINARY"
+        | "WORKER_BACKEND_ROLE_MISSING"
+        | "WORKER_BACKEND_UNSUPPORTED"
+        | "WORKER_BACKEND_ROLE_NOT_PACKAGED"
+        | "WORKER_BACKEND_ESCAPES_PACKAGE"
+        | "WORKER_BACKEND_SCHEMA_UNSUPPORTED" => StartupPhase::BinaryIdentity,
+        _ => return StartupPhase::Spawn.diagnostic(StartupOrigin::Host),
+    };
+    format!("{code}: origin=host phase={}", phase.label())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lifecycle {
+    Serving,
+    Closing,
+    Lost,
+    SafelyClosed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Delivery {
+    Queued,
+    Writing,
+    Sent,
+}
+
+struct Frame {
+    id: String,
+    bytes: Vec<u8>,
+    deadline: Instant,
+}
+
+struct Pending {
+    binding: Binding,
+    delivery: Delivery,
+    sender: oneshot::Sender<(Reply, u32)>,
+}
+
+struct JobBinding {
+    id: String,
+    kind: String,
+    operation_id: Option<String>,
+}
+
+// One mutex owns admission, the FIFO, final send permission and sealing.
+// Nothing guarded here awaits a pipe, a process, a timer or a disk operation.
+struct Transport {
+    lifecycle: Lifecycle,
+    queue: VecDeque<Frame>,
+    active: HashMap<String, Pending>,
+    unresolved: HashMap<String, Binding>,
+    current_job: Option<JobBinding>,
+    failure: Option<&'static str>,
+}
+
+impl Default for Transport {
+    fn default() -> Self {
+        Self {
+            lifecycle: Lifecycle::Serving,
+            queue: VecDeque::new(),
+            active: HashMap::new(),
+            unresolved: HashMap::new(),
+            current_job: None,
+            failure: None,
+        }
+    }
+}
+
+impl Transport {
+    fn admit(&mut self, frame: Frame, mut pending: Pending) -> Result<(), &'static str> {
+        let control = matches!(pending.binding.method.as_str(), "handshake" | "shutdown");
+        if !(self.lifecycle == Lifecycle::Serving
+            || self.lifecycle == Lifecycle::Closing && control)
+            || frame.deadline <= Instant::now()
+            || self.active.contains_key(&frame.id)
+            || self.unresolved.contains_key(&frame.id)
+        {
+            return Err(NOT_SENT);
+        }
+        if self.active.len() >= ACTIVE_LIMIT
+            || self.active.len() + self.unresolved.len() >= UNRESOLVED_LIMIT
+        {
+            return Err("TOO_MANY_REQUESTS");
+        }
+        if let Some(job) = &self.current_job {
+            if pending.binding.job_id.as_ref() == Some(&job.id) {
+                pending.binding.known_kind = Some(job.kind.clone());
+                pending.binding.operation_id.clone_from(&job.operation_id);
             }
         }
-        let last = decoder.finish();
-        if !last.is_empty() {
-            crate::storage::log(&data, &category, &last);
+        self.active.insert(frame.id.clone(), pending);
+        self.queue.push_back(frame);
+        Ok(())
+    }
+
+    fn permit(&mut self) -> Option<Frame> {
+        while let Some(frame) = self.queue.pop_front() {
+            let Some(entry) = self.active.get_mut(&frame.id) else {
+                continue;
+            };
+            let closing = self.lifecycle == Lifecycle::Closing;
+            if (self.lifecycle != Lifecycle::Serving
+                && !(closing && matches!(entry.binding.method.as_str(), "handshake" | "shutdown")))
+                || frame.deadline <= Instant::now()
+                || entry.sender.is_closed()
+            {
+                if let Some(entry) = self.active.remove(&frame.id) {
+                    let _ = entry.sender.send((Err(NOT_SENT.into()), 0));
+                }
+                continue;
+            }
+            entry.delivery = Delivery::Writing;
+            return Some(frame);
         }
-    })
+        None
+    }
+
+    fn detach_queue(&mut self) {
+        for frame in self.queue.drain(..) {
+            if let Some(entry) = self.active.remove(&frame.id) {
+                let _ = entry.sender.send((Err(NOT_SENT.into()), 0));
+            }
+        }
+    }
+
+    fn seal(&mut self, cause: &'static str) {
+        if self.lifecycle == Lifecycle::Lost {
+            return;
+        }
+        if self.lifecycle != Lifecycle::SafelyClosed {
+            self.lifecycle = Lifecycle::Lost;
+            self.failure = Some(cause);
+        }
+        self.detach_queue();
+        for (id, entry) in self.active.drain() {
+            self.unresolved.insert(id, entry.binding);
+            let _ = entry.sender.send((Err(format!("{cause}: {UNKNOWN}")), 0));
+        }
+    }
+
+    fn expire(&mut self, id: &str, offline: bool) -> Option<&'static str> {
+        let entry = self.active.remove(id)?;
+        if entry.delivery == Delivery::Queued {
+            self.queue.retain(|frame| frame.id != id);
+            return Some(NOT_SENT);
+        }
+        self.unresolved.insert(id.to_owned(), entry.binding);
+        if entry.delivery == Delivery::Writing || offline {
+            self.seal("WORKER_TIMEOUT");
+        } else if self.unresolved.len() == UNRESOLVED_LIMIT {
+            self.seal("WORKER_RECONCILIATION_REQUIRED");
+            return Some("WORKER_RECONCILIATION_REQUIRED: outcome unknown; do not replay writes");
+        }
+        Some("WORKER_TIMEOUT: outcome unknown; do not replay writes")
+    }
 }
 
 pub struct Worker {
     role: String,
-    /// Which backend graph this launch resolved to.
+    generation: u64,
     backend: String,
-    /// Sha256 of the spawned binary, so support can tell which worker answered.
     binary_sha256: Option<String>,
-    child: Mutex<Child>,
-    input: Mutex<Option<ChildStdin>>,
-    pending: Mutex<HashMap<String, oneshot::Sender<(Reply, u32)>>>,
-    lifecycle: std::sync::Mutex<Lifecycle>,
+    transport: std::sync::Mutex<Transport>,
+    ready: tokio::sync::Notify,
+    retired: watch::Sender<bool>,
+    exit: watch::Receiver<Option<std::process::ExitStatus>>,
+    evidence: Arc<StderrEvidence>,
     request_schema: jsonschema::Validator,
     response_schema: jsonschema::Validator,
     contract_digest: String,
     identity: Mutex<Option<Value>>,
 }
 
-/// Where one worker process stands. `SafelyClosed` is final; a protected host
-/// that is `Lost` may still own a write until its process has exited.
+// Cancellation by the outer caller follows the same ownership rules as timeout.
+struct Waiter<'a> {
+    worker: &'a Worker,
+    id: String,
+}
+
+impl Drop for Waiter<'_> {
+    fn drop(&mut self) {
+        let _ = self.worker.expire(&self.id);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Lifecycle {
-    Serving,
-    Lost,
-    SafelyClosed,
+enum Expected {
+    Direct(&'static str),
+    Submission,
+    Current,
+    Observation,
+}
+
+/// Retain only correlation fields, never an entire (possibly multi-MiB) request.
+struct Binding {
+    generation: u64,
+    role: String,
+    method: String,
+    expected: Expected,
+    job_id: Option<String>,
+    known_kind: Option<String>,
+    operation_id: Option<String>,
+    check: Value,
+}
+
+impl Binding {
+    fn new(
+        role: &str,
+        generation: u64,
+        method: &str,
+        params: &Value,
+    ) -> Result<Self, &'static str> {
+        use Expected::{Current, Direct, Observation, Submission};
+        let offline = role == "offline_search";
+        let expected = match method {
+            "handshake" => Direct("contract_digest"),
+            "shutdown" if offline => Direct("stopped"),
+            "shutdown" => Direct("safe_to_shutdown"),
+            "job.snapshot" | "job.cancel" => Observation,
+            "job.current" => Current,
+            _ if offline => match method {
+                "search.start" => Submission,
+                "search.catalog" => Direct("ordinary_effects"),
+                "search.feasibility" => Direct("feasible"),
+                "recommended_level.resolve" => Direct("requested_displayed_level"),
+                "candidate.export" => Direct("candidate_id"),
+                "cache.register" => Direct("cache_id"),
+                "candidate.preview" => Direct("transfer"),
+                _ => return Err("INVALID_REQUEST"),
+            },
+            "catalog.import_names" if role == "save" => Direct("claim_boundary"),
+            _ if method
+                .split_once('.')
+                .is_none_or(|(prefix, _)| prefix != role) =>
+            {
+                return Err("INVALID_ROLE")
+            }
+            "runtime.status" => Direct("override_state"),
+            "runtime.inventory_snapshot" => Direct("observed_slot_count"),
+            "runtime.compatibility" => Direct("compatibility"),
+            "runtime.character_snapshot" => Direct("equipment_slots"),
+            "runtime.prestige_snapshot" => Direct("prestige"),
+            "runtime.prestige_status" => Direct("prestige_edit"),
+            "runtime.title_progress_snapshot" if params.get("edit_version").is_some() => {
+                Direct("title_progress_review")
+            }
+            "runtime.title_progress_snapshot" => Direct("title_progress"),
+            "runtime.title_progress_status" => Direct("title_progress_edit"),
+            "runtime.player_resources" => Direct("player_resources"),
+            "runtime.player_status" => Direct("player_edit"),
+            "runtime.shura_jade_snapshot" => Direct("shura_jade"),
+            "runtime.shura_jade_status" => Direct("shura_jade_edit"),
+            "runtime.menu_selection" => Direct("menu_open"),
+            "runtime.reset_live_add_lock" => Direct("state"),
+            "runtime.skill_capacity_markers" if params["action"] == "inspect" => {
+                Direct("skill_markers")
+            }
+            "runtime.skill_capacity_markers" => Direct("skill_marker_outcome"),
+            "save.skill_capacity" => Direct("skill_capacity"),
+            "save.equipment_rules" | "runtime.equipment_rules" => Direct("known"),
+            "save.equipment_selection" | "runtime.equipment_selection" => Direct("slots"),
+            "save.equipment_definitions" | "runtime.equipment_definitions" => {
+                Direct("starred_effect_ids")
+            }
+            "save.effect_values" | "runtime.effect_values" => Direct("values"),
+            "save.equipment_seeds" | "runtime.equipment_seeds" => Direct("outcomes"),
+            "save.equipment_grace_seeds" | "runtime.equipment_grace_seeds" => {
+                Direct("candidate_seeds")
+            }
+            "save.scroll_completion_predict" | "runtime.scroll_completion_predict" => {
+                Direct("completion_prediction")
+            }
+            _ => Submission,
+        };
+        Ok(Self {
+            generation,
+            role: role.to_owned(),
+            method: method.to_owned(),
+            expected,
+            job_id: params["job_id"].as_str().map(str::to_owned),
+            known_kind: None,
+            operation_id: ["operation_id", "plan_id", "batch_id"]
+                .iter()
+                .find_map(|key| params[*key].as_str().map(str::to_owned)),
+            check: if matches!(
+                method,
+                "runtime.title_progress_snapshot"
+                    | "runtime.title_progress_status"
+                    | "runtime.player_resources"
+                    | "runtime.player_status"
+                    | "runtime.shura_jade_status"
+                    | "runtime.prestige_status"
+            ) {
+                params.clone()
+            } else {
+                Value::Null
+            },
+        })
+    }
+
+    fn accepts(
+        &self,
+        role: &str,
+        generation: u64,
+        result: &Value,
+        current: Option<&JobBinding>,
+    ) -> bool {
+        if self.role != role || self.generation != generation {
+            return false;
+        }
+        let job = match self.expected {
+            Expected::Direct(key) => {
+                return result.get(key).is_some()
+                    && result.get("job_id").is_none()
+                    && (self.method != "handshake" || result["role"] == role)
+                    && !(self.method == "shutdown"
+                        && role == "save"
+                        && result.get("override_state").is_some())
+                    && crate::broker::valid_direct_reply(&self.method, &self.check, result);
+            }
+            Expected::Current => match result.get("job") {
+                Some(Value::Null) => return true,
+                Some(job) => job,
+                None => return false,
+            },
+            Expected::Observation => {
+                if self.job_id.is_none() || result["job_id"].as_str() != self.job_id.as_deref() {
+                    return false;
+                }
+                result
+            }
+            Expected::Submission => result,
+        };
+        let Some(id) = job["job_id"].as_str() else {
+            return false;
+        };
+        if role == "offline_search" {
+            return job.get("query_digest").is_some();
+        }
+        let Some(kind) = job["kind"].as_str() else {
+            return false;
+        };
+        if kind
+            .split_once('.')
+            .is_none_or(|(prefix, _)| prefix != role)
+            || kind == "runtime.status"
+            || self.expected == Expected::Observation
+                && current.is_none()
+                && self.known_kind.is_none()
+            || self.expected == Expected::Submission && self.method != kind
+            || self
+                .known_kind
+                .as_deref()
+                .is_some_and(|expected| kind != expected)
+            || current.is_some_and(|known| {
+                // The protected reader runs submissions and observations in FIFO order.
+                // Only a submission can introduce a new owner in this generation.
+                (id == known.id && kind != known.kind)
+                    || (id != known.id && self.expected != Expected::Submission)
+            })
+        {
+            return false;
+        }
+        let expected_id = self.operation_id.as_ref().or_else(|| {
+            current
+                .filter(|job| job.id == id)
+                .and_then(|job| job.operation_id.as_ref())
+        });
+        if let Some(expected) = expected_id {
+            if [
+                "player_edit",
+                "prestige_edit",
+                "shura_jade_edit",
+                "title_progress_edit",
+            ]
+            .iter()
+            .filter_map(|key| job["result"][*key].get("operation_id"))
+            .any(|actual| actual.as_str() != Some(expected.as_str()))
+            {
+                return false;
+            }
+        }
+        crate::broker::valid_job_reply(role, kind, job)
+    }
+}
+
+const STDERR_TAIL_LIMIT: usize = 8192;
+
+#[derive(Default)]
+struct StderrTail {
+    bytes: VecDeque<u8>,
+    total: u64,
+    dropped: u64,
+    partial: String,
+    overlong: bool,
+}
+
+impl StderrTail {
+    fn push(&mut self, bytes: &[u8], text: &str) -> Option<StartupPhase> {
+        self.total = self.total.saturating_add(bytes.len() as u64);
+        let discarded = (self.bytes.len() + bytes.len()).saturating_sub(STDERR_TAIL_LIMIT);
+        self.dropped = self.dropped.saturating_add(discarded as u64);
+        self.bytes.drain(..discarded.min(self.bytes.len()));
+        self.bytes
+            .extend(&bytes[bytes.len().saturating_sub(STDERR_TAIL_LIMIT)..]);
+        let mut phase = None;
+        for chunk in text.split_inclusive('\n') {
+            if self.partial.len() + chunk.len() > 128 {
+                self.overlong = true;
+            } else if !self.overlong {
+                self.partial.push_str(chunk);
+            }
+            if chunk.ends_with('\n') {
+                if !self.overlong && phase.is_none() {
+                    phase = StartupPhase::from_marker(self.partial.trim_end_matches(['\r', '\n']));
+                }
+                self.partial.clear();
+                self.overlong = false;
+            }
+        }
+        phase
+    }
+
+    fn summary(&mut self, generation: u64, outcome: &str) -> String {
+        // Never persist free-form stderr, including split path/account fragments.
+        let tail = String::from_utf8_lossy(self.bytes.make_contiguous());
+        let event = [
+            "[native-failure]",
+            "[native-receipt-write-error]",
+            "[protected-failure]",
+            "NIOH3_STARTUP_V1",
+            "ownership unresolved",
+            "finalization released ownership",
+            "panicked",
+        ]
+        .into_iter()
+        .find(|tag| tail.contains(tag))
+        .unwrap_or("other");
+        format!(
+            "generation={generation} drain={outcome} bytes={} dropped_bytes={} event={}",
+            self.total,
+            self.dropped,
+            event.replace(' ', "_")
+        )
+    }
+}
+
+#[derive(Default)]
+struct StderrEvidence {
+    tail: std::sync::Mutex<StderrTail>,
+    startup: std::sync::OnceLock<StartupPhase>,
+    reported: tokio::sync::Notify,
+}
+
+impl StderrEvidence {
+    fn record(&self, bytes: &[u8], text: &str) {
+        if let Some(phase) = self.tail.lock().expect("stderr tail").push(bytes, text) {
+            if self.startup.set(phase).is_ok() {
+                self.reported.notify_one();
+            }
+        }
+    }
+}
+
+fn spawn_stderr_drain(
+    mut stderr: impl tokio::io::AsyncRead + Send + Unpin + 'static,
+    evidence: Arc<StderrEvidence>,
+) -> tokio::task::JoinHandle<&'static str> {
+    tokio::spawn(async move {
+        let mut b = [0; STDERR_TAIL_LIMIT];
+        let mut decoder = crate::storage::Utf8LogDecoder::default();
+        loop {
+            match stderr.read(&mut b).await {
+                Ok(0) => {
+                    evidence.record(&[], &decoder.finish());
+                    return "complete";
+                }
+                Ok(n) => evidence.record(&b[..n], &decoder.push(&b[..n])),
+                Err(_) => return "read_error",
+            }
+        }
+    })
+}
+
+struct ProcessObserver {
+    role: String,
+    generation: u64,
+    data: std::path::PathBuf,
+    exit: watch::Sender<Option<std::process::ExitStatus>>,
+    evidence: Arc<StderrEvidence>,
+    retired: watch::Receiver<bool>,
+}
+
+impl ProcessObserver {
+    // This task is the sole wait/kill owner. Neither a hung stdin nor a busy log
+    // lock can delay termination of the replaceable search process.
+    async fn observe(mut self, mut child: Child, mut drain: tokio::task::JoinHandle<&'static str>) {
+        let mut sealed = false;
+        let mut pending = false;
+        let mut wait_error = false;
+        let mut last_total = 0;
+        let mut drained = None;
+        let mut last_drain = None;
+        let mut next_log = Instant::now() + Duration::from_secs(2);
+        let mut sink = None::<tokio::task::JoinHandle<()>>;
+        let status = loop {
+            tokio::select! {
+                biased;
+                _ = self.retired.changed(), if !sealed => {
+                    sealed = true;
+                    if self.role == "offline_search" {
+                        let _ = child.start_kill();
+                    }
+                    next_log = Instant::now() + EVIDENCE_LIMIT;
+                    pending = true;
+                }
+                outcome = &mut drain, if drained.is_none() => {
+                    drained = Some(outcome.unwrap_or("read_error"));
+                }
+                status = child.wait() => match status {
+                    Ok(status) => break status,
+                    Err(_) => {
+                        if !wait_error {
+                            sink = Some(self.log_exit("status=wait_error", sink.take()));
+                            wait_error = true;
+                        }
+                        tokio::time::sleep(EVIDENCE_LIMIT).await;
+                    }
+                },
+                _ = tokio::time::sleep_until(next_log) => {
+                    next_log = Instant::now() + Duration::from_secs(2);
+                    if pending {
+                        sink = Some(self.log_exit("status=pending", sink.take()));
+                        pending = false;
+                    }
+                    if sink.as_ref().is_none_or(|task| task.is_finished()) {
+                        let mut tail = self.evidence.tail.lock().expect("stderr tail");
+                        if tail.total != last_total || drained != last_drain {
+                            last_total = tail.total;
+                            last_drain = drained;
+                            let text = tail.summary(self.generation,drained.unwrap_or("pending"));
+                            let (data, category) = (self.data.clone(), format!("{}-stderr", self.role));
+                            sink = Some(tokio::task::spawn_blocking(move || crate::storage::log(&data, &category, &text)));
+                        }
+                    }
+                }
+            }
+        };
+        self.exit.send_replace(Some(status));
+        let outcome = if let Some(outcome) = drained {
+            outcome
+        } else {
+            match tokio::time::timeout(EVIDENCE_LIMIT, &mut drain).await {
+                Ok(Ok(outcome)) => outcome,
+                Ok(Err(_)) => "read_error",
+                Err(_) => {
+                    drain.abort();
+                    "incomplete"
+                }
+            }
+        };
+        let detail = status.code().map_or_else(
+            || "status=no_code".to_owned(),
+            |code| format!("exit_code=0x{:08x}", code as u32),
+        );
+        let tail = self
+            .evidence
+            .tail
+            .lock()
+            .expect("stderr tail")
+            .summary(self.generation, outcome);
+        let category = format!("{}-stderr", self.role);
+        let exit = format!(
+            "role={} generation={} {detail} drain={outcome}",
+            self.role, self.generation
+        );
+        if let Some(task) = sink {
+            let _ = task.await;
+        }
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::storage::log(&self.data, &category, &tail);
+            crate::storage::log(&self.data, "worker-exit", &exit);
+        })
+        .await;
+    }
+
+    fn log_exit(
+        &self,
+        status: &'static str,
+        previous: Option<tokio::task::JoinHandle<()>>,
+    ) -> tokio::task::JoinHandle<()> {
+        let line = format!("role={} generation={} {status}", self.role, self.generation);
+        let data = self.data.clone();
+        tokio::spawn(async move {
+            if let Some(task) = previous {
+                let _ = task.await;
+            }
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::storage::log(&data, "worker-exit", &line)
+            })
+            .await;
+        })
+    }
 }
 
 /// The executable plus argv one role launches with.
@@ -921,15 +1622,12 @@ pub fn backend_identifier(launch: &RoleLaunch) -> &'static str {
 /// Sha256 of the spawned executable, or `None` when it cannot be read.
 ///
 fn binary_digest(executable: &Path) -> Option<String> {
-    let bytes = std::fs::read(executable).ok()?;
-    Some(format!("{:x}", Sha256::digest(&bytes)))
+    crate::package::hash_file(executable).ok()
 }
 
 /// The sha256 the staged manifest declares for one role's binary.
 ///
-/// Acceptance-only: it exists so the packaged gate can compare the manifest's
-/// declared identity with the bytes the resolver actually selected.
-#[allow(dead_code)]
+/// Used by both the acceptance resolver and each production spawn.
 pub fn declared_binary_sha256<'a>(
     manifest: &'a StagedBackendManifest,
     role: &str,
@@ -950,7 +1648,7 @@ pub fn verify_declared_binary(
     manifest: &StagedBackendManifest,
     role: &str,
     executable: &Path,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let declared = declared_binary_sha256(manifest, role)?;
     let actual = binary_digest(executable).ok_or_else(|| {
         format!(
@@ -963,7 +1661,7 @@ pub fn verify_declared_binary(
             "RUST_WORKER_CHANGED: declared {role} sha256 {declared}, staged file is {actual}"
         ));
     }
-    Ok(())
+    Ok(actual)
 }
 
 /// The launch one role resolves to.
@@ -997,18 +1695,7 @@ pub fn resolve_role_launch(
     state_root: &Path,
 ) -> Result<(std::path::PathBuf, Vec<String>), String> {
     let launch = role_launch(root, role, packaged)?;
-    // Runtime does not consult the installed version or borrow its generation data.
-    if packaged && role != "runtime" && crate::pc30001::installed().is_none() {
-        packaged_game_file_version()?;
-    }
-    let launch = launch_command(role, &launch, state_root);
-    // Runtime's role resolver already verifies its binary before broker spawn.
-    if packaged && role != "runtime" {
-        if let Some(manifest) = staged_backend_manifest(root)? {
-            verify_declared_binary(&manifest, role, &launch.0)?;
-        }
-    }
-    Ok(launch)
+    Ok(launch_command(role, &launch, state_root))
 }
 
 tokio::task_local! {
@@ -1025,111 +1712,134 @@ pub(crate) async fn measured(future: impl std::future::Future<Output = Reply>) -
 }
 
 impl Worker {
-    /// A broken pipe alone is not permission to replace a protected owner.
+    fn state(&self) -> std::sync::MutexGuard<'_, Transport> {
+        self.transport.lock().expect("worker transport")
+    }
+
+    fn fail(&self, cause: &'static str) {
+        self.state().seal(cause);
+        self.retired.send_replace(true);
+    }
+
+    fn expire(&self, id: &str) -> Option<&'static str> {
+        let mut state = self.state();
+        let outcome = state.expire(id, self.role == "offline_search");
+        if state.lifecycle == Lifecycle::Lost {
+            self.retired.send_replace(true);
+        }
+        outcome
+    }
+
     pub async fn can_replace(&self) -> bool {
-        match self.lifecycle() {
-            Lifecycle::Serving => false,
+        match self.state().lifecycle {
+            Lifecycle::Serving | Lifecycle::Closing => false,
             Lifecycle::SafelyClosed => true,
-            Lifecycle::Lost => self.child.lock().await.try_wait().ok().flatten().is_some(),
+            Lifecycle::Lost => self.exit.borrow().is_some(),
         }
     }
-    fn lifecycle(&self) -> Lifecycle {
-        *self.lifecycle.lock().expect("worker lifecycle lock")
-    }
-    fn lose(&self) {
-        let mut lifecycle = self.lifecycle.lock().expect("worker lifecycle lock");
-        if *lifecycle == Lifecycle::Serving {
-            *lifecycle = Lifecycle::Lost;
-        }
-    }
+
     #[cfg(test)]
     pub async fn disconnect_for_test(&self) {
-        self.fail("TEST_TRANSPORT_LOST").await;
+        self.fail("TEST_TRANSPORT_LOST");
     }
 
-    /// Simulate a failed read side while the fixture's stdin remains open.
-    /// An EOF-driven clean exit cannot mask whether the broker actually reaps it.
     #[cfg(test)]
     pub async fn disconnect_with_held_input_for_test(&self) {
-        let held_input = self
-            .input
-            .lock()
-            .await
-            .take()
-            .expect("fixture worker input");
-        self.fail("TEST_TRANSPORT_LOST_WITH_OPEN_INPUT").await;
-        drop(held_input);
+        self.fail("TEST_TRANSPORT_LOST_WITH_OPEN_INPUT");
     }
 
-    /// The recorded exit status once this worker's process has exited.
     #[cfg(test)]
     pub async fn exit_status(&self) -> Option<std::process::ExitStatus> {
-        self.child.lock().await.try_wait().ok().flatten()
+        *self.exit.borrow()
     }
 
-    /// Whether a transport failure may terminate this worker's process.
-    ///
-    /// Only the read-only search worker is replaceable by force: it owns no
-    /// game or save state, so reaping it cannot abandon an owner. A protected
-    /// save/runtime host owns live state, so it is only ever asked to finish
-    /// cleanly; its process is never terminated on our side.
-    fn may_force_kill(&self) -> bool {
-        self.role == "offline_search"
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub async fn diagnostics(&self) -> Value {
-        // A pending handshake holds identity across an await. Support export
-        // must not wait for that handshake or for the failing worker itself.
-        let context = self.identity.try_lock().ok().and_then(|guard| {
-            guard
-                .as_ref()
-                .map(|v| v["context"]["context_digest"].clone())
-        });
-        let pending = self.pending.try_lock().ok().map(|value| value.len());
-        let capabilities = self
-            .identity
-            .try_lock()
-            .ok()
-            .and_then(|guard| guard.as_ref().map(|v| v["capabilities"].clone()));
-        json!({"role":self.role,"connection":match self.lifecycle(){Lifecycle::SafelyClosed=>"closed",
-            Lifecycle::Lost=>"unavailable",Lifecycle::Serving if context.is_some()=>"ready",Lifecycle::Serving=>"starting"},
-            "backend":self.backend,"binarySha256":self.binary_sha256,
-            "contextDigest":context,"contractDigest":self.contract_digest,"pendingRequests":pending,"capabilities":capabilities})
+        let identity = self.identity.try_lock().ok();
+        let hello = identity.as_deref().and_then(Option::as_ref);
+        let context = hello
+            .and_then(|v| v["context"]["context_digest"].as_str())
+            .filter(|s| crate::storage::safe_digest(s));
+        let capabilities = hello
+            .and_then(|v| v["capabilities"].as_object())
+            .map(|caps| {
+                // Keep schema-approved flags and small domain lists only.
+                caps.iter()
+                    .filter(|(_, v)| {
+                        v.is_boolean()
+                            || v.as_array().is_some_and(|items| {
+                                items.len() <= 32
+                                    && items.iter().all(|n| n.as_u64().is_some_and(|n| n <= 255))
+                            })
+                    })
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect::<serde_json::Map<_, _>>()
+            });
+        let state = self.state();
+        let status = self
+            .exit
+            .borrow()
+            .and_then(|status| status.code())
+            .map(|code| format!("0x{:08x}", code as u32));
+        json!({"role":self.role,"connection":match state.lifecycle {
+            Lifecycle::SafelyClosed=>"closed", Lifecycle::Closing | Lifecycle::Lost=>"unavailable",
+            Lifecycle::Serving if hello.is_some()=>"ready",Lifecycle::Serving=>"starting"},
+            "generation":self.generation, "closing":state.lifecycle == Lifecycle::Closing, "exitCode":status, "failure":state.failure,
+            "startupPhase":self.evidence.startup.get().map(|phase| phase.label()),
+            "startupOrigin":self.evidence.startup.get().map(|_| StartupOrigin::worker(&self.role).label()),
+            "backend":self.backend,"binarySha256":self.binary_sha256.as_deref().filter(|s|crate::storage::safe_digest(s)),
+            "contextDigest":context,"contractDigest":crate::storage::safe_digest(&self.contract_digest).then_some(&self.contract_digest),"pendingRequests":state.active.len(),
+            "unresolvedRequests":state.unresolved.len(),"capabilities":capabilities})
     }
+
     pub async fn spawn(
         root: &Path,
         role: &str,
         packaged: bool,
         data: std::path::PathBuf,
         profile: &Path,
-        launch: &RoleLaunch,
     ) -> Result<Arc<Self>, String> {
-        let prefix = if role == "offline_search" {
-            ""
-        } else {
-            "protected-"
-        };
-        let request =
-            std::fs::read(root.join(format!("packages/contracts/{prefix}request.schema.json")))
-                .map_err(|e| e.to_string())?;
-        let response =
-            std::fs::read(root.join(format!("packages/contracts/{prefix}response.schema.json")))
-                .map_err(|e| e.to_string())?;
-        let schemas = compile_schemas(
-            role,
-            &request,
-            &response,
-            crate::pc30001::installed().is_some(),
-        )?;
-        let (executable, arguments) = launch_command(role, launch, &data);
+        // Preparation has no process side effects. Timing out this stage cannot
+        // leave an unregistered protected child behind.
+        let base = root.to_owned();
+        let target = role.to_owned();
+        let (schemas, launch, digest) = tokio::task::spawn_blocking(move || {
+            let prefix = if target == "offline_search" {
+                ""
+            } else {
+                "protected-"
+            };
+            let protocol = || StartupPhase::Protocol.diagnostic(StartupOrigin::Host);
+            let read = |name| {
+                std::fs::read(base.join(format!("packages/contracts/{prefix}{name}.schema.json")))
+                    .map_err(|_| protocol())
+            };
+            let schemas = compile_schemas(
+                &target,
+                &read("request")?,
+                &read("response")?,
+                crate::pc30001::installed().is_some(),
+            )
+            .map_err(|_| protocol())?;
+            let launch =
+                role_launch(&base, &target, packaged).map_err(|error| launch_error(&error))?;
+            let digest = launch.digest();
+            Ok::<_, String>((schemas, launch, digest))
+        })
+        .await
+        .map_err(|_| StartupPhase::Spawn.diagnostic(StartupOrigin::Host))??;
+        let (executable, arguments) = launch_command(role, &launch, &data);
         let mut command = Command::new(&executable);
         isolate_packaged_worker_environment(&mut command, packaged);
         command.env_remove("NIOH3_PC30001_EXECUTABLE");
         if let Some(path) = crate::pc30001::installed() {
             command.env("NIOH3_PC30001_EXECUTABLE", path);
         }
-        command.args(&arguments);
         command
+            .args(&arguments)
             .current_dir(root)
             .env("NIOH3_STATE_ROOT", &data)
             .env("NIOH3_SETTINGS_ROOT", profile)
@@ -1138,232 +1848,435 @@ impl Worker {
             .stderr(std::process::Stdio::piped());
         #[cfg(windows)]
         command.creation_flags(0x08000000);
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("WORKER_START_FAILED: {e}"))?;
-        let input = child.stdin.take();
-        let mut output = child.stdout.take().unwrap();
-        let stderr = child.stderr.take().unwrap();
-        let exit_data = data.clone();
-        let exit_role = role.to_string();
-        let mut stderr_task = spawn_stderr_drain(stderr, data, role);
+        let mut child = command.spawn().map_err(|error| {
+            let mut message = StartupPhase::Spawn.diagnostic(StartupOrigin::Host);
+            if let Some(code) = error.raw_os_error() {
+                message.push_str(&format!(" os_error={code}"));
+            }
+            message
+        })?;
+        let input = child.stdin.take().expect("piped stdin");
+        let output = child.stdout.take().expect("piped stdout");
+        let stderr = child.stderr.take().expect("piped stderr");
+        let (retired, closed) = watch::channel(false);
+        let (exited, exit) = watch::channel(None);
+        let generation = NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let evidence = Arc::new(StderrEvidence::default());
+        let drain = spawn_stderr_drain(stderr, evidence.clone());
+        let observer = ProcessObserver {
+            role: role.into(),
+            generation,
+            data,
+            exit: exited,
+            evidence: evidence.clone(),
+            retired: closed.clone(),
+        };
         let worker = Arc::new(Self {
             role: role.into(),
-            backend: backend_identifier(launch).to_string(),
-            binary_sha256: binary_digest(&executable),
-            child: Mutex::new(child),
-            input: Mutex::new(input),
-            pending: Mutex::new(HashMap::new()),
-            lifecycle: std::sync::Mutex::new(Lifecycle::Serving),
+            generation,
+            retired,
+            exit,
+            evidence,
+            backend: backend_identifier(&launch).to_owned(),
+            binary_sha256: digest,
+            transport: std::sync::Mutex::new(Transport::default()),
+            ready: tokio::sync::Notify::new(),
             request_schema: schemas.request,
             response_schema: schemas.response,
             contract_digest: schemas.digest,
             identity: Mutex::new(None),
         });
-        let reader = worker.clone();
-        tokio::spawn(async move {
-            loop {
-                let result: Result<(Value, u32), String> = async {
-                    let length = output.read_u32_le().await.map_err(|e| e.to_string())?;
-                    if length == 0 || length > 4_194_304 {
-                        return Err("INVALID_FRAME_SIZE".into());
-                    }
-                    let mut bytes = vec![0; length as usize];
-                    output
-                        .read_exact(&mut bytes)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    let value: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-                    if !reader.response_schema.is_valid(&value) {
-                        return Err("INVALID_WORKER_RESPONSE".into());
-                    }
-                    Ok((value, length))
-                }
-                .await;
-                match result {
-                    Ok((mut value, length)) => {
-                        let id = value["id"].as_str().unwrap_or("");
-                        let sender = { reader.pending.lock().await.remove(id) };
-                        if let Some(sender) = sender {
-                            let reply = if value["ok"] == true {
-                                Ok(value["result"].take())
-                            } else {
-                                Err(worker_error(&value["error"]))
-                            };
-                            let _ = sender.send((reply, length));
-                        } else {
-                            reader.fail("UNEXPECTED_RESPONSE_ID").await;
-                            break;
-                        }
-                    }
-                    Err(error) => {
-                        record_early_exit(&reader.child, &mut stderr_task, &exit_data, &exit_role)
-                            .await;
-                        reader.fail(&error).await;
-                        break;
-                    }
-                }
-            }
-        });
+        tokio::spawn(observer.observe(child, drain));
+        tokio::spawn(worker.clone().write_loop(input, closed));
+        tokio::spawn(worker.clone().read_loop(output));
         Ok(worker)
     }
-    async fn fail(&self, error: &str) {
-        self.lose();
-        for (_, sender) in self.pending.lock().await.drain() {
-            let _ = sender.send((Err(error.to_string()), 0));
+
+    async fn write_loop(
+        self: Arc<Self>,
+        mut input: impl tokio::io::AsyncWrite + Unpin,
+        mut closed: watch::Receiver<bool>,
+    ) {
+        loop {
+            let frame = { self.state().permit() };
+            let Some(frame) = frame else {
+                tokio::select! {
+                    biased;
+                    _ = closed.changed() => break,
+                    _ = self.ready.notified() => continue,
+                }
+            };
+            let write = async {
+                input.write_u32_le(frame.bytes.len() as u32).await?;
+                input.write_all(&frame.bytes).await?;
+                input.flush().await
+            };
+            tokio::select! {
+                biased;
+                _ = closed.changed() => break,
+                _ = tokio::time::sleep_until(frame.deadline) => {
+                    self.fail("WORKER_TIMEOUT");
+                    break;
+                }
+                result = write => {
+                    if result.is_err() {
+                        self.fail("WORKER_PIPE_CLOSED");
+                        break;
+                    }
+                    if let Some(entry) = self.state().active.get_mut(&frame.id) {
+                        entry.delivery = Delivery::Sent;
+                    }
+                }
+            }
         }
-        self.input.lock().await.take(); // EOF lets a protected host finish and restore.
-        if self.may_force_kill() {
-            let _ = self.child.lock().await.kill().await;
+        // The observer can kill search independently, even with stdin held.
+        // For protected roles drop immediately: EOF drives owner finalization.
+        if self.role == "offline_search" {
+            let mut exit = self.exit.clone();
+            let _ = tokio::time::timeout(CLOSE_LIMIT, exit.wait_for(Option::is_some)).await;
+        }
+        drop(input);
+    }
+
+    async fn read_loop(self: Arc<Self>, mut output: impl tokio::io::AsyncRead + Unpin) {
+        loop {
+            let read = async {
+                let mut header = [0; 4];
+                let first = output
+                    .read(&mut header)
+                    .await
+                    .map_err(|_| "WORKER_PIPE_CLOSED")?;
+                if first == 0 {
+                    return Err("WORKER_PIPE_CLOSED");
+                }
+                output
+                    .read_exact(&mut header[first..])
+                    .await
+                    .map_err(|_| "INVALID_WORKER_RESPONSE")?;
+                let length = u32::from_le_bytes(header);
+                if length == 0 || length as usize > MAX_FRAME {
+                    return Err("INVALID_FRAME_SIZE");
+                }
+                let mut bytes = vec![0; length as usize];
+                output
+                    .read_exact(&mut bytes)
+                    .await
+                    .map_err(|_| "INVALID_WORKER_RESPONSE")?;
+                let value: Value =
+                    serde_json::from_slice(&bytes).map_err(|_| "INVALID_WORKER_RESPONSE")?;
+                if !self.response_schema.is_valid(&value) {
+                    return Err("INVALID_WORKER_RESPONSE");
+                }
+                self.deliver(value, length)
+            }
+            .await;
+            if let Err(cause) = read {
+                // Fatal reads always seal and wake before any observation or I/O.
+                self.fail(cause);
+                return;
+            }
         }
     }
-    async fn request(&self, method: &str, params: Value) -> Reply {
-        if self.lifecycle() != Lifecycle::Serving {
-            return Err("WORKER_UNAVAILABLE: do not replay writes".into());
+
+    fn deliver(&self, mut value: Value, length: u32) -> Result<(), &'static str> {
+        let id = value["id"]
+            .as_str()
+            .ok_or("UNEXPECTED_RESPONSE_ID")?
+            .to_owned();
+        let mut state = self.state();
+        let binding = match state.active.get(&id) {
+            Some(entry) if entry.delivery != Delivery::Queued => Some(&entry.binding),
+            Some(_) => None,
+            None => state.unresolved.get(&id),
+        };
+        let Some(binding) = binding else {
+            state.seal("UNEXPECTED_RESPONSE_ID");
+            return Err("UNEXPECTED_RESPONSE_ID");
+        };
+        let ok = value["ok"] == true;
+        if ok
+            && !binding.accepts(
+                &self.role,
+                self.generation,
+                &value["result"],
+                state.current_job.as_ref(),
+            )
+        {
+            state.seal("INVALID_WORKER_RESPONSE");
+            return Err("INVALID_WORKER_RESPONSE");
         }
-        let id = Uuid::new_v4().to_string();
+        let shutdown =
+            binding.method == "shutdown" && ok && value["result"]["safe_to_shutdown"] == true;
+        if ok && matches!(binding.expected, Expected::Current | Expected::Submission) {
+            let job = if binding.expected == Expected::Current {
+                &value["result"]["job"]
+            } else {
+                &value["result"]
+            };
+            if let (Some(id), Some(kind)) = (job["job_id"].as_str(), job["kind"].as_str()) {
+                if binding.expected == Expected::Submission || state.current_job.is_none() {
+                    state.current_job = Some(JobBinding {
+                        id: id.into(),
+                        kind: kind.into(),
+                        operation_id: binding.operation_id.clone(),
+                    });
+                }
+            }
+        }
+        let pending = state.active.remove(&id);
+        state.unresolved.remove(&id);
+        if shutdown {
+            state.lifecycle = Lifecycle::SafelyClosed;
+            state.seal("WORKER_UNAVAILABLE");
+            self.retired.send_replace(true);
+        }
+        if let Some(entry) = pending {
+            let reply = if ok {
+                Ok(value["result"].take())
+            } else {
+                Err(worker_error(&value["error"]))
+            };
+            let _ = entry.sender.send((reply, length));
+        }
+        Ok(())
+    }
+
+    fn checked_frame(&self, id: &str, method: &str, params: &Value) -> Result<Value, &'static str> {
         let message = json!({"protocol":1,"id":id,"method":method,"params":params});
         if !self.request_schema.is_valid(&message) {
-            return Err(format!("INVALID_REQUEST: {method}"));
+            return Err("INVALID_REQUEST");
         }
-        let bytes = serde_json::to_vec(&message).map_err(|e| e.to_string())?;
-        if bytes.len() > 4_194_304 {
+        Ok(message)
+    }
+
+    pub(crate) fn validate_request(
+        &self,
+        method: &str,
+        params: &Value,
+    ) -> Result<(), &'static str> {
+        self.checked_frame("check", method, params)?;
+        Binding::new(&self.role, self.generation, method, params).map(|_| ())
+    }
+
+    async fn request(&self, method: &str, params: &Value, deadline: Instant) -> Reply {
+        let id = Uuid::new_v4().to_string();
+        let message = self.checked_frame(&id, method, params)?;
+        let bytes = serde_json::to_vec(&message).map_err(|_| "INVALID_REQUEST")?;
+        if bytes.len() > MAX_FRAME {
             return Err("FRAME_TOO_LARGE".into());
         }
-        let (sender, receiver) = oneshot::channel();
-        {
-            let mut pending = self.pending.lock().await;
-            // A timed-out request keeps its id for a late reply, but no caller
-            // waits on it any more, so it does not take up a slot.
-            let waiting = pending
-                .values()
-                .filter(|sender| !sender.is_closed())
-                .count();
-            if waiting >= 8 {
-                return Err("TOO_MANY_REQUESTS".into());
-            }
-            pending.insert(id.clone(), sender);
-        }
-        let sent = async {
-            let mut guard = self.input.lock().await;
-            let input = guard
-                .as_mut()
-                .ok_or_else(|| "WORKER_PIPE_CLOSED".to_string())?;
-            input
-                .write_u32_le(bytes.len() as u32)
-                .await
-                .map_err(|e| e.to_string())?;
-            input.write_all(&bytes).await.map_err(|e| e.to_string())?;
-            input.flush().await.map_err(|e| e.to_string())
-        }
-        .await;
-        if let Err(error) = sent {
-            self.fail(&error).await;
-            return Err(error);
-        }
-        match tokio::time::timeout(
-            Duration::from_secs(if method == "shutdown" { 5 } else { 30 }),
-            receiver,
-        )
-        .await
-        {
-            Ok(Ok((reply, length))) => {
-                if method != "handshake" {
-                    let _ =
-                        FRAME_BYTES.try_with(|bytes| bytes.set(bytes.get() + u64::from(length)));
-                }
-                reply
-            }
+        let binding = Binding::new(&self.role, self.generation, method, params)?;
+        let (sender, mut receiver) = oneshot::channel();
+        let frame = Frame {
+            id: id.clone(),
+            bytes,
+            deadline,
+        };
+        self.state().admit(
+            frame,
+            Pending {
+                binding,
+                sender,
+                delivery: Delivery::Queued,
+            },
+        )?;
+        let waiter = Waiter { worker: self, id };
+        self.ready.notify_one();
+        let (reply, length) = match tokio::time::timeout_at(deadline, &mut receiver).await {
+            Ok(Ok(pair)) => pair,
             _ => {
-                // Keep the pending ID for a possible late reply. Never replay it.
-                if self.role == "offline_search" {
-                    self.fail("WORKER_TIMEOUT").await;
+                if let Some(error) = self.expire(&waiter.id) {
+                    return Err(error.into());
                 }
-                Err("WORKER_TIMEOUT: outcome unknown; do not replay writes".into())
+                // A reply or seal won the mutex exactly at the deadline.
+                receiver.try_recv().map_err(|_| "WORKER_UNAVAILABLE")?
             }
+        };
+        if method != "handshake" {
+            let _ = FRAME_BYTES.try_with(|bytes| bytes.set(bytes.get() + u64::from(length)));
         }
+        reply
     }
+
+    #[cfg(test)]
     pub async fn handshake(&self) -> Reply {
-        let mut identity = self.identity.lock().await;
+        self.handshake_until(Instant::now() + REQUEST_LIMIT).await
+    }
+
+    pub(crate) async fn handshake_until(&self, deadline: Instant) -> Reply {
+        let mut identity = tokio::time::timeout_at(deadline, self.identity.lock())
+            .await
+            .map_err(|_| StartupPhase::Timeout.diagnostic(StartupOrigin::Host))?;
         if let Some(value) = identity.as_ref() {
+            if matches!(
+                self.state().lifecycle,
+                Lifecycle::Lost | Lifecycle::SafelyClosed
+            ) {
+                return Err(NOT_SENT.into());
+            }
             return Ok(value.clone());
         }
-        let result = self.request("handshake", json!({})).await?;
+        let result = match self.request("handshake", &json!({}), deadline).await {
+            Ok(hello) => hello,
+            Err(error) => {
+                let cause = self.state().failure;
+                let phase = match cause {
+                    Some(
+                        "INVALID_FRAME_SIZE" | "INVALID_WORKER_RESPONSE" | "UNEXPECTED_RESPONSE_ID",
+                    ) => StartupPhase::Protocol,
+                    Some("WORKER_TIMEOUT") => StartupPhase::Timeout,
+                    Some("WORKER_PIPE_CLOSED") => {
+                        // Only the unnegotiated handshake may wait briefly for
+                        // structured startup evidence. Admission is already sealed.
+                        if self.evidence.startup.get().is_none() {
+                            let until = deadline.min(Instant::now() + EVIDENCE_LIMIT);
+                            let _ =
+                                tokio::time::timeout_at(until, self.evidence.reported.notified())
+                                    .await;
+                        }
+                        self.evidence
+                            .startup
+                            .get()
+                            .copied()
+                            .unwrap_or(StartupPhase::UnknownExit)
+                    }
+                    _ if error.starts_with("WORKER_TIMEOUT") || Instant::now() >= deadline => {
+                        StartupPhase::Timeout
+                    }
+                    _ => StartupPhase::Handshake,
+                };
+                let _ = self.evidence.startup.set(phase);
+                self.fail(phase.code());
+                return Err(phase.diagnostic(StartupOrigin::worker(&self.role)));
+            }
+        };
         if result["role"] != self.role
             || result["contract_digest"] != self.contract_digest
             || (self.role != "offline_search" && result["kill_safe"] != false)
         {
-            self.fail("CONTRACT_MISMATCH").await;
-            return Err("CONTRACT_MISMATCH".into());
+            let _ = self.evidence.startup.set(StartupPhase::Protocol);
+            self.fail("CONTRACT_MISMATCH");
+            return Err(StartupPhase::Protocol.diagnostic(StartupOrigin::worker(&self.role)));
         }
         *identity = Some(result.clone());
         Ok(result)
     }
-    pub async fn call(&self, method: &str, params: Value) -> Reply {
-        self.handshake().await?;
-        // A protected host runs one job at a time and refuses a second one
-        // before starting it, so waiting out a short background job (a scroll's
-        // content preview, for example) can never replay work.
+
+    pub(crate) async fn call_until(
+        &self,
+        method: &str,
+        params: &Value,
+        deadline: Instant,
+    ) -> Reply {
+        self.handshake_until(deadline).await?;
         let mut attempts = 0;
         loop {
-            match self.request(method, params.clone()).await {
-                Err(error) if attempts < BUSY_RETRIES && error.contains(HOST_BUSY) => {
+            match self.request(method, params, deadline).await {
+                Err(error)
+                    if attempts < BUSY_RETRIES
+                        && self.role != "offline_search"
+                        && !matches!(
+                            method,
+                            "handshake"
+                                | "shutdown"
+                                | "job.current"
+                                | "job.snapshot"
+                                | "job.cancel"
+                        )
+                        && error == HOST_BUSY
+                        && Instant::now() < deadline =>
+                {
                     attempts += 1;
-                    tokio::time::sleep(Duration::from_millis(BUSY_RETRY_MILLIS)).await;
+                    tokio::time::sleep_until(
+                        deadline.min(Instant::now() + Duration::from_millis(BUSY_RETRY_MILLIS)),
+                    )
+                    .await;
                 }
                 result => return result,
             }
         }
     }
-    pub async fn run(&self, method: &str, params: Value) -> Reply {
-        let mut job = self.call(method, params).await?;
-        let deadline = tokio::time::Instant::now() + INTERNAL_JOB_POLL_LIMIT;
+
+    pub(crate) async fn run_until(
+        &self,
+        method: &str,
+        params: &Value,
+        first_deadline: Instant,
+    ) -> Reply {
+        let mut job = self.call_until(method, params, first_deadline).await?;
+        let deadline = Instant::now() + INTERNAL_JOB_POLL_LIMIT;
         loop {
             match job["state"].as_str() {
-                Some("queued" | "running" | "cancel_requested") => {
-                    if tokio::time::Instant::now() >= deadline {
-                        return Err(format!(
-                            "WORKER_JOB_PENDING: {method} job {} remains active; inspect its status",
-                            job["job_id"]
-                        ));
+                Some("queued" | "running" | "cancel_requested" | "cancelling") => {
+                    if Instant::now() >= deadline {
+                        return Err(format!("WORKER_JOB_PENDING: {method} job {} remains active; inspect its status", job["job_id"]));
                     }
-                    // A poll already in flight keeps its normal transport timeout.
-                    // The job and its owner remain available through job.current.
-                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    tokio::time::sleep_until(
+                        deadline.min(Instant::now() + Duration::from_millis(80)),
+                    )
+                    .await;
                     job = self
-                        .call("job.snapshot", json!({"job_id":job["job_id"]}))
+                        .call_until(
+                            "job.snapshot",
+                            &json!({"job_id":job["job_id"]}),
+                            deadline.min(Instant::now() + REQUEST_LIMIT),
+                        )
                         .await?;
                 }
-                Some("failed") => return Err(worker_error(&job["error"])),
-                Some("completed" | "cancelled") => return Ok(job["result"].clone()),
-                _ => return Err(format!("UNKNOWN_JOB_STATE: {}", job["state"])),
+                Some("failed" | "cancelled") => return Err(worker_error(&job["error"])),
+                Some("completed") => return Ok(job["result"].take()),
+                _ => return Err("UNKNOWN_JOB_STATE".into()),
             }
         }
     }
+
+    #[cfg(test)]
     pub async fn close(&self) -> bool {
-        if self.lifecycle() == Lifecycle::SafelyClosed {
-            return true;
+        self.close_until(Instant::now() + CLOSE_LIMIT).await
+    }
+
+    pub(crate) async fn close_until(&self, deadline: Instant) -> bool {
+        {
+            let mut state = self.state();
+            match state.lifecycle {
+                Lifecycle::SafelyClosed => return true,
+                Lifecycle::Lost => return self.exit.borrow().is_some(),
+                Lifecycle::Closing => {}
+                Lifecycle::Serving => {
+                    state.lifecycle = Lifecycle::Closing;
+                    state.detach_queue();
+                }
+            }
         }
         if self.role == "offline_search" {
-            self.fail("OFFLINE_WORKER_CLOSED").await;
-            return true;
+            self.fail("OFFLINE_WORKER_CLOSED");
+            let mut exit = self.exit.clone();
+            return matches!(
+                tokio::time::timeout_at(deadline, exit.wait_for(Option::is_some)).await,
+                Ok(Ok(_))
+            );
         }
-        if self.lifecycle() == Lifecycle::Lost {
-            return self.can_replace().await;
-        }
-        match self.call("shutdown", json!({})).await {
-            Ok(value) if value["safe_to_shutdown"] == true => {
-                *self.lifecycle.lock().expect("worker lifecycle lock") = Lifecycle::SafelyClosed;
-                self.input.lock().await.take();
-                true
+        match self.call_until("shutdown", &json!({}), deadline).await {
+            Ok(value) if value["safe_to_shutdown"] == true => true,
+            Ok(_) => {
+                // Explicit refusal leaves the same owner alive. A failed reset
+                // must not prevent the user from observing or cancelling its job.
+                let mut state = self.state();
+                if state.lifecycle == Lifecycle::Closing {
+                    state.lifecycle = Lifecycle::Serving;
+                }
+                false
             }
-            _ => self.can_replace().await,
+            Err(_) => {
+                self.fail("WORKER_UNAVAILABLE");
+                self.can_replace().await
+            }
         }
     }
 }
 
 #[cfg(test)]
-mod installed_tests {
+pub(crate) mod installed_tests {
     use super::*;
 
     #[tokio::test]
@@ -1388,23 +2301,381 @@ mod installed_tests {
             .stderr(std::process::Stdio::piped());
         let mut child = command.spawn().expect("spawn test child");
         let stderr = child.stderr.take().expect("stderr pipe");
-        let mut stderr_task = spawn_stderr_drain(stderr, log_root.clone(), "offline_search");
-        let child = Mutex::new(child);
-        record_early_exit(&child, &mut stderr_task, &log_root, "offline_search").await;
+        let evidence = Arc::new(StderrEvidence::default());
+        let drain = spawn_stderr_drain(stderr, evidence.clone());
+        let (_stop, retired) = watch::channel(false);
+        let (exit, status) = watch::channel(None);
+        ProcessObserver {
+            role: "offline_search".into(),
+            generation: 42,
+            data: log_root.clone(),
+            exit,
+            evidence,
+            retired,
+        }
+        .observe(child, drain)
+        .await;
+        assert_eq!(status.borrow().and_then(|s| s.code()), Some(42));
         let log = crate::storage::support_log_tail(&log_root, 16_000);
         let _ = std::fs::remove_dir_all(&log_root);
-        let stderr_pos = log.find("[offline_search-stderr]");
-        let exit_pos = log.find("[worker-exit] role=offline_search exit_code=0x0000002a");
-        assert!(
-            stderr_pos.is_some() && log.contains("worker_boom"),
-            "missing stderr entry in log: {log}"
+        let stderr_pos = log
+            .find("[offline_search-stderr] generation=42")
+            .expect("stderr generation");
+        let exit_pos = log
+            .find("[worker-exit] role=offline_search generation=42 exit_code=0x0000002a")
+            .expect("observed exit");
+        assert!(stderr_pos < exit_pos && log.contains("drain=complete"));
+        assert!(!log.contains("worker_boom"));
+        assert_eq!(log.matches("exit_code=").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_late_protected_exit_follows_pending_once_even_if_the_drain_never_finishes() {
+        let root = std::env::temp_dir().join(format!("nioh3-late-exit-{}", Uuid::new_v4()));
+        let mut command = if cfg!(windows) {
+            let mut command = Command::new("cmd");
+            command.args(["/D", "/Q", "/C", "set /p line= & exit /B 42"]);
+            command
+        } else {
+            let mut command = Command::new("sh");
+            command.args(["-c", "read line; exit 42"]);
+            command
+        };
+        let mut child = command.stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let (stop, retired) = watch::channel(false);
+        let (exit, status) = watch::channel(None);
+        let observer = ProcessObserver {
+            role: "save".into(),
+            generation: 81,
+            data: root.clone(),
+            exit,
+            evidence: Arc::new(StderrEvidence::default()),
+            retired,
+        };
+        let drain = tokio::spawn(std::future::pending::<&'static str>());
+        let monitor = tokio::spawn(observer.observe(child, drain));
+        stop.send_replace(true);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !crate::storage::support_log_tail(&root, 4096)
+                .contains("generation=81 status=pending")
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(status.borrow().is_none());
+        input.write_all(b"release\r\n").await.unwrap();
+        drop(input);
+        tokio::time::timeout(Duration::from_secs(5), monitor)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(status.borrow().and_then(|s| s.code()), Some(42));
+        let lines = crate::storage::support_log_tail(&root, 4096);
+        assert!(lines.contains("[save-stderr] generation=81 drain=incomplete"));
+        assert_eq!(
+            lines.matches("generation=81 exit_code=0x0000002a").count(),
+            1
         );
-        assert!(exit_pos.is_some(), "missing exit code entry in log: {log}");
-        assert!(
-            stderr_pos.unwrap() < exit_pos.unwrap(),
-            "stderr must be drained before worker-exit is logged: {log}"
+        assert_eq!(lines.matches("status=pending").count(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    pub(crate) fn fixture_worker() -> Arc<Worker> {
+        let schemas = schemas("runtime", false);
+        Arc::new(Worker {
+            role: "runtime".to_owned(),
+            generation: 7,
+            backend: "fixture".into(),
+            binary_sha256: None,
+            transport: std::sync::Mutex::new(Transport::default()),
+            ready: tokio::sync::Notify::new(),
+            retired: watch::channel(false).0,
+            exit: watch::channel(None).1,
+            evidence: Arc::new(StderrEvidence::default()),
+            request_schema: schemas.request,
+            response_schema: schemas.response,
+            contract_digest: schemas.digest,
+            identity: Mutex::new(Some(json!({}))),
+        })
+    }
+
+    fn enqueue(
+        state: &mut Transport,
+        id: &str,
+        deadline: Instant,
+    ) -> Result<oneshot::Receiver<(Reply, u32)>, &'static str> {
+        let (sender, receiver) = oneshot::channel();
+        let binding = Binding::new(
+            "runtime",
+            7,
+            "runtime.player_edit",
+            &json!({"operation_id":"op"}),
+        )?;
+        state.admit(
+            Frame {
+                id: id.into(),
+                bytes: vec![42; 64],
+                deadline,
+            },
+            Pending {
+                binding,
+                delivery: Delivery::Queued,
+                sender,
+            },
+        )?;
+        Ok(receiver)
+    }
+
+    #[tokio::test]
+    async fn fatal_read_seals_before_observation_and_distinguishes_unsent_work() {
+        let worker = fixture_worker();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let active = enqueue(&mut worker.state(), "active", deadline).unwrap();
+        let queued = enqueue(&mut worker.state(), "queued", deadline).unwrap();
+        let (input, mut peer) = tokio::io::duplex(1);
+        let (output, mut responses) = tokio::io::duplex(4);
+        let writer = tokio::spawn(worker.clone().write_loop(input, worker.retired.subscribe()));
+        let reader = tokio::spawn(worker.clone().read_loop(output));
+        // The first frame has crossed the write boundary. Keep both pipes open.
+        assert_eq!(peer.read_u8().await.unwrap(), 64);
+        responses.write_u32_le(0).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(1), reader)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(active
+            .await
+            .unwrap()
+            .0
+            .unwrap_err()
+            .contains("outcome unknown"));
+        assert_eq!(queued.await.unwrap().0.unwrap_err(), NOT_SENT);
+        assert!(matches!(
+            enqueue(&mut worker.state(), "after", deadline),
+            Err(NOT_SENT)
+        ));
+        assert_eq!(
+            worker.state().unresolved["active"].operation_id.as_deref(),
+            Some("op")
+        );
+        assert!(worker.state().active.is_empty());
+        assert!(!worker.close().await && !worker.can_replace().await);
+        writer.await.unwrap();
+        let mut remainder = Vec::new();
+        peer.read_to_end(&mut remainder).await.unwrap();
+        assert!(remainder.len() < 4);
+    }
+
+    #[tokio::test]
+    async fn partial_frame_deadline_retires_the_generation() {
+        let worker = fixture_worker();
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let active = enqueue(&mut worker.state(), "partial", deadline).unwrap();
+        let queued = enqueue(&mut worker.state(), "later", deadline + REQUEST_LIMIT).unwrap();
+        let (input, _stalled) = tokio::io::duplex(1);
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            worker.clone().write_loop(input, worker.retired.subscribe()),
+        )
+        .await
+        .unwrap();
+        assert!(active
+            .await
+            .unwrap()
+            .0
+            .unwrap_err()
+            .starts_with("WORKER_TIMEOUT"));
+        assert_eq!(queued.await.unwrap().0.unwrap_err(), NOT_SENT);
+        assert_eq!(worker.state().lifecycle, Lifecycle::Lost);
+        assert!(!worker.can_replace().await);
+    }
+
+    #[tokio::test]
+    async fn expired_queue_entries_are_unsent_and_a_stalled_close_is_bounded() {
+        let worker = fixture_worker();
+        let deadline = Instant::now() + REQUEST_LIMIT;
+        let waiters: Vec<_> = (0..ACTIVE_LIMIT)
+            .map(|n| enqueue(&mut worker.state(), &n.to_string(), deadline).unwrap())
+            .collect();
+        assert!(matches!(
+            enqueue(&mut worker.state(), "overflow", deadline),
+            Err("TOO_MANY_REQUESTS")
+        ));
+        assert_eq!(worker.expire("0"), Some(NOT_SENT));
+        assert!(worker.state().unresolved.is_empty());
+        let close = worker.close_until(Instant::now() + Duration::from_millis(50));
+        assert!(!tokio::time::timeout(Duration::from_secs(2), close)
+            .await
+            .unwrap());
+        for waiter in waiters.into_iter().skip(1) {
+            assert_eq!(waiter.await.unwrap().0.unwrap_err(), NOT_SENT);
+        }
+        assert_eq!(worker.state().lifecycle, Lifecycle::Lost);
+        assert!(!worker.can_replace().await);
+    }
+
+    #[test]
+    fn late_replies_are_bound_and_unresolved_ids_are_never_evicted() {
+        let worker = fixture_worker();
+        let deadline = Instant::now() + REQUEST_LIMIT;
+        let _first = enqueue(&mut worker.state(), "late", deadline).unwrap();
+        worker.state().permit().unwrap();
+        worker.state().active.get_mut("late").unwrap().delivery = Delivery::Sent;
+        let _ = worker.expire("late");
+        let response = json!({"id":"late","ok":true,"result":{
+            "job_id":"b".repeat(32),"kind":"runtime.player_edit","state":"running","result":null
+        }});
+        worker.deliver(response.clone(), 32).unwrap();
+        assert!(worker.state().unresolved.is_empty());
+        let mut state = Transport::default();
+        for n in 0..UNRESOLVED_LIMIT {
+            let id = n.to_string();
+            let _receiver = enqueue(&mut state, &id, deadline).unwrap();
+            state.permit().unwrap();
+            state.active.get_mut(&id).unwrap().delivery = Delivery::Sent;
+            let _ = state.expire(&id, false);
+            assert!(state.active.is_empty());
+        }
+        assert_eq!(state.failure, Some("WORKER_RECONCILIATION_REQUIRED"));
+        assert_eq!(state.unresolved.len(), UNRESOLVED_LIMIT);
+        assert!(matches!(
+            enqueue(&mut state, "overflow", deadline),
+            Err(NOT_SENT)
+        ));
+        assert_eq!(worker.deliver(response, 32), Err("UNEXPECTED_RESPONSE_ID"));
+    }
+
+    #[test]
+    fn response_binding_rejects_swapped_direct_job_role_generation_and_business_id() {
+        let job =
+            json!({"job_id":"job","kind":"runtime.player_edit","state":"running","result":null});
+        let read = Binding::new("runtime", 2, "runtime.player_resources", &json!({})).unwrap();
+        assert!(!read.accepts("runtime", 2, &job, None));
+        assert!(!read.accepts("runtime", 2, &json!({"player_edit":{}}), None));
+        let observe = Binding::new("runtime", 2, "job.snapshot", &json!({"job_id":"job"})).unwrap();
+        let owner = JobBinding {
+            id: "job".into(),
+            kind: "runtime.player_edit".into(),
+            operation_id: Some("op".into()),
+        };
+        assert!(observe.accepts("runtime", 2, &job, Some(&owner)));
+        assert!(!observe.accepts("runtime", 2, &job, None));
+        let mut completed = job.clone();
+        completed["state"] = json!("completed");
+        completed["result"] = json!({"player_edit":{"operation_id":"unexpected"}});
+        assert!(!observe.accepts("runtime", 2, &completed, Some(&owner)));
+        assert!(!observe.accepts("save", 2, &job, None));
+        assert!(!observe.accepts("runtime", 3, &job, None));
+        assert!(!observe.accepts(
+            "runtime",
+            2,
+            &job,
+            Some(&JobBinding {
+                id: "job".into(),
+                kind: "runtime.prestige_edit".into(),
+                operation_id: None
+            })
+        ));
+        let mut other = job.clone();
+        other["job_id"] = json!("other");
+        assert!(!observe.accepts("runtime", 2, &other, None));
+        other["job_id"] = json!("job");
+        other["kind"] = json!("save.discover");
+        assert!(!observe.accepts("runtime", 2, &other, None));
+        assert_ne!(
+            worker_error(
+                &json!({"code":"OPERATION_REJECTED","message":"hint BUSY: protected operation is still running"})
+            ),
+            HOST_BUSY
+        );
+        assert_ne!(
+            worker_error(
+                &json!({"code":"OPERATION_REJECTED: BUSY","message":"protected operation is still running"})
+            ),
+            HOST_BUSY
         );
     }
+
+    #[tokio::test]
+    async fn stderr_read_error_is_explicit_and_discards_free_text() {
+        struct FailingPipe;
+        impl tokio::io::AsyncRead for FailingPipe {
+            fn poll_read(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+                _: &mut tokio::io::ReadBuf<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Ready(Err(std::io::Error::other("D:/Users/CANARY")))
+            }
+        }
+        let evidence = Arc::new(StderrEvidence::default());
+        let outcome = spawn_stderr_drain(FailingPipe, evidence.clone())
+            .await
+            .unwrap();
+        let line = evidence.tail.lock().unwrap().summary(27, outcome);
+        assert!(line.contains("generation=27 drain=read_error"));
+        assert!(!line.contains("CANARY"));
+    }
+
+    #[tokio::test]
+    async fn handshake_keeps_typed_failure_and_distinguishes_a_short_header() {
+        let worker = fixture_worker();
+        *worker.identity.lock().await = None;
+        worker
+            .evidence
+            .record(&[], "NIOH3_STARTUP_V1 archive_member 351\n");
+        worker.fail("WORKER_PIPE_CLOSED");
+        assert_eq!(
+            worker.handshake().await.unwrap_err(),
+            "PC30001_INVALID_DATA: archive 03 member 351 origin=runtime phase=archive_member"
+        );
+        let worker = fixture_worker();
+        *worker.identity.lock().await = None;
+        worker.clone().read_loop(&[1_u8, 2][..]).await;
+        assert_eq!(
+            worker.handshake().await.unwrap_err(),
+            "CONTRACT_MISMATCH: origin=runtime phase=protocol"
+        );
+        assert_eq!(worker.diagnostics().await["startupPhase"], "protocol");
+        assert_eq!(
+            launch_error("RUST_WORKER_CHANGED: D:/Users/CANARY"),
+            "RUST_WORKER_CHANGED: origin=host phase=binary_identity"
+        );
+    }
+
+    #[test]
+    fn bounded_stderr_recognizes_only_complete_startup_records() {
+        let mut tail = StderrTail::default();
+        assert_eq!(
+            tail.push(
+                &[1; STDERR_TAIL_LIMIT],
+                "partial\nNIOH3_STARTUP_V1 archive_"
+            ),
+            None
+        );
+        assert_eq!(
+            tail.push(&[2; STDERR_TAIL_LIMIT], "member 351\r\n"),
+            Some(StartupPhase::ArchiveMember(351))
+        );
+        assert_eq!(tail.bytes.len(), STDERR_TAIL_LIMIT);
+        assert_eq!(tail.dropped, STDERR_TAIL_LIMIT as u64);
+        assert_eq!(
+            StartupPhase::from_marker("NIOH3_STARTUP_V1 resource_context private"),
+            None
+        );
+        assert_eq!(
+            StartupPhase::UnknownExit.diagnostic(StartupOrigin::Save),
+            "WORKER_EXIT_UNKNOWN: origin=save phase=unknown_exit"
+        );
+        assert_eq!(
+            catalog_error("PC30001_INVALID_DATA: archive 03 member 351 private"),
+            "PC30001_INVALID_DATA: archive 03 member 351 origin=catalog phase=archive_member"
+        );
+    }
+
     fn schemas(role: &str, enabled: bool) -> worker_schemas::Schemas {
         let prefix = if role == "offline_search" {
             ""

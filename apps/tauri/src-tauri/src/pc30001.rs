@@ -87,10 +87,12 @@ impl Binding {
         let locale: Locale = serde_json::from_value(value).map_err(|_| "INVALID_LOCALE")?;
         let executable = self.executable.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let catalog = Catalog::load(&executable, locale)?;
+            let catalog = Catalog::load(&executable, locale)
+                .map_err(|error| crate::worker::catalog_error(&error))?;
             let mut result = serde_json::to_value(&catalog).map_err(|e| e.to_string())?;
             if matches!(catalog.locale, Locale::Chinese) {
-                let resources = nioh3_pc30001::Resources::load(&executable)?;
+                let resources = nioh3_pc30001::Resources::load(&executable)
+                    .map_err(|error| crate::worker::catalog_error(&error))?;
                 let keys: std::collections::BTreeSet<_> = [
                     nioh3_pc30001::Revision::Original,
                     nioh3_pc30001::Revision::Expanded,

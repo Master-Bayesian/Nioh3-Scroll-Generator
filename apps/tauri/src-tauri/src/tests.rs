@@ -290,19 +290,71 @@ async fn real_worker_search_validation_and_private_transfers() {
 }
 
 #[test]
-fn support_log_keeps_complete_chunked_diagnostics_with_iso_timestamps() {
+fn support_log_persists_closed_metadata_only() {
     let data = std::env::temp_dir().join(format!("nioh3-log-test-{}", uuid::Uuid::new_v4()));
-    let message = format!(
-        "save_path=C:/Users/player/save record_hex={}",
+    let account = format!("7656{}", "1".repeat(13));
+    let private = format!(
+        "request={account} state=CANARY save_path=C:/Users/player/save\r\nrecord_hex={}",
         "ab".repeat(9000)
     );
-    crate::storage::log(&data, "worker-request", &message);
+    for category in [
+        "worker-request",
+        "worker-response",
+        "visual-addon",
+        "runtime-stderr",
+        "client",
+    ] {
+        crate::storage::log(&data, category, &format!(
+            "method=runtime.player_resources action=inspect elapsed_ms=12 {private} {{\"state\":\"CANARY\",\"params\":{{\"rows\":47291}}}}"
+        ));
+    }
     let text = std::fs::read_to_string(data.join("logs/desktop.log")).unwrap();
-    assert!(text.contains("T"));
-    assert!(text.contains("Z [worker-request part=1/3]"));
-    assert!(text.contains("[worker-request part=3/3]"));
-    assert!(text.contains("save_path=C:/Users/player/save"));
-    assert_eq!(text.matches("ab").count(), 9000);
+    assert_eq!(text.lines().count(), 5);
+    assert!(text.lines().all(|line| line.len() <= 299
+        && line.contains("Z [")
+        && line.ends_with("method=runtime.player_resources action=inspect elapsed_ms=12")));
+    assert!(!text.contains(&account));
+    assert_eq!(crate::storage::support_log_tail(&data, 4096), text);
+    std::fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
+fn accepted_and_automatic_failure_fit_the_real_sink_with_four_modules() {
+    let data = std::env::temp_dir().join(format!("nioh3-lines-{}", uuid::Uuid::new_v4()));
+    let names = ["ingot", "fragments", "glory", "clans"];
+    let all = names
+        .map(|name| format!("{name}:unavailable(memory_read_failed)"))
+        .join(",");
+    let summary = json!({"method":"runtime.player_resources","role":"runtime","elapsed_ms":u64::MAX,
+        "rows":u64::MAX,"modules":all,"cache":"bridge","item":991723});
+    crate::storage::log(
+        &data,
+        "client",
+        &format!(
+            "[operation] accepted request={} channel=operations:execute {summary}",
+            u64::MAX
+        ),
+    );
+    let failures = names
+        .map(|name| format!("{name}=memory_read_failed"))
+        .join(",");
+    crate::storage::log(&data,"client",&format!("[automatic-failure] operations:execute: PLAYER_RESOURCE_MODULE_UNAVAILABLE: runtime.player_resources {failures}"));
+    let text = std::fs::read_to_string(data.join("logs/desktop.log")).unwrap();
+    assert_eq!(text.lines().count(), 2);
+    for line in text.lines() {
+        assert!(line.len() <= 299 && !line.contains("991723"));
+        let suffix = line.split_once(" modules=").unwrap().1;
+        let (visible, omitted) = suffix.split_once(" omitted=").unwrap_or((suffix, "0"));
+        assert!(visible
+            .split(',')
+            .all(|part| part.ends_with(":unavailable(memory_read_failed)")));
+        assert_eq!(
+            visible.split(',').count() + omitted.parse::<usize>().unwrap(),
+            4
+        );
+    }
+    assert!(text.contains("omitted=") && text.contains("code=PLAYER_RESOURCE_MODULE_UNAVAILABLE"));
+    assert_eq!(crate::storage::support_log_tail(&data, 4096), text);
     std::fs::remove_dir_all(data).unwrap();
 }
 
@@ -311,19 +363,23 @@ fn support_log_tail_crosses_rotated_file_boundaries_in_order() {
     let data = std::env::temp_dir().join(format!("nioh3-log-tail-test-{}", uuid::Uuid::new_v4()));
     let logs = data.join("logs");
     std::fs::create_dir_all(&logs).unwrap();
-    std::fs::write(logs.join("desktop.2.log"), "oldest\n").unwrap();
-    std::fs::write(logs.join("desktop.1.log"), "previous\n").unwrap();
-    std::fs::write(logs.join("desktop.log"), "current\n").unwrap();
+    let line = |n| format!("2026-12-25T12:34:56.123Z [worker-response] rows={n}\n");
+    std::fs::write(logs.join("desktop.2.log"), line(1)).unwrap();
+    std::fs::write(logs.join("desktop.1.log"), line(2)).unwrap();
+    std::fs::write(logs.join("desktop.log"), line(3)).unwrap();
     assert_eq!(
         crate::storage::support_log_tail(&data, 1024),
-        "oldest\nprevious\ncurrent\n"
+        [line(1), line(2), line(3)].concat()
     );
     assert_eq!(
-        crate::storage::support_log_tail(&data, 17),
-        "previous\ncurrent\n"
+        crate::storage::support_log_tail(&data, 3 * line(1).len() - 1),
+        [line(2), line(3)].concat()
     );
-    std::fs::write(logs.join("desktop.log"), "错误详情\n").unwrap();
-    assert_eq!(crate::storage::support_log_tail(&data, 7), "详情\n");
+    std::fs::write(logs.join("desktop.log"),
+        "2026-12-25T12:34:56.123Z [client] [operation] runtime.player_edit {\"params\":{\"value\":47291},\"state\":\"CANARY\"}\nC:/Users/legacy\n").unwrap();
+    let tail = crate::storage::support_log_tail(&data, 1024);
+    assert!(tail.ends_with("[client] [operation] method=runtime.player_edit\n"));
+    assert!(!tail.contains("CANARY") && !tail.contains("47291") && !tail.contains("Users"));
     std::fs::remove_dir_all(data).unwrap();
 }
 
@@ -331,9 +387,13 @@ fn support_log_tail_crosses_rotated_file_boundaries_in_order() {
 fn support_tail_skips_every_partial_utf8_prefix() {
     let data = std::env::temp_dir().join(format!("nioh3-utf8-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(data.join("logs")).unwrap();
-    std::fs::write(data.join("logs/desktop.log"), "错😀OK\n").unwrap();
-    for count in 4..=6 {
-        assert_eq!(crate::storage::support_log_tail(&data, count), "OK\n");
+    let line = "2026-12-25T12:34:56.123Z [worker-response] rows=3\n";
+    std::fs::write(data.join("logs/desktop.log"), format!("错😀\n{line}")).unwrap();
+    for count in 2..=4 {
+        assert_eq!(
+            crate::storage::support_log_tail(&data, count + line.len()),
+            line
+        );
     }
     std::fs::remove_dir_all(data).unwrap();
 }
@@ -342,26 +402,46 @@ fn support_tail_skips_every_partial_utf8_prefix() {
 fn single_oversized_payload_cannot_exceed_the_segment_limit() {
     let data = std::env::temp_dir().join(format!("nioh3-cap-{}", uuid::Uuid::new_v4()));
     crate::storage::log(&data, "worker-request", &"字".repeat(8_000_000));
-    let files: Vec<_> = std::fs::read_dir(data.join("logs"))
+    let log = data.join("logs/desktop.log");
+    assert!(std::fs::metadata(&log).unwrap().len() <= 300);
+    std::fs::File::options()
+        .write(true)
+        .open(&log)
         .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    assert!(files.len() <= 5);
-    assert!(files
-        .iter()
-        .all(|file| file.metadata().unwrap().len() <= 4 * 1024 * 1024));
+        .set_len(4 * 1024 * 1024)
+        .unwrap();
+    crate::storage::log(&data, "worker-request", "method=runtime.player_resources");
+    assert_eq!(
+        std::fs::metadata(data.join("logs/desktop.1.log"))
+            .unwrap()
+            .len(),
+        4 * 1024 * 1024
+    );
+    assert!(std::fs::metadata(log).unwrap().len() <= 300);
     std::fs::remove_dir_all(data).unwrap();
 }
 
 #[test]
 fn first_actionable_error_is_pinned_across_rotation_and_cleanup_errors() {
     let data = std::env::temp_dir().join(format!("nioh3-first-{}", uuid::Uuid::new_v4()));
-    crate::storage::log(&data, "worker-error", "operation=first native=idle-gate");
-    crate::storage::log(&data, "worker-request", &"x".repeat(5_000_000));
-    crate::storage::log(&data, "worker-error", "cleanup-error");
+    crate::storage::log(
+        &data,
+        "worker-error",
+        "code=PC30001_INVALID_DATA origin=runtime phase=archive_member member=31 C:/Users/CANARY",
+    );
+    let log = data.join("logs/desktop.log");
+    std::fs::File::options()
+        .write(true)
+        .open(log)
+        .unwrap()
+        .set_len(4 * 1024 * 1024)
+        .unwrap();
+    crate::storage::log(&data, "worker-error", "code=WORKER_PIPE_CLOSED");
     let pinned = crate::storage::first_failure(&data).unwrap();
-    assert!(pinned.contains("operation=first native=idle-gate"));
-    assert!(!pinned.contains("cleanup-error"));
+    assert!(
+        pinned.ends_with("code=PC30001_INVALID_DATA origin=runtime phase=archive_member member=31")
+    );
+    assert!(!pinned.contains("CANARY"));
     std::fs::remove_dir_all(data).unwrap();
 }
 
@@ -956,6 +1036,74 @@ fn packaged_manifest_refuses_a_binary_that_changed_after_staging() {
     assert!(error.starts_with("RUST_WORKER_CHANGED"), "{error}");
     release_packaged_session_version();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A harmless libtest copy exits on the unknown worker arguments. This drives
+/// the production role slot, real child observer and a second launch decision.
+#[test]
+fn broker_reverifies_every_packaged_binary_on_respawn() {
+    let _guard = session_version_guard();
+    bind_packaged_session_version("2.0.2.0");
+    let root = staged_rust_package("respawn");
+    let contracts =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packages/contracts");
+    for schema in [
+        "request.schema.json",
+        "response.schema.json",
+        "protected-request.schema.json",
+        "protected-response.schema.json",
+    ] {
+        std::fs::copy(
+            contracts.join(schema),
+            root.join("packages/contracts").join(schema),
+        )
+        .unwrap();
+    }
+    let binary = root.join("worker/nioh3-search-worker.exe");
+    std::fs::copy(std::env::current_exe().unwrap(), &binary).unwrap();
+    let protected = root.join("worker/nioh3-protected-worker.exe");
+    std::fs::copy(&binary, &protected).unwrap();
+    let path = root.join("worker/worker-backend.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let digest = crate::package::hash_file(&binary).unwrap();
+    for index in [0_usize, 1] {
+        manifest["binaries"][index]["sha256"] = json!(digest);
+    }
+    std::fs::write(path, manifest.to_string()).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let broker = Broker::new(root.clone(), root.join("profile"), root.join("state"), true);
+        let roles = ["offline_search", "save", "runtime"];
+        for role in roles {
+            let old = broker.host(role).await.unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while !old.can_replace().await {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(old.exit_status().await.is_some());
+        }
+        std::fs::write(binary, b"changed").unwrap();
+        std::fs::write(protected, b"changed").unwrap();
+        for role in roles {
+            let error = broker
+                .host(role)
+                .await
+                .err()
+                .expect("refuse changed fixture");
+            assert!(error.starts_with("RUST_WORKER_CHANGED"), "{role} {error}");
+            assert!(error.contains("phase=binary_identity"));
+        }
+    });
+    drop(runtime);
+    release_packaged_session_version();
+    let _ = std::fs::remove_dir_all(root);
 }
 
 /// The staged manifest declares `<runtime>/a/b` with POSIX separators while the
@@ -1906,7 +2054,7 @@ fn packaged_runtime_resolution_still_rejects_changed_binary_and_invalid_manifest
 }
 
 #[test]
-fn feedback_carries_the_expected_and_built_records_of_recent_live_additions() {
+fn feedback_compares_record_digests_without_exporting_receipts() {
     let data = std::env::temp_dir().join(format!("nioh3-live-add-digest-{}", uuid::Uuid::new_v4()));
     let operation = data
         .join("live-add")
@@ -1930,12 +2078,27 @@ fn feedback_carries_the_expected_and_built_records_of_recent_live_additions() {
         r#"{"source_hex":"821d","record_review":"mismatch","after":{"RAX":1}}"#,
     )
     .unwrap();
+    let receipt = operation.join("execution.json");
+    let before = std::fs::read(&receipt).unwrap();
     let digest = crate::storage::live_add_digest(&data, 8);
-    let entry = &digest["eefeee57-ffd6-4251-b61c-cbdf58973ca7"];
-    assert_eq!(entry["native-executor.json"]["source_hex"], "821d");
+    let entry = &digest["recent-1"];
     assert_eq!(entry["native-executor.json"]["record_review"], "mismatch");
-    assert_eq!(entry["plan.json"]["expected_record_hex"], "821e");
-    assert_eq!(entry["execution.json"]["destination_hex"], "821f");
+    for (file, key) in [
+        ("native-executor.json", "source_hex"),
+        ("plan.json", "expected_record_hex"),
+        ("execution.json", "destination_hex"),
+    ] {
+        assert_eq!(entry[file][key]["bytes"], 2);
+        assert!(entry[file][key]["hexSha256"]
+            .as_str()
+            .is_some_and(crate::storage::safe_digest));
+    }
+    assert_ne!(
+        entry["native-executor.json"]["source_hex"],
+        entry["plan.json"]["expected_record_hex"]
+    );
+    assert!(!digest.to_string().contains("eefeee57"));
+    assert_eq!(std::fs::read(receipt).unwrap(), before);
     assert_eq!(entry["execution.json"]["business_outcome"], "rejected");
     assert!(entry["plan.json"].get("before").is_none());
     assert!(digest.get("native-executor").is_none());

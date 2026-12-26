@@ -50,6 +50,12 @@ pub trait TargetProcess {
     /// target has terminated; a failed query is `Ok(false)`, never "exited".
     fn exited(&mut self) -> Result<bool, RuntimeError>;
 
+    /// Admission must distinguish a failed query from a positively live process.
+    /// Real handles override this independently of the conservative cleanup predicate.
+    fn exited_for_edit(&mut self) -> Result<bool, RuntimeError> {
+        self.exited()
+    }
+
     /// Creation FILETIME read from the handle the session owns.
     ///
     /// Opening a handle pins the process object, so comparing this against the
@@ -335,10 +341,18 @@ mod windows_impl {
         }
 
         fn exited(&mut self) -> Result<bool, RuntimeError> {
+            // Unknown is never positive evidence for releasing cleanup ownership.
+            Ok(self.exited_for_edit().unwrap_or(false))
+        }
+
+        fn exited_for_edit(&mut self) -> Result<bool, RuntimeError> {
             let mut code: u32 = 0;
             if unsafe { GetExitCodeProcess(self.handle, &mut code) } == 0 {
-                // Unknown, not exited: the caller must retain ownership.
-                return Ok(false);
+                return Err(RuntimeError::ProcessQuery {
+                    pid: self.pid,
+                    code: last_error(),
+                    detail: "GetExitCodeProcess",
+                });
             }
             Ok(code != STILL_ACTIVE)
         }

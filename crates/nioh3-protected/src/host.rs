@@ -322,18 +322,10 @@ fn try_refresh_runtime_status(
 /// and the read loop has already left, so a line on stderr is the one thing an
 /// operator or broker sees for a process that is still held open by an
 /// unresolved owner.
-fn report_retained(role: Option<Role>, attempts: u32, reason: &str) {
-    match role {
-        Some(role) => eprintln!(
-            "protected {} host: bounded finalization ended after {attempts} attempt(s) with \
-             ownership unresolved; process retained and observable, not exiting: {reason}",
-            role.label()
-        ),
-        None => eprintln!(
-            "protected host: bounded finalization ended after {attempts} attempt(s) with \
-             ownership unresolved; process retained and observable, not exiting: {reason}"
-        ),
-    }
+fn report_retained(role: Option<Role>, attempts: u32, _reason: &str) {
+    // Keep the detailed reason in the authoritative control plane only.
+    let owner = role.map_or("unknown", |role| role.label());
+    eprintln!("[protected-failure] protected {owner} host: bounded finalization ended after {attempts} attempt(s) with ownership unresolved");
 }
 
 /// Publish the retained outcome into the cached control plane.
@@ -382,6 +374,7 @@ fn respond(
                 "result": result,
             });
             if contract.response_valid(&response)
+                && reply_matches_request(role, payload, &response["result"])
                 && crate::contract::title_reply_matches(payload, &response["result"])
             {
                 (response, stop)
@@ -395,6 +388,42 @@ fn respond(
             }
         }
         Err(error) => (error_frame(&request_id, &error), false),
+    }
+}
+
+fn reply_matches_request(role: Role, request: &Value, result: &Value) -> bool {
+    let method = request["method"].as_str().unwrap_or_default();
+    let job = if method == "job.current" {
+        if result["job"].is_null() {
+            return result.get("job").is_some();
+        }
+        &result["job"]
+    } else {
+        result
+    };
+    if let Some(id) = job.get("job_id") {
+        let kind = job["kind"].as_str().unwrap_or_default();
+        return kind.starts_with(role.prefix())
+            && match method {
+                "job.snapshot" | "job.cancel" => id == &request["params"]["job_id"],
+                "job.current" => true,
+                _ => kind == method,
+            };
+    }
+    match method {
+        "runtime.player_resources" => result["player_resources"].is_object(),
+        "runtime.player_status" => {
+            result["player_edit"].is_object()
+                && request["params"]
+                    .get("operation_id")
+                    .is_none_or(|id| id == &result["player_edit"]["operation_id"])
+        }
+        "runtime.player_edit"
+        | "runtime.player_recover"
+        | "job.current"
+        | "job.snapshot"
+        | "job.cancel" => false,
+        _ => true,
     }
 }
 

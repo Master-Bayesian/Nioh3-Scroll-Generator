@@ -1,5 +1,6 @@
 use serde_json::Value;
 use std::{
+    collections::VecDeque,
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Mutex,
@@ -42,7 +43,7 @@ fn rotate(directory: &Path) -> std::io::Result<()> {
 
 fn append_line(directory: &Path, line: &str) -> std::io::Result<()> {
     let path = directory.join("desktop.log");
-    // Check the projected BYTES for every chunk, not once before a whole payload.
+    // Include the LF in the file rotation budget.
     let size = match std::fs::metadata(&path) {
         Ok(m) => m.len(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
@@ -58,51 +59,587 @@ fn append_line(directory: &Path, line: &str) -> std::io::Result<()> {
     file.write_all(line.as_bytes())
 }
 
+const LINE_LIMIT: usize = 299; // Excludes the trailing LF.
+const TIMESTAMP_BYTES: usize = 24;
+
+pub(crate) fn safe_code(error: &str) -> Option<&str> {
+    let code = error.split(':').next()?;
+    matches!(
+        code,
+        "AFFIX_BUSY"
+            | "CONTRACT_MISMATCH"
+            | "FRAME_TOO_LARGE"
+            | "GAME_EXECUTABLE_AMBIGUOUS"
+            | "GAME_EXECUTABLE_INVALID"
+            | "GAME_INSTALL_INSPECTION_FAILED"
+            | "GAME_EXECUTABLE_NOT_FOUND"
+            | "GAME_EXECUTABLE_UNREADABLE"
+            | "GAME_EXECUTABLE_UNSUPPORTED"
+            | "GAME_VERSION_MALFORMED"
+            | "GAME_VERSION_UNAVAILABLE"
+            | "GAME_VERSION_UNREADABLE"
+            | "GAME_VERSION_UNSUPPORTED"
+            | "GAME_VERSION_UNSUPPORTED_PLATFORM"
+            | "INVALID_FRAME_SIZE"
+            | "INVALID_LOADOUT_RESULT"
+            | "INVALID_REQUEST"
+            | "INVALID_ROLE"
+            | "INVALID_TITLE_PROGRESS_RESULT"
+            | "INVALID_WORKER_RESPONSE"
+            | "JOB_OBSERVE_FAILED"
+            | "LOADOUT_AMBIGUOUS"
+            | "LOADOUT_CAPACITY"
+            | "LOADOUT_COVERAGE_INCOMPLETE"
+            | "LOADOUT_EQUIP_INCOMPATIBLE"
+            | "LOADOUT_EQUIP_NO_CHANGES"
+            | "LOADOUT_EXPORT_FAILED"
+            | "LOADOUT_FAILED"
+            | "LOADOUT_FIELD"
+            | "LOADOUT_ITEM_IN_STORAGE"
+            | "LOADOUT_LAYOUT"
+            | "LOADOUT_MISSING_ITEMS"
+            | "LOADOUT_PACKAGE"
+            | "LOADOUT_PRESET_FULL"
+            | "LOADOUT_PRESET_NAME_INVALID"
+            | "LOADOUT_PRESET_OCCUPIED"
+            | "LOADOUT_REFERENCE"
+            | "LOADOUT_REVEAL_FAILED"
+            | "LOADOUT_STALE"
+            | "LOADOUT_UNSUPPORTED"
+            | "OFFLINE_WORKER_CLOSED"
+            | "OPERATION_FAILED"
+            | "OPERATION_REJECTED"
+            | "PC30001_INVALID_DATA"
+            | "PC30001_SOURCE_MISSING"
+            | "PLAYER_RESOURCE_AMBIGUOUS_PROCESS"
+            | "PLAYER_RESOURCE_CHARACTER_UNLOADED"
+            | "PLAYER_RESOURCE_CLAN_CLOCK_UNAVAILABLE"
+            | "PLAYER_RESOURCE_CLAN_MIRROR_MISMATCH"
+            | "PLAYER_RESOURCE_CLAN_RECORD_MISSING"
+            | "PLAYER_RESOURCE_CLAN_TENURE_BLOCKS_RANK"
+            | "PLAYER_RESOURCE_GLORY_DESYNC"
+            | "PLAYER_RESOURCE_INGOT_ABSENT"
+            | "PLAYER_RESOURCE_INGOT_UNAVAILABLE"
+            | "PLAYER_RESOURCE_LAYOUT_UNAVAILABLE"
+            | "PLAYER_RESOURCE_MODULE_UNAVAILABLE"
+            | "PLAYER_RESOURCE_NO_CHANGE"
+            | "PLAYER_RESOURCE_OPEN_DENIED"
+            | "PLAYER_RESOURCE_PROCESS_ABSENT"
+            | "PLAYER_RESOURCE_REFUSED"
+            | "PLAYER_RESOURCE_SNAPSHOT_STALE"
+            | "PLAYER_RESOURCE_UNSUPPORTED"
+            | "PLAYER_RESOURCE_VALUE_OUT_OF_RANGE"
+            | "PRESTIGE_CHARACTER_UNLOADED"
+            | "PRESTIGE_RECOVERY_REQUIRED"
+            | "PRESTIGE_REFUSED"
+            | "PRESTIGE_STALE"
+            | "PRESTIGE_STATE_INVALID"
+            | "PRIVATE_OPERATION_JOB"
+            | "READ_FAILED"
+            | "REQUEST_REJECTED"
+            | "RESET_WORKER_BUSY"
+            | "RESOURCE_MISMATCH"
+            | "RUST_PROTECTED_WORKER_MISSING"
+            | "RUST_WORKER_CHANGED"
+            | "RUST_WORKER_MISSING"
+            | "TITLE_PROGRESS_CANCELLED"
+            | "TITLE_PROGRESS_DISPATCH_UNCERTAIN"
+            | "TITLE_PROGRESS_GATE_UNVERIFIED"
+            | "TITLE_PROGRESS_IDLE_TIMEOUT"
+            | "TITLE_PROGRESS_ID_CONFLICT"
+            | "TITLE_PROGRESS_MODE_BLOCKED"
+            | "TITLE_PROGRESS_NOT_INCREASING"
+            | "TITLE_PROGRESS_OWNER_PENDING"
+            | "TITLE_PROGRESS_READBACK_MISMATCH"
+            | "TITLE_PROGRESS_READ_ONLY"
+            | "TITLE_PROGRESS_RECEIPT_IO"
+            | "TITLE_PROGRESS_RECOVERY_REQUIRED"
+            | "TITLE_PROGRESS_REFUSED"
+            | "TITLE_PROGRESS_REWARD_INVALID"
+            | "TITLE_PROGRESS_STALE"
+            | "TITLE_PROGRESS_TARGET_LIMIT"
+            | "TITLE_PROGRESS_UNAVAILABLE"
+            | "TITLE_PROGRESS_UNSUPPORTED"
+            | "TOO_MANY_REQUESTS"
+            | "UNEXPECTED_RESPONSE_ID"
+            | "UNSUPPORTED_GAME_VERSION"
+            | "VISUAL_ADDON_INVALID"
+            | "VISUAL_ADDON_RELEASE_UNAVAILABLE"
+            | "VISUAL_ADDON_REQUIRED"
+            | "VISUAL_CONFIRM_ADDON"
+            | "VISUAL_CONFIRM_DXGI"
+            | "VISUAL_DOWNLOAD_INVALID"
+            | "VISUAL_FILES_CHANGED"
+            | "VISUAL_FILE_INVALID"
+            | "VISUAL_GAME_DIR_REQUIRED"
+            | "VISUAL_GAME_STATE_UNKNOWN"
+            | "VISUAL_HASH_MISMATCH"
+            | "VISUAL_LOADER_CONFLICT"
+            | "VISUAL_NETWORK_FAILED"
+            | "VISUAL_OTHER_ADDONS_CONSENT"
+            | "VISUAL_RECOVERY_REQUIRED"
+            | "VISUAL_REQUEST_INVALID"
+            | "VISUAL_RESHADE_ARCHIVE_INVALID"
+            | "VISUAL_RESHADE_DOWNLOAD_UNAVAILABLE"
+            | "VISUAL_RESHADE_INVALID"
+            | "VISUAL_RESHADE_REQUIRED"
+            | "VISUAL_RESHADE_STANDARD_UNSUPPORTED"
+            | "VISUAL_SETTINGS_INVALID"
+            | "WORKER_BACKEND_ESCAPES_PACKAGE"
+            | "WORKER_BACKEND_MALFORMED"
+            | "WORKER_BACKEND_MISSING"
+            | "WORKER_BACKEND_RESOURCE_MISSING"
+            | "WORKER_BACKEND_ROLE_BINARY"
+            | "WORKER_BACKEND_ROLE_MISSING"
+            | "WORKER_BACKEND_ROLE_NOT_PACKAGED"
+            | "WORKER_BACKEND_ROOTS_DISAGREE"
+            | "WORKER_BACKEND_SCHEMA_UNSUPPORTED"
+            | "WORKER_BACKEND_UNREADABLE"
+            | "WORKER_BACKEND_UNSUPPORTED"
+            | "WORKER_ERROR"
+            | "WORKER_EXIT_UNKNOWN"
+            | "WORKER_HANDSHAKE_FAILED"
+            | "WORKER_JOB_PENDING"
+            | "WORKER_NOT_SENT"
+            | "WORKER_PIPE_CLOSED"
+            | "WORKER_RECONCILIATION_REQUIRED"
+            | "WORKER_START_FAILED"
+            | "WORKER_TIMEOUT"
+            | "WORKER_UNAVAILABLE"
+    )
+    .then_some(code)
+}
+
+pub(crate) fn safe_reason(text: &str) -> Option<&str> {
+    matches!(
+        text,
+        "signature_mismatch"
+            | "thresholds_mismatch"
+            | "wrapper_mismatch"
+            | "account_pointer_invalid"
+            | "memory_read_failed"
+            | "value_out_of_range"
+            | "mirror_out_of_range"
+            | "glory_mirror_mismatch"
+            | "unknown_current_clan"
+            | "current_clan_mirror_mismatch"
+            | "corrupted_clan_table"
+            | "contribution_overflow"
+            | "state_changed_while_reading"
+            | "held_read_failed"
+            | "held_framing_mismatch"
+            | "held_unrecognized_item_flags"
+            | "storage_read_failed"
+            | "storage_framing_mismatch"
+            | "storage_unrecognized_item_flags"
+            | "sequence_mismatch"
+            | "mirror_mismatch"
+            | "record_missing"
+            | "clock_pointer_invalid"
+            | "clock_changed_while_reading"
+            | "clock_frequency_invalid"
+            | "clock_arithmetic_out_of_bounds"
+            | "clock_platform_unsupported"
+            | "absent"
+            | "blocked"
+            | "unknown"
+    )
+    .then_some(text)
+}
+
+pub(crate) fn safe_state(text: &str) -> Option<&str> {
+    matches!(
+        text,
+        "direct"
+            | "queued"
+            | "running"
+            | "cancel_requested"
+            | "cancelling"
+            | "completed"
+            | "failed"
+            | "cancelled"
+            | "verified"
+            | "rejected"
+            | "uncertain"
+            | "expired"
+            | "partial"
+            | "rejected_before_dispatch"
+            | "not_applied"
+            | "not_admitted"
+            | "pending"
+            | "none"
+            | "unknown"
+            | "committed"
+            | "committed_with_warning"
+            | "not_committed"
+            | "dispatched_unverified"
+            | "prepared"
+            | "recovered"
+            | "released"
+            | "retained"
+            | "accepted"
+            | "unavailable"
+            | "ready"
+    )
+    .then_some(text)
+}
+
+fn safe_modules(text: &str) -> Option<String> {
+    if text == "all" {
+        return Some(text.into());
+    }
+    let mut parts = Vec::new();
+    for token in text.split(',').take(4) {
+        let (name, detail) = token.split_once(':').unwrap_or((token, ""));
+        if !matches!(name, "ingot" | "fragments" | "glory" | "clans") {
+            continue;
+        }
+        let valid = matches!(detail, "" | "ok")
+            || ["ok(", "unavailable("].iter().any(|prefix| {
+                detail
+                    .strip_prefix(*prefix)
+                    .and_then(|s| s.strip_suffix(')'))
+                    .and_then(|s| safe_reason(s.strip_prefix("clock:").unwrap_or(s)))
+                    .is_some()
+            });
+        if valid {
+            parts.push(token);
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(","))
+}
+
+fn contains_account(text: &str) -> bool {
+    text.as_bytes()
+        .windows(17)
+        .any(|v| v.starts_with(b"7656") && v.iter().all(u8::is_ascii_digit))
+}
+
+pub(crate) fn safe_digest(text: &str) -> bool {
+    matches!(text.len(), 40 | 64)
+        && text.bytes().all(|c| c.is_ascii_hexdigit())
+        && !contains_account(text)
+}
+
+fn field(key: &str, value: &str) -> Option<String> {
+    if contains_account(value) || value.chars().any(char::is_control) {
+        return None;
+    }
+    let valid = match key {
+        "role" => matches!(
+            value,
+            "offline_search" | "save" | "runtime" | "search" | "catalog"
+        ),
+        "origin" => matches!(
+            value,
+            "host" | "catalog" | "offline_search" | "save" | "runtime"
+        ),
+        "phase" => matches!(
+            value,
+            "arguments"
+                | "archive_member"
+                | "resource_context"
+                | "binary_identity"
+                | "spawn"
+                | "handshake"
+                | "protocol"
+                | "timeout"
+                | "unknown_exit"
+                | "dispatch"
+                | "observe"
+                | "read"
+                | "write"
+                | "verify"
+                | "cleanup"
+                | "recover"
+                | "unknown"
+                | "prepare"
+                | "scan"
+                | "failed"
+        ),
+        "method" | "kind" => crate::broker::known_method(value),
+        "code" | "error" => return safe_code(value).map(|code| format!("{key}={code}")),
+        "state" => safe_state(value).is_some(),
+        "action" => matches!(
+            value,
+            "inspect"
+                | "live_status"
+                | "quick_install"
+                | "install"
+                | "update"
+                | "uninstall"
+                | "recover"
+                | "save_settings"
+                | "apply_preset"
+        ),
+        "modules" => return safe_modules(value).map(|modules| format!("modules={modules}")),
+        "cache" => matches!(value, "worker" | "bridge"),
+        "backend" => matches!(value, "rust-packaged" | "rust-development"),
+        "sha256" => safe_digest(value),
+        "exit_code" => {
+            value.len() == 10
+                && value.starts_with("0x")
+                && value[2..].bytes().all(|b| b.is_ascii_hexdigit())
+        }
+        "status" => matches!(
+            value,
+            "pending" | "wait_error" | "no_code" | "ok" | "failed" | "deferred"
+        ),
+        "drain" => matches!(value, "pending" | "complete" | "read_error" | "incomplete"),
+        "event" => matches!(
+            value,
+            "[native-failure]"
+                | "[native-receipt-write-error]"
+                | "[protected-failure]"
+                | "NIOH3_STARTUP_V1"
+                | "ownership_unresolved"
+                | "finalization_released_ownership"
+                | "panicked"
+                | "other"
+        ),
+        "channel" => matches!(
+            value,
+            "operations:execute"
+                | "operations:snapshot"
+                | "operations:current"
+                | "operations:cancel"
+                | "review:visual-addon"
+                | "review:export-loadout"
+                | "review:reveal-exported-loadout"
+                | "core:handshake"
+                | "core:catalog"
+                | "support:ready"
+                | "pc30001:catalog"
+                | "core:restart"
+        ),
+        "request" | "elapsed_ms" | "frame_bytes" | "rows" | "bytes" | "sequence" | "count"
+        | "generation" | "dropped_bytes" | "omitted" | "member" | "os_error" | "attempts" => {
+            value.len() <= 20 && value.parse::<u64>().is_ok()
+        }
+        _ => false,
+    };
+    valid.then(|| format!("{key}={value}"))
+}
+
+pub(crate) fn startup_fields(message: &str) -> Option<String> {
+    let mut origin = None;
+    let mut phase = None;
+    let mut details = Vec::new();
+    let mut tokens = message.split_ascii_whitespace();
+    while let Some(token) = tokens.next() {
+        if token == "member" {
+            if let Some(member) = tokens.next().and_then(|n| field("member", n)) {
+                details.push(member);
+            }
+        } else if let Some((key, value)) = token.split_once('=') {
+            match key {
+                "origin" => origin = field(key, value),
+                "phase" => phase = field(key, value),
+                "os_error" => details.extend(field(key, value)),
+                _ => {}
+            }
+        }
+    }
+    let mut fields = vec![origin?, phase?];
+    fields.extend(details);
+    Some(fields.join(" "))
+}
+
+fn unavailable_modules(text: &str) -> Option<String> {
+    let mut entries = Vec::new();
+    for pair in text.split(',').take(4) {
+        let (name, reason) = pair.split_once('=')?;
+        if !matches!(name, "ingot" | "fragments" | "glory" | "clans") {
+            return None;
+        }
+        entries.push(format!("{name}:unavailable({})", safe_reason(reason)?));
+    }
+    Some(format!("modules={}", entries.join(",")))
+}
+
+// Legacy client traces may contain serialized parameters or receipts. Never
+// walk those trees. Only named top-level summary fields cross this boundary.
+fn metadata(message: &str) -> String {
+    let (header, json) = message.find('{').map_or((message, None), |at| {
+        (
+            &message[..at],
+            serde_json::from_str::<Value>(&message[at..]).ok(),
+        )
+    });
+    let mut parts = Vec::new();
+    for token in header.split_ascii_whitespace().take(48) {
+        if matches!(
+            token,
+            "[operation]"
+                | "[operation-job]"
+                | "[automatic-failure]"
+                | "[loadout]"
+                | "start"
+                | "accepted"
+                | "error"
+                | "redacted"
+        ) {
+            parts.push(token.to_owned());
+        } else if let Some((key, value)) = token.split_once('=') {
+            if let Some(token) = field(key, value) {
+                parts.push(token);
+            } else if header.starts_with("[automatic-failure]")
+                && header.contains("PLAYER_RESOURCE_MODULE_UNAVAILABLE:")
+            {
+                parts.extend(unavailable_modules(token));
+            }
+        } else if let Some(code) = safe_code(token) {
+            parts.push(format!("code={code}"));
+        } else if crate::broker::known_method(token) {
+            parts.push(format!("method={token}"));
+        } else if let Some(channel) = field("channel", token.trim_end_matches(':')) {
+            parts.push(channel);
+        }
+    }
+    if let Some(value) = json {
+        for key in [
+            "method",
+            "kind",
+            "channel",
+            "role",
+            "state",
+            "phase",
+            "code",
+            "error",
+            "sequence",
+            "elapsed_ms",
+            "bytes",
+            "count",
+            "rows",
+            "cache",
+            "modules",
+            "omitted",
+        ] {
+            let item = &value[key];
+            if let Some(token) = item
+                .as_str()
+                .and_then(|s| field(key, s))
+                .or_else(|| item.as_u64().and_then(|n| field(key, &n.to_string())))
+            {
+                parts.push(token);
+            }
+        }
+    }
+    if parts.is_empty() {
+        "redacted".into()
+    } else {
+        parts.join(" ")
+    }
+}
+
+/// Preserve complete tokens. Module entries are individually optional, and
+/// the omission count is itself inside the UTF-8 byte budget.
+fn fit_body(body: &str, budget: usize) -> String {
+    if body.len() <= budget {
+        return body.to_owned();
+    }
+    let mut tokens = Vec::new();
+    for token in body.split_ascii_whitespace() {
+        if let Some(modules) = token.strip_prefix("modules=") {
+            for (n, module) in modules.split(',').enumerate() {
+                tokens.push(format!(
+                    "{}{module}",
+                    if n == 0 { " modules=" } else { "," }
+                ));
+            }
+        } else {
+            tokens.push(format!(" {token}"));
+        }
+    }
+    let mut output = String::new();
+    for (i, token) in tokens.iter().enumerate() {
+        let left = tokens.len() - i;
+        let suffix = format!(" omitted={left}");
+        let token = if i == 0 { token.trim_start() } else { token };
+        if output.len() + token.len() + suffix.len() > budget {
+            output.push_str(&suffix);
+            break;
+        }
+        output.push_str(token);
+    }
+    output.trim_start().to_owned()
+}
+
+pub(crate) fn budget(category: &str, body: &str) -> String {
+    fit_body(
+        body,
+        LINE_LIMIT.saturating_sub(TIMESTAMP_BYTES + 4 + category.len()),
+    )
+}
+
+fn project(timestamp: &str, category: &str, message: &str) -> Option<String> {
+    let body = match category {
+        "startup" if message == env!("CARGO_PKG_VERSION") => message.to_owned(),
+        "data-root-warning" | "update-cleanup-deferred" => "status=deferred".into(),
+        "support-reset" | "onefile-runtime" => "status=ok".into(),
+        "shutdown" => "status=pending".into(),
+        "worker-error"
+        | "worker-response"
+        | "worker-request"
+        | "worker-run"
+        | "worker-result"
+        | "client"
+        | "visual-addon"
+        | "worker-backend"
+        | "worker-exit"
+        | "offline_search-stderr"
+        | "save-stderr"
+        | "runtime-stderr" => metadata(message),
+        _ => return None,
+    };
+    let prefix = format!("{timestamp} [{category}] ");
+    let text = fit_body(&body, LINE_LIMIT.saturating_sub(prefix.len()));
+    Some(format!("{prefix}{text}"))
+}
+
+fn reproject(line: &str) -> Option<String> {
+    let (timestamp, record) = line.split_once(" [")?;
+    if timestamp.len() != TIMESTAMP_BYTES
+        || chrono::DateTime::parse_from_rfc3339(timestamp).is_err()
+    {
+        return None;
+    }
+    let (category, message) = record.split_once("] ")?;
+    project(timestamp, category, message)
+}
+
 pub fn log(root: &Path, category: &str, message: &str) {
+    let timestamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let Some(line) = project(&timestamp, category, message) else {
+        return;
+    };
     let Ok(_guard) = LOG_LOCK.lock() else { return };
     let directory = root.join("logs");
     if std::fs::create_dir_all(&directory).is_err() {
         return;
     }
-    let timestamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     if category == "worker-error"
+        || category == "visual-addon" && line.contains("status=failed")
         || message.starts_with("[automatic-failure]")
-        || (category.ends_with("-stderr")
-            && (message.contains("[native-failure]")
-                || message.contains("[native-receipt-write-error]")
-                || message.contains("[protected-failure]")))
+        || category.ends_with("-stderr")
+            && [
+                "[native-failure]",
+                "[native-receipt-write-error]",
+                "[protected-failure]",
+            ]
+            .iter()
+            .any(|tag| line.contains(*tag))
     {
         if let Ok(mut failure) = FIRST_FAILURE.lock() {
             if !failure.iter().any(|(owner, _)| owner == root) {
-                let mut end = message.len().min(16_000);
-                while !message.is_char_boundary(end) {
-                    end -= 1;
-                }
-                // The application uses one root; bound extra roots in test/support hosts.
                 if failure.len() == 4 {
                     failure.remove(0);
                 }
-                failure.push((
-                    root.to_owned(),
-                    format!("{timestamp} [{category}] {}", &message[..end]),
-                ));
+                failure.push((root.to_owned(), line.clone()));
             }
         }
     }
-    let parts = message.chars().count().max(1).div_ceil(8192);
-    let mut chars = message.chars();
-    for index in 0..parts {
-        let text: String = chars.by_ref().take(8192).collect();
-        let suffix = if parts == 1 {
-            String::new()
-        } else {
-            format!(" part={}/{}", index + 1, parts)
-        };
-        let line = format!("{timestamp} [{category}{suffix}] {text}\n");
-        if append_line(&directory, &line).is_err() {
-            return;
-        }
-    }
+    let _ = append_line(&directory, &format!("{line}\n"));
 }
 
 pub fn first_failure(root: &Path) -> Option<String> {
@@ -110,7 +647,7 @@ pub fn first_failure(root: &Path) -> Option<String> {
         value
             .iter()
             .find(|(owner, _)| owner == root)
-            .map(|(_, text)| text.clone())
+            .and_then(|(_, text)| reproject(text))
     })
 }
 
@@ -154,7 +691,22 @@ pub fn support_log_tail(root: &Path, maximum_bytes: usize) -> String {
     let bytes = chunks.concat();
     // A cut may leave TWO or THREE continuation bytes, not just one.
     let skip = bytes.iter().take_while(|b| (**b & 0xC0) == 0x80).count();
-    String::from_utf8_lossy(&bytes[skip..]).into_owned()
+    // Older sessions may contain raw payloads. Discard incomplete records,
+    // unrecognized categories and unstructured continuations on every export.
+    let mut lines = VecDeque::new();
+    let mut size = 0;
+    for line in String::from_utf8_lossy(&bytes[skip..])
+        .lines()
+        .rev()
+        .filter_map(reproject)
+    {
+        size += line.len() + 1;
+        if size > maximum_bytes {
+            break;
+        }
+        lines.push_front(format!("{line}\n"));
+    }
+    lines.into_iter().collect()
 }
 
 /// Retain at most a partial UTF-8 scalar between bounded worker-pipe reads.
@@ -199,12 +751,10 @@ impl Utf8LogDecoder {
     }
 }
 
-/// The latest live-add operations for a feedback file: the record the tool
-/// expected, the one the game built and how each ended. A failed preview
-/// otherwise reaches the developer as one sentence, without the two records
-/// that show what differed.
+/// Feedback reports comparison evidence without copying the operation id,
+/// raw game records, addresses or unstructured errors from recovery receipts.
 pub fn live_add_digest(root: &Path, newest: usize) -> Value {
-    const FIELDS: [&str; 14] = [
+    const FIELDS: [&str; 9] = [
         "expected_record_hex",
         "source_hex",
         "record_review",
@@ -214,11 +764,6 @@ pub fn live_add_digest(root: &Path, newest: usize) -> Value {
         "business_outcome",
         "state",
         "error",
-        "reason",
-        "cleanup_error",
-        "profile_id",
-        "candidate_id",
-        "seed",
     ];
     let Ok(entries) = std::fs::read_dir(root.join("live-add")) else {
         return Value::Null;
@@ -235,7 +780,7 @@ pub fn live_add_digest(root: &Path, newest: usize) -> Value {
         .collect();
     operations.sort_by_key(|operation| std::cmp::Reverse(operation.0));
     let mut digest = serde_json::Map::new();
-    for (_, path) in operations.into_iter().take(newest) {
+    for (index, (_, path)) in operations.into_iter().take(newest).enumerate() {
         let mut files = serde_json::Map::new();
         let name = path
             .file_name()
@@ -262,13 +807,31 @@ pub fn live_add_digest(root: &Path, newest: usize) -> Value {
             for scope in [&value, &value["plan"], &value["receipt"]] {
                 for field in FIELDS {
                     if let Some(found) = scope.get(field).filter(|found| !found.is_null()) {
-                        picked.entry(field).or_insert_with(|| found.clone());
+                        if field.ends_with("_hex") {
+                            if let Some(text) = found.as_str().filter(|s| {
+                                s.len().is_multiple_of(2)
+                                    && s.bytes().all(|b| b.is_ascii_hexdigit())
+                            }) {
+                                use sha2::{Digest, Sha256};
+                                let hash = format!("{:x}", Sha256::digest(text.as_bytes()));
+                                picked.entry(field).or_insert_with(|| serde_json::json!({
+                                    "bytes":text.len()/2, "hexSha256":safe_digest(&hash).then_some(hash)
+                                }));
+                            }
+                        } else if let Some(text) = found.as_str() {
+                            let detail = match field {
+                                "error" => safe_code(text).unwrap_or("unknown"),
+                                "record_review" if matches!(text, "match" | "mismatch") => text,
+                                _ => safe_state(text).unwrap_or("unknown"),
+                            };
+                            picked.entry(field).or_insert_with(|| Value::from(detail));
+                        }
                     }
                 }
             }
             files.insert(label.into(), Value::Object(picked));
         }
-        digest.insert(name, Value::Object(files));
+        digest.insert(format!("recent-{}", index + 1), Value::Object(files));
     }
     Value::Object(digest)
 }

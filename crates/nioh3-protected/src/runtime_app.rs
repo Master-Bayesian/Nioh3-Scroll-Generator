@@ -1536,33 +1536,6 @@ mod imp {
             )
         }
 
-        fn map_player_resource_runtime_error(error: nioh3_runtime::RuntimeError) -> HostError {
-            use nioh3_runtime::error::PlayerResourceError;
-            use nioh3_runtime::RuntimeError;
-            if let RuntimeError::PlayerResource(pr) = error {
-                return HostError::coded(pr.code(), pr.to_string());
-            }
-            if matches!(error, RuntimeError::ProcessAbsent { .. }) {
-                return HostError::coded(
-                    PlayerResourceError::ProcessAbsent.code(),
-                    error.to_string(),
-                );
-            }
-            if matches!(error, RuntimeError::AmbiguousProcess { .. }) {
-                return HostError::coded(
-                    PlayerResourceError::AmbiguousProcess.code(),
-                    error.to_string(),
-                );
-            }
-            if matches!(
-                error,
-                RuntimeError::OpenProcess { .. } | RuntimeError::ModuleSnapshot { .. }
-            ) {
-                return HostError::coded(PlayerResourceError::OpenDenied.code(), error.to_string());
-            }
-            HostError::from_runtime(error)
-        }
-
         fn parse_player_resource_modules(
             params: &Value,
         ) -> Result<Vec<nioh3_runtime::player_resources::ResourceModule>, HostError> {
@@ -1597,23 +1570,29 @@ mod imp {
             ),
             HostError,
         > {
-            let identity = crate::compatibility::running_identity_raw()
-                .map_err(Self::map_player_resource_runtime_error)?;
+            let identity = crate::compatibility::running_player_identity()?;
             let build = identity.player_build().ok_or_else(|| {
                 HostError::coded(
                     "PLAYER_RESOURCE_UNSUPPORTED",
-                    "Player resources require verified PC 2.0.2.0, PC 3.0.2.0, or PC 3.1.1.0",
+                    "Unsupported player resource build",
                 )
             })?;
+            let process = Self::open_player_reader_for(&identity)?;
+            Ok((identity, build, process))
+        }
+
+        fn open_player_reader_for(
+            identity: &crate::compatibility::ExecutableIdentity,
+        ) -> Result<nioh3_runtime::ReadOnlyProcess, HostError> {
             let process = nioh3_runtime::ReadOnlyProcess::open(
                 identity.pid,
                 nioh3_runtime::GAME_MODULE_NAME,
                 Some(identity.creation_filetime),
             )
-            .map_err(Self::map_player_resource_runtime_error)?;
+            .map_err(HostError::from_player_runtime)?;
             if !process
                 .image_path()
-                .map_err(Self::map_player_resource_runtime_error)?
+                .map_err(HostError::from_player_runtime)?
                 .eq_ignore_ascii_case(&identity.path)
             {
                 return Err(HostError::coded(
@@ -1621,7 +1600,7 @@ mod imp {
                     "The running game executable changed before inspection",
                 ));
             }
-            Ok((identity, build, process))
+            Ok(process)
         }
 
         fn player_resources_read_modules(
@@ -1631,47 +1610,67 @@ mod imp {
             let (_identity, build, process) = self.open_player_resource_reader()?;
             let memory = nioh3_runtime::inventory::ProcessInventoryMemory::new(&process);
             nioh3_runtime::player_resources::snapshot_modules(&memory, build, modules)
-                .map_err(Self::map_player_resource_runtime_error)
+                .map_err(HostError::from_player_runtime)
         }
 
         fn player_resources_read_module(
             &self,
             module: nioh3_runtime::player_resources::ResourceModule,
+            selector: Option<u32>,
+            approved: Option<&crate::compatibility::ExecutableIdentity>,
         ) -> Result<nioh3_runtime::player_resources::ModuleSnapshot, HostError> {
-            let (_identity, build, process) = self.open_player_resource_reader()?;
+            let (identity, build, process) = self.open_player_resource_reader()?;
+            if approved.is_some_and(|original| *original != identity) {
+                return Err(HostError::coded(
+                    "PLAYER_RESOURCE_SNAPSHOT_STALE",
+                    "The reviewed process changed",
+                ));
+            }
             let memory = nioh3_runtime::inventory::ProcessInventoryMemory::new(&process);
-            nioh3_runtime::player_resources::read_module(&memory, build, module)
-                .map_err(Self::map_player_resource_runtime_error)
+            match selector {
+                Some(clan) => {
+                    nioh3_runtime::player_resources::read_for_edit(&memory, build, module, clan)
+                }
+                None => {
+                    nioh3_runtime::player_resources::read_previous_module(&memory, build, module)
+                }
+            }
+            .map_err(HostError::from_player_runtime)
         }
 
         fn player_resources_read_legacy_id(&self) -> Result<Option<(u32, u64, String)>, HostError> {
             let (_identity, build, process) = self.open_player_resource_reader()?;
             let memory = nioh3_runtime::inventory::ProcessInventoryMemory::new(&process);
             nioh3_runtime::player_resources::legacy_snapshot_id(&memory, build)
-                .map_err(Self::map_player_resource_runtime_error)
+                .map_err(HostError::from_player_runtime)
         }
 
         fn player_resources_edit(&mut self, params: &Value) -> Result<Value, HostError> {
             if let Some(r) = crate::player_resources::replay(&self.state_root, params)? {
                 return Ok(r);
             }
-            self.admit_runtime_feature("live_player_resources")?;
+            let approved = crate::compatibility::running_player_identity()?;
+            self.compatibility
+                .require_feature(&approved, "live_player_resources")?;
             if !self.safe_to_shutdown()? {
-                return Err(HostError::rejected(
+                return Err(HostError::coded(
+                    "PLAYER_RESOURCE_REFUSED",
                     "Finish the active runtime operation before editing player resources",
                 ));
             }
             crate::player_resources::execute(
                 &self.state_root,
                 params,
-                |module| self.player_resources_read_module(module),
+                |module, selector| {
+                    self.player_resources_read_module(module, selector, Some(&approved))
+                },
                 |before, field, clan, value| {
                     use nioh3_runtime::character::LiveEditOutcome;
                     use nioh3_runtime::mutation::memory::{TargetProcess, WindowsProcess};
                     let opened = (|| {
-                        let identity = crate::compatibility::running_identity_raw()
-                            .map_err(Self::map_player_resource_runtime_error)?;
-                        if identity.player_build() != Some(before.build())
+                        let identity = crate::compatibility::running_player_identity()?;
+                        if identity != approved
+                            || identity.player_build() != Some(before.build())
                             || identity.pid != before.pid()
                             || identity.creation_filetime != before.birth()
                         {
@@ -1680,9 +1679,9 @@ mod imp {
                                 "The reviewed process changed",
                             ));
                         }
-                        let process = Self::open_identity_reader(&identity)?;
+                        let process = Self::open_player_reader_for(&identity)?;
                         let writer = WindowsProcess::open_field_write(before.pid())
-                            .map_err(Self::map_player_resource_runtime_error)?;
+                            .map_err(HostError::from_player_runtime)?;
                         Ok((process, writer))
                     })();
                     let (process, mut writer) = match opened {
@@ -1697,9 +1696,8 @@ mod imp {
                             return LiveEditOutcome::Rejected(detail);
                         }
                     };
-                    let memory = nioh3_runtime::inventory::ProcessInventoryMemory::new(&process);
                     let result = nioh3_runtime::player_resources::apply_module(
-                        &memory,
+                        &process,
                         &mut writer,
                         before,
                         field,
@@ -1711,16 +1709,21 @@ mod imp {
                 },
             )
         }
-        fn player_resources_recover(&self, params: &Value) -> Result<Value, HostError> {
+        fn player_resources_recover(&mut self, params: &Value) -> Result<Value, HostError> {
+            // The serialized runtime job owns this transition. Until all
+            // retained owners retire, a missing receipt remains nonterminal.
+            if !self.safe_to_shutdown()? {
+                return crate::player_resources::status(&self.state_root, params);
+            }
             crate::player_resources::recover(
                 &self.state_root,
                 params,
-                |module| self.player_resources_read_module(module),
+                |module, selector| self.player_resources_read_module(module, selector, None),
                 || self.player_resources_read_legacy_id(),
                 |pid, birth| {
                     nioh3_runtime::process_creation_filetime(pid)
                         .map(|actual| actual != Some(birth))
-                        .map_err(Self::map_player_resource_runtime_error)
+                        .map_err(HostError::from_player_runtime)
                 },
             )
         }

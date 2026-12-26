@@ -25,6 +25,45 @@ pub struct Manifest {
     pub files: Vec<FileEntry>,
     pub git: Option<SourceIdentity>,
 }
+/// Keep filenames and OS error text out of support reports.
+pub(crate) fn diagnostic(root: &Path) -> serde_json::Value {
+    use serde_json::json;
+    match verify(root) {
+        Ok(manifest) => {
+            let commit = manifest
+                .git
+                .as_ref()
+                .map(|g| g.commit.as_str())
+                .filter(|text| crate::storage::safe_digest(text));
+            let version = manifest
+                .version
+                .split('.')
+                .map(str::parse::<u16>)
+                .collect::<Result<Vec<_>, _>>()
+                .ok()
+                .filter(|parts| parts.len() == 3)
+                .map(|parts| format!("{}.{}.{}", parts[0], parts[1], parts[2]));
+            let digest = hash_file(&root.join("build-manifest.json"))
+                .ok()
+                .filter(|text| crate::storage::safe_digest(text));
+            json!({"ok":true,"version":version,"fileCount":manifest.files.len(),"signed":false,
+                "sourceCommit":commit,"sourceDirty":manifest.git.as_ref().map(|g|g.dirty),"manifestSha256":digest})
+        }
+        Err(error) => {
+            let code = error.split(':').next().unwrap_or("");
+            let reason = match code {
+                "PACKAGE_MANIFEST_TOO_LARGE"
+                | "PACKAGE_MANIFEST_INVALID"
+                | "PACKAGE_PATH_INVALID"
+                | "PACKAGE_FILE_MISMATCH"
+                | "PACKAGE_FILE_UNLISTED" => code,
+                _ => "PACKAGE_VERIFICATION_FAILED",
+            };
+            json!({"ok":false,"error":reason})
+        }
+    }
+}
+
 pub fn hash_file(path: &Path) -> Result<String, String> {
     let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut digest = Sha256::new();

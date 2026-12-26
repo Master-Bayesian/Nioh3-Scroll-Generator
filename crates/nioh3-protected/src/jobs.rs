@@ -397,3 +397,68 @@ fn uuid_salt() -> String {
     let address = &now as *const u128 as usize;
     format!("{address:032x}{now:032x}")
 }
+
+#[cfg(test)]
+#[test]
+#[allow(clippy::unwrap_used)]
+fn player_identity_failures_keep_their_cause_through_the_job_boundary() {
+    use nioh3_runtime::RuntimeError;
+    for (error, expected) in [
+        (
+            RuntimeError::ProcessGone { pid: 42 },
+            "PLAYER_RESOURCE_PROCESS_ABSENT",
+        ),
+        (
+            RuntimeError::ProcessInstanceChanged { pid: 42 },
+            "PLAYER_RESOURCE_SNAPSHOT_STALE",
+        ),
+        (
+            RuntimeError::OpenProcess { pid: 42, code: 5 },
+            "PLAYER_RESOURCE_OPEN_DENIED",
+        ),
+        (
+            RuntimeError::ModuleSnapshot { pid: 42, code: 5 },
+            "PLAYER_RESOURCE_OPEN_DENIED",
+        ),
+        (
+            RuntimeError::ModuleSnapshot { pid: 42, code: 24 },
+            "PLAYER_RESOURCE_LAYOUT_UNAVAILABLE",
+        ),
+        (
+            RuntimeError::OpenProcess { pid: 42, code: 24 },
+            "PLAYER_RESOURCE_REFUSED",
+        ),
+        (
+            RuntimeError::OpenProcess { pid: 42, code: 50 },
+            "PLAYER_RESOURCE_REFUSED",
+        ),
+        (
+            RuntimeError::ModuleSnapshot { pid: 42, code: 299 },
+            "PLAYER_RESOURCE_REFUSED",
+        ),
+        (
+            RuntimeError::ProcessQuery {
+                pid: 42,
+                code: 299,
+                detail: "GetExitCodeProcess",
+            },
+            "PLAYER_RESOURCE_REFUSED",
+        ),
+        (
+            RuntimeError::QueryImageName { pid: 42, code: 5 },
+            "PLAYER_RESOURCE_OPEN_DENIED",
+        ),
+    ] {
+        let jobs = ProtectedJobs::new();
+        let failure = HostError::from_player_runtime(error);
+        assert_eq!(failure.inline_code(), expected);
+        let start = jobs
+            .start("runtime.player_edit", false, move |_| Err(failure))
+            .unwrap();
+        jobs.join();
+        let job = jobs.snapshot(start["job_id"].as_str().unwrap()).unwrap();
+        assert_eq!(job["state"], "failed");
+        assert!(job["result"].is_null());
+        assert_eq!(job["error"]["code"], expected);
+    }
+}

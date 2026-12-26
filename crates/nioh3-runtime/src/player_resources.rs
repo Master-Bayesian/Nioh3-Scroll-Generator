@@ -402,6 +402,22 @@ impl ResourceModule {
         }
     }
 
+    pub const fn max_value(self) -> u64 {
+        match self {
+            Self::Ingot => INGOT_MAX,
+            Self::Fragments => FRAGMENTS_MAX,
+            Self::Glory => GLORY_MAX,
+            Self::Clans => THRESHOLDS.len() as u64 - 1,
+        }
+    }
+
+    pub const fn valid_selector(self, clan: u32) -> bool {
+        match self {
+            Self::Clans => clan > 0 && clan <= 50,
+            Self::Ingot | Self::Fragments | Self::Glory => clan == 0,
+        }
+    }
+
     pub fn for_field(field: &str) -> Option<Self> {
         match field {
             "ingot" => Some(Self::Ingot),
@@ -616,6 +632,14 @@ fn check_wrapper(
 
 fn locate_player_roots(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Roots, RuntimeError> {
     locate_roots(m, build.character_layout()).map_err(|err| {
+        if matches!(
+            err,
+            RuntimeError::ProcessGone { .. }
+                | RuntimeError::ProcessInstanceChanged { .. }
+                | RuntimeError::ProcessQuery { .. }
+        ) {
+            return RuntimeError::PlayerResource(PlayerResourceError::from_runtime(err));
+        }
         if let RuntimeError::InventoryChain { detail } = &err {
             if detail.contains("no character is loaded") {
                 return RuntimeError::PlayerResource(PlayerResourceError::CharacterUnloaded);
@@ -647,8 +671,12 @@ pub fn tenure_credit(now: u64, joined: u64) -> Result<u64, RuntimeError> {
     })
 }
 
-/// Exact parity with PC 3.1.1.0 `0x346238` (10 MHz fast path) and `0x1B62CBA`
-/// (general positive QPC frequency fallback).
+/// PC 3.1.1.0: 0x346238 (10 MHz) and 0x1B62CBA (general QPC).
+/// Exact parity requires a positive frequency, a nonnegative counter, and signed
+/// 64-bit native products, summed nanoseconds and delta. In particular, the cold
+/// path uses a low-word signed multiply before division. Reject an overflowing
+/// remainder product even when the wide quotient alone would look plausible.
+/// Compute in i128 and never authorize an edit from wrapped or negative time.
 pub fn compute_clock_seconds(
     counter: i64,
     frequency: i64,
@@ -666,10 +694,14 @@ pub fn compute_clock_seconds(
     } else {
         let q = i128::from(counter) / i128::from(frequency);
         let r = i128::from(counter) % i128::from(frequency);
-        q * 1_000_000_000 + (r * 1_000_000_000) / i128::from(frequency)
+        let product = r * 1_000_000_000;
+        if product > i128::from(i64::MAX) {
+            return Err(ClockUnavailableReason::ClockArithmeticOutOfBounds);
+        }
+        q * 1_000_000_000 + product / i128::from(frequency)
     };
     let delta_ns = qpc_ns - i128::from(anchor);
-    if i64::try_from(delta_ns).is_err() {
+    if qpc_ns > i128::from(i64::MAX) || i64::try_from(delta_ns).is_err() {
         return Err(ClockUnavailableReason::ClockArithmeticOutOfBounds);
     }
     let seconds = delta_ns / 1_000_000_000 + i128::from(base);
@@ -823,13 +855,15 @@ pub struct IngotSnapshot {
     pub ingot_owned: bool,
     pub ingot_ownership_state: IngotOwnershipState,
     pub ingot_ownership_reason: Option<IngotOwnershipReason>,
+    manager: u64,
+    data: u64,
 }
 
 impl IngotSnapshot {
     pub fn id(&self) -> String {
         format!(
             "{:x}",
-            Sha256::digest(format!("nioh3-player-module-v2:ingot:{self:?}"))
+            Sha256::digest(format!("nioh3-player-module-v3:ingot:{self:?}"))
         )
     }
 
@@ -1028,11 +1062,49 @@ pub struct ClansSnapshot {
 }
 
 impl ClansSnapshot {
-    pub fn id(&self) -> String {
+    fn without_clock(&self) -> Self {
+        let mut table = self.clone();
+        table.joined = 0;
+        table.clock_reason = None;
+        if let Some(row) = table
+            .clans
+            .iter_mut()
+            .find(|row| row.id == self.current_clan_id)
+        {
+            row.tenure = None;
+            row.editable = false;
+            row.read_only_reason = Some(ClanRowReadOnlyReason::TenureClockUnavailable);
+            table.current_clan_state = CurrentClanState::TenureClockUnavailable;
+        }
+        table
+    }
+
+    fn table_id(&self) -> String {
+        format!(
+            "{:x}",
+            Sha256::digest(format!("nioh3-clan-table-v3:{:?}", self.without_clock()))
+        )
+    }
+
+    fn v2_id(&self) -> String {
         format!(
             "{:x}",
             Sha256::digest(format!("nioh3-player-module-v2:clans:{self:?}"))
         )
+    }
+
+    /// One opaque 64-hex token serves all rows. The first 128 bits commit to
+    /// the original clock-bearing review. Bind that stamp and the complete
+    /// membership/table projection into the other 128 bits. A non-current
+    /// row can verify the whole token without sampling the current clock.
+    /// Current rows also recompute the stamp. Receipts use full scoped hashes.
+    fn bind_review(&self, stamp: &str) -> String {
+        let binding = Sha256::digest(format!("nioh3-clan-review-v3:{}:{stamp}", self.table_id()));
+        format!("{stamp}{}", &format!("{binding:x}")[..32])
+    }
+
+    pub fn id(&self) -> String {
+        self.bind_review(&self.v2_id()[..32])
     }
 
     pub fn json_module(&self) -> Value {
@@ -1054,7 +1126,8 @@ impl ClansSnapshot {
     }
 
     pub fn plan(&self, clan: u32, value: u64) -> Result<(Self, Vec<Patch>), RuntimeError> {
-        if clan == 0 || clan > 50 || value >= 10 {
+        if !ResourceModule::Clans.valid_selector(clan) || value > ResourceModule::Clans.max_value()
+        {
             return Err(RuntimeError::PlayerResource(
                 PlayerResourceError::ValueOutOfRange,
             ));
@@ -1164,6 +1237,64 @@ impl ModuleSnapshot {
             Self::Glory(s) => s.id(),
             Self::Clans(s) => s.id(),
         }
+    }
+
+    pub fn matches_review(&self, clan: u32, reviewed: &str) -> bool {
+        if let Self::Clans(s) = self {
+            if clan != s.current_clan_id {
+                return reviewed.len() == 64
+                    && reviewed
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                    && reviewed == s.bind_review(&reviewed[..32]);
+            }
+        }
+        reviewed == self.id()
+    }
+
+    pub fn receipt_id(&self, clan: u32) -> String {
+        match self {
+            Self::Clans(s) if clan != s.current_clan_id => s.table_id(),
+            Self::Clans(s) => s.v2_id(),
+            Self::Ingot(_) | Self::Fragments(_) | Self::Glory(_) => self.id(),
+        }
+    }
+
+    /// The v0.8.26 ingot digest predates the manager and data fields. It is
+    /// usable only when reconciling an old receipt, never to review a new edit.
+    pub fn previous_receipt_id(&self) -> String {
+        match self {
+            Self::Ingot(s) => {
+                // Spell out the historical field order so future additions
+                // to IngotSnapshot cannot silently change old receipt IDs.
+                let original = format!(
+                    "nioh3-player-module-v2:ingot:IngotSnapshot {{ pid: {}, birth: {}, build: {:?}, \
+                     owner: {}, wrapper: {}, value: {}, ingot_owned: {}, ingot_ownership_state: {:?}, \
+                     ingot_ownership_reason: {:?} }}",
+                    s.pid,
+                    s.birth,
+                    s.build,
+                    s.owner,
+                    s.wrapper,
+                    s.value,
+                    s.ingot_owned,
+                    s.ingot_ownership_state,
+                    s.ingot_ownership_reason
+                );
+                format!("{:x}", Sha256::digest(original))
+            }
+            Self::Clans(s) => s.v2_id(),
+            Self::Fragments(_) | Self::Glory(_) => self.id(),
+        }
+    }
+
+    fn focused(&self, clan: u32) -> Self {
+        if let Self::Clans(s) = self {
+            if clan != s.current_clan_id {
+                return Self::Clans(s.without_clock());
+            }
+        }
+        self.clone()
     }
 
     pub fn plan(
@@ -1439,6 +1570,11 @@ fn once_ingot(
         ingot_owned,
         ingot_ownership_state,
         ingot_ownership_reason,
+        manager: u64_mod(
+            m,
+            m.module_base() + build.character_layout().inventory_pointer_rva,
+        )?,
+        data: roots.data,
     })
 }
 
@@ -1514,11 +1650,19 @@ fn once_glory(
     })
 }
 
+#[derive(Clone, Copy, Debug)]
+enum ClanRead {
+    Review,
+    Edit(u32),
+    Legacy,
+}
+
 fn once_clans(
     m: &dyn InventoryMemory,
     build: PlayerBuild,
     roots: Roots,
     clock_source: ClockSource,
+    projection: ClanRead,
 ) -> Result<ClansSnapshot, PlayerResourceModuleReason> {
     let offsets = PlayerOffsets::for_build(build);
     check_sites(m, offsets.clans_sites)?;
@@ -1542,7 +1686,6 @@ fn once_clans(
     if player_clan != current_clan {
         return Err(PlayerResourceModuleReason::CurrentClanMirrorMismatch);
     }
-    let joined = u64_mod(m, account + 0x21280)?;
 
     let mut raw_slots: Vec<(u32, u64, u64)> = Vec::new();
     for i in 0..60 {
@@ -1560,15 +1703,29 @@ fn once_clans(
 
     let has_current_slot =
         current_clan != 0 && raw_slots.iter().any(|(id, _, _)| *id == current_clan);
+    let skip_clock = matches!(projection, ClanRead::Edit(id) if id != current_clan);
+    // Only the old full-snapshot digest includes the join field without a current row.
+    let mut joined = if !has_current_slot && matches!(projection, ClanRead::Legacy) {
+        u64_mod(m, account + 0x21280)?
+    } else {
+        0
+    };
     let (current_clan_state, clock_reason, current_tenure) = if current_clan == 0 {
         (CurrentClanState::Unaffiliated, None, None)
     } else if !has_current_slot {
-        // Native 0x2493878 joins/switches a clan without allocating a 0x21380 slot.
-        // Do not call clock(); return valid Rank-0 state with other existing clans editable.
         (CurrentClanState::RecordMissing, None, None)
+    } else if skip_clock {
+        (CurrentClanState::TenureClockUnavailable, None, None)
     } else {
-        check_sites(m, offsets.clock_sites)?;
-        match clock_source.resolve(m, &offsets) {
+        // Clock-only faults must never take the account table offline.
+        let sample = (|| {
+            check_sites(m, offsets.clock_sites)
+                .map_err(|_| ClockUnavailableReason::ClockPointerInvalid)?;
+            joined = u64_mod(m, account + 0x21280)
+                .map_err(|_| ClockUnavailableReason::ClockPointerInvalid)?;
+            clock_source.resolve(m, &offsets)
+        })();
+        match sample {
             Ok(now) => {
                 let tenure = tenure_credit(now, joined)
                     .map_err(|_| PlayerResourceModuleReason::ContributionOverflow)?;
@@ -1633,68 +1790,136 @@ fn once_clans(
     })
 }
 
-fn double_read<T: PartialEq>(
-    m: &dyn InventoryMemory,
-    expected_birth: u64,
-    mut read_once: impl FnMut() -> Result<T, PlayerResourceModuleReason>,
-) -> Result<T, PlayerResourceModuleReason> {
-    let first = read_once()?;
-    let second = read_once()?;
-    let rechecked_birth = m
-        .recheck_creation_filetime()
-        .map_err(|_| PlayerResourceModuleReason::StateChangedWhileReading)?;
-    if first != second || rechecked_birth != expected_birth {
-        return Err(PlayerResourceModuleReason::StateChangedWhileReading);
+fn stable<T: PartialEq>(first: T, second: T) -> Option<T> {
+    (first == second).then_some(first)
+}
+
+fn stable_clans(first: ClansSnapshot, second: ClansSnapshot) -> Option<ClansSnapshot> {
+    if first == second {
+        return Some(first);
     }
-    Ok(first)
+    // A clock transition blocks only the current row, including during review.
+    let mut table = first.without_clock();
+    if table != second.without_clock() {
+        return None;
+    }
+    table.clock_reason = Some(ClockUnavailableReason::ClockChangedWhileReading);
+    Some(table)
+}
+
+fn double_read<T>(
+    m: &dyn InventoryMemory,
+    build: PlayerBuild,
+    module: ResourceModule,
+    read_once: impl Fn(Roots) -> Result<T, PlayerResourceModuleReason>,
+    reconcile: fn(T, T) -> Option<T>,
+) -> Result<ModuleReadState<T>, RuntimeError> {
+    let identity = m.process();
+    let first_roots = locate_player_roots(m, build)?;
+    let first = match read_once(first_roots) {
+        Ok(value) => value,
+        Err(reason) => return Ok(ModuleReadState::Unavailable(reason)),
+    };
+    let unchanged = |roots: Roots| {
+        roots.player == first_roots.player
+            && (module != ResourceModule::Ingot || roots == first_roots)
+    };
+    let changed =
+        || ModuleReadState::Unavailable(PlayerResourceModuleReason::StateChangedWhileReading);
+    let second_roots = locate_player_roots(m, build)?;
+    if !unchanged(second_roots) {
+        return Ok(changed());
+    }
+    let second = match read_once(second_roots) {
+        Ok(value) => value,
+        Err(reason) => return Ok(ModuleReadState::Unavailable(reason)),
+    };
+    if !unchanged(locate_player_roots(m, build)?) {
+        return Ok(changed());
+    }
+    let birth = m
+        .recheck_creation_filetime()
+        .map_err(|e| RuntimeError::PlayerResource(PlayerResourceError::from_runtime(e)))?;
+    if m.process().pid != identity.pid || birth != identity.creation_filetime {
+        return Err(RuntimeError::PlayerResource(
+            PlayerResourceError::SnapshotStale,
+        ));
+    }
+    Ok(reconcile(first, second).map_or_else(changed, ModuleReadState::Available))
+}
+
+fn required<T>(state: ModuleReadState<T>, module: ResourceModule) -> Result<T, RuntimeError> {
+    match state {
+        ModuleReadState::Available(s) => Ok(s),
+        ModuleReadState::Unavailable(reason) => Err(reason.into_error(module)),
+        ModuleReadState::NotRequested => Err(RuntimeError::PlayerResource(
+            PlayerResourceError::SnapshotStale,
+        )),
+    }
 }
 
 pub fn read_ingot(
     m: &dyn InventoryMemory,
     build: PlayerBuild,
 ) -> Result<IngotSnapshot, RuntimeError> {
-    let roots = locate_player_roots(m, build)?;
-    let birth = m.process().creation_filetime;
-    double_read(m, birth, || once_ingot(m, build, roots))
-        .map_err(|r| r.into_error(ResourceModule::Ingot))
+    required(
+        double_read(
+            m,
+            build,
+            ResourceModule::Ingot,
+            |r| once_ingot(m, build, r),
+            stable,
+        )?,
+        ResourceModule::Ingot,
+    )
 }
 
 pub fn read_fragments(
     m: &dyn InventoryMemory,
     build: PlayerBuild,
 ) -> Result<FragmentsSnapshot, RuntimeError> {
-    let roots = locate_player_roots(m, build)?;
-    let birth = m.process().creation_filetime;
-    double_read(m, birth, || once_fragments(m, build, roots))
-        .map_err(|r| r.into_error(ResourceModule::Fragments))
+    required(
+        double_read(
+            m,
+            build,
+            ResourceModule::Fragments,
+            |r| once_fragments(m, build, r),
+            stable,
+        )?,
+        ResourceModule::Fragments,
+    )
 }
 
 pub fn read_glory(
     m: &dyn InventoryMemory,
     build: PlayerBuild,
 ) -> Result<GlorySnapshot, RuntimeError> {
-    let roots = locate_player_roots(m, build)?;
-    let birth = m.process().creation_filetime;
-    double_read(m, birth, || once_glory(m, build, roots))
-        .map_err(|r| r.into_error(ResourceModule::Glory))
+    required(
+        double_read(
+            m,
+            build,
+            ResourceModule::Glory,
+            |r| once_glory(m, build, r),
+            stable,
+        )?,
+        ResourceModule::Glory,
+    )
 }
 
 pub fn read_clans(
     m: &dyn InventoryMemory,
     build: PlayerBuild,
 ) -> Result<ClansSnapshot, RuntimeError> {
-    read_clans_with_clock(m, build, ClockSource::Live)
-}
-
-fn read_clans_with_clock(
-    m: &dyn InventoryMemory,
-    build: PlayerBuild,
-    clock_source: ClockSource,
-) -> Result<ClansSnapshot, RuntimeError> {
-    let roots = locate_player_roots(m, build)?;
-    let birth = m.process().creation_filetime;
-    double_read(m, birth, || once_clans(m, build, roots, clock_source))
-        .map_err(|r| r.into_error(ResourceModule::Clans))
+    required(
+        double_read(
+            m,
+            build,
+            ResourceModule::Clans,
+            |r| once_clans(m, build, r, ClockSource::Live, ClanRead::Review),
+            stable_clans,
+        )?,
+        ResourceModule::Clans,
+    )
 }
 
 fn read_module_with_clock(
@@ -1702,14 +1927,23 @@ fn read_module_with_clock(
     build: PlayerBuild,
     module: ResourceModule,
     clock_source: ClockSource,
+    projection: ClanRead,
 ) -> Result<ModuleSnapshot, RuntimeError> {
     match module {
         ResourceModule::Ingot => read_ingot(m, build).map(ModuleSnapshot::Ingot),
         ResourceModule::Fragments => read_fragments(m, build).map(ModuleSnapshot::Fragments),
         ResourceModule::Glory => read_glory(m, build).map(ModuleSnapshot::Glory),
-        ResourceModule::Clans => {
-            read_clans_with_clock(m, build, clock_source).map(ModuleSnapshot::Clans)
-        }
+        ResourceModule::Clans => required(
+            double_read(
+                m,
+                build,
+                module,
+                |r| once_clans(m, build, r, clock_source, projection),
+                stable_clans,
+            )?,
+            module,
+        )
+        .map(ModuleSnapshot::Clans),
     }
 }
 
@@ -1718,7 +1952,26 @@ pub fn read_module(
     build: PlayerBuild,
     module: ResourceModule,
 ) -> Result<ModuleSnapshot, RuntimeError> {
-    read_module_with_clock(m, build, module, ClockSource::Live)
+    read_module_with_clock(m, build, module, ClockSource::Live, ClanRead::Review)
+}
+
+/// v0.8.26 persisted the complete clan projection, including the joined
+/// timestamp even without a current row. Only old receipts use that view.
+pub fn read_previous_module(
+    m: &dyn InventoryMemory,
+    build: PlayerBuild,
+    module: ResourceModule,
+) -> Result<ModuleSnapshot, RuntimeError> {
+    read_module_with_clock(m, build, module, ClockSource::Live, ClanRead::Legacy)
+}
+
+pub fn read_for_edit(
+    m: &dyn InventoryMemory,
+    build: PlayerBuild,
+    module: ResourceModule,
+    clan: u32,
+) -> Result<ModuleSnapshot, RuntimeError> {
+    read_module_with_clock(m, build, module, ClockSource::Live, ClanRead::Edit(clan))
 }
 
 fn snapshot_modules_with_clock(
@@ -1727,48 +1980,33 @@ fn snapshot_modules_with_clock(
     modules: &[ResourceModule],
     clock_source: ClockSource,
 ) -> Result<PartialSnapshot, RuntimeError> {
-    let roots = locate_player_roots(m, build)?;
     let proc = m.process();
     let mut ingot = ModuleReadState::NotRequested;
     let mut fragments = ModuleReadState::NotRequested;
     let mut glory = ModuleReadState::NotRequested;
     let mut clans = ModuleReadState::NotRequested;
-
     for &module in modules {
         match module {
             ResourceModule::Ingot => {
-                ingot = match double_read(m, proc.creation_filetime, || once_ingot(m, build, roots))
-                {
-                    Ok(s) => ModuleReadState::Available(s),
-                    Err(r) => ModuleReadState::Unavailable(r),
-                };
+                ingot = double_read(m, build, module, |r| once_ingot(m, build, r), stable)?;
             }
             ResourceModule::Fragments => {
-                fragments = match double_read(m, proc.creation_filetime, || {
-                    once_fragments(m, build, roots)
-                }) {
-                    Ok(s) => ModuleReadState::Available(s),
-                    Err(r) => ModuleReadState::Unavailable(r),
-                };
+                fragments = double_read(m, build, module, |r| once_fragments(m, build, r), stable)?;
             }
             ResourceModule::Glory => {
-                glory = match double_read(m, proc.creation_filetime, || once_glory(m, build, roots))
-                {
-                    Ok(s) => ModuleReadState::Available(s),
-                    Err(r) => ModuleReadState::Unavailable(r),
-                };
+                glory = double_read(m, build, module, |r| once_glory(m, build, r), stable)?;
             }
             ResourceModule::Clans => {
-                clans = match double_read(m, proc.creation_filetime, || {
-                    once_clans(m, build, roots, clock_source)
-                }) {
-                    Ok(s) => ModuleReadState::Available(s),
-                    Err(r) => ModuleReadState::Unavailable(r),
-                };
+                clans = double_read(
+                    m,
+                    build,
+                    module,
+                    |r| once_clans(m, build, r, clock_source, ClanRead::Review),
+                    stable_clans,
+                )?;
             }
         }
     }
-
     Ok(PartialSnapshot {
         pid: proc.pid,
         birth: proc.creation_filetime,
@@ -1788,67 +2026,221 @@ pub fn snapshot_modules(
     snapshot_modules_with_clock(m, build, modules, ClockSource::Live)
 }
 
+/// Use the already validated reader for VirtualQueryEx. The field writer keeps
+/// its existing limited rights and never needs to read or change page protection.
+pub trait ResourceWriteView: InventoryMemory {
+    fn check_private_data(&self, address: u64, size: usize) -> Result<(), RuntimeError>;
+}
+
+#[cfg(windows)]
+impl InventoryMemory for crate::ReadOnlyProcess {
+    fn module_base(&self) -> u64 {
+        self.module_range().base
+    }
+    fn process(&self) -> crate::inventory::InventoryProcess {
+        crate::inventory::ProcessInventoryMemory::new(self).process()
+    }
+    fn recheck_creation_filetime(&self) -> Result<u64, RuntimeError> {
+        self.creation_filetime()
+    }
+    fn read(&self, address: u64, size: usize) -> Result<Vec<u8>, RuntimeError> {
+        self.read_bounded(address, size)
+    }
+}
+
+#[cfg(windows)]
+impl ResourceWriteView for crate::ReadOnlyProcess {
+    fn check_private_data(&self, address: u64, size: usize) -> Result<(), RuntimeError> {
+        self.require_private_writable_data(address, size)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Dispatch {
+    NotAttempted,
+    Attempted,
+}
+
+impl Dispatch {
+    fn failed(self, error: RuntimeError) -> LiveEditOutcome {
+        let reason = PlayerResourceError::from_runtime(error);
+        let message = format!("{}: {}", reason.code(), reason);
+        match self {
+            Self::NotAttempted => LiveEditOutcome::Rejected(message),
+            Self::Attempted => LiveEditOutcome::Uncertain(message),
+        }
+    }
+}
+
+fn stale() -> RuntimeError {
+    RuntimeError::PlayerResource(PlayerResourceError::SnapshotStale)
+}
+
+fn writer_identity(
+    writer: &mut dyn TargetProcess,
+    before: &ModuleSnapshot,
+) -> Result<(), RuntimeError> {
+    if writer.pid() != before.pid() || writer.creation_filetime()? != Some(before.birth()) {
+        return Err(stale());
+    }
+    if writer.exited_for_edit()? {
+        return Err(RuntimeError::ProcessGone { pid: writer.pid() });
+    }
+    Ok(())
+}
+
+fn guard_patch(
+    m: &dyn ResourceWriteView,
+    before: &ModuleSnapshot,
+    patch: &Patch,
+    clan: u32,
+    value: u64,
+    dispatch: Dispatch,
+) -> Result<(), RuntimeError> {
+    let build = before.build();
+    let module = before.module();
+    let offsets = PlayerOffsets::for_build(build);
+    let unavailable = |reason: PlayerResourceModuleReason| reason.into_error(module);
+    let writable = |address, size| {
+        m.check_private_data(address, size)
+            .map_err(|_| unavailable(PlayerResourceModuleReason::MemoryReadFailed))
+    };
+    writable(patch.address, patch.before.len())?;
+    // Refuse a known bad second target before starting the pair, and recheck
+    // both pages at the intermediate state as well.
+    if let ModuleSnapshot::Glory(s) = before {
+        let other = match dispatch {
+            Dispatch::NotAttempted => s.owner + offsets.glory,
+            Dispatch::Attempted => s.account + 0x21274,
+        };
+        writable(other, 4)?;
+    }
+    let roots = locate_player_roots(m, build)?;
+    let (owner, wrapper, account) = match before {
+        ModuleSnapshot::Ingot(s) => {
+            if once_ingot(m, build, roots).map_err(unavailable)? != *s
+                || locate_player_roots(m, build)? != roots
+            {
+                return Err(stale());
+            }
+            (s.owner, s.wrapper, None)
+        }
+        ModuleSnapshot::Fragments(s) => (s.owner, s.wrapper, None),
+        ModuleSnapshot::Glory(s) => (s.owner, s.wrapper, Some(s.account)),
+        ModuleSnapshot::Clans(s) => (s.owner, s.wrapper, Some(s.account)),
+    };
+    if roots.player != owner || check_wrapper(m, build, owner).map_err(unavailable)? != wrapper {
+        return Err(stale());
+    }
+    if let Some(account) = account {
+        if u64_mod(m, m.module_base() + offsets.account).map_err(unavailable)? != account {
+            return Err(stale());
+        }
+    }
+    let read32 = |address| u32_mod(m, address).map_err(unavailable);
+    let read64 = |address| u64_mod(m, address).map_err(unavailable);
+    match before {
+        ModuleSnapshot::Glory(s) => {
+            let expected = match dispatch {
+                Dispatch::NotAttempted => s.value,
+                Dispatch::Attempted => value,
+            };
+            // PC 2 normally refuses a mismatched pair. Only this exact
+            // intermediate state on the original owner permits patch two.
+            if read64(s.account + 0x21268)? != s.sequence
+                || read64(s.owner + offsets.sequence)? != s.player_sequence
+                || u64::from(read32(s.account + 0x21274)?) != expected
+                || u64::from(read32(s.owner + offsets.glory)?) != s.player_glory
+            {
+                return Err(stale());
+            }
+        }
+        ModuleSnapshot::Clans(s) => {
+            let row = s
+                .clans
+                .iter()
+                .find(|row| row.id == clan)
+                .ok_or_else(stale)?;
+            if read32(s.account + 0x21220)? != s.current_clan_id
+                || read32(s.owner + offsets.clan)? != s.current_clan_id
+                || (clan == s.current_clan_id && read64(s.account + 0x21280)? != s.joined)
+                || row.node + 0x10 != patch.address
+                || read32(row.node)? != clan
+            {
+                return Err(stale());
+            }
+        }
+        ModuleSnapshot::Ingot(_) | ModuleSnapshot::Fragments(_) => {}
+    }
+    // The ownership probes above may read two complete inventory arrays.
+    // Re-query the actual destination immediately before the scalar check.
+    writable(patch.address, patch.before.len())?;
+    if bytes_mod(m, patch.address, patch.before.len()).map_err(unavailable)? != patch.before {
+        return Err(stale());
+    }
+    Ok(())
+}
+
 pub fn apply_module(
-    m: &dyn InventoryMemory,
+    m: &dyn ResourceWriteView,
     writer: &mut dyn TargetProcess,
     before: &ModuleSnapshot,
     field: &str,
     clan: u32,
     value: u64,
 ) -> LiveEditOutcome {
-    apply_module_read(m, writer, before, field, clan, value, &|| {
-        read_module(m, before.build(), before.module())
-    })
+    apply_module_read(m, writer, before, field, clan, value, ClockSource::Live)
 }
 
 fn apply_module_read(
-    m: &dyn InventoryMemory,
+    m: &dyn ResourceWriteView,
     writer: &mut dyn TargetProcess,
     before: &ModuleSnapshot,
     field: &str,
     clan: u32,
     value: u64,
-    read: &dyn Fn() -> Result<ModuleSnapshot, RuntimeError>,
+    clock: ClockSource,
 ) -> LiveEditOutcome {
-    let prepared = (|| -> Result<(ModuleSnapshot, Vec<Patch>), RuntimeError> {
-        let (next, patches) = before.plan(field, clan, value)?;
-        if writer.pid() != before.pid()
-            || writer.creation_filetime()? != Some(before.birth())
-            || writer.exited()?
-            || read()? != *before
-        {
-            return Err(RuntimeError::PlayerResource(
-                PlayerResourceError::SnapshotStale,
-            ));
+    let before = before.focused(clan);
+    let read = || {
+        read_module_with_clock(
+            m,
+            before.build(),
+            before.module(),
+            clock,
+            ClanRead::Edit(clan),
+        )
+    };
+    let mut dispatch = Dispatch::NotAttempted;
+    let prepared = (|| {
+        let plan = before.plan(field, clan, value)?;
+        writer_identity(writer, &before)?;
+        if read()? != before {
+            return Err(stale());
         }
-        Ok((next, patches))
+        Ok(plan)
     })();
     let (next, patches) = match prepared {
-        Ok(p) => p,
-        Err(RuntimeError::PlayerResource(pr)) => {
-            return LiveEditOutcome::Rejected(format!("{}: {}", pr.code(), pr));
-        }
-        Err(e) => return LiveEditOutcome::Rejected(e.to_string()),
+        Ok(plan) => plan,
+        Err(error) => return dispatch.failed(error),
     };
     for patch in patches {
-        // Recheck each target before dispatch; after any attempted write, every
-        // failure is uncertain, including a partial multi-field Glory update.
-        if bytes_mod(m, patch.address, patch.before.len())
-            .ok()
-            .as_ref()
-            != Some(&patch.before)
+        if let Err(error) = writer_identity(writer, &before)
+            .and_then(|()| guard_patch(m, &before, &patch, clan, value, dispatch))
         {
-            return LiveEditOutcome::Uncertain("Resource target changed during write".into());
+            return dispatch.failed(error);
         }
-        if let Err(e) = writer.write(patch.address, &patch.after) {
-            return LiveEditOutcome::Uncertain(e.to_string());
+        // External reads cannot make a write atomic. From this boundary even
+        // an error may mean partial success. Never retry or roll back.
+        dispatch = Dispatch::Attempted;
+        if let Err(error) = writer.write(patch.address, &patch.after) {
+            return dispatch.failed(error);
         }
     }
     match read() {
         Ok(actual) if actual == next => LiveEditOutcome::Verified,
-        _ => {
-            LiveEditOutcome::Uncertain("Resource readback differs; check recorded operation".into())
-        }
+        Ok(_) => dispatch.failed(stale()),
+        Err(error) => dispatch.failed(error),
     }
 }
 
@@ -1891,8 +2283,83 @@ pub fn legacy_snapshot_id(
     m: &dyn InventoryMemory,
     build: PlayerBuild,
 ) -> Result<Option<(u32, u64, String)>, RuntimeError> {
-    let partial = snapshot_modules(m, build, &ResourceModule::ALL)?;
-    Ok(partial_to_legacy_id(&partial))
+    legacy_with_clock(m, build, ClockSource::Live)
+}
+
+/// Each pass reconstructs all four fields in order, with one shared binding.
+/// Comparing two isolated samples per field would admit torn historical states.
+fn legacy_pass(
+    m: &dyn InventoryMemory,
+    build: PlayerBuild,
+    clock: ClockSource,
+) -> Result<Option<PartialSnapshot>, RuntimeError> {
+    let identity = m.process();
+    let roots = locate_player_roots(m, build)?;
+    let Ok(ingot) = once_ingot(m, build, roots) else {
+        return Ok(None);
+    };
+    if ingot.ingot_ownership_state == IngotOwnershipState::Unavailable {
+        return Ok(None);
+    }
+    let fragment_roots = locate_player_roots(m, build)?;
+    if fragment_roots != roots {
+        return Ok(None);
+    }
+    let Ok(fragments) = once_fragments(m, build, fragment_roots) else {
+        return Ok(None);
+    };
+    let glory_roots = locate_player_roots(m, build)?;
+    if glory_roots != roots {
+        return Ok(None);
+    }
+    let Ok(glory) = once_glory(m, build, glory_roots) else {
+        return Ok(None);
+    };
+    let clan_roots = locate_player_roots(m, build)?;
+    if clan_roots != roots {
+        return Ok(None);
+    }
+    let Ok(clans) = once_clans(m, build, clan_roots, clock, ClanRead::Legacy) else {
+        return Ok(None);
+    };
+    if locate_player_roots(m, build)? != roots
+        || ingot.wrapper != fragments.wrapper
+        || ingot.wrapper != glory.wrapper
+        || ingot.wrapper != clans.wrapper
+        || glory.account != clans.account
+        || [ingot.pid, fragments.pid, glory.pid, clans.pid] != [identity.pid; 4]
+        || [ingot.birth, fragments.birth, glory.birth, clans.birth]
+            != [identity.creation_filetime; 4]
+        || m.recheck_creation_filetime()? != identity.creation_filetime
+        || check_wrapper(m, build, roots.player).ok() != Some(ingot.wrapper)
+        || u64_mod(m, m.module_base() + PlayerOffsets::for_build(build).account).ok()
+            != Some(glory.account)
+    {
+        return Ok(None);
+    }
+    Ok(Some(PartialSnapshot {
+        pid: identity.pid,
+        birth: identity.creation_filetime,
+        build,
+        ingot: ModuleReadState::Available(ingot),
+        fragments: ModuleReadState::Available(fragments),
+        glory: ModuleReadState::Available(glory),
+        clans: ModuleReadState::Available(clans),
+    }))
+}
+
+fn legacy_with_clock(
+    m: &dyn InventoryMemory,
+    build: PlayerBuild,
+    clock: ClockSource,
+) -> Result<Option<(u32, u64, String)>, RuntimeError> {
+    let Some(first) = legacy_pass(m, build, clock)? else {
+        return Ok(None);
+    };
+    if legacy_pass(m, build, clock)?.as_ref() != Some(&first) {
+        return Ok(None);
+    }
+    Ok(partial_to_legacy_id(&first))
 }
 
 fn partial_to_legacy_id(partial: &PartialSnapshot) -> Option<(u32, u64, String)> {
@@ -1974,7 +2441,7 @@ pub fn read_module_at(
     build: PlayerBuild,
     module: ResourceModule,
 ) -> Result<ModuleSnapshot, RuntimeError> {
-    read_module_with_clock(m, build, module, ClockSource::Fixed(now))
+    read_module_with_clock(m, build, module, ClockSource::Fixed(now), ClanRead::Review)
 }
 
 #[cfg(any(test, feature = "test-fake"))]
@@ -1984,12 +2451,18 @@ pub fn read_module_with_clock_error(
     build: PlayerBuild,
     module: ResourceModule,
 ) -> Result<ModuleSnapshot, RuntimeError> {
-    read_module_with_clock(m, build, module, ClockSource::Fail(reason))
+    read_module_with_clock(
+        m,
+        build,
+        module,
+        ClockSource::Fail(reason),
+        ClanRead::Review,
+    )
 }
 
 #[cfg(any(test, feature = "test-fake"))]
 pub fn apply_module_at(
-    m: &dyn InventoryMemory,
+    m: &dyn ResourceWriteView,
     writer: &mut dyn TargetProcess,
     before: &ModuleSnapshot,
     field: &str,
@@ -1997,14 +2470,20 @@ pub fn apply_module_at(
     value: u64,
     now: u64,
 ) -> LiveEditOutcome {
-    apply_module_read(m, writer, before, field, clan, value, &|| {
-        read_module_at(m, now, before.build(), before.module())
-    })
+    apply_module_read(
+        m,
+        writer,
+        before,
+        field,
+        clan,
+        value,
+        ClockSource::Fixed(now),
+    )
 }
 
 #[cfg(any(test, feature = "test-fake"))]
 pub fn apply_module_with_clock_error(
-    m: &dyn InventoryMemory,
+    m: &dyn ResourceWriteView,
     writer: &mut dyn TargetProcess,
     before: &ModuleSnapshot,
     field: &str,
@@ -2012,9 +2491,15 @@ pub fn apply_module_with_clock_error(
     value: u64,
     reason: ClockUnavailableReason,
 ) -> LiveEditOutcome {
-    apply_module_read(m, writer, before, field, clan, value, &|| {
-        read_module_with_clock_error(m, reason, before.build(), before.module())
-    })
+    apply_module_read(
+        m,
+        writer,
+        before,
+        field,
+        clan,
+        value,
+        ClockSource::Fail(reason),
+    )
 }
 
 #[cfg(any(test, feature = "test-fake"))]
@@ -2032,8 +2517,7 @@ pub fn legacy_snapshot_id_at(
     now: u64,
     build: PlayerBuild,
 ) -> Result<Option<(u32, u64, String)>, RuntimeError> {
-    let partial = snapshot_modules_at(m, now, build, &ResourceModule::ALL)?;
-    Ok(partial_to_legacy_id(&partial))
+    legacy_with_clock(m, build, ClockSource::Fixed(now))
 }
 
 #[cfg(any(test, feature = "test-fake"))]

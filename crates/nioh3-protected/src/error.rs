@@ -82,6 +82,12 @@ impl HostError {
         Self::rejected(error.to_string())
     }
 
+    /// Use a closed cause for every player-resource process admission and reopen.
+    pub fn from_player_runtime(error: nioh3_runtime::RuntimeError) -> Self {
+        let reason = nioh3_runtime::player_resources::PlayerResourceError::from_runtime(error);
+        Self::coded(reason.code(), reason.to_string())
+    }
+
     /// A refused runtime adapter error, reported with its own message.
     ///
     /// Promote typed Jade gain and Player Resource rejections; other runtime

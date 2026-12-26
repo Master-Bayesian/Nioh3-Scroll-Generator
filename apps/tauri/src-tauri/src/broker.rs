@@ -49,10 +49,157 @@ fn single_live_defaults_preserve_explicit_zero_and_refuse_overflow() {
     }
 }
 
+const PUBLIC_METHODS: &[&str] = &[
+    "save.equipment_rules",
+    "save.equipment_selection",
+    "save.equipment_definitions",
+    "save.effect_values",
+    "save.equipment_seeds",
+    "save.equipment_grace_seeds",
+    "save.scroll_completion_predict",
+    "save.scroll_completion_plan",
+    "catalog.import_names",
+    "runtime.count_execute",
+    "runtime.count_status",
+    "runtime.count_recover",
+    "save.recycle_backups",
+    "save.discover",
+    "save.inventory",
+    "save.audit_scrolls",
+    "save.character",
+    "save.equipment_affix_search",
+    "save.grace_search",
+    "save.loadout_index",
+    "runtime.loadout_index",
+    "save.loadout_detail",
+    "runtime.loadout_detail",
+    "save.loadout_review",
+    "save.prepare_loadout_items",
+    "save.prepare_loadout_preset",
+    "save.prepare_loadout_equip",
+    "save.equipment_collection",
+    "runtime.equipment_collection",
+    "save.equipment_batch_review",
+    "runtime.equipment_batch_review",
+    "save.prepare_equipment_batch",
+    "runtime.apply_equipment_batch",
+    "runtime.equipment_batch_status",
+    "save.equipment_unlock_preview",
+    "save.prepare_equipment_unlock_all",
+    "runtime.equipment_unlock_preview",
+    "runtime.equipment_unlock_all",
+    "save.skill_capacity",
+    "save.prepare_character_edit",
+    "save.prepare_edit",
+    "save.prepare_delete",
+    "save.backups",
+    "save.prepare_restore",
+    "save.discard",
+    "save.commit",
+    "save.operation",
+    "save.operations",
+    "runtime.status",
+    "runtime.inventory_snapshot",
+    "runtime.compatibility",
+    "runtime.character_snapshot",
+    "runtime.prestige_snapshot",
+    "runtime.title_progress_snapshot",
+    "runtime.title_progress_status",
+    "runtime.prestige_status",
+    "runtime.prestige_recover",
+    "runtime.title_progress_edit",
+    "runtime.title_progress_recover",
+    "runtime.prestige_edit",
+    "runtime.player_resources",
+    "runtime.player_status",
+    "runtime.shura_jade_snapshot",
+    "runtime.shura_jade_status",
+    "runtime.shura_jade_recover",
+    "runtime.shura_jade_edit",
+    "save.shura_jade_snapshot",
+    "save.shura_jade_prepare",
+    "runtime.player_recover",
+    "runtime.player_edit",
+    "runtime.menu_selection",
+    "runtime.skill_capacity_markers",
+    "runtime.reset_live_add_lock",
+    "runtime.character_edit",
+    "runtime.equipment_rules",
+    "runtime.equipment_selection",
+    "runtime.equipment_definitions",
+    "runtime.effect_values",
+    "runtime.equipment_seeds",
+    "runtime.equipment_grace_seeds",
+    "runtime.scroll_completion_predict",
+    "runtime.scroll_completion_plan",
+    "runtime.equipment_add_prepare",
+    "runtime.equipment_add_execute",
+    "runtime.equipment_add_status",
+    "runtime.equipment_add_recover",
+    "runtime.equipment_add_cancel",
+    "runtime.start_override",
+    "runtime.stop_override",
+    "runtime.live_batch_execute",
+    "runtime.live_batch_status",
+    "runtime.live_batch_cancel",
+    "runtime.live_add_execute",
+    "runtime.live_add_status",
+    "runtime.live_add_recover",
+    "runtime.live_add_cancel",
+];
+
+pub(crate) fn known_method(method: &str) -> bool {
+    PUBLIC_METHODS.contains(&method)
+        || matches!(
+            method,
+            "handshake"
+                | "shutdown"
+                | "job.current"
+                | "job.snapshot"
+                | "job.cancel"
+                | "candidate.preview"
+                | "candidate.export"
+                | "cache.register"
+                | "search.catalog"
+                | "search.start"
+                | "search.feasibility"
+                | "recommended_level.resolve"
+                | "save.register"
+                | "save.prepare_resign"
+                | "save.template"
+                | "save.backup_location"
+                | "save.data_directory"
+                | "save.prepare_install"
+                | "save.prepare_install_many"
+                | "save.materialize_live_many"
+                | "save.live_add_source"
+                | "save.count_edit_source"
+                | "save.auxiliary_preview"
+                | "save.cached_grace"
+                | "runtime.count_prepare"
+                | "runtime.scroll_edit_prepare"
+                | "runtime.live_add_prepare"
+                | "runtime.live_batch_prepare"
+                | "runtime.export"
+                | "runtime.generate"
+                | "runtime.search"
+                | "runtime.capture_grace"
+                | "pc30001:catalog"
+        )
+}
+
 struct ReadTrace {
     id: uuid::Uuid,
     started: std::time::Instant,
     frame_bytes: u64,
+    generation: Option<u64>,
+}
+
+impl ReadTrace {
+    fn generation_field(&self) -> String {
+        self.generation
+            .map_or_else(String::new, |id| format!(" generation={id}"))
+    }
 }
 
 fn loadout_method(method: &str) -> bool {
@@ -96,7 +243,8 @@ fn loadout_summary(method: &str, value: &Value, trace: &ReadTrace, failed: bool)
         ""
     };
     format!(
-        "method={method} elapsed_ms={} bytes={bytes} count={count}{code}",
+        "method={method}{} elapsed_ms={} bytes={bytes} count={count}{code}",
+        trace.generation_field(),
         trace.started.elapsed().as_millis()
     )
 }
@@ -134,12 +282,19 @@ fn routine_read(method: &str) -> bool {
     )
 }
 
-fn safe_token(s: &str) -> Option<&str> {
-    (!s.is_empty()
-        && s.len() <= 40
-        && s.bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
-    .then_some(s)
+fn request_summary(role: &str, method: &str, params: &Value, trace: &ReadTrace) -> String {
+    let mut line = format!(
+        "role={role} method={method}{} request={}",
+        trace.generation_field(),
+        trace.id.as_u64_pair().0
+    );
+    if method == "runtime.player_resources" {
+        line.push_str(&format!(
+            " modules={}",
+            requested_player_resource_modules(params)
+        ));
+    }
+    line
 }
 
 fn player_resources_modules_summary(data: &Value) -> Option<String> {
@@ -158,7 +313,7 @@ fn player_resources_modules_summary(data: &Value) -> Option<String> {
                 let reason = entry
                     .get("reason_code")
                     .and_then(Value::as_str)
-                    .and_then(safe_token)
+                    .and_then(crate::storage::safe_reason)
                     .unwrap_or("unknown");
                 parts.push(format!("{name}:unavailable({reason})"));
             }
@@ -169,7 +324,7 @@ fn player_resources_modules_summary(data: &Value) -> Option<String> {
                             let reason = entry
                                 .get("ingot_ownership_reason")
                                 .and_then(Value::as_str)
-                                .and_then(safe_token)
+                                .and_then(crate::storage::safe_reason)
                                 .unwrap_or("unknown");
                             format!("ingot:ok({reason})")
                         }
@@ -181,7 +336,7 @@ fn player_resources_modules_summary(data: &Value) -> Option<String> {
                             let reason = entry
                                 .get("edit_block_reason")
                                 .and_then(Value::as_str)
-                                .and_then(safe_token)
+                                .and_then(crate::storage::safe_reason)
                                 .unwrap_or("blocked");
                             format!("glory:ok({reason})")
                         } else {
@@ -194,7 +349,7 @@ fn player_resources_modules_summary(data: &Value) -> Option<String> {
                             let reason = entry
                                 .get("clock_reason")
                                 .and_then(Value::as_str)
-                                .and_then(safe_token)
+                                .and_then(crate::storage::safe_reason)
                                 .unwrap_or("unknown");
                             format!("clans:ok(clock:{reason})")
                         }
@@ -241,38 +396,47 @@ fn worker_error_summary(
 ) -> String {
     let reason = if matches!(method, "job.snapshot" | "job.current") {
         "JOB_OBSERVE_FAILED"
-    } else if routine_read(method) {
-        error
-            .split(':')
-            .next()
-            .filter(|s| {
-                !s.is_empty()
-                    && s.len() <= 64
-                    && s.bytes()
-                        .all(|b| b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit())
-            })
-            .unwrap_or("READ_FAILED")
     } else {
-        error
+        crate::storage::safe_code(error).unwrap_or(if routine_read(method) {
+            "READ_FAILED"
+        } else {
+            "WORKER_ERROR"
+        })
     };
+    let mut line = format!(
+        "role={role} method={method}{} error={reason} request={} elapsed_ms={} frame_bytes={}",
+        trace.generation_field(),
+        trace.id.as_u64_pair().0,
+        trace.started.elapsed().as_millis(),
+        trace.frame_bytes
+    );
     if let Some(modules) = requested_modules {
-        format!(
-            "role={role} method={method} modules={modules} request={} elapsed_ms={} frame_bytes={} error={reason}",
-            trace.id,
-            trace.started.elapsed().as_millis(),
-            trace.frame_bytes
-        )
-    } else {
-        format!(
-            "role={role} method={method} request={} elapsed_ms={} frame_bytes={} error={reason}",
-            trace.id,
-            trace.started.elapsed().as_millis(),
-            trace.frame_bytes
-        )
+        line.push_str(&format!(" modules={modules}"));
     }
+    if let Some(fields) = crate::storage::startup_fields(error) {
+        line.push(' ');
+        line.push_str(&fields);
+    }
+    crate::storage::budget("worker-error", &line)
 }
 
 fn read_summary(role: &str, method: &str, value: &Value, trace: &ReadTrace) -> String {
+    read_summary_at(
+        role,
+        method,
+        value,
+        trace,
+        trace.started.elapsed().as_millis(),
+    )
+}
+
+fn read_summary_at(
+    role: &str,
+    method: &str,
+    value: &Value,
+    trace: &ReadTrace,
+    elapsed_ms: u128,
+) -> String {
     let data = value.get("result").unwrap_or(value);
     let rows = [
         "slots",
@@ -299,37 +463,33 @@ fn read_summary(role: &str, method: &str, value: &Value, trace: &ReadTrace) -> S
     .or_else(|| data["prestige"]["categories"].as_array().map(Vec::len))
     .or_else(|| data["player_resources"]["clans"].as_array().map(Vec::len))
     .unwrap_or_default();
-    let item = data["item_id"]
-        .as_u64()
-        .or_else(|| data["rules"]["item_id"].as_u64());
-    let state = value["state"].as_str().unwrap_or("direct");
+    let state = value["state"]
+        .as_str()
+        .or_else(|| data["player_edit"]["state"].as_str())
+        .and_then(crate::storage::safe_state)
+        .unwrap_or("direct");
     let mut line = format!(
-        "role={role} method={method} request={} elapsed_ms={} frame_bytes={} item={item:?} rows={rows} state={state} cache=worker",
-        trace.id,
-        trace.started.elapsed().as_millis(),
-        trace.frame_bytes
+        "role={role} method={method}{} request={} elapsed_ms={elapsed_ms} frame_bytes={} rows={rows} state={state}",
+        trace.generation_field(),trace.id.as_u64_pair().0, trace.frame_bytes
     );
+    if let Some(code) = value["error"]["code"]
+        .as_str()
+        .and_then(crate::storage::safe_code)
+    {
+        line.push_str(&format!(" code={code}"));
+    }
     if method == "runtime.player_resources" {
         if let Some(modules) = player_resources_modules_summary(data) {
-            let prefix = " modules=";
-            let max_len = 299usize;
-            if line.len() + prefix.len() + modules.len() <= max_len {
-                line.push_str(prefix);
-                line.push_str(&modules);
-            } else if line.len() + prefix.len() + 2 <= max_len {
-                let budget = max_len - line.len() - prefix.len() - 2;
-                line.push_str(prefix);
-                line.push_str(&modules[..budget]);
-                line.push_str("..");
-            }
+            line.push_str(&format!(" modules={modules}"));
         }
     }
-    line
+    crate::storage::budget("worker-response", &line)
 }
 
 #[test]
 fn routine_read_trace_is_bounded() {
     let trace = ReadTrace {
+        generation: None,
         id: uuid::Uuid::nil(),
         started: std::time::Instant::now(),
         frame_bytes: 38895,
@@ -391,6 +551,7 @@ fn routine_read_trace_is_bounded() {
     let title_review_bytes = title_review_payload.to_string().len();
     assert!(title_review_bytes > 100 * 1024);
     let title_trace = ReadTrace {
+        generation: None,
         id: uuid::Uuid::nil(),
         started: std::time::Instant::now(),
         frame_bytes: title_review_bytes as u64,
@@ -534,17 +695,37 @@ fn routine_read_trace_is_bounded() {
             }
         }
     });
-    let worst_line = read_summary(
+    let large = ReadTrace {
+        generation: Some(u64::MAX),
+        id: uuid::Uuid::from_u128(u128::MAX),
+        started: std::time::Instant::now(),
+        frame_bytes: u64::MAX,
+    };
+    let worst_line = read_summary_at(
         "runtime",
         "runtime.player_resources",
         &worst_payload,
-        &trace,
+        &large,
+        u128::from(u64::MAX),
     );
-    assert!(
-        worst_line.len() < 300,
-        "worst_line len={}",
-        worst_line.len()
-    );
+    crate::storage::log(&log_root, "worker-response", &worst_line);
+    let disk = std::fs::read_to_string(log_root.join("logs/desktop.log")).unwrap();
+    let line = disk.strip_suffix('\n').unwrap();
+    assert!(line.len() <= 299 && line.ends_with(&worst_line));
+    assert!(line.contains(&format!("request={} elapsed_ms={}", u64::MAX, u64::MAX)));
+    let (modules, omitted) = line
+        .split_once(" modules=")
+        .unwrap()
+        .1
+        .split_once(" omitted=")
+        .unwrap();
+    let total = modules.split(',').count() + omitted.parse::<usize>().unwrap();
+    assert_eq!(total, 4);
+    assert!(modules.split(',').all(|entry| entry
+        .ends_with(":unavailable(state_changed_while_reading)")
+        || entry == "clans:unavailable(current_clan_mirror_mismatch)"));
+    assert_eq!(crate::storage::support_log_tail(&log_root, 4096), disk);
+    std::fs::remove_dir_all(&log_root).unwrap();
 
     for (role, method) in [
         ("runtime", "runtime.shura_jade_snapshot"),
@@ -599,12 +780,98 @@ fn routine_read_trace_is_bounded() {
     }
 }
 
+#[test]
+fn player_traces_and_role_guards_are_closed() {
+    let trace = ReadTrace {
+        generation: None,
+        id: uuid::Uuid::nil(),
+        started: std::time::Instant::now(),
+        frame_bytes: 17,
+    };
+    let private = json!({"snapshot_id":"CANARY","state":"CANARY\nforged","value":"911732",
+        "operation_id":"CANARY","path":"D:/CANARY","modules":["glory","CANARY"]});
+    for method in [
+        "runtime.player_resources",
+        "runtime.player_edit",
+        "runtime.player_status",
+        "runtime.player_recover",
+    ] {
+        for line in [
+            request_summary("runtime", method, &private, &trace),
+            read_summary("runtime", method, &private, &trace),
+            worker_error_summary("runtime", method, None, "CANARY: D:/CANARY\n911732", &trace),
+        ] {
+            assert!(
+                line.contains(method)
+                    && !line.contains("CANARY")
+                    && !line.contains("911732")
+                    && !line.contains('\n')
+            );
+        }
+    }
+    let unscoped = json!({"player_resources":{"clans":[]}});
+    let scoped = json!({"modules":["glory"]});
+    assert!(valid_direct_reply(
+        "runtime.player_resources",
+        &json!({}),
+        &unscoped
+    ));
+    assert!(!valid_direct_reply(
+        "runtime.player_resources",
+        &scoped,
+        &unscoped
+    ));
+    let mut read = json!({"player_resources":{"clans":[],"modules":{
+        "glory":{"status":"available","editable":true,"edit_block_reason":null},
+        "ingot":{"status":"not_requested"},"fragments":{"status":"not_requested"},"clans":{"status":"not_requested"}
+    }}});
+    assert!(valid_direct_reply(
+        "runtime.player_resources",
+        &scoped,
+        &read
+    ));
+    read["player_resources"]["modules"]["glory"]["value"] = json!("18446744073709551616");
+    assert!(!valid_direct_reply(
+        "runtime.player_resources",
+        &scoped,
+        &read
+    ));
+    assert!(!valid_direct_reply(
+        "runtime.player_status",
+        &json!({"operation_id":"a"}),
+        &json!({"player_edit":{"operation_id":"b"}})
+    ));
+    let mut index = json!({"result":{"loadout_index":{"source_kind":"runtime","capabilities":["inspect","export"]}}});
+    assert!(valid_job_reply("runtime", "runtime.loadout_index", &index));
+    index["result"]["loadout_index"]["capabilities"] = json!(["prepare_equip"]);
+    assert!(!valid_job_reply("runtime", "runtime.loadout_index", &index));
+}
+
+// Serialize process replacement per role. Read-only diagnostics can still
+// inspect the old generation while that role's close is waiting on cleanup.
+#[derive(Default)]
+struct RoleSlot {
+    transition: Mutex<()>,
+    host: std::sync::Mutex<Option<Arc<Worker>>>,
+}
+
+impl RoleSlot {
+    fn current(&self) -> Option<Arc<Worker>> {
+        self.host.lock().expect("role slot").clone()
+    }
+
+    fn set(&self, host: Option<Arc<Worker>>) {
+        *self.host.lock().expect("role slot") = host;
+    }
+}
+
 pub struct Broker {
     pub root: PathBuf,
     pub data: PathBuf,
     pub profile: PathBuf,
     packaged: bool,
-    workers: Mutex<HashMap<String, Arc<Worker>>>,
+    workers: HashMap<&'static str, RoleSlot>,
+    reset: tokio::sync::RwLock<()>,
     records: Mutex<HashMap<String, Value>>,
     submitted: Mutex<Value>,
     pub storage: Mutex<()>,
@@ -630,18 +897,28 @@ impl Broker {
         value: &Value,
         trace: &ReadTrace,
     ) {
-        let message = if loadout_method(method) {
-            loadout_summary(method, value, trace, category == "worker-error")
-        } else if routine_read(method) {
-            read_summary(role, method, value, trace)
+        let message = if matches!(category, "worker-request" | "worker-run") {
+            request_summary(role, method, value, trace)
+        } else if loadout_method(method) {
+            let failed = category == "worker-error";
+            loadout_summary(
+                method,
+                if failed { &Value::Null } else { value },
+                trace,
+                failed,
+            )
         } else {
-            format!("role={role} method={method} payload={value}")
+            read_summary(role, method, value, trace)
         };
         crate::storage::log(&self.data, category, &message);
     }
 
     pub async fn diagnostics(&self) -> Value {
-        let hosts: Vec<_> = self.workers.lock().await.values().cloned().collect();
+        let hosts: Vec<_> = self
+            .workers
+            .values()
+            .filter_map(RoleSlot::current)
+            .collect();
         let mut workers = vec![];
         for host in hosts {
             workers.push(host.diagnostics().await);
@@ -654,40 +931,93 @@ impl Broker {
             profile,
             data,
             packaged,
-            workers: Mutex::new(HashMap::new()),
+            workers: ["offline_search", "save", "runtime"]
+                .into_iter()
+                .map(|role| (role, RoleSlot::default()))
+                .collect(),
+            reset: tokio::sync::RwLock::new(()),
             records: Mutex::new(HashMap::new()),
             submitted: Mutex::new(Value::Null),
             storage: Mutex::new(()),
         }
     }
+    #[cfg(test)]
     pub async fn host(&self, role: &str) -> Result<Arc<Worker>, String> {
-        if !["offline_search", "save", "runtime"].contains(&role) {
-            return Err("INVALID_ROLE".into());
-        }
-        let mut hosts = self.workers.lock().await;
-        if let Some(worker) = hosts.get(role) {
-            if !worker.can_replace().await {
-                return Ok(worker.clone());
+        self.host_until(role, tokio::time::Instant::now() + worker::REQUEST_LIMIT)
+            .await
+    }
+
+    async fn host_until(
+        &self,
+        role: &str,
+        deadline: tokio::time::Instant,
+    ) -> Result<Arc<Worker>, String> {
+        let slot = self.workers.get(role).ok_or("INVALID_ROLE")?;
+        tokio::time::timeout_at(deadline, async {
+            let _admission = self.reset.try_read().map_err(|_| "RESET_WORKER_BUSY")?;
+            let _transition = slot.transition.lock().await;
+            if let Some(worker) = slot.current() {
+                if !worker.can_replace().await {
+                    return Ok(worker);
+                }
+            }
+            // Only this role's slot is reserved. No new process until the prior
+            // generation has a safe shutdown acknowledgement or observed exit.
+            let worker = Worker::spawn(
+                &self.root,
+                role,
+                self.packaged,
+                self.data.clone(),
+                &self.profile,
+            )
+            .await?;
+            slot.set(Some(worker.clone()));
+            Ok(worker)
+        })
+        .await
+        .map_err(|_| "WORKER_TIMEOUT: origin=host phase=timeout".to_owned())?
+    }
+
+    async fn close_role(&self, role: &str) -> bool {
+        let deadline = tokio::time::Instant::now() + worker::CLOSE_LIMIT;
+        let slot = &self.workers[role];
+        let Ok(_transition) = tokio::time::timeout_at(deadline, slot.transition.lock()).await
+        else {
+            return false;
+        };
+        if let Some(host) = slot.current() {
+            if !host.close_until(deadline).await && !host.can_replace().await {
+                return false;
             }
         }
-        // Spawn a new host only after positive shutdown/exit proof. No operation
-        // is replayed: callers must recover their durable business receipt.
-        hosts.remove(role);
-        // Resolve only this role. Runtime admission is independent of the
-        // installed version and the offline/search-save resource context.
-        let launch = worker::role_launch(&self.root, role, self.packaged)?;
-        let worker = Worker::spawn(
-            &self.root,
-            role,
-            self.packaged,
-            self.data.clone(),
-            &self.profile,
-            &launch,
-        )
-        .await?;
-        hosts.insert(role.into(), worker.clone());
-        Ok(worker)
+        slot.set(None);
+        true
     }
+
+    pub(crate) async fn negotiate(&self, role: &str, deadline: tokio::time::Instant) -> Reply {
+        let result = async {
+            self.host_until(role, deadline)
+                .await?
+                .handshake_until(deadline)
+                .await
+        }
+        .await;
+        if let Err(error) = &result {
+            self.log_startup_failure(role, "handshake", error);
+        }
+        result
+    }
+
+    pub(crate) fn log_startup_failure(&self, role: &str, method: &str, error: &str) {
+        let code = crate::storage::safe_code(error).unwrap_or("WORKER_ERROR");
+        let fields = crate::storage::startup_fields(error).unwrap_or_default();
+        crate::storage::log(
+            &self.data,
+            "worker-error",
+            &format!("role={role} method={method} code={code} {fields}"),
+        );
+    }
+
     pub async fn call(&self, role: &str, method: &str, params: Value) -> Reply {
         self.dispatch_worker(role, method, params, false).await
     }
@@ -695,29 +1025,39 @@ impl Broker {
         self.dispatch_worker(role, method, params, true).await
     }
     async fn dispatch_worker(&self, role: &str, method: &str, params: Value, run: bool) -> Reply {
+        let deadline = tokio::time::Instant::now() + worker::REQUEST_LIMIT;
         let traced = Self::trace_worker_method(method);
         let mut trace = ReadTrace {
+            generation: None,
             id: uuid::Uuid::new_v4(),
             started: std::time::Instant::now(),
             frame_bytes: 0,
         };
-        if traced {
-            self.trace_worker(
-                if run { "worker-run" } else { "worker-request" },
-                role,
-                method,
-                &params,
-                &trace,
-            );
-        }
-        let requested_modules = (method == "runtime.player_resources")
-            .then(|| requested_player_resource_modules(&params));
+        let mut requested_modules = None;
         let (result, bytes) = worker::measured(async {
-            let worker = self.host(role).await?;
+            let worker = self.host_until(role, deadline).await?;
+            trace.generation = Some(worker.generation());
+            worker.validate_request(method, &params)?;
+            if method == "runtime.player_resources" {
+                requested_modules = Some(requested_player_resource_modules(&params));
+            }
+            if traced {
+                self.trace_worker(
+                    if run { "worker-run" } else { "worker-request" },
+                    role,
+                    method,
+                    &params,
+                    &trace,
+                );
+            }
             if run {
-                worker.run(method, params).await
+                worker.run_until(method, &params, deadline).await
             } else {
-                worker.call(method, params).await
+                let result = worker.call_until(method, &params, deadline).await?;
+                if role != "offline_search" && matches!(method, "job.snapshot" | "job.cancel") {
+                    require_public(&result)?;
+                }
+                Ok(result)
             }
         })
         .await;
@@ -804,7 +1144,13 @@ impl Broker {
     }
     pub async fn dispatch(&self, channel: &str, p: Value) -> Reply {
         match channel {
-            "core:handshake" => self.host("offline_search").await?.handshake().await,
+            "core:handshake" => {
+                self.negotiate(
+                    "offline_search",
+                    tokio::time::Instant::now() + worker::REQUEST_LIMIT,
+                )
+                .await
+            }
             "core:catalog" => {
                 let mut params = json!({"playthrough":3,"rarity":p["rarity"],"locale":p["locale"]});
                 for key in ["playthrough", "record_type", "revision", "calamity_extra"] {
@@ -856,112 +1202,16 @@ impl Broker {
                 .await
             }
             "core:restart" => {
-                if let Some(worker) = self.workers.lock().await.remove("offline_search") {
-                    worker.close().await;
+                let deadline = tokio::time::Instant::now() + worker::REQUEST_LIMIT;
+                if !self.close_role("offline_search").await {
+                    return Err("WORKER_TIMEOUT: origin=host phase=timeout".into());
                 }
                 *self.submitted.lock().await = Value::Null;
-                self.host("offline_search").await?.handshake().await
+                self.negotiate("offline_search", deadline).await
             }
             "operations:execute" => {
                 let method = p["method"].as_str().ok_or("PRIVATE_OR_UNKNOWN_OPERATION")?;
-                const PUBLIC: &[&str] = &[
-                    "save.equipment_rules",
-                    "save.equipment_selection",
-                    "save.equipment_definitions",
-                    "save.effect_values",
-                    "save.equipment_seeds",
-                    "save.equipment_grace_seeds",
-                    "save.scroll_completion_predict",
-                    "save.scroll_completion_plan",
-                    "catalog.import_names",
-                    "runtime.count_execute",
-                    "runtime.count_status",
-                    "runtime.count_recover",
-                    "save.recycle_backups",
-                    "save.discover",
-                    "save.inventory",
-                    "save.audit_scrolls",
-                    "save.character",
-                    "save.equipment_affix_search",
-                    "save.grace_search",
-                    "save.loadout_index",
-                    "runtime.loadout_index",
-                    "save.loadout_detail",
-                    "runtime.loadout_detail",
-                    "save.loadout_review",
-                    "save.prepare_loadout_items",
-                    "save.prepare_loadout_preset",
-                    "save.prepare_loadout_equip",
-                    "save.equipment_collection",
-                    "runtime.equipment_collection",
-                    "save.equipment_batch_review",
-                    "runtime.equipment_batch_review",
-                    "save.prepare_equipment_batch",
-                    "runtime.apply_equipment_batch",
-                    "runtime.equipment_batch_status",
-                    "save.equipment_unlock_preview",
-                    "save.prepare_equipment_unlock_all",
-                    "runtime.equipment_unlock_preview",
-                    "runtime.equipment_unlock_all",
-                    "save.skill_capacity",
-                    "save.prepare_character_edit",
-                    "save.prepare_edit",
-                    "save.prepare_delete",
-                    "save.backups",
-                    "save.prepare_restore",
-                    "save.discard",
-                    "save.commit",
-                    "save.operation",
-                    "save.operations",
-                    "runtime.status",
-                    "runtime.inventory_snapshot",
-                    "runtime.compatibility",
-                    "runtime.character_snapshot",
-                    "runtime.prestige_snapshot",
-                    "runtime.title_progress_snapshot",
-                    "runtime.title_progress_status",
-                    "runtime.prestige_status",
-                    "runtime.prestige_recover",
-                    "runtime.title_progress_edit",
-                    "runtime.title_progress_recover",
-                    "runtime.prestige_edit",
-                    "runtime.player_resources",
-                    "runtime.player_status",
-                    "runtime.shura_jade_snapshot",
-                    "runtime.shura_jade_status",
-                    "runtime.shura_jade_recover",
-                    "runtime.shura_jade_edit",
-                    "save.shura_jade_snapshot",
-                    "save.shura_jade_prepare",
-                    "runtime.player_recover",
-                    "runtime.player_edit",
-                    "runtime.menu_selection",
-                    "runtime.skill_capacity_markers",
-                    "runtime.reset_live_add_lock",
-                    "runtime.character_edit",
-                    "runtime.equipment_rules",
-                    "runtime.equipment_selection",
-                    "runtime.equipment_definitions",
-                    "runtime.effect_values",
-                    "runtime.equipment_seeds",
-                    "runtime.equipment_grace_seeds",
-                    "runtime.scroll_completion_predict",
-                    "runtime.scroll_completion_plan",
-                    "runtime.equipment_add_prepare",
-                    "runtime.equipment_add_execute",
-                    "runtime.equipment_add_status",
-                    "runtime.equipment_add_recover",
-                    "runtime.equipment_add_cancel",
-                    "runtime.start_override",
-                    "runtime.stop_override",
-                    "runtime.live_batch_execute",
-                    "runtime.live_batch_status",
-                    "runtime.live_batch_cancel",
-                    "runtime.live_add_execute",
-                    "runtime.live_add_status",
-                    "runtime.live_add_recover",
-                    "runtime.live_add_cancel",
-                ];
+
                 if method == "save.loadout_review"
                     && p["params"]["package"]
                         .as_str()
@@ -971,8 +1221,9 @@ impl Broker {
                         "worker-error",
                         "save",
                         method,
-                        &p["params"],
+                        &Value::Null,
                         &ReadTrace {
+                            generation: None,
                             id: uuid::Uuid::new_v4(),
                             started: std::time::Instant::now(),
                             frame_bytes: 0,
@@ -980,7 +1231,7 @@ impl Broker {
                     );
                     return Err("LOADOUT_PACKAGE".into());
                 }
-                if !PUBLIC.contains(&method) {
+                if !PUBLIC_METHODS.contains(&method) {
                     return Err("PRIVATE_OR_UNKNOWN_OPERATION".into());
                 }
                 let result = self
@@ -1031,12 +1282,12 @@ impl Broker {
                 if !["save", "runtime"].contains(&role) {
                     return Err("INVALID_ROLE".into());
                 }
-                let host = self.workers.lock().await.get(role).cloned();
-                match host {
+                let deadline = tokio::time::Instant::now() + worker::REQUEST_LIMIT;
+                match self.workers[role].current() {
                     None => Ok(json!({"job":null,"busy":false})),
                     Some(_) => {
-                        let host = self.host(role).await?;
-                        let value = host.call("job.current", json!({})).await?;
+                        let host = self.host_until(role, deadline).await?;
+                        let value = host.call_until("job.current", &json!({}), deadline).await?;
                         public_current(&value["job"])
                     }
                 }
@@ -1214,15 +1465,12 @@ impl Broker {
         }
     }
     pub async fn shutdown(&self) -> bool {
-        let hosts = self.workers.lock().await.clone();
-        for role in ["save", "runtime", "offline_search"] {
-            if let Some(host) = hosts.get(role) {
-                if !host.close().await {
-                    return false;
-                }
-            }
-        }
-        true
+        let (save, runtime, search) = tokio::join!(
+            self.close_role("save"),
+            self.close_role("runtime"),
+            self.close_role("offline_search")
+        );
+        save && runtime && search
     }
     /// Reset the tool (settings): stop every worker, then move the operation
     /// records and locks a stuck or interrupted operation leaves behind into
@@ -1234,13 +1482,12 @@ impl Broker {
             Err(nioh3_runtime::RuntimeError::ProcessAbsent { .. }) => {}
             _ => return Err("RESET_GAME_RUNNING".into()),
         }
-        let mut hosts = self.workers.lock().await;
-        for host in hosts.values() {
-            if !host.close().await && !host.can_replace().await {
-                return Err("RESET_WORKER_BUSY".into());
-            }
+        let _reset = tokio::time::timeout(worker::CLOSE_LIMIT, self.reset.write())
+            .await
+            .map_err(|_| "RESET_WORKER_BUSY")?;
+        if !self.shutdown().await {
+            return Err("RESET_WORKER_BUSY".into());
         }
-        hosts.clear();
         let _guard = self.storage.lock().await;
         let archive = self
             .data
@@ -1262,11 +1509,7 @@ impl Broker {
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             }
         }
-        crate::storage::log(
-            &self.data,
-            "support-reset",
-            &format!("archived to {}", archive.display()),
-        );
+        crate::storage::log(&self.data, "support-reset", "status=ok");
         Ok(())
     }
     async fn favorites(&self, params: Value) -> Reply {
@@ -1398,6 +1641,117 @@ fn validate_favorite(entry: &Value) -> Result<(), String> {
     }
     Ok(())
 }
+/// Called only after the wire schema and the pending method's direct variant
+/// have both matched, before the reader can deliver or trace the result.
+pub(crate) fn valid_direct_reply(method: &str, params: &Value, reply: &Value) -> bool {
+    if check_title_reply(method, params, reply).is_err() {
+        return false;
+    }
+    let key = match method {
+        "runtime.player_resources" => {
+            return valid_player_scope(params, &reply["player_resources"])
+        }
+        "runtime.player_status" => "player_edit",
+        "runtime.prestige_status" => "prestige_edit",
+        "runtime.shura_jade_status" => "shura_jade_edit",
+        "runtime.shura_jade_snapshot" => return reply.get("process_birth").is_some(),
+        _ => return true,
+    };
+    reply[key].is_object()
+        && params
+            .get("operation_id")
+            .is_none_or(|id| id == &reply[key]["operation_id"])
+}
+
+fn valid_player_scope(params: &Value, data: &Value) -> bool {
+    let valid_numbers = |record: &Value, keys: &[&str]| {
+        keys.iter().all(|key| {
+            record[*key]
+                .as_str()
+                .is_none_or(|s| s.parse::<u64>().is_ok())
+        })
+    };
+    let valid_clans = |rows: &Value| {
+        let mut seen = std::collections::HashSet::new();
+        rows.as_array().is_some_and(|rows| {
+            rows.iter().all(|row| {
+                row["clan_id"].as_u64().is_some_and(|id| seen.insert(id))
+                    && valid_numbers(row, &["stored", "tenure"])
+            })
+        })
+    };
+    if !valid_numbers(
+        data,
+        &[
+            "process_birth",
+            "ingot",
+            "ingot_max",
+            "fragments",
+            "fragments_max",
+            "glory",
+            "glory_max",
+        ],
+    ) || !valid_clans(&data["clans"])
+    {
+        return false;
+    }
+    let requested = params["modules"].as_array();
+    let Some(modules) = data.get("modules") else {
+        // A legacy producer may answer the original unscoped read only.
+        return requested.is_none();
+    };
+    for name in ["ingot", "fragments", "glory", "clans"] {
+        let wanted = requested.is_none_or(|names| names.iter().any(|entry| entry == name));
+        let value = &modules[name];
+        match value["status"].as_str() {
+            Some("not_requested") if !wanted => {}
+            Some("unavailable") if wanted => {}
+            Some("available") if wanted => {
+                if !valid_numbers(value, &["value", "max"])
+                    || name == "glory"
+                        && (value["editable"] == true) != value["edit_block_reason"].is_null()
+                    || name == "clans" && !valid_clans(&value["clans"])
+                {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+pub(crate) fn valid_job_reply(role: &str, kind: &str, job: &Value) -> bool {
+    if kind
+        .split_once('.')
+        .is_none_or(|(prefix, _)| role != prefix)
+    {
+        return false;
+    }
+    let payload = &job["result"];
+    if payload.is_null() {
+        return true;
+    }
+    if kind.ends_with(".loadout_index") {
+        let index = &payload["loadout_index"];
+        return index["source_kind"] == role
+            && (role == "save"
+                || index["capabilities"].as_array().is_some_and(|caps| {
+                    caps.iter()
+                        .all(|cap| matches!(cap.as_str(), Some("inspect" | "export")))
+                }));
+    }
+    if kind == "runtime.title_progress_edit"
+        && matches!(
+            payload["title_progress_edit"]["state"].as_str(),
+            Some("none" | "not_admitted")
+        )
+    {
+        return false;
+    }
+    true
+}
+
 fn check_title_reply(method: &str, p: &Value, result: &Value) -> Result<(), String> {
     let matches = match method {
         "runtime.title_progress_snapshot" if p.get("edit_version").is_some() => {
@@ -1573,6 +1927,7 @@ fn loadout_private_documents_never_reach_support_copies() {
     let data = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     let broker = Broker::new(data.clone(), data.clone(), data.clone(), false);
     let trace = ReadTrace {
+        generation: None,
         id: uuid::Uuid::new_v4(),
         started: std::time::Instant::now(),
         frame_bytes: 123,
@@ -1591,7 +1946,7 @@ fn loadout_private_documents_never_reach_support_copies() {
         for (category, repeat) in [
             ("worker-request", false),
             ("worker-response", false),
-            ("worker-request", true),
+            ("worker-response", true),
             ("worker-error", true),
         ] {
             let raw = include_str!("../../../desktop/tests/loadout-canary.json")
@@ -1665,4 +2020,24 @@ fn loadout_broker_limits_methods_and_results() {
             &json!({"method":method,"params":{}})
         ));
     }
+}
+
+#[tokio::test]
+async fn closing_role_does_not_block_diagnostics_or_another_role() {
+    let broker = Broker::new(PathBuf::new(), PathBuf::new(), PathBuf::new(), false);
+    let host = worker::installed_tests::fixture_worker();
+    broker.workers["runtime"].set(Some(host));
+    let close = broker.close_role("runtime");
+    tokio::pin!(close);
+    tokio::select! {
+        biased;
+        _ = &mut close => panic!("protected shutdown requires a reply"),
+        _ = tokio::task::yield_now() => {}
+    }
+    assert!(broker.workers["runtime"].transition.try_lock().is_err());
+    assert!(broker.close_role("offline_search").await);
+    let diagnostics = broker.diagnostics().await;
+    assert_eq!(diagnostics[0]["closing"], true);
+    assert_eq!(diagnostics[0]["generation"], 7);
+    assert_eq!(diagnostics[0]["pendingRequests"], 1);
 }

@@ -1,4 +1,6 @@
 // Additive worker contracts checked after the base digest is computed.
+import type { SavePlan } from "./protected-responses";
+
 export type PlayerEditorOperation =
   | ShuraJadeOperation
   | {
@@ -213,53 +215,44 @@ export type PlayerResourceModuleSlice<T> =
   | { status: "unavailable"; reason_code: PlayerResourceModuleReason }
   | ({ status: "available"; snapshot_id: string } & T);
 
-export interface PlayerResourceClanRow {
-  clan_id: number;
-  rank: number | null;
-  stored: string;
-  tenure: string | null;
-  editable: boolean;
-  read_only_reason: ClanRowReadOnlyReason | null;
-}
+export type PlayerResourceClanRow = { clan_id: number; stored: string } & (
+  | { editable: true; rank: number; tenure: string; read_only_reason: null }
+  | { editable: false; rank: null; tenure: null; read_only_reason: ClanRowReadOnlyReason }
+);
+
+type IngotOwnership<Reason extends IngotOwnershipReason | null = IngotOwnershipReason> =
+  | { ingot_owned: true; ingot_ownership_state: "owned"; ingot_ownership_reason: null }
+  | { ingot_owned: false; ingot_ownership_state: "absent"; ingot_ownership_reason: null }
+  | { ingot_owned: false; ingot_ownership_state: "unavailable"; ingot_ownership_reason: Reason };
+
+type GloryAvailability =
+  | { editable: true; edit_block_reason: null }
+  | { editable: false; edit_block_reason: GloryEditBlockReason };
+
+type ClanClock =
+  | { current_clan_state: Exclude<CurrentClanState, "tenure_clock_unavailable">; clock_reason: null }
+  | { current_clan_state: "tenure_clock_unavailable"; clock_reason: ClockUnavailableReason };
 
 export interface PlayerResourceModules {
-  ingot: PlayerResourceModuleSlice<{
-    value: string;
-    max: string;
-    ingot_owned: boolean;
-    ingot_ownership_state: IngotOwnershipState;
-    ingot_ownership_reason: IngotOwnershipReason | null;
-  }>;
-  fragments: PlayerResourceModuleSlice<{
-    value: string;
-    max: string;
-  }>;
-  glory: PlayerResourceModuleSlice<{
-    value: string;
-    max: string;
-    editable: boolean;
-    edit_block_reason: GloryEditBlockReason | null;
-  }>;
+  ingot: PlayerResourceModuleSlice<{ value: string; max: string } & IngotOwnership>;
+  fragments: PlayerResourceModuleSlice<{ value: string; max: string }>;
+  glory: PlayerResourceModuleSlice<{ value: string; max: string } & GloryAvailability>;
   clans: PlayerResourceModuleSlice<{
     current_clan_id: number;
-    current_clan_state: CurrentClanState;
-    clock_reason: ClockUnavailableReason | null;
     /**
      * @maxItems 50
      */
     clans: PlayerResourceClanRow[];
-  }>;
+  } & ClanClock>;
 }
 
 export interface PlayerResources {
+  // Scoped snapshots use a null reason for an unrequested flat placeholder.
   player_resources: {
     process_id: number;
     process_birth: string;
     snapshot_id: string;
     experimental: true;
-    ingot_owned: boolean;
-    ingot_ownership_state: IngotOwnershipState;
-    ingot_ownership_reason: IngotOwnershipReason | null;
     ingot: string;
     ingot_max: string;
     fragments: string;
@@ -278,8 +271,12 @@ export interface PlayerResources {
       tenure: string;
     }[];
     modules?: PlayerResourceModules;
-  };
+  } & IngotOwnership<IngotOwnershipReason | null>;
 }
+/** A missing runtime.player_status(id) stays uncertain with null field,
+ * before, after and error, and clan_id 0. Only serialized recovery can
+ * seal an unadmitted ID as not_applied. Discovery without an ID is unchanged.
+ */
 export interface PlayerEdit {
   player_edit: {
     operation_id: string | null;
@@ -324,7 +321,27 @@ export interface TitleProgressSnapshot {
   };
 }
 
-export type PlayerEditorResult = PrestigeSnapshot | PrestigeEdit | TitleProgressSnapshot | TitleProgressReview | TitleProgressEdit | PlayerResources | PlayerEdit | SaveShuraJade | LiveShuraJade | ShuraJadeEdit;
+export type PlayerEditorDirectResult = PrestigeSnapshot | PrestigeEdit | TitleProgressSnapshot | TitleProgressReview | TitleProgressEdit | PlayerResources | PlayerEdit | SaveShuraJade | LiveShuraJade | ShuraJadeEdit;
+
+export type ShuraJadePlan = Omit<SavePlan, "kind" | "preview"> & {
+  kind: "edit";
+  preview: { shura_jade: ShuraJadeReview };
+};
+
+export interface PlayerEditorJobResults {
+  "runtime.prestige_recover": PrestigeEdit;
+  "runtime.prestige_edit": PrestigeEdit;
+  "runtime.player_recover": PlayerEdit;
+  "runtime.player_edit": PlayerEdit;
+  "runtime.shura_jade_edit": ShuraJadeEdit;
+  "runtime.shura_jade_recover": ShuraJadeEdit;
+  "save.shura_jade_snapshot": SaveShuraJade;
+  "save.shura_jade_prepare": ShuraJadePlan;
+  "runtime.title_progress_edit": TitleProgressEdit;
+  "runtime.title_progress_recover": TitleProgressEdit;
+}
+
+export type PlayerEditorResult = PlayerEditorDirectResult | PlayerEditorJobResults[keyof PlayerEditorJobResults];
 
 export type ShuraJadeField = "quantity" | "count_a" | "count_b" | "stat";
 export type ShuraJadeChange = { field: ShuraJadeField; value: string } | { kind: "gain"; delta: string };

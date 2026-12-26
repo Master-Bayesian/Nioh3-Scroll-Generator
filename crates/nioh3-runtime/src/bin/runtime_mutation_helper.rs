@@ -232,7 +232,16 @@ const LIVE_ADD_PROLOGUE: [u8; 7] = [0x40, 0x53, 0x57, 0x48, 0x83, 0xEC, 0x38];
 /// `48 83 C4 38 5F 5B C3` - add rsp,0x38; pop rdi; pop rbx; ret.
 const LIVE_ADD_EPILOGUE: [u8; 7] = [0x48, 0x83, 0xC4, 0x38, 0x5F, 0x5B, 0xC3];
 
+#[cfg(windows)]
+struct PreviewWorker {
+    parked: std::sync::mpsc::Receiver<()>,
+    retire: std::sync::mpsc::Sender<()>,
+    thread: std::thread::JoinHandle<()>,
+}
+
 struct LiveAddRuntime {
+    #[cfg(windows)]
+    worker: Option<PreviewWorker>,
     entry: u64,
     data: u64,
     counter: u64,
@@ -489,6 +498,7 @@ fn equipment_add_setup(module_base: u64, source: &[u8]) -> Result<serde_json::Va
         counter,
         builder_hex: hex(&padded),
         creation: creation.clone(),
+        worker: None,
     });
     Ok(
         serde_json::json!({"creation":creation,"builder_hex":hex(&padded),"insertion_hex":hex(&insertion),"manager":manager,"data":data,
@@ -725,7 +735,13 @@ fn live_add_setup(module_base: u64, mode: &str, source: &[u8]) -> Result<LiveAdd
     // One owned worker thread calls the entry whenever a debugger is attached.
     // It only enters once Dr0 can intercept it, so the entry's own fall-through
     // is never executed while the acknowledgement breakpoint is armed.
-    std::thread::spawn(move || {
+    // The builder counter can advance before the debugger has restored the
+    // preview thread. A terminating thread can reject SuspendThread with 5
+    // even while the debugger still owns a duplicated handle. Keep this
+    // exact worker alive, without another entry call, until explicit quit.
+    let (parked_tx, parked) = std::sync::mpsc::channel();
+    let (retire, retire_rx) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
         use windows_sys::Win32::System::Diagnostics::Debug::IsDebuggerPresent;
         while unsafe { IsDebuggerPresent() } == 0 {
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -734,7 +750,9 @@ fn live_add_setup(module_base: u64, mode: &str, source: &[u8]) -> Result<LiveAdd
         for _ in 0..4_000 {
             call();
             if read_u64_at(counter) > 0 {
-                break;
+                let _ = parked_tx.send(());
+                let _ = retire_rx.recv();
+                return;
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -745,6 +763,11 @@ fn live_add_setup(module_base: u64, mode: &str, source: &[u8]) -> Result<LiveAdd
         .ok_or("the helper has no creation time")?
         .to_string();
     Ok(LiveAddRuntime {
+        worker: Some(PreviewWorker {
+            parked,
+            retire,
+            thread,
+        }),
         entry,
         data,
         counter,
@@ -917,6 +940,24 @@ fn main() -> std::process::ExitCode {
                 }
                 let _ = std::io::stdout().flush();
             }
+            #[cfg(windows)]
+            "live-add-parked" => {
+                let guard = LIVE_ADD
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let parked = guard
+                    .as_ref()
+                    .and_then(|runtime| runtime.worker.as_ref())
+                    .is_some_and(|worker| {
+                        worker
+                            .parked
+                            .recv_timeout(std::time::Duration::from_secs(5))
+                            .is_ok()
+                            && !worker.thread.is_finished()
+                    });
+                println!("live-add-parked\t{parked}");
+                let _ = std::io::stdout().flush();
+            }
             "live-add-calls" => {
                 // The builder's own execution count, read from this process.
                 let counter = LIVE_ADD
@@ -951,6 +992,16 @@ fn main() -> std::process::ExitCode {
             "quit" => {
                 #[cfg(windows)]
                 {
+                    // Never join the intentional no-ack case or an unattached
+                    // baseline. Only release the preview wait owned by this helper.
+                    if let Some(worker) = LIVE_ADD
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .as_mut()
+                        .and_then(|runtime| runtime.worker.take())
+                    {
+                        let _ = worker.retire.send(());
+                    }
                     let guard = APC_WAITER
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);

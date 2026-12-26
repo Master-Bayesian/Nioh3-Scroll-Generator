@@ -679,6 +679,19 @@ pub(crate) fn running_identity_raw() -> Result<ExecutableIdentity, nioh3_runtime
     })
 }
 #[cfg(windows)]
+pub(crate) fn running_player_identity() -> Result<ExecutableIdentity, HostError> {
+    let identity = running_identity_raw().map_err(HostError::from_player_runtime)?;
+    if identity.player_build().is_none() {
+        return Err(HostError::from_player_runtime(
+            nioh3_runtime::RuntimeError::PlayerResource(
+                nioh3_runtime::player_resources::PlayerResourceError::Unsupported,
+            ),
+        ));
+    }
+    Ok(identity)
+}
+
+#[cfg(windows)]
 pub fn running_identity() -> Result<ExecutableIdentity, HostError> {
     running_identity_raw().map_err(HostError::from_runtime)
 }

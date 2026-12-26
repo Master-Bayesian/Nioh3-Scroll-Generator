@@ -473,27 +473,40 @@ fn merge_editor_extension(
     let helpers = extension
         .get("helper_definitions")
         .and_then(Value::as_array);
+    let is_helper =
+        |name: &str| helpers.is_some_and(|names| names.iter().any(|entry| entry == name));
+    let direct = extension
+        .get("direct_results")
+        .map(|list| list.as_array().ok_or("invalid direct results"))
+        .transpose()?;
+    if let Some(names) = direct {
+        let mut seen = std::collections::BTreeSet::new();
+        for name in names {
+            let name = name.as_str().ok_or("invalid direct result")?;
+            if !definitions.contains_key(name) || is_helper(name) || !seen.insert(name) {
+                return Err("unknown or duplicate direct result".into());
+            }
+        }
+    }
     for (name, definition) in definitions {
         let reference = json!({"$ref": format!("#/definitions/{name}")});
         response["definitions"][name] = definition.clone();
-        if helpers.is_some_and(|names| names.iter().any(|entry| entry == name)) {
+        if is_helper(name) {
             continue;
         }
-        let direct = extension.get("direct_results").and_then(Value::as_array);
-        if direct.is_some_and(|names| !names.iter().any(|entry| entry == name)) {
-            continue;
+        if direct.is_none_or(|names| names.iter().any(|entry| entry == name)) {
+            response["oneOf"][0]["properties"]["result"]["anyOf"]
+                .as_array_mut()
+                .ok_or("missing response variants")?
+                .push(reference.clone());
         }
-        response["oneOf"][0]["properties"]["result"]["anyOf"]
-            .as_array_mut()
-            .ok_or("missing response variants")?
-            .push(reference.clone());
-        if direct.is_some() {
-            continue;
+        // Only unpartitioned legacy extensions expose every definition in both unions.
+        if direct.is_none() && extension.get("job_results").is_none() {
+            response["definitions"]["ProtectedJob"]["properties"]["result"]["anyOf"]
+                .as_array_mut()
+                .ok_or("missing job result variants")?
+                .push(reference);
         }
-        response["definitions"]["ProtectedJob"]["properties"]["result"]["anyOf"]
-            .as_array_mut()
-            .ok_or("missing job result variants")?
-            .push(reference);
     }
     let kinds = extension["job_kinds"]
         .as_array()
@@ -522,26 +535,143 @@ fn merge_editor_extension(
             .as_object()
             .filter(|map| map.len() == kinds.len())
             .ok_or("incomplete job results")?;
-        let guards = response["definitions"]["ProtectedJob"]
-            .as_object_mut()
-            .ok_or("missing job")?
-            .entry("allOf")
-            .or_insert_with(|| json!([]))
-            .as_array_mut()
-            .ok_or("invalid job constraints")?;
         for kind in kinds {
             let name = results
                 .get(kind.as_str().ok_or("invalid job kind")?)
                 .and_then(Value::as_str)
-                .filter(|name| definitions.contains_key(*name))
+                .filter(|name| {
+                    (definitions.contains_key(*name) || *name == "SavePlan")
+                        && response["definitions"].get(*name).is_some()
+                        && !is_helper(name)
+                })
                 .ok_or("missing job result")?;
+            let reference = json!({"$ref":format!("#/definitions/{name}")});
+            let job = &mut response["definitions"]["ProtectedJob"];
+            let variants = job["properties"]["result"]["anyOf"]
+                .as_array_mut()
+                .ok_or("missing job result variants")?;
+            if !variants.contains(&reference) {
+                variants.push(reference.clone());
+            }
+            let guards = job
+                .as_object_mut()
+                .ok_or("missing job")?
+                .entry("allOf")
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .ok_or("invalid job constraints")?;
             guards.push(json!({
-                "if":{"properties":{"kind":{"const":kind}}},
-                "then":{"if":{"properties":{"state":{"const":"completed"}}},
-                        "then":{"properties":{"result":{"$ref":format!("#/definitions/{name}")}}},
-                        "else":{"properties":{"result":{"type":"null"}}}}
+                "if":{"properties":{"kind":{"const":kind},"state":{"const":"completed"}}},
+                "then":{"properties":{"result":reference}}
             }));
         }
+    }
+    Ok(())
+}
+
+// Mirror this in both validators. Apply after widening the installed schemas so
+// no resource-profile transformation can weaken a terminal result guard.
+fn bind_protected_jobs(response: &mut Value) -> Result<(), String> {
+    let job = &mut response["definitions"]["ProtectedJob"];
+    let kinds = job["properties"]["kind"]["enum"]
+        .as_array()
+        .ok_or("missing job kinds")?
+        .clone();
+    let guards = job
+        .as_object_mut()
+        .ok_or("missing job")?
+        .entry("allOf")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .ok_or("invalid job constraints")?;
+    // jobs.rs publishes the pair atomically. A cancelled business receipt
+    // inside a completed result is distinct from the outer transport state.
+    guards.push(json!({
+        "if":{"properties":{"state":{"const":"completed"}}},
+        "then":{"properties":{"result":{"type":"object"},"error":{"type":"null"}}},
+        "else":{"properties":{"result":{"type":"null"}},
+            "if":{"properties":{"state":{"enum":["failed","cancelled"]}}},
+            "then":{"properties":{"error":{"type":"object"}}},
+            "else":{"properties":{"error":{"type":"null"}}}}
+    }));
+    for kind in kinds {
+        let method = kind.as_str().ok_or("invalid job kind")?;
+        // Mapped extensions already constrain the full definition. Legacy
+        // unions need a discriminating field as well, including private jobs.
+        let key = match method {
+            "save.register" => "save_slot",
+            "save.discover" => "saves",
+            "save.inventory" => "empty_slots",
+            "save.audit_scrolls" => "coverage_scope",
+            "save.character" => "currencies",
+            "save.template" => "template_hex",
+            "save.cached_grace" => "cache_json",
+            "save.discard" => "discarded",
+            "save.backups" | "save.recycle_backups" => "backups",
+            "save.operation" | "save.commit" => "commit_status",
+            "save.operations" => "operations",
+            "save.live_add_source" => "save_path",
+            "save.materialize_live_many" => "candidates",
+            "save.backup_location" => "backup_directory",
+            "save.data_directory" => "data_directory",
+            "save.auxiliary_preview" => "auxiliary_json",
+            "save.count_edit_source" => "count_source",
+            "save.shura_jade_snapshot" => "shura_jade",
+            "save.grace_search" => "grace_slot",
+            "save.equipment_affix_search" => "equipment_affix",
+            "save.equipment_unlock_preview" | "runtime.equipment_unlock_preview" => {
+                "equipment_unlock_preview"
+            }
+            "save.scroll_completion_plan" | "runtime.scroll_completion_plan" => "solutions",
+            "save.equipment_collection" | "runtime.equipment_collection" => "equipment_collection",
+            "save.equipment_batch_review" | "runtime.equipment_batch_review" => {
+                "equipment_batch_review"
+            }
+            "runtime.equipment_batch_status" | "runtime.apply_equipment_batch" => "equipment_batch",
+            "runtime.equipment_unlock_all" => "equipment_unlock",
+            "runtime.character_edit" => "character_edit",
+            "runtime.player_edit" | "runtime.player_recover" => "player_edit",
+            "runtime.prestige_edit" | "runtime.prestige_recover" => "prestige_edit",
+            "runtime.title_progress_edit" | "runtime.title_progress_recover" => {
+                "title_progress_edit"
+            }
+            "runtime.shura_jade_edit" | "runtime.shura_jade_recover" => "shura_jade_edit",
+            "runtime.generate" | "runtime.search" => "candidate",
+            "runtime.export" => "candidate_id",
+            "runtime.capture_grace" => "captured",
+            "runtime.start_override" | "runtime.stop_override" => "override_state",
+            "runtime.scroll_edit_prepare" => "count_edit",
+            m if m.starts_with("runtime.count_") => "count_edit",
+            m if m.starts_with("runtime.equipment_add_") => "equipment_add",
+            m if m.starts_with("runtime.live_add_") => "live_add",
+            m if m.starts_with("runtime.live_batch_") => "live_batch",
+            m if m.contains("loadout") => continue,
+            m if m.starts_with("save.prepare_") || m == "save.shura_jade_prepare" => "plan_id",
+            // The frozen enum also contains legacy control-plane names.
+            "handshake" | "shutdown" | "job.snapshot" | "job.cancel" | "runtime.status" => {
+                guards.push(json!({"not":{"properties":{"kind":{"const":kind}}}}));
+                continue;
+            }
+            _ => return Err(format!("missing protected job binding: {method}")),
+        };
+        let mut result = json!({"required":[key]});
+        if method == "save.live_add_source" {
+            result["maxProperties"] = json!(1);
+        } else if key == "plan_id" {
+            let mut reserved = vec![
+                json!({"required":["loadout"]}),
+                json!({"required":["loadout_preset"]}),
+                json!({"required":["loadout_equip"]}),
+            ];
+            if method != "save.shura_jade_prepare" {
+                reserved.push(json!({"required":["shura_jade"]}));
+            }
+            result["properties"] = json!({"preview":{"not":{"anyOf":reserved}}});
+        }
+        guards.push(json!({
+            "if":{"properties":{"kind":{"const":kind},"state":{"const":"completed"}}},
+            "then":{"properties":{"result":result}}
+        }));
     }
     Ok(())
 }
@@ -785,6 +915,7 @@ impl Contract {
         let legacy = schemas.clone();
         let [request, response] = &mut schemas;
         extend_affix(request, response)?;
+        bind_protected_jobs(response)?;
         let request = jsonschema::validator_for(&schemas[0]).map_err(|error| error.to_string())?;
         let response = jsonschema::validator_for(&schemas[1]).map_err(|error| error.to_string())?;
         Ok(Self {
@@ -853,6 +984,7 @@ impl Contract {
             &mut response,
             include_str!("../../../packages/contracts/loadout-extension.json"),
         )?;
+        bind_protected_jobs(&mut response)?;
         let req = jsonschema::validator_for(&request).map_err(|e| e.to_string())?;
         let res = jsonschema::validator_for(&response).map_err(|e| e.to_string())?;
         self.request = req;
@@ -1350,5 +1482,86 @@ fn loadout_preset_module_a_schema_closed_and_module_b_deferred() -> Result<(), S
     assert!(!c.request_valid(&json!({
         "protocol": 1, "id": "rt2", "method": "runtime.prepare_loadout_equip", "params": {}
     })));
+    Ok(())
+}
+
+#[test]
+fn protected_job_state_and_variant_are_bound_in_both_profiles() -> Result<(), String> {
+    for installed in [false, true] {
+        let mut contract = Contract::load(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts"),
+        )?;
+        if installed {
+            contract.enable_pc30001()?;
+        }
+        let valid = |frame: &Value| contract.response_valid(frame);
+        let mut frame = json!({"protocol":1,"id":"q","ok":true,"result":{
+            "job_id":"a".repeat(32),"kind":"save.discover","state":"running","sequence":1,
+            "cancellable":true,"progress":null,"result":null,"error":null
+        }});
+        let error = json!({"code":"OPERATION_FAILED","message":"fixture"});
+        let result = json!({"saves":[]});
+        for state in ["running", "cancel_requested"] {
+            frame["result"]["state"] = json!(state);
+            assert!(valid(&frame));
+            frame["result"]["error"] = error.clone();
+            assert!(!valid(&frame));
+            frame["result"]["error"] = Value::Null;
+            frame["result"]["result"] = result.clone();
+            assert!(!valid(&frame));
+            frame["result"]["result"] = Value::Null;
+        }
+        frame["result"]["state"] = json!("failed");
+        assert!(!valid(&frame));
+        frame["result"]["error"] = error;
+        assert!(valid(&frame));
+        frame["result"]["result"] = result;
+        assert!(!valid(&frame));
+        frame["result"]["state"] = json!("completed");
+        assert!(!valid(&frame));
+        frame["result"]["error"] = Value::Null;
+        assert!(valid(&frame));
+        frame["result"]["result"] = json!({"cache_json":"private"});
+        assert!(!valid(&frame));
+        frame["result"]["kind"] = json!("runtime.player_edit");
+        assert!(!valid(&frame));
+        frame["result"]["result"] = json!({"player_edit":{"operation_id":null,"state":"rejected",
+            "field":null,"clan_id":0,"before":null,"after":null,"error":null}});
+        assert!(valid(&frame));
+        frame["result"]["kind"] = json!("runtime.player_recover");
+        assert!(valid(&frame));
+        frame["result"]["kind"] = json!("runtime.prestige_edit");
+        assert!(!valid(&frame));
+    }
+    Ok(())
+}
+
+#[test]
+fn partitioned_job_results_reuse_the_frozen_save_plan() -> Result<(), String> {
+    let mut request = json!({"oneOf":[]});
+    let mut response: Value = serde_json::from_slice(include_bytes!(
+        "../../../packages/contracts/protected-response.schema.json"
+    ))
+    .map_err(|e| e.to_string())?;
+    let extension = json!({"requests":[],"definitions":{"OnlyJob":{"type":"object"}},
+        "direct_results":[],"job_kinds":["save.fixture","save.other","save.more"],
+        "job_results":{"save.fixture":"SavePlan","save.other":"OnlyJob","save.more":"OnlyJob"}});
+    merge_editor_extension(&mut request, &mut response, &extension.to_string())?;
+    let variants = response["definitions"]["ProtectedJob"]["properties"]["result"]["anyOf"]
+        .as_array()
+        .ok_or("missing variants")?;
+    for name in ["SavePlan", "OnlyJob"] {
+        let target = format!("#/definitions/{name}");
+        assert_eq!(
+            variants
+                .iter()
+                .filter(|item| item["$ref"] == target)
+                .count(),
+            1
+        );
+    }
+    assert!(!response["oneOf"][0]["properties"]["result"]["anyOf"]
+        .to_string()
+        .contains("OnlyJob"));
     Ok(())
 }

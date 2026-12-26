@@ -18,6 +18,7 @@ use nioh3_protected::{
 };
 use nioh3_worker::engine::ContextSelection;
 use nioh3_worker::engine::Engine;
+use nioh3_worker::engine::StartupPhase;
 use nioh3_worker::GameFileVersion;
 
 const USAGE: &str = "\
@@ -59,16 +60,16 @@ fn bind_save_settings(application: SaveApplication) -> SaveApplication {
 fn suppress_critical_error_dialogs() {
     #[link(name = "kernel32")]
     extern "system" {
+        fn GetErrorMode() -> u32;
         fn SetErrorMode(mode: u32) -> u32;
     }
     const SEM_FAILCRITICALERRORS: u32 = 0x0001;
     const SEM_NOOPENFILEERRORBOX: u32 = 0x8000;
-    let flags = SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX;
-    // SAFETY: process-wide Win32 error-mode configuration on the main thread
-    // before spawning worker threads or probing optional accelerator DLLs.
+    // SAFETY: establish the process mode on the main thread before any child
+    // or application threads start. Preserve all inherited bits in one set.
     unsafe {
-        let previous = SetErrorMode(flags);
-        SetErrorMode(previous | flags);
+        let previous = GetErrorMode();
+        SetErrorMode(previous | SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
     }
 }
 
@@ -80,6 +81,7 @@ fn main() -> ExitCode {
         Ok(Some(options)) => run(&options),
         Ok(None) => ExitCode::SUCCESS,
         Err(message) => {
+            StartupPhase::Arguments.report();
             eprintln!("{message}\n\n{USAGE}");
             ExitCode::from(2)
         }
@@ -124,12 +126,7 @@ fn parse_options(args: &[String], development_selected: bool) -> Result<Option<O
                 role = Some(match args.get(index).map(String::as_str) {
                     Some("save") => Role::Save,
                     Some("runtime") => Role::Runtime,
-                    other => {
-                        return Err(format!(
-                            "--role must be save or runtime, got {}",
-                            other.unwrap_or("<missing>")
-                        ))
-                    }
+                    _ => return Err("--role must be save or runtime".into()),
                 });
             }
             "--state-root" => {
@@ -172,7 +169,7 @@ fn parse_options(args: &[String], development_selected: bool) -> Result<Option<O
                 );
             }
             "--legacy-test-context" => legacy_test_context = true,
-            other => return Err(format!("unknown argument: {other}")),
+            _ => return Err("unknown launch argument".into()),
         }
         index += 1;
     }
@@ -229,14 +226,15 @@ fn parse_options(args: &[String], development_selected: bool) -> Result<Option<O
 fn parse_game_file_version(raw: &str) -> Result<GameFileVersion, String> {
     let parts: Vec<&str> = raw.split('.').collect();
     if parts.len() != 4 {
-        return Err(format!(
-            "--game-file-version must be a four-part version such as 2.0.2.0, not {raw}"
-        ));
+        return Err("--game-file-version must be a four-part version such as 2.0.2.0".into());
     }
     let mut numbers = [0u16; 4];
     for (index, part) in parts.iter().enumerate() {
         numbers[index] = part.parse::<u16>().map_err(|_| {
-            format!("--game-file-version part {part} is not a 16-bit number in {raw}")
+            format!(
+                "--game-file-version component {} must be a 16-bit number",
+                index + 1
+            )
         })?;
     }
     Ok(GameFileVersion(
@@ -250,8 +248,9 @@ fn run(options: &Options) -> ExitCode {
     }
     let mut contract = match Contract::load(&options.contract_dir) {
         Ok(contract) => contract,
-        Err(error) => {
-            eprintln!("protected worker startup failed: {error}");
+        Err(_) => {
+            StartupPhase::Protocol.report();
+            eprintln!("protected worker startup failed: CONTRACT_MISMATCH");
             return ExitCode::from(1);
         }
     };
@@ -263,15 +262,15 @@ fn run(options: &Options) -> ExitCode {
         }
         _ => None,
     };
-    if pc3_selection.is_some()
+    if (pc3_selection.is_some()
         || (options.role == Role::Runtime
             && options.selection.is_none()
-            && env::var_os("NIOH3_PC30001_EXECUTABLE").is_some())
+            && env::var_os("NIOH3_PC30001_EXECUTABLE").is_some()))
+        && contract.enable_pc30001().is_err()
     {
-        if let Err(error) = contract.enable_pc30001() {
-            eprintln!("PC 3.00.01 contract: {error}");
-            return ExitCode::FAILURE;
-        }
+        StartupPhase::Protocol.report();
+        eprintln!("PC 3.00.01 contract: CONTRACT_MISMATCH");
+        return ExitCode::FAILURE;
     }
     let application: Box<dyn RoleApplication> = match (options.role, pc3_selection) {
         (Role::Runtime, _) => match RuntimeApplication::deferred(
@@ -283,12 +282,14 @@ fn run(options: &Options) -> ExitCode {
         ) {
             Ok(application) => Box::new(application),
             Err(error) => {
-                eprintln!("runtime startup failed: {error}");
+                StartupPhase::resource(&error.to_string()).report();
+                eprintln!("runtime startup failed: {}", error.inline_code());
                 return ExitCode::from(1);
             }
         },
         (Role::Save, Some(version)) => {
             let Some(source) = env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+                StartupPhase::ResourceContext.report();
                 eprintln!("PC30001_SOURCE_MISSING");
                 return ExitCode::from(1);
             };
@@ -302,25 +303,28 @@ fn run(options: &Options) -> ExitCode {
             ) {
                 Ok(application) => Box::new(bind_save_settings(application)),
                 Err(error) => {
-                    eprintln!("PC 3.00.01 startup failed: {error}");
+                    StartupPhase::resource(&error.to_string()).report();
+                    eprintln!("PC 3.00.01 startup failed: {}", error.inline_code());
                     return ExitCode::from(1);
                 }
             }
         }
         (Role::Save, None) => {
             let Some(selection) = options.selection else {
+                StartupPhase::ResourceContext.report();
                 eprintln!("Save generation context is required");
                 return ExitCode::from(1);
             };
-            let engine = match Engine::load(
+            let engine = match Engine::load_for_startup(
                 &options.data_root,
                 &options.contract_dir,
                 options.accelerator.clone(),
                 selection,
             ) {
                 Ok(engine) => engine,
-                Err(error) => {
-                    eprintln!("save startup failed: {}: {}", error.code, error.message);
+                Err((phase, error)) => {
+                    phase.report();
+                    eprintln!("save startup failed: {}", error.code);
                     return ExitCode::from(1);
                 }
             };
@@ -334,7 +338,8 @@ fn run(options: &Options) -> ExitCode {
                 }
                 Ok(application) => Box::new(bind_save_settings(application)),
                 Err(error) => {
-                    eprintln!("save startup failed: {error}");
+                    StartupPhase::resource(&error.to_string()).report();
+                    eprintln!("save startup failed: {}", error.inline_code());
                     return ExitCode::from(1);
                 }
             }

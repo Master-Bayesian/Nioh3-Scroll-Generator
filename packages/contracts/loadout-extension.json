@@ -633,7 +633,35 @@
             "presets",
             "coverage",
             "capabilities"
-          ]
+          ],
+          "if": {
+            "properties": {
+              "source_kind": {
+                "const": "runtime"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source_sha256": {
+                "type": "null"
+              },
+              "capabilities": {
+                "items": {
+                  "not": {
+                    "const": "prepare_equip"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "source_sha256": {
+                "type": "string"
+              }
+            }
+          }
         }
       },
       "required": [

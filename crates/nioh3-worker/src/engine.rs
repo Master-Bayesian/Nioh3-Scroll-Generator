@@ -65,6 +65,39 @@ impl std::fmt::Display for EngineError {
 
 impl std::error::Error for EngineError {}
 
+/// Closed, path-free, pre-handshake side channel. The parent assigns origin
+/// from the pipe it created, never from arbitrary stderr text.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StartupPhase {
+    Arguments,
+    Protocol,
+    ResourceContext,
+    ArchiveMember(u32),
+}
+
+impl StartupPhase {
+    pub fn resource(message: &str) -> Self {
+        message
+            .split_once("PC30001_INVALID_DATA: archive 03 member ")
+            .and_then(|(_, tail)| tail.split_ascii_whitespace().next())
+            .and_then(|ordinal| ordinal.parse().ok())
+            .map_or(Self::ResourceContext, Self::ArchiveMember)
+    }
+
+    pub fn report(self) {
+        let label = match self {
+            Self::Arguments => "arguments",
+            Self::Protocol => "protocol",
+            Self::ResourceContext => "resource_context",
+            Self::ArchiveMember(member) => {
+                eprintln!("NIOH3_STARTUP_V1 archive_member {member}");
+                return;
+            }
+        };
+        eprintln!("NIOH3_STARTUP_V1 {label}");
+    }
+}
+
 /// What one dispatch produced.
 #[derive(Debug)]
 pub enum Outcome {
@@ -766,9 +799,25 @@ impl Engine {
         accelerator_path: Option<PathBuf>,
         selection: ContextSelection,
     ) -> Result<Self, EngineError> {
-        let contract_digest = contract_digest(contract_dir)?;
-        let mut schema = RequestSchema::load(contract_dir)
-            .map_err(|error| EngineError::new("RESOURCE_MISMATCH", error))?;
+        Self::load_for_startup(data_root, contract_dir, accelerator_path, selection)
+            .map_err(|(_, error)| error)
+    }
+
+    pub fn load_for_startup(
+        data_root: &Path,
+        contract_dir: &Path,
+        accelerator_path: Option<PathBuf>,
+        selection: ContextSelection,
+    ) -> Result<Self, (StartupPhase, EngineError)> {
+        let contract_digest =
+            contract_digest(contract_dir).map_err(|error| (StartupPhase::Protocol, error))?;
+        let mut schema = RequestSchema::load(contract_dir).map_err(|error| {
+            (
+                StartupPhase::Protocol,
+                EngineError::new("RESOURCE_MISMATCH", error),
+            )
+        })?;
+        let resource = |error: EngineError| (StartupPhase::resource(&error.message), error);
         let application_root = data_root.parent().unwrap_or_else(|| Path::new("."));
         let accelerator = probe_seed_accelerator(application_root, accelerator_path.as_deref());
         let (context, resource_version) = match selection {
@@ -779,7 +828,8 @@ impl Engine {
                     file_version,
                     accelerator,
                 )
-                .map_err(from_context_error)?;
+                .map_err(from_context_error)
+                .map_err(resource)?;
                 let version = (
                     file_version.0,
                     file_version.1,
@@ -794,7 +844,8 @@ impl Engine {
                     data_root,
                     accelerator,
                 )
-                .map_err(from_context_error)?;
+                .map_err(from_context_error)
+                .map_err(resource)?;
                 // The shipped legacy payload is the historical v2.00.02 tables.
                 (
                     EngineContext::LegacyTest(Box::new(legacy)),
@@ -812,9 +863,9 @@ impl Engine {
         ));
         let recommended_level = if installed {
             schema.enable_pc30001();
-            RecommendedLevelCurve::installed(&materializer.pc()?.r.scroll_math)
+            RecommendedLevelCurve::installed(&materializer.pc().map_err(resource)?.r.scroll_math)
         } else {
-            recommended_level::load(data_root)?
+            recommended_level::load(data_root).map_err(resource)?
         };
         let jobs = JobStore::new(
             &context_digest,
@@ -842,7 +893,8 @@ impl Engine {
                 "RESOURCE_MISMATCH",
                 "the operating system CSPRNG is unavailable; refusing to mint resume tokens",
             )
-        })?;
+        })
+        .map_err(resource)?;
         Ok(Self {
             context,
             contract_digest,
@@ -1178,6 +1230,16 @@ mod tests {
 
     #[test]
     fn startup_resource_error_has_one_prefix() {
+        assert_eq!(
+            StartupPhase::resource(
+                "RESOURCE_MISMATCH: PC30001_INVALID_DATA: archive 03 member 351 private"
+            ),
+            StartupPhase::ArchiveMember(351)
+        );
+        assert_eq!(
+            StartupPhase::resource("unknown"),
+            StartupPhase::ResourceContext
+        );
         let error = EngineError::new(
             "RESOURCE_MISMATCH",
             "RESOURCE_MISMATCH: RESOURCE_MISMATCH: PC30001_INVALID_DATA: archive 03 member 351",

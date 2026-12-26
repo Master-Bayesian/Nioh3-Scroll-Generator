@@ -167,6 +167,57 @@ pub struct GameIdentity {
     pub profile: NativeRuntimeProfile,
 }
 
+#[cfg(any(windows, test))]
+fn create_snapshot<T>(
+    pid: u32,
+    mut create: impl FnMut() -> Result<T, u32>,
+) -> Result<T, RuntimeError> {
+    const ERROR_BAD_LENGTH: u32 = 24;
+    const MAX_ATTEMPTS: usize = 3;
+    for _ in 1..MAX_ATTEMPTS {
+        match create() {
+            Ok(snapshot) => return Ok(snapshot),
+            Err(ERROR_BAD_LENGTH) => continue,
+            Err(code) => return Err(RuntimeError::ModuleSnapshot { pid, code }),
+        }
+    }
+    create().map_err(|code| RuntimeError::ModuleSnapshot { pid, code })
+}
+
+#[cfg(any(windows, test))]
+fn enumeration_end(pid: u32, code: u32) -> Result<(), RuntimeError> {
+    const ERROR_NO_MORE_FILES: u32 = 18;
+    if code == ERROR_NO_MORE_FILES {
+        Ok(())
+    } else {
+        // Never publish a prefix as the complete list of potential owners.
+        Err(RuntimeError::ModuleSnapshot { pid, code })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+#[test]
+fn toolhelp_retries_creation_only_and_rejects_partial_enumeration() {
+    for (code, attempts) in [(24, 3), (5, 1), (50, 1), (299, 1)] {
+        let mut calls = 0;
+        let result = create_snapshot(42, || {
+            calls += 1;
+            Err::<(), _>(code)
+        });
+        assert_eq!(calls, attempts);
+        assert_eq!(result, Err(RuntimeError::ModuleSnapshot { pid: 42, code }));
+        assert_eq!(
+            enumeration_end(0, code),
+            Err(RuntimeError::ModuleSnapshot { pid: 0, code })
+        );
+    }
+    let mut results = [Err(24), Err(24), Ok(7)].into_iter();
+    assert_eq!(create_snapshot(0, || results.next().unwrap()), Ok(7));
+    assert_eq!(enumeration_end(0, 18), Ok(()));
+    assert!(enumeration_end(42, 0).is_err());
+}
+
 #[cfg(windows)]
 mod imp {
     use super::{
@@ -381,12 +432,10 @@ mod imp {
     /// `native.find_nioh3_pids`: every match, so a single-owner policy stays the
     /// caller's decision.
     pub fn discover_process_ids(image_name: &str) -> Result<Vec<u32>, RuntimeError> {
-        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-        let snapshot =
-            OwnedHandle::from_raw(snapshot).ok_or_else(|| RuntimeError::ModuleSnapshot {
-                pid: 0,
-                code: last_error(),
-            })?;
+        let snapshot = super::create_snapshot(0, || {
+            let handle = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+            OwnedHandle::from_raw(handle).ok_or_else(last_error)
+        })?;
         let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
         let mut matches = Vec::new();
@@ -397,6 +446,7 @@ mod imp {
             }
             ok = unsafe { Process32NextW(snapshot.raw(), &mut entry) };
         }
+        super::enumeration_end(0, last_error())?;
         Ok(matches)
     }
 
@@ -511,13 +561,11 @@ mod imp {
     /// `native.find_module_base`, extended with the image size so a later read
     /// can be bounded before it happens.
     pub fn module_range(pid: u32, module_name: &str) -> Result<ModuleRange, RuntimeError> {
-        let snapshot =
-            unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid) };
-        let snapshot =
-            OwnedHandle::from_raw(snapshot).ok_or_else(|| RuntimeError::ModuleSnapshot {
-                pid,
-                code: last_error(),
-            })?;
+        let snapshot = super::create_snapshot(pid, || {
+            let handle =
+                unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid) };
+            OwnedHandle::from_raw(handle).ok_or_else(last_error)
+        })?;
         let mut entry: MODULEENTRY32W = unsafe { std::mem::zeroed() };
         entry.dwSize = std::mem::size_of::<MODULEENTRY32W>() as u32;
         let mut ok = unsafe { Module32FirstW(snapshot.raw(), &mut entry) };
@@ -530,6 +578,7 @@ mod imp {
             }
             ok = unsafe { Module32NextW(snapshot.raw(), &mut entry) };
         }
+        super::enumeration_end(pid, last_error())?;
         Err(RuntimeError::ModuleNotFound {
             pid,
             module: module_name.to_string(),

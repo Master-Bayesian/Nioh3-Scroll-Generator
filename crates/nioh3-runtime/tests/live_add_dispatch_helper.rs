@@ -203,6 +203,17 @@ impl Helper {
             .unwrap_or(u64::MAX))
     }
 
+    fn assert_preview_worker_parked(&mut self) -> Result<(), RuntimeError> {
+        // The original worker must have returned from the call and still be
+        // alive after restoration. A successful preview alone misses the race.
+        assert_eq!(
+            self.command("live-add-parked")?.trim(),
+            "live-add-parked\ttrue"
+        );
+        assert_eq!(self.builder_calls()?, 1);
+        Ok(())
+    }
+
     fn quit(&mut self) {
         let _ = self.stdin.write_all(b"quit\n");
         let _ = self.stdin.flush();
@@ -375,6 +386,7 @@ fn a_real_preview_mismatch_settles_rejected_and_recovers_without_the_builder(
     );
 
     // Read-only recovery settles the same child and never reruns the builder.
+    helper.assert_preview_worker_parked()?;
     let calls_after_dispatch = helper.builder_calls()?;
     assert_eq!(calls_after_dispatch, 1, "the shim called the builder once");
     let recovered = executor.recover(&child, helper.pid, Some(&target.creation))?;
@@ -425,7 +437,7 @@ fn a_real_preview_match_settles_completed() -> Result<(), RuntimeError> {
     );
     assert!(settled(&receipt), "{receipt}");
     assert!(!preview_rejection_complete(&receipt));
-    assert_eq!(helper.builder_calls()?, 1);
+    helper.assert_preview_worker_parked()?;
     helper.quit();
     Ok(())
 }
