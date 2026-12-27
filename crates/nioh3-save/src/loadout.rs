@@ -244,6 +244,15 @@ pub fn inspect(plain: &[u8], selection: SourceSelection) -> Result<ReadOnlySnaps
 /// Walk immediate top-level siblings in `plain[0x190..plain.len() - 32]` and
 /// return each tag's exact value byte range inside `plain`.
 pub fn tag_ranges(plain: &[u8]) -> WriteResult<BTreeMap<u32, Range<usize>>> {
+    selected_ranges(plain, |_| true)
+}
+
+// Validate framing even for skipped tags. A duplicate outside the selected
+// groups must never obscure a separately verifiable active or identity table.
+fn selected_ranges(
+    plain: &[u8],
+    include: impl Fn(u32) -> bool,
+) -> WriteResult<BTreeMap<u32, Range<usize>>> {
     if plain.len() != USER_SAVE_BYTES {
         return Err(WriteError::Layout);
     }
@@ -271,7 +280,7 @@ pub fn tag_ranges(plain: &[u8]) -> WriteResult<BTreeMap<u32, Range<usize>>> {
         if value_end > end_limit {
             return Err(WriteError::Layout);
         }
-        if out.insert(tag, value_start..value_end).is_some() {
+        if include(tag) && out.insert(tag, value_start..value_end).is_some() {
             return Err(WriteError::Layout);
         }
         pos = value_end;
@@ -976,6 +985,9 @@ pub fn prepare_loadout_preset(
 pub const EQUIP_POSITIONS_COUNT: usize = 22;
 pub const CORE_POSITIONS_COUNT: usize = MAX_RECORDS - EQUIP_POSITIONS_COUNT;
 pub type CorePositions = [Option<ResolvedLocalRef>; CORE_POSITIONS_COUNT];
+pub(crate) mod identity;
+mod removal;
+pub use removal::ActiveBank;
 mod core_tables;
 mod cores;
 use core_tables::digest;
@@ -1196,6 +1208,32 @@ pub struct EquipWriteOutcome {
     pub preview: EquipWritePreview,
 }
 
+fn active_rows(plain: &[u8], ranges: &BTreeMap<u32, Range<usize>>) -> WriteResult<Range<usize>> {
+    let rows = group_range(ranges, plain, 0x6b52db66, 2, 80)?;
+    for row in plain[rows.clone()].as_chunks::<80>().0 {
+        if u(row, 0) != 0x54b7_8304 || u(row, 4) != 72 || u(row, 8) != 17 {
+            return Err(WriteError::Layout);
+        }
+    }
+    Ok(rows)
+}
+
+fn learned_skills(
+    plain: &[u8],
+    ranges: &BTreeMap<u32, Range<usize>>,
+) -> WriteResult<BTreeSet<u16>> {
+    let learned_range = group_range(ranges, plain, 0x9bb231a2, 2000, 64)?;
+    let mut learned_skills = BTreeSet::new();
+    for row in plain[learned_range].as_chunks::<64>().0 {
+        fields(row, SKILL)?;
+        let key = s(row, 8);
+        if key != 0 && row[18] != 0 {
+            learned_skills.insert(key);
+        }
+    }
+    Ok(learned_skills)
+}
+
 fn unmastered_hell_skill(
     plain: &[u8],
     held_range: &Range<usize>,
@@ -1278,29 +1316,14 @@ fn build_equip_output(
     {
         return Err(WriteError::Stale);
     }
-    let equip_tag_range = group_range(&ranges, plain, 0x6b52db66, 2, 80)?;
-    for style in 0..2 {
-        let row_start = equip_tag_range.start + style * 80;
-        let row_slice = &plain[row_start..row_start + 80];
-        if u(row_slice, 0) != 0x54b7_8304 || u(row_slice, 4) != 72 || u(row_slice, 8) != 17 {
-            return Err(WriteError::Layout);
-        }
-    }
+    let equip_tag_range = active_rows(plain, &ranges)?;
     let held_range = group_range(&ranges, plain, 0x938a61dd, 2500 * 240, 1)?;
     let scroll_range = group_range(&ranges, plain, 0xd73a7c7f, 400 * 232, 1)?;
     let EquipLayout {
         selectors,
         hell_bindings: hell_bind_range,
     } = equip_layout(plain, &ranges)?;
-    let learned_range = group_range(&ranges, plain, 0x9bb231a2, 2000, 64)?;
-    let mut learned_skills: BTreeSet<u16> = BTreeSet::new();
-    for row in plain[learned_range].as_chunks::<64>().0 {
-        fields(row, SKILL)?;
-        let key = s(row, 8);
-        if key != 0 && row[18] != 0 {
-            learned_skills.insert(key);
-        }
-    }
+    let learned_skills = learned_skills(plain, &ranges)?;
 
     let mut positions_written = 0usize;
     let mut new_equipment = before.equipment;
@@ -1716,6 +1739,8 @@ fn prepare_fixture_equip(
 
 #[cfg(test)]
 mod core_tests;
+#[cfg(test)]
+mod integrity_tests;
 
 #[cfg(test)]
 mod tests {

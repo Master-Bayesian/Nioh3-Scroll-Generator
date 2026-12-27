@@ -46,7 +46,7 @@ use nioh3_domain::sequence::generate_challenge_attempt_count;
 use nioh3_domain::sequence::materialize_ng3_rarity4_stage_one_record;
 use nioh3_save::backup::{backup_page, move_backup_to_recycle_bin};
 use nioh3_save::character::{
-    build_equipment_record, equipment_counters, equipment_fields, equipment_record,
+    build_equipment_record, equipment_fields, equipment_record, equipment_reservations,
     equipment_slot_is_empty, free_equipment_slot_unequipping, item_quantity, item_quantity_limit,
     item_record, item_region, next_free_equipment_slot, patch_equipment, patch_item_quantity,
     read_currency, CharacterEdit, Currency, EquipmentFields, EquipmentPatch, ItemContainer,
@@ -998,6 +998,7 @@ impl SaveApplication {
             });
         }
         let mut removed = Vec::new();
+        let mut removed_slots = Vec::new();
         for requested in params
             .get("remove")
             .and_then(Value::as_array)
@@ -1030,11 +1031,15 @@ impl SaveApplication {
                 "slot_index": slot_index,
                 "before": equipment_json_for(slot_index, &before, None, self.source.installed().is_some()),
             }));
+            removed_slots.push(slot_index);
             edits.push(CharacterEdit::RemoveEquipment {
                 slot_index,
                 expected_original: original,
             });
         }
+        nioh3_save::loadout::ActiveBank::Held
+            .validate(plain, &removed_slots)
+            .map_err(HostError::from_save)?;
         let mut added = Vec::new();
         let requested_adds = params
             .get("add")
@@ -1046,7 +1051,8 @@ impl SaveApplication {
             return Err(HostError::rejected("Add at most 16 items at a time"));
         }
         if !requested_adds.is_empty() {
-            let (mut key, mut serial) = equipment_counters(plain).map_err(HostError::from_save)?;
+            let reservations = equipment_reservations(plain, requested_adds.len())
+                .map_err(HostError::from_save)?;
             let mut taken: Vec<usize> = edits
                 .iter()
                 .filter_map(|edit| {
@@ -1081,7 +1087,7 @@ impl SaveApplication {
                 nioh3_save::character::learned_skill_keys(plain)
                     .map(|keys| keys.intersection(&e.skills).copied().collect())
             });
-            for requested in &requested_adds {
+            for (requested, (key, serial)) in requested_adds.iter().zip(reservations) {
                 let seeded = requested.get("seed").is_some();
                 let new = if seeded {
                     None
@@ -1109,7 +1115,8 @@ impl SaveApplication {
                 } else {
                     None
                 };
-                let slot_index = next_free_equipment_slot(plain, &taken)
+                let slot_index = nioh3_save::character::next_equipment_destination(plain, &taken)
+                    .map_err(HostError::from_save)?
                     .ok_or_else(|| HostError::rejected("The equipment inventory is full"))?;
                 taken.push(slot_index);
                 let free = equipment_record(plain, slot_index)
@@ -1177,10 +1184,6 @@ impl SaveApplication {
                     key,
                     serial,
                 });
-                key = key.checked_add(1).ok_or_else(HostError::invalid_request)?;
-                serial = serial
-                    .checked_add(1)
-                    .ok_or_else(HostError::invalid_request)?;
             }
         }
         if edits.is_empty() {
@@ -1793,6 +1796,9 @@ impl SaveApplication {
             }
             indices.push(index);
         }
+        nioh3_save::loadout::ActiveBank::Scroll
+            .validate(inventory.decrypted().as_bytes(), &indices)
+            .map_err(HostError::from_save)?;
         let save_path = self.save_path(save_id)?;
         let plan = self
             .host()
@@ -1871,6 +1877,10 @@ impl SaveApplication {
         // `save_application.prepare_install` does.
         let (record, preview) =
             self.resolve_install_record(&inventory, candidate, recommended_level, transfer_count)?;
+        if inventory.decrypted().layout() == nioh3_save::UserLayout::Pc30001 {
+            nioh3_save::transform::scroll_destinations(inventory.decrypted().as_bytes(), 1)
+                .map_err(HostError::from_save)?;
+        }
         let save_path = self.save_path(save_id)?;
         let plan = self
             .host()
@@ -1913,6 +1923,13 @@ impl SaveApplication {
                 transfer_count,
             });
             items.push(preview);
+        }
+        if inventory.decrypted().layout() == nioh3_save::UserLayout::Pc30001 {
+            nioh3_save::transform::scroll_destinations(
+                inventory.decrypted().as_bytes(),
+                requests.len(),
+            )
+            .map_err(HostError::from_save)?;
         }
         let save_path = self.save_path(save_id)?;
         let plan = self

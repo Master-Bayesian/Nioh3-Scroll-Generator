@@ -174,9 +174,8 @@ pub fn free_equipment_slot(record: &[u8]) -> Result<Vec<u8>, SaveReadError> {
 
 /// [`free_equipment_slot`] for a save file, where a worn item may go too.
 ///
-/// Worn state lives only in the record's two set words (no other part of the
-/// save names the item), so the freed slot simply leaves both sets. This is
-/// how a record CE turned into an unequippable book gets out of a set.
+/// This helper clears both inverse set words. Tagged saves also need the
+/// forward-reference repair in `ActiveBank::Held` before commit.
 pub fn free_equipment_slot_unequipping(record: &[u8]) -> Result<Vec<u8>, SaveReadError> {
     equipment_fields(record)?;
     if equipment_slot_is_empty(record) {
@@ -225,18 +224,81 @@ pub fn equipment_counters(plain: &[u8]) -> Result<(u32, u32), SaveReadError> {
     ))
 }
 
+/// Reserve the complete ordered batch from one immutable snapshot.
+/// The native equipment writer emits a zero upper word. Never wrap that
+/// writer or silently truncate an observed 64-bit counter.
+pub fn equipment_reservations(
+    plain: &[u8],
+    count: usize,
+) -> Result<Vec<(u32, u32)>, SaveReadError> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    if count > EQUIPMENT_SLOT_COUNT {
+        return Err(SaveReadError::AllocationExhausted {
+            kind: "equipment slot",
+        });
+    }
+    let layout = crate::UserLayout::detect(plain)?;
+    let (mut key, mut serial) = equipment_counters(plain)?;
+    if layout == crate::UserLayout::Pc30001
+        && (serial == 0
+            || plain[layout.generation_serial() + 4..layout.generation_serial() + 8] != [0; 4])
+    {
+        return Err(SaveReadError::AllocationValue {
+            field: "generation serial",
+        });
+    }
+    let occupied = crate::loadout::identity::Occupied::read(plain)?;
+    let mut reservations = Vec::with_capacity(count);
+    let successor = |n: u32| {
+        n.checked_add(1).ok_or(SaveReadError::AllocationExhausted {
+            kind: "generation serial",
+        })
+    };
+    for _ in 0..count {
+        while key != 0 && key != u32::MAX && occupied.has_equipment_key(key) {
+            key += 1;
+        }
+        if key == 0 || key == u32::MAX {
+            return Err(SaveReadError::AllocationExhausted {
+                kind: "inventory key",
+            });
+        }
+        while occupied.contains(u64::from(serial)) {
+            serial = successor(serial)?;
+        }
+        reservations.push((key, serial));
+        key += 1;
+        serial = successor(serial)?;
+    }
+    Ok(reservations)
+}
+
 /// Where the game puts a new item: the first free slot after the occupied
 /// tail (live purchase, PC v2.02), else the first free slot at all. Slots in
 /// `taken` are treated as occupied.
 pub fn next_free_equipment_slot(plain: &[u8], taken: &[usize]) -> Option<usize> {
+    next_equipment_destination(plain, taken).ok().flatten()
+}
+
+pub fn next_equipment_destination(
+    plain: &[u8],
+    taken: &[usize],
+) -> Result<Option<usize>, SaveReadError> {
+    let referenced = crate::loadout::ActiveBank::Held.referenced(plain)?;
     let free = |slot: usize| {
         !taken.contains(&slot) && equipment_record(plain, slot).is_ok_and(equipment_slot_is_empty)
     };
     let tail = (0..EQUIPMENT_SLOT_COUNT).rev().find(|slot| !free(*slot));
     let after = tail.map_or(0, |slot| slot + 1);
-    (after..EQUIPMENT_SLOT_COUNT)
+    let next = (after..EQUIPMENT_SLOT_COUNT)
         .chain(0..after)
-        .find(|slot| free(*slot))
+        .find(|slot| free(*slot) && !referenced.contains(slot));
+    if next.is_none() && referenced.iter().any(|slot| free(*slot)) {
+        return Err(SaveReadError::ActiveReference);
+    }
+    Ok(next)
 }
 
 /// The role an entry of a new record plays, which fixes its marker bits.
@@ -1922,6 +1984,18 @@ pub fn apply_character_edits(
         });
     }
     let layout = crate::UserLayout::detect(plain)?;
+    let mut removed = Vec::new();
+    let count = edits
+        .iter()
+        .filter(|edit| matches!(edit, CharacterEdit::AddEquipment { .. }))
+        .count();
+    let reserved = equipment_reservations(plain, count)?;
+    let mut identities = reserved.iter();
+    let referenced = if count == 0 {
+        std::collections::BTreeSet::new()
+    } else {
+        crate::loadout::ActiveBank::Held.referenced(plain)?
+    };
     let mut seen: Vec<String> = Vec::new();
     let mut edited = plain.to_vec();
     let mut slots = Vec::new();
@@ -2003,6 +2077,7 @@ pub fn apply_character_edits(
                     });
                 }
                 let freed = free_equipment_slot_unequipping(current)?;
+                removed.push(*slot_index);
                 let offset = layout
                     .equipment(*slot_index)
                     .ok_or(SaveReadError::SlotIndex { index: *slot_index })?;
@@ -2016,8 +2091,11 @@ pub fn apply_character_edits(
                 key,
                 serial,
             } => {
-                // The slot and the counters are read from the plan so far, so
-                // several adds take consecutive keys and serials.
+                if referenced.contains(slot_index) {
+                    return Err(SaveReadError::ActiveReference);
+                }
+                // Slots reflect earlier edits. Identities are bound to the
+                // original snapshot, including items removed by this plan.
                 let current = equipment_record(&edited, *slot_index)?;
                 if !equipment_slot_is_empty(current) {
                     return Err(SaveReadError::SlotOccupied {
@@ -2031,7 +2109,9 @@ pub fn apply_character_edits(
                         actual: crate::save::sha256_hex(current),
                     });
                 }
-                let counters = equipment_counters(&edited)?;
+                let counters = *identities.next().ok_or(SaveReadError::AllocationValue {
+                    field: "generation serial",
+                })?;
                 if counters != (*key, *serial) {
                     return Err(SaveReadError::IntegrityMismatch {
                         path: "equipment key and serial counters".to_string(),
@@ -2048,6 +2128,7 @@ pub fn apply_character_edits(
                     || equipment_slot_is_empty(record)
                     || stored(0x1C) != Some(*key)
                     || stored(0x28) != Some(*serial)
+                    || (layout == crate::UserLayout::Pc30001 && stored(0x2c) != Some(0))
                 {
                     return Err(SaveReadError::InvalidTransform {
                         message: format!(
@@ -2055,21 +2136,8 @@ pub fn apply_character_edits(
                         ),
                     });
                 }
-                // Equipment keys and this counter are u32, matching the native
-                // 0x54C380 setter already used by live addition. The separate
-                // scroll allocator's u16 limit does not apply here. Do not
-                // invent behavior for zero or counter overflow.
-                if *key == 0 || *key == u32::MAX {
-                    return Err(SaveReadError::AllocationExhausted {
-                        kind: "inventory key",
-                    });
-                }
-                let next_serial =
-                    serial
-                        .checked_add(1)
-                        .ok_or(SaveReadError::AllocationExhausted {
-                            kind: "generation serial",
-                        })?;
+                // Both successors were checked before admitting the batch.
+                let next_serial = serial + 1;
                 let offset = layout
                     .equipment(*slot_index)
                     .ok_or(SaveReadError::SlotIndex { index: *slot_index })?;
@@ -2108,6 +2176,13 @@ pub fn apply_character_edits(
                 edited[offset..offset + ITEM_RECORD_BYTES].copy_from_slice(replacement);
             }
         }
+    }
+    crate::loadout::ActiveBank::Held.apply(plain, &mut edited, &removed)?;
+    if !reserved.is_empty() {
+        crate::loadout::identity::Occupied::verify(
+            &edited,
+            reserved.into_iter().map(|(_, id)| u64::from(id)),
+        )?;
     }
     Ok((edited, slots))
 }

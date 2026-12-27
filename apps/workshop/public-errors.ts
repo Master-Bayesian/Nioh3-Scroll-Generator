@@ -3,6 +3,8 @@ import resources from "./ui-locales.json";
 import { data } from "./model";
 import type { Receipt } from "./title-progress-model";
 
+const activeReference = "无法安全解除当前配装中的引用。请先在游戏中卸下相关物品或魂核，保存后重新读取。";
+
 export const loadoutMessages: Record<string,string> = {
   LOADOUT_PACKAGE: "配装文件无效。请选择不超过 1 MiB 的原始配装 JSON。",
   LOADOUT_STALE: "配装来源或计划已变化，请重新读取并检查。",
@@ -521,6 +523,7 @@ function typedMessage(failure: BackendFailure, subject: ErrorSubject, names?: Er
   for (const table of [encounterMessages, playerResourceMessages, titleReadMessages, titleMutationMessages, visualMessages] as Record<string, string>[]) {
     if (Object.hasOwn(table, code)) return table[code];
   }
+  if (code === "SAVE_ACTIVE_REFERENCE") return activeReference;
   if (Object.hasOwn(loadoutMessages, code) || ["INVALID_LOADOUT_EXPORT", "INVALID_LOADOUT_RESULT", "EXPORTED_LOADOUT_NOT_FOUND"].includes(code))
     return loadoutError(code);
   // Legacy wrappers carry a structured refusal or a known English sentence.
@@ -997,7 +1000,7 @@ function registerTone(tone: FailureTone, ...messages: string[]) {
 }
 registerTone("error", ...Object.values(encounterMessages), ...Object.values(playerResourceMessages), ...Object.values(titleReadMessages),
   ...Object.values(titleMutationMessages), ...Object.values(visualMessages), ...Object.values(startupMessages),
-  preIntent, packageFailed, unsupportedExecutable, unknownResource, liveAddLockMessage, ...Object.values(loadoutMessages));
+  activeReference, preIntent, packageFailed, unsupportedExecutable, unknownResource, liveAddLockMessage, ...Object.values(loadoutMessages));
 registerTone("warning", pendingWrite, playerResourceMessages.PLAYER_RESOURCE_REFUSED,
   playerResourceMessages.PLAYER_RESOURCE_VALUE_OUT_OF_RANGE, "原游戏进程已结束。请重新读取当前角色并核对点数。",
   "当前仍为修改前的数据，未重新执行写入。", titleMutationMessages.TITLE_PROGRESS_RECOVERY_REQUIRED,

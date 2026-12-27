@@ -656,7 +656,7 @@ test("player seals admit only exact known causes on matching observations, never
 test("outer typed codes outrank their details and never lose their operation context", () => {
   for (const code of ["PLAYER_RESOURCE_VALUE_OUT_OF_RANGE", "PLAYER_RESOURCE_OPEN_DENIED",
     "PLAYER_RESOURCE_LAYOUT_UNAVAILABLE", "PLAYER_RESOURCE_PROCESS_ABSENT", "PLAYER_RESOURCE_SNAPSHOT_STALE",
-    "PLAYER_RESOURCE_REFUSED", "SEARCH_INVALID_REQUEST", "VISUAL_LOADER_CONFLICT", "VISUAL_NETWORK_FAILED", "SAVE_PRE_INTENT_REFUSED",
+    "PLAYER_RESOURCE_REFUSED", "SEARCH_INVALID_REQUEST", "VISUAL_LOADER_CONFLICT", "VISUAL_NETWORK_FAILED", "SAVE_PRE_INTENT_REFUSED", "SAVE_ACTIVE_REFERENCE",
     "LOADOUT_ITEM_IN_STORAGE", "TITLE_PROGRESS_UNSUPPORTED", "REQUEST_REJECTED", "PACKAGE_VERIFICATION_FAILED"]) {
     const expected = publicError(code);
     assert.notEqual(expected, publicError(undefined), code);
@@ -671,6 +671,7 @@ test("outer typed codes outrank their details and never lose their operation con
   }
   assert.equal(publicError({ code: "PLAYER_RESOURCE_REFUSED" }), playerResourceMessages.PLAYER_RESOURCE_REFUSED);
   assert.match(publicError("VISUAL_LOADER_CONFLICT"), /ReShade.ini.*\[ADDON\].*RenoDX/);
+  assert.match(publicError("SAVE_ACTIVE_REFERENCE"), /卸下.*魂核.*重新读取/);
   assert.match(publicError("SAVE_PRE_INTENT_REFUSED"), /开始前.*存档未修改/);
   assert.match(titleMutationError("TITLE_PROGRESS_UNSUPPORTED"), /不支持修改/);
   assert.match(publicError("TITLE_PROGRESS_UNSUPPORTED"), /3\.0\.2\.0.*3\.1\.1\.0/);

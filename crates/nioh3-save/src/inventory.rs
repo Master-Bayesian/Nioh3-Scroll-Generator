@@ -295,10 +295,8 @@ impl SaveInventory {
         Err(SaveReadError::TemplateUnavailable { playthrough })
     }
 
-    /// The next generation serial that avoids every occupied record.
-    ///
-    /// This is a *read* of the current allocation state, used by the shipped
-    /// count/edit source path to describe what a later transaction would take.
+    /// Provisional serial for preview materialization only. Installation
+    /// reserves the final identities for all donors from the locked source.
     pub fn next_generation_serial(&self) -> u32 {
         let highest = self
             .occupied_generation_serials()

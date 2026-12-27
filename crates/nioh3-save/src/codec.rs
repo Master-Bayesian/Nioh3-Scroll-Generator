@@ -297,8 +297,9 @@ pub fn write_post_insertion_state(
 ///
 /// Mirrors `allocate_scroll_generation_serials`: mapped scroll serials and the
 /// captured non-scroll equipment records share one identity namespace, so both
-/// are excluded from the allocation. The non-scroll predicate is the strict
-/// captured-equipment header rule (`_looks_like_non_scroll_item_record`).
+/// are excluded from the allocation. Preserve the strict captured-equipment
+/// header predicate. Tagged PC 3 inventories additionally reserve all known
+/// physical owners, including records without a mirrored header.
 ///
 /// Refuses with [`SaveReadError::AllocationExhausted`] when the observed
 /// `+0x28` words leave no legal successor inside
@@ -306,6 +307,14 @@ pub fn write_post_insertion_state(
 pub fn allocate_scroll_generation_serials(
     decrypted: &[u8],
     count: usize,
+) -> Result<Vec<u32>, SaveReadError> {
+    allocate_serials(decrypted, count, |_| 0)
+}
+
+pub(crate) fn allocate_serials(
+    decrypted: &[u8],
+    count: usize,
+    donor_high: impl Fn(usize) -> u32,
 ) -> Result<Vec<u32>, SaveReadError> {
     require_save_blob(decrypted)?;
     if count == 0 {
@@ -322,19 +331,20 @@ pub fn allocate_scroll_generation_serials(
             scroll_serials.push(read_u32(record, RECORD_GENERATION_SERIAL_OFFSET)?);
         }
     }
-    let mut occupied = scroll_serials.clone();
-    for value in non_scroll_item_generation_serials(decrypted)? {
-        if !occupied.contains(&value) {
-            occupied.push(value);
-        }
-    }
+    let occupied: std::collections::BTreeSet<u32> = scroll_serials
+        .iter()
+        .copied()
+        .chain(non_scroll_item_generation_serials(decrypted)?)
+        .collect();
+    let physical = crate::loadout::identity::Occupied::read(decrypted)?;
     let start = serial_allocation_start(scroll_serials.iter().copied().max().unwrap_or(0))?;
     let mut allocated: Vec<u32> = Vec::with_capacity(count);
     let mut value = start;
     // `start` is already inside the legal domain, so the increment below cannot
     // reach the u32 wrap.
     while value <= SCROLL_GENERATION_SERIAL_MAX {
-        if !occupied.contains(&value) && !allocated.contains(&value) {
+        let identity = (u64::from(donor_high(allocated.len())) << 32) | u64::from(value);
+        if !occupied.contains(&value) && !physical.contains(identity) {
             allocated.push(value);
             if allocated.len() == count {
                 return Ok(allocated);

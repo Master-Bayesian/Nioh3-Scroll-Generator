@@ -4,8 +4,8 @@ use super::*;
 use CoreEquipBlocker as Blocker;
 type CoreResult<T> = std::result::Result<T, Blocker>;
 type Ranges = BTreeMap<u32, Range<usize>>;
-const STRIDE_PREPARED: usize = 0xe8;
-const PREPARED_COUNT: usize = 200;
+pub(super) const STRIDE_PREPARED: usize = 0xe8;
+pub(super) const PREPARED_COUNT: usize = 200;
 const WIDE: u32 = 0x0020_0000;
 const HISTORY: u32 = 0x1000;
 const CAPS: [u16; 5] = [5, 15, 30, 100, 120];
@@ -427,14 +427,7 @@ fn checked_successor(plain: &[u8], ranges: &Ranges, start: u64, count: usize) ->
     if start == 0 {
         return Err(Blocker::SerialConflict);
     }
-    for (tag, rows, stride) in [
-        (0x938a61dd, 2500, 240),
-        (0xfe422a50, 4000, 232),
-        (0xd73a7c7f, 400, 232),
-        (0xe255e585, 1500, 232),
-        (0x7e3d5d38, 400, 232),
-        (0xbbfb81a6, PREPARED_COUNT, STRIDE_PREPARED),
-    ] {
+    for (tag, rows, stride) in identity::BANKS {
         let range = group_range(ranges, plain, tag, rows * stride, 1)
             .map_err(|_| Blocker::MalformedLayout)?;
         if plain[range]

@@ -25,6 +25,7 @@ pub(super) fn fixture() -> Vec<u8> {
     }
     for (off, tag, len) in [
         (0x176f6e, 0xd73a_7c7f, 92800),
+        (0x18d9fa, 0xfe422a50, 4000 * 232),
         (0x270306, 0x938a_61dd, 600000),
         (0x302ad2, 0xe255_e585, 348000),
         (0x357a3e, 0x7e3d_5d38, 92800),
@@ -34,7 +35,31 @@ pub(super) fn fixture() -> Vec<u8> {
         put(&mut buf, off - 4, len);
     }
 
+    // Join the framed arrays with the synthetic progress group. Real PC 3
+    // writes consult the active pointers and the physical Prepared bank.
+    put(&mut buf, 0x190, 0x1111_0001);
+    put(&mut buf, 0x194, 0x176f6e - 12 - 0x198);
+    let mut cursor = 0x36e4d2 + 8;
+    let mut array = |tag: u32, count: u32, rows: &[u8]| {
+        put(&mut buf, cursor, tag);
+        put(&mut buf, cursor + 4, rows.len() as u32 + 4);
+        put(&mut buf, cursor + 8, count);
+        buf[cursor + 12..cursor + 12 + rows.len()].copy_from_slice(rows);
+        cursor += 12 + rows.len();
+    };
+    array(0xbbfb81a6, 200 * 232, &vec![0; 200 * 232]);
+    let mut style = [255u8; 80];
+    put(&mut style, 0, 0x54b78304);
+    put(&mut style, 4, 72);
+    put(&mut style, 8, 17);
+    array(0x6b52db66, 2, &style.repeat(2));
+    let mut core = [255u8; 12];
+    put(&mut core, 0, 0x36bfe4b6);
+    put(&mut core, 4, 4);
+    array(0xab0e9943, 10, &core.repeat(10));
     let mut at = 0x73_d515;
+    put(&mut buf, cursor, 0x1111_0002);
+    put(&mut buf, cursor + 4, (at - cursor - 8) as u32);
     put(&mut buf, at, 0xa6c2d359);
     put(&mut buf, at + 4, 1);
     buf[at + 8] = 3;
@@ -52,6 +77,7 @@ pub(super) fn fixture() -> Vec<u8> {
     {
         let at = 0x176f6e + i * 232;
         put(&mut buf, at, kind);
+        put(&mut buf, at + 0x28, i as u32 + 1);
         put(&mut buf, at + 24, 0x0280_0002);
         put(
             &mut buf,
@@ -75,6 +101,25 @@ pub(super) fn fixture() -> Vec<u8> {
     }
     nioh3_save::patch_user_checksum(&mut buf).unwrap();
     buf
+}
+
+#[test]
+fn duplicate_scroll_low_words_still_block_append_before_staging() {
+    let mut plain = fixture();
+    assert_eq!(
+        nioh3_save::transform::scroll_destinations(&plain, 1).unwrap(),
+        vec![5]
+    );
+    for index in 0..2 {
+        let at = 0x176f6e + index * RECORD_BYTES;
+        put(&mut plain, at + 0x28, 0);
+        put(&mut plain, at + 0x2c, index as u32);
+    }
+    nioh3_save::patch_user_checksum(&mut plain).unwrap();
+    assert!(matches!(
+        nioh3_save::transform::scroll_destinations(&plain, 1),
+        Err(nioh3_save::SaveReadError::AppendOnlyRepairRequired)
+    ));
 }
 
 #[test]

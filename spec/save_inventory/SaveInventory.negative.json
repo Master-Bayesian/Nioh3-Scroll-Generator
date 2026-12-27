@@ -1,0 +1,11 @@
+[
+  {"name":"detach-prepared-core","overrides":{"CheckCore":false},"expected":"Invariant PreserveCore is violated"},
+  {"name":"wrong-inverse","overrides":{"CheckInverse":false},"expected":"Invariant VerifyInverse is violated"},
+  {"name":"stale-ninja","overrides":{"BothStyles":false},"expected":"Invariant ClearBoth is violated"},
+  {"name":"clear-unrelated-slot","overrides":{"SeparateBanks":false},"expected":"Invariant PreserveOther is violated"},
+  {"name":"leave-selected-empty","overrides":{"SwitchMelee":false},"expected":"Invariant SwitchSelected is violated"},
+  {"name":"clear-shared-binding","overrides":{"RetainSkill":false},"expected":"Invariant LastUser is violated"},
+  {"name":"silently-equip","overrides":{"SkipDangling":false},"expected":"Invariant NoImplicitEquip is violated"},
+  {"name":"reuse-occupied-identity","overrides":{"Unique":false},"expected":"Invariant NoReuse is violated"},
+  {"name":"ignore-reopen","overrides":{"CheckReadback":false},"expected":"Invariant Readback is violated"}
+]

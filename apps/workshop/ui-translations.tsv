@@ -3315,3 +3315,4 @@ ReShade 已禁用插件。请检查 DisabledAddons，启用 RenoDX 后重新检�
 清场后立即接下一波	Skip the wait between waves	全滅後すぐに次の組を開始
 绘卷 ID {seed} 的挑战已就绪。进入对应绘卷即可触发。停止后退出任务即可恢复。	Challenge ready for scroll ID {seed}. Enter that scroll to trigger it. Stop the override and exit the mission to restore normal play.	絵巻 ID {seed} のチャレンジを準備しました。対象の絵巻に入ると発動します。停止してミッションを退出すると元に戻ります。
 特殊规则按绘卷 ID 生效，次数上限按 ID 和修订生效，可能影响其他同 ID 绘卷。	Rules match the scroll ID. Attempt limits match the ID and revision. Other scrolls with the same ID may be affected.	特殊ルールは絵巻 ID、挑戦回数上限は ID と改訂で照合するため、同じ ID の絵巻にも影響する場合があります。
+无法安全解除当前配装中的引用。请先在游戏中卸下相关物品或魂核，保存后重新读取。	Studio can’t safely remove this item from the active loadout. Unequip the item or Soul Core in the game, save, then reload.	現在の装備から安全に外せません。ゲーム内で対象の装備や魂代を外してセーブし、再読み込みしてください。

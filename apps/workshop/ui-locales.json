@@ -13263,6 +13263,10 @@
     "特殊规则按绘卷 ID 生效，次数上限按 ID 和修订生效，可能影响其他同 ID 绘卷。": [
       "Rules match the scroll ID. Attempt limits match the ID and revision. Other scrolls with the same ID may be affected.",
       "特殊ルールは絵巻 ID、挑戦回数上限は ID と改訂で照合するため、同じ ID の絵巻にも影響する場合があります。"
+    ],
+    "无法安全解除当前配装中的引用。请先在游戏中卸下相关物品或魂核，保存后重新读取。": [
+      "Studio can’t safely remove this item from the active loadout. Unequip the item or Soul Core in the game, save, then reload.",
+      "現在の装備から安全に外せません。ゲーム内で対象の装備や魂代を外してセーブし、再読み込みしてください。"
     ]
   },
   "game": {

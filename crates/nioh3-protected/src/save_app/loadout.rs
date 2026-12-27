@@ -102,6 +102,7 @@ fn scroll_install_exclusion(error: nioh3_save::SaveReadError) -> CreateExclusion
         | SaveReadError::SlotNotZeroed { .. }
         | SaveReadError::AllocationValue { .. }
         | SaveReadError::InvalidTransform { .. }
+        | SaveReadError::ActiveReference
         | SaveReadError::ShuraJadeGain(_)
         | SaveReadError::LoadoutWrite(_)
         | SaveReadError::TamperedRecord { .. }
@@ -892,14 +893,10 @@ impl Target<'_> {
     ) -> Creation<(CharacterEdit, Assessment, bool)> {
         let pc = self.installed.equipment;
         let plain = self.inventory.decrypted().as_bytes();
-        let (key, serial) =
-            equipment_counters(plain).map_err(|_| CreateExclusion::UnsupportedItem)?;
-        let advance = |n: u32| {
-            n.checked_add(taken.len() as u32)
-                .filter(|v| *v != 0 && *v != u32::MAX)
-                .ok_or(CreateExclusion::CapacityFull)
-        };
-        let (key, serial) = (advance(key)?, advance(serial)?);
+        let (key, serial) = equipment_reservations(plain, taken.len() + 1)
+            .map_err(|_| CreateExclusion::CapacityFull)?
+            .pop()
+            .ok_or(CreateExclusion::CapacityFull)?;
         if self.view.inventory.iter().any(|x| {
             x.payload.identity().0 == u64::from(serial)
                 || (x.bank != Bank::ScrollMain && x.payload.key() == key)

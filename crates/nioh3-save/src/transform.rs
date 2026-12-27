@@ -22,10 +22,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::codec::{
-    allocate_scroll_generation_serials, allocate_scroll_inventory_keys,
-    clear_native_free_scroll_slot, insert_scroll_record, patch_user_checksum,
-    prepare_candidate_for_install, scroll_slot_is_empty, write_post_insertion_state,
-    write_scroll_generation_serial, write_scroll_inventory_key, SCROLL_GENERATION_SERIAL_MAX,
+    allocate_scroll_inventory_keys, allocate_serials, clear_native_free_scroll_slot,
+    insert_scroll_record, patch_user_checksum, prepare_candidate_for_install, scroll_slot_is_empty,
+    write_post_insertion_state, write_scroll_generation_serial, write_scroll_inventory_key,
+    SCROLL_GENERATION_SERIAL_MAX,
 };
 use crate::crypto;
 use crate::error::SaveReadError;
@@ -261,6 +261,12 @@ impl SaveTransformHost {
             edited[offset..offset + SCROLL_RECORD_BYTES].copy_from_slice(&edit.replacement);
             slots.push(edit.slot_index);
         }
+        let removed: Vec<_> = edits
+            .iter()
+            .filter(|edit| edit.replacement.iter().all(|&b| b == 0))
+            .map(|edit| edit.slot_index)
+            .collect();
+        crate::loadout::ActiveBank::Scroll.apply(&self.plaintext, &mut edited, &removed)?;
         let checksum = patch_user_checksum(&mut edited)?;
         Ok(self.finish(edited, slots, checksum))
     }
@@ -416,49 +422,17 @@ impl SaveTransformHost {
         // single-install search:
         // 1. existing colliding generation serials refuse the whole batch,
         // 2. the target is one *contiguous* run starting at
-        //    `inventory.next_slot_index`,
+        //    the first appendable slot that is free of active references,
         // 3. a run that would cross the 400-slot boundary, or that contains any
         //    occupied slot, refuses before anything is written,
         // 4. every identity value is allocated for the whole batch up front.
-        let mut next_serials = allocate_scroll_generation_serials(&edited, prepared.len())?;
-        if has_duplicate_generation_serials(&edited)? {
-            return Err(SaveReadError::AppendOnlyRepairRequired);
-        }
-        let first_slot = next_free_slot(&edited)?.ok_or(SaveReadError::AllocationExhausted {
-            kind: "scroll slot",
+        // The scroll codec overwrites only the low word. Reserve against
+        // the complete identity that the actual donor will carry.
+        let allocated_serials = allocate_serials(&edited, prepared.len(), |i| {
+            (crate::loadout::identity::serial(&prepared[i]) >> 32) as u32
         })?;
-        let last_exclusive =
-            first_slot
-                .checked_add(prepared.len())
-                .ok_or(SaveReadError::AllocationExhausted {
-                    kind: "scroll slot",
-                })?;
-        if last_exclusive > crate::layout::SCROLL_SLOT_COUNT {
-            return Err(SaveReadError::InsufficientContiguousSlots {
-                first_slot,
-                needed: prepared.len(),
-            });
-        }
-        let slots: Vec<usize> = (first_slot..last_exclusive).collect();
-        for slot_index in &slots {
-            let offset = crate::UserLayout::detect(&self.plaintext)?
-                .scroll(*slot_index)
-                .ok_or(SaveReadError::SlotIndex { index: *slot_index })?;
-            let record = edited.get(offset..offset + SCROLL_RECORD_BYTES).ok_or(
-                SaveReadError::InventoryRegionTruncated {
-                    needed: offset + SCROLL_RECORD_BYTES,
-                    actual: edited.len(),
-                },
-            )?;
-            if !scroll_slot_is_empty(record)? {
-                return Err(SaveReadError::SlotOccupied {
-                    slot_index: *slot_index,
-                });
-            }
-        }
-
+        let slots = scroll_destinations(&edited, prepared.len())?;
         let allocated_keys = allocate_scroll_inventory_keys(&edited, prepared.len())?;
-        let allocated_serials = std::mem::take(&mut next_serials);
         let installed: Vec<[u8; SCROLL_RECORD_BYTES]> = prepared
             .iter()
             .zip(allocated_keys.iter())
@@ -479,6 +453,12 @@ impl SaveTransformHost {
             let (next, _report) = insert_scroll_record(&edited, *slot_index, record)?;
             edited = next;
         }
+        crate::loadout::identity::Occupied::verify(
+            &edited,
+            installed
+                .iter()
+                .map(|r| crate::loadout::identity::serial(r)),
+        )?;
         let (_, new_checksum) = patch_user_checksum(&mut edited)?;
         let mut planned = self.finish(edited, slots, (checksum_before, new_checksum));
         planned.inventory_keys = allocated_keys;
@@ -549,37 +529,80 @@ pub fn has_duplicate_generation_serials(decrypted: &[u8]) -> Result<bool, SaveRe
     Ok(false)
 }
 
-/// The slot the shipped inventory would append to, mirroring
-/// `SaveInventory.next_slot_index`.
-///
-/// The game appends after the occupied tail, so a hole left before the tail is
-/// not the append target; only when no free slot follows the tail does the
-/// reference reuse the first free hole.
-fn next_free_slot(decrypted: &[u8]) -> Result<Option<usize>, SaveReadError> {
-    let mut free: Vec<usize> = Vec::new();
-    let mut occupied_tail: Option<usize> = None;
+/// Preserve contiguous append after the occupied tail, falling back to the
+/// first free hole only when the tail is full. A referenced hole is not free.
+pub fn scroll_destinations(plain: &[u8], count: usize) -> Result<Vec<usize>, SaveReadError> {
+    if has_duplicate_generation_serials(plain)? {
+        return Err(SaveReadError::AppendOnlyRepairRequired);
+    }
+    let referenced = crate::loadout::ActiveBank::Scroll.referenced(plain)?;
+    let mut free = Vec::new();
+    let mut occupied_tail = None;
+    let layout = crate::UserLayout::detect(plain)?;
+    let mut stale = false;
     for slot_index in 0..crate::layout::SCROLL_SLOT_COUNT {
-        let offset = crate::UserLayout::detect(decrypted)?
+        let offset = layout
             .scroll(slot_index)
             .ok_or(SaveReadError::SlotIndex { index: slot_index })?;
-        let record = decrypted.get(offset..offset + SCROLL_RECORD_BYTES).ok_or(
+        let record = plain.get(offset..offset + SCROLL_RECORD_BYTES).ok_or(
             SaveReadError::InventoryRegionTruncated {
                 needed: offset + SCROLL_RECORD_BYTES,
-                actual: decrypted.len(),
+                actual: plain.len(),
             },
         )?;
-        if scroll_slot_is_empty(record)? {
-            free.push(slot_index);
-        } else {
+        if !scroll_slot_is_empty(record)? {
             occupied_tail = Some(slot_index);
+        } else if referenced.contains(&slot_index) {
+            stale = true;
+        } else {
+            free.push(slot_index);
         }
     }
-    let tail = occupied_tail;
-    Ok(free
+    let first_slot = free
         .iter()
         .copied()
-        .find(|index| tail.is_none_or(|tail| *index > tail))
-        .or_else(|| free.first().copied()))
+        .find(|slot| occupied_tail.is_none_or(|tail| *slot > tail))
+        .or_else(|| free.first().copied())
+        .ok_or(if stale {
+            SaveReadError::ActiveReference
+        } else {
+            SaveReadError::AllocationExhausted {
+                kind: "scroll slot",
+            }
+        })?;
+    let first_slot = if stale && count > 0 && count <= free.len() {
+        // A dangling slot inside the requested run may be skipped only
+        // if another complete run is available after the original tail.
+        free.windows(count)
+            .find(|w| {
+                occupied_tail.is_none_or(|tail| w[0] > tail) && w[count - 1] - w[0] + 1 == count
+            })
+            .map_or(first_slot, |w| w[0])
+    } else {
+        first_slot
+    };
+    let end = first_slot
+        .checked_add(count)
+        .filter(|&n| n <= crate::layout::SCROLL_SLOT_COUNT)
+        .ok_or(SaveReadError::InsufficientContiguousSlots {
+            first_slot,
+            needed: count,
+        })?;
+    let slots: Vec<_> = (first_slot..end).collect();
+    for &slot_index in &slots {
+        if free.binary_search(&slot_index).is_err() {
+            let offset = layout
+                .scroll(slot_index)
+                .ok_or(SaveReadError::SlotIndex { index: slot_index })?;
+            if referenced.contains(&slot_index)
+                && scroll_slot_is_empty(&plain[offset..offset + SCROLL_RECORD_BYTES])?
+            {
+                return Err(SaveReadError::ActiveReference);
+            }
+            return Err(SaveReadError::SlotOccupied { slot_index });
+        }
+    }
+    Ok(slots)
 }
 
 /// Apply the reference header patch to one record.
