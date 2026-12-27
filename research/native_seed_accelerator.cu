@@ -2833,20 +2833,59 @@ namespace {
 namespace pc3 = pc3_host;
 
 // Bit-exact CUDA-specialized PC3 ABI v3 evaluator:
-// - Uses __restrict__ + __ldg() for all read-only plan word loads.
-// - Unrolls P3Slots (7) and P3Waves (5) and packs Fisher-Yates order[7] into
-//   one 32-bit register to eliminate local-memory stack frames.
-// - Passes slot/wave/block structs by reference instead of by value.
-// - Hoists category availability bitmask and source/prior conflict keys out of
-//   the inner effect lottery loops.
-// - Specializes WideBlocks=false (<=64 blocked keys in 2 registers) vs
-//   WideBlocks=true (full 32-word bitset for up to 1024 blocked keys).
-// - Eliminates O(N^2) sibling rescans in p3Substitute.
-// - Uses warp-aggregated atomics in enumerate/effects/finish compaction.
+// - Precompiles read-only per-plan acceleration tables once on upload:
+//   O(1) effect_id->row LUT, bucketed compact effect pools, O(1) branch mode/terrain tables,
+//   O(1) terrain/attempts/grace/R4-primary bitsets, enemy/rule group masks, and Barrett div.
+// - Supports full PC 3.x projections directly on GPU: FirstClear reveal (R3/R4/R5),
+//   R5 Revision painting, R3/R4 rev-2 Unfinished Masterpiece + TemporaryFill prior + Upgrade.
+// - Runs cheap criteria (terrain/attempts/grace) BEFORE stage_slots on total-auxiliary plans.
+// - Evaluates enemy criteria in a single wave pass when no EnemyOccurrence is requested.
+// - Skips auxiliary kernel completely when no enemy/rule/occurrence criteria exist.
+// - Caches validated plans (skipping per-window CPU validate) and uses a single sync on 0-hit windows.
 namespace pc3_fast {
+
+struct FastEffect {
+    uint32_t weight;
+    uint32_t m3;
+    uint32_t m4;
+    uint16_t row;
+    uint16_t group;
+    uint16_t id;
+    uint8_t cat;
+    uint8_t pad;
+};
+static_assert(sizeof(FastEffect) == 20u, "FastEffect layout");
+
+struct FastDiv {
+    uint32_t d;
+    uint32_t magic;
+    uint32_t shift;
+    uint32_t is_pow2;
+};
+
+struct AccelHeader {
+    const uint16_t* __restrict__ id_to_row;
+    const FastEffect* __restrict__ buckets;
+    const uint32_t* __restrict__ r4_primary_ok;   // 2 * 2048 words when R4_PRIMARY_PIVOT
+    const uint32_t* __restrict__ cur_grace_ok;    // 2048 words when has_cur_grace
+    const uint32_t* __restrict__ mp_grace_ok;     // 2048 words when has_mp_grace
+    const uint32_t* __restrict__ enemy_grp_mask;  // enemy_count words when fast_enemy_groups
+    uint32_t bucket_off[12];
+    uint32_t bucket_len[12];
+    uint32_t mode_count[3];
+    uint8_t modes[3][32];
+    uint32_t terrain_count[3];
+    uint8_t terrains[3][256];
+    uint32_t terrain_ok[8];
+    uint32_t attempts_ok[8];
+    FastDiv pivot_div;
+    uint32_t flags;             // bit0: has_non_grace_cheap, bit1: has_cur_grace, bit2: has_mp_grace, bit3: has_aux_criteria, bit4: fast_enemy_groups
+    uint32_t enemy_target_mask; // target mask for fast kind==7 single-pass matching
+};
 
 struct Plan {
     const uint* __restrict__ data;
+    const AccelHeader* __restrict__ accel;
 };
 
 __device__ __forceinline__ uint word(Plan p, uint i) {
@@ -2881,13 +2920,31 @@ __device__ __forceinline__ uint rule_ticket(uint& rng, uint rev, uint total) {
     return ((first << 16) | second) % total;
 }
 
+__device__ __forceinline__ void fast_divmod(uint x, const FastDiv& fd, uint& q, uint& r) {
+    if (fd.d == 1u) {
+        q = x;
+        r = 0u;
+    } else if (fd.is_pow2 != 0u) {
+        q = x >> fd.shift;
+        r = x & (fd.d - 1u);
+    } else {
+        const uint t = __umulhi(x, fd.magic);
+        q = (t + ((x - t) >> 1)) >> (fd.shift - 1u);
+        r = x - q * fd.d;
+    }
+}
+
 __device__ __forceinline__ uint enumerate(Plan p, uint family, uint flat) {
     if (word(p, 10u) == 1u) {
-        const uint n = sec_count(p, 1u);
+        const FastDiv fd = p.accel->pivot_div;
         const uint base = sec_off(p, 1u);
-        const uint low = flat / n;
-        const uint bucket = flat % n;
-        const uint high = word(p, base + ((low % n + bucket) % n));
+        uint low = 0u, bucket = 0u;
+        fast_divmod(flat, fd, low, bucket);
+        uint low_q = 0u, low_mod = 0u;
+        fast_divmod(low, fd, low_q, low_mod);
+        uint idx = low_mod + bucket;
+        if (idx >= fd.d) idx -= fd.d;
+        const uint high = word(p, base + idx);
         const uint seed = (high << 16) | ((low * word(p, 11u)) & 65535u);
         return (seed - 1u) * 0xa5e2a705u;
     }
@@ -2919,66 +2976,64 @@ __device__ __forceinline__ bool group_contains(Plan p, uint group, uint key) {
     return false;
 }
 
-__device__ __forceinline__ bool terrain_allowed(Plan p, uint row, uint branch, uint diff) {
-    const uint flags = sec_at(p, 10u, row, 2u);
-    return !(flags & 0x100u) && (!(flags & 0x200u) || diff >= 4u) &&
-        (branch == 2u || !(flags & 2u));
-}
-
 __device__ __forceinline__ bool resolve_context(Plan p, uint seed, P3Record& r) {
     uint rng = ((seed & 0x01e3c78fu) << 3) | ((seed >> 4) & 0xe1c387u);
     uint branch = 2u;
     if (index_u16(next_u16(rng), 10000u) >= cfg(p, 3u)) {
         branch = index_u16(next_u16(rng), 2u) == 0u ? 1u : 0u;
     }
-    const uint mode_count = sec_count(p, 9u);
-    uint n = 0u;
-    for (uint i = 0u; i < mode_count; ++i) {
-        if (sec_at(p, 9u, i, 1u) == branch) ++n;
-    }
-    if (n == 0u) return false;
-    uint ticket = index_u16(next_u16(rng), n);
-    for (uint i = 0u; i < mode_count; ++i) {
-        if (sec_at(p, 9u, i, 1u) != branch) continue;
-        if (ticket == 0u) { r.mode = i; break; }
-        --ticket;
-    }
+    const uint mn = p.accel->mode_count[branch];
+    if (mn == 0u) return false;
+    r.mode = p.accel->modes[branch][index_u16(next_u16(rng), mn)];
+
     rng = ((seed >> 14) & 0x3fffu) | ((seed & 0x3fffu) << 14);
-    const uint terr_count = sec_count(p, 10u);
-    const uint diff = word(p, 5u);
-    n = 0u;
-    for (uint i = 0u; i < terr_count; ++i) {
-        if (terrain_allowed(p, i, branch, diff)) ++n;
-    }
-    if (n == 0u) return false;
-    ticket = index_u16(next_u16(rng), n);
-    for (uint i = 0u; i < terr_count; ++i) {
-        if (!terrain_allowed(p, i, branch, diff)) continue;
-        if (ticket == 0u) { r.terrain = i; return true; }
-        --ticket;
-    }
-    return false;
+    const uint tn = p.accel->terrain_count[branch];
+    if (tn == 0u) return false;
+    r.terrain = p.accel->terrains[branch][index_u16(next_u16(rng), tn)];
+    return true;
 }
 
-__device__ __forceinline__ bool cheap_match(Plan p, const P3Record& r, uint grace) {
+__device__ __forceinline__ bool cheap_non_grace_fast(Plan p, const P3Record& r) {
+    if ((p.accel->flags & 1u) == 0u) return true;
+    if (((p.accel->terrain_ok[r.terrain >> 5] >> (r.terrain & 31u)) & 1u) == 0u) return false;
     const uint mask = 0x001fc07fu;
     const uint seed = r.seed | word(p, 9u);
     uint rng = ((seed & mask) << 7) | ((seed >> 7) & mask);
     const uint low = cfg(p, 10u);
     const uint attempts = low + index_u16(next_u16(rng), cfg(p, 11u) - low + 1u);
-    const uint g_count = sec_count(p, 16u);
-    for (uint i = 0u; i < g_count; ++i) {
-        const uint kind = sec_at(p, 16u, i, 0u);
-        if (kind == 1u && (grace == P3_NONE || !group_contains(p, i, grace))) return false;
-        if (kind == 5u && !group_contains(p, i, r.terrain)) return false;
-        if (kind == 8u && !group_contains(p, i, attempts)) return false;
-        if (kind == 4u) {
-            const uint tr = sec_row(p, 10u, r.terrain);
-            const uint a = word(p, tr + 4u), b = word(p, tr + 5u);
-            if (!(a != 0u && group_contains(p, i, a)) && !(b != 0u && group_contains(p, i, b))) return false;
-        }
+    return ((p.accel->attempts_ok[attempts >> 5] >> (attempts & 31u)) & 1u) != 0u;
+}
+
+__device__ __forceinline__ uint ticket_threshold(uint base_bits, uint step_bits, uint cap_cut, uint pity) {
+    const float base = __uint_as_float(base_bits);
+    const float step = __uint_as_float(step_bits);
+    const float prob = __fadd_rn(base, __fmul_rn(__uint2float_rn(pity), step));
+    const uint cut = __float2uint_rz(__fmul_rn(prob, 10000.0f));
+    return min(cap_cut, cut);
+}
+
+__device__ __forceinline__ bool finishing_accepted(Plan p, uint seed) {
+    const uint base_bits = word(p, 14u);
+    const uint step_bits = word(p, 15u);
+    const uint cap_cut = cfg(p, 15u) >> 16;
+    uint rng = seed & 0x0fffffffu;
+    for (uint pity = 0u; pity <= 100u; ++pity) {
+        const uint cut = ticket_threshold(base_bits, step_bits, cap_cut, pity);
+        if (index_u16(next_u16(rng), 10000u) < cut) return true;
     }
-    return true;
+    return false;
+}
+
+__device__ __forceinline__ uint painting_attempts(Plan p, uint seed) {
+    const uint base_bits = word(p, 14u);
+    const uint step_bits = word(p, 15u);
+    const uint cap_cut = cfg(p, 15u) >> 16;
+    uint rng = ~(seed & 0x0fffffffu);
+    for (uint step = 0u; step <= 255u; ++step) {
+        const uint cut = ticket_threshold(base_bits, step_bits, cap_cut, step);
+        if (index_u16(next_u16(rng), 10000u) < cut) return step + 1u;
+    }
+    return 0u;
 }
 
 struct Slots {
@@ -3004,12 +3059,8 @@ __device__ __forceinline__ void set_slot(Slots& s, uint idx, P3Slot slot) {
 }
 
 __device__ __forceinline__ uint find_effect(Plan p, uint id) {
-    const uint base = sec_off(p, 6u);
-    const uint n = sec_count(p, 6u);
-    for (uint i = 0u; i < n; ++i) {
-        if (word(p, base + 12u * i) == id) return i;
-    }
-    return P3_NONE;
+    const uint16_t row = __ldg(p.accel->id_to_row + id);
+    return row == 0xFFFFu ? P3_NONE : static_cast<uint>(row);
 }
 
 __device__ __forceinline__ uint effect_id_of(Plan p, uint row) {
@@ -3026,7 +3077,6 @@ __device__ __forceinline__ uint promotion_mask(Plan p, uint reserved, uint& rng)
     }
     uint marked = 0u;
     if (promotion != 0u && word(p, 5u) >= 3u) {
-        // Pack 7-element permutation into one 32-bit register (4 bits per entry).
         uint ord = 0x06543210u;
         #pragma unroll
         for (uint i = 0u; i < 7u; ++i) {
@@ -3051,14 +3101,13 @@ __device__ __forceinline__ uint promotion_mask(Plan p, uint reserved, uint& rng)
     return marked;
 }
 
-__device__ __forceinline__ bool r4_pivot_accepts(Plan p, uint rng) {
+__device__ __forceinline__ bool r4_pivot_accepts_fast(Plan p, uint seed) {
+    uint rng = seed;
+    next_u16(rng); // Grace draw
     const uint bonus = promotion_mask(p, 1u, rng) & 1u;
-    const uint id = word(p, sec_off(p, 5u) + 65536u * bonus + next_u16(rng));
-    const uint g_count = sec_count(p, 16u);
-    for (uint i = 0u; i < g_count; ++i) {
-        if (sec_at(p, 16u, i, 0u) == 2u && !group_contains(p, i, id)) return false;
-    }
-    return true;
+    const uint draw = next_u16(rng);
+    const uint w = __ldg(p.accel->r4_primary_ok + bonus * 2048u + (draw >> 5));
+    return ((w >> (draw & 31u)) & 1u) != 0u;
 }
 
 __device__ __forceinline__ uint roll_percent(Plan p, uint table, uint& rng) {
@@ -3091,15 +3140,10 @@ __device__ __forceinline__ uint draw_effect(
     uint& rng) {
     const bool is_stage = (column == 0u);
     const uint eff_base = sec_off(p, 6u);
-    const uint eff_count = sec_count(p, 6u);
     const uint cat_base = sec_off(p, 7u);
     const uint cat_count = sec_count(p, 7u);
-    const uint alt_sec = (column == 1u) ? 19u : 18u;
-    const bool use_alt = (alternate != 0u) && (sec_count(p, alt_sec) != 0u);
-    const uint alt_base = use_alt ? sec_off(p, alt_sec) : 0u;
     const uint cap_field = (column == 2u) ? 10u : 1u;
 
-    // Precompute available category bitmask once (category ids are strictly < 32).
     uint cat_avail_mask = 0u;
     for (uint k = 0u; k < cat_count; ++k) {
         const uint crow = cat_base + 11u * k;
@@ -3119,7 +3163,6 @@ __device__ __forceinline__ uint draw_effect(
     }
     if (cat_avail_mask == 0u) return P3_NONE;
 
-    // Hoist conflict keys of source and prior slots into registers (zero global loads inside loop).
     uint src_grp[7], src_m3[7], src_m4[7];
     uint pri_grp[7], pri_m3[7], pri_m4[7];
     #pragma unroll
@@ -3146,46 +3189,74 @@ __device__ __forceinline__ uint draw_effect(
         }
     }
 
-    auto eligible_weight = [&](uint i) -> uint {
-        const uint row = eff_base + 12u * i;
-        const uint w = use_alt ? word(p, alt_base + i) : word(p, row + 8u + column);
-        if (w == 0u) return 0u;
-        const uint flags = word(p, row + 7u);
-        if (((flags >> 1) & 1u) != special || (is_stage && (flags & 1u) != bonus)) return 0u;
-        const uint category = word(p, row + 2u);
-        if ((cat_avail_mask & (1u << category)) == 0u) return 0u;
-        if (word(p, row) == old_id) return 0u;
-        const uint grp = word(p, row + 1u);
-        const uint m3 = word(p, row + 3u);
-        const uint m4 = word(p, row + 4u);
+    const uint bucket_id = is_stage
+        ? (special * 2u + bonus)
+        : (column == 1u ? (4u + alternate * 2u + special) : (8u + alternate * 2u + special));
+    const FastEffect* __restrict__ list = p.accel->buckets + p.accel->bucket_off[bucket_id];
+    const uint len = p.accel->bucket_len[bucket_id];
+    if (len == 0u) return P3_NONE;
+
+    auto is_eligible = [&](const FastEffect& e) -> bool {
+        if ((cat_avail_mask & (1u << e.cat)) == 0u) return false;
+        if (static_cast<uint>(e.id) == old_id) return false;
+        const uint grp = e.group;
+        const uint m3 = e.m3;
+        const uint m4 = e.m4;
         #pragma unroll
         for (uint j = 0u; j < 7u; ++j) {
             if (j < source.count && j != target) {
-                if (grp == src_grp[j] || (m3 & src_m3[j]) != 0u || (m4 & src_m4[j]) != 0u) return 0u;
+                if (grp == src_grp[j] || (m3 & src_m3[j]) != 0u || (m4 & src_m4[j]) != 0u) return false;
             }
             if (j < prior.count) {
-                if (grp == pri_grp[j] || (m3 & pri_m3[j]) != 0u || (m4 & pri_m4[j]) != 0u) return 0u;
+                if (grp == pri_grp[j] || (m3 & pri_m3[j]) != 0u || (m4 & pri_m4[j]) != 0u) return false;
             }
         }
-        return w;
+        return true;
     };
 
     uint sum = 0u;
-    for (uint i = 0u; i < eff_count; ++i) {
-        sum += eligible_weight(i);
+    if (len <= 512u) {
+        uint32_t elig[16] = {};
+        for (uint i = 0u; i < len; ++i) {
+            const FastEffect e = list[i];
+            if (is_eligible(e)) {
+                sum += e.weight;
+                elig[i >> 5] |= (1u << (i & 31u));
+            }
+        }
+        if (sum == 0u) return P3_NONE;
+        uint ticket = index_u16(next_u16(rng), sum + 1u);
+        const uint words_n = (len + 31u) >> 5;
+        for (uint w = 0u; w < words_n; ++w) {
+            uint32_t bits = elig[w];
+            while (bits != 0u) {
+                const uint b = __ffs(bits) - 1u;
+                bits &= bits - 1u;
+                const uint idx = (w << 5) | b;
+                const FastEffect e = list[idx];
+                if (ticket <= e.weight) return e.row;
+                ticket -= e.weight;
+            }
+        }
+        return P3_NONE;
+    }
+
+    for (uint i = 0u; i < len; ++i) {
+        const FastEffect e = list[i];
+        if (is_eligible(e)) sum += e.weight;
     }
     if (sum == 0u) return P3_NONE;
     uint ticket = index_u16(next_u16(rng), sum + 1u);
-    for (uint i = 0u; i < eff_count; ++i) {
-        const uint w = eligible_weight(i);
-        if (w == 0u) continue;
-        if (ticket <= w) return i;
-        ticket -= w;
+    for (uint i = 0u; i < len; ++i) {
+        const FastEffect e = list[i];
+        if (!is_eligible(e)) continue;
+        if (ticket <= e.weight) return e.row;
+        ticket -= e.weight;
     }
     return P3_NONE;
 }
 
-__device__ __forceinline__ bool stage_slots(Plan p, uint grace, uint& rng, Slots& slots) {
+__device__ __forceinline__ bool stage_slots(Plan p, uint grace, uint& rng, Slots& slots, bool& is_mp, bool& early_reject) {
     const uint n = cfg(p, 0u);
     const uint reserved = uint(grace != P3_NONE);
     const uint marked = promotion_mask(p, reserved, rng);
@@ -3197,13 +3268,25 @@ __device__ __forceinline__ bool stage_slots(Plan p, uint grace, uint& rng, Slots
     const bool is_calamity = (word(p, 3u) == 0xd523u);
     const bool has_primary_lookup = (sec_count(p, 5u) != 0u);
     const uint primary_base = has_primary_lookup ? sec_off(p, 5u) : 0u;
+    const uint plan_flags = word(p, 13u);
+    const bool early_primary = ((plan_flags & P3_TOTAL_AUXILIARY) != 0u) && ((p.accel->flags & 32u) != 0u);
+    is_mp = false;
+    early_reject = false;
 
     for (uint i = 0u; i < n - reserved; ++i) {
         uint bonus = (marked >> i) & 1u;
         const uint special = uint(is_calamity && i == 1u);
         uint row = P3_NONE;
         if (i == 0u && has_primary_lookup) {
-            const uint id = word(p, primary_base + 65536u * bonus + next_u16(rng));
+            const uint draw = next_u16(rng);
+            if (early_primary) {
+                const uint w = __ldg(p.accel->r4_primary_ok + bonus * 2048u + (draw >> 5));
+                if (((w >> (draw & 31u)) & 1u) == 0u) {
+                    early_reject = true;
+                    return true;
+                }
+            }
+            const uint id = word(p, primary_base + 65536u * bonus + draw);
             row = find_effect(p, id);
         } else {
             for (uint attempt = 0u; attempt <= 1u; ++attempt) {
@@ -3217,17 +3300,39 @@ __device__ __forceinline__ bool stage_slots(Plan p, uint grace, uint& rng, Slots
         set_slot(slots, i, make_slot(p, row, roll, i, 0u, false));
         ++slots.count;
     }
-    if (reserved != 0u) {
-        const uint row = find_effect(p, grace);
-        if (row == P3_NONE) return false;
-        set_slot(slots, slots.count, make_slot(p, row, 0u, slots.count, 2u, false));
-        ++slots.count;
-    }
-    if (word(p, 6u) == 3u) {
-        const uint row = find_effect(p, 1u);
-        if (row == P3_NONE) return false;
-        set_slot(slots, slots.count, make_slot(p, row, 0u, slots.count, 0x84u, false));
-        ++slots.count;
+    const uint rarity = word(p, 6u);
+    if ((word(p, 13u) & P3_MASTERPIECE_CHECK) != 0u) {
+        const uint rev = word(p, 2u);
+        const bool eligible = (rarity == 3u) || (rarity == 4u && rev == 2u && reserved != 0u);
+        if (eligible) {
+            const uint mp_cut = cfg(p, 15u) & 0xFFFFu;
+            is_mp = index_u16(next_u16(rng), 10000u) < mp_cut;
+        }
+        if (is_mp) {
+            const uint row = find_effect(p, 1u);
+            if (row == P3_NONE) return false;
+            set_slot(slots, slots.count, make_slot(p, row, 0u, slots.count, 0x80u, false));
+            ++slots.count;
+        } else if (reserved != 0u) {
+            const uint row = find_effect(p, grace);
+            if (row == P3_NONE) return false;
+            set_slot(slots, slots.count, make_slot(p, row, 0u, slots.count, 2u, false));
+            ++slots.count;
+        }
+    } else {
+        if (reserved != 0u) {
+            const uint row = find_effect(p, grace);
+            if (row == P3_NONE) return false;
+            set_slot(slots, slots.count, make_slot(p, row, 0u, slots.count, 2u, false));
+            ++slots.count;
+        }
+        if (rarity == 3u) {
+            const uint row = find_effect(p, 1u);
+            if (row == P3_NONE) return false;
+            set_slot(slots, slots.count, make_slot(p, row, 0u, slots.count, 0x84u, false));
+            ++slots.count;
+            is_mp = true;
+        }
     }
     return true;
 }
@@ -3238,15 +3343,19 @@ __device__ __forceinline__ P3Slot replace_slot(
     const Slots& slots,
     const Slots& prior,
     uint target,
-    bool fill) {
-    uint rng = r.seed + 7u * (target << 16);
+    bool fill,
+    uint counter,
+    uint grade) {
+    const uint d = r.seed & 0x0fffffffu;
+    uint rng = d + counter + grade * counter * (d >> 16) + 7u * (target << 16);
     #pragma unroll
     for (uint i = 0u; i < 7u; ++i) {
         if (i < slots.count) {
             rng += effect_id_of(p, slots.rows[i]) * min(slots.meta[i] & 255u, 100u);
         }
     }
-    for (uint i = 0u; i < target; ++i) next_u16(rng);
+    const uint advance = (target + counter) & 31u;
+    for (uint i = 0u; i < advance; ++i) next_u16(rng);
     if (target < slots.count) {
         const uint cat_base = sec_off(p, 7u);
         const uint cat_count = sec_count(p, 7u);
@@ -3269,15 +3378,15 @@ __device__ __forceinline__ P3Slot replace_slot(
     }
     const uint old_id = (target < slots.count) ? effect_id_of(p, read_slot(slots, target).row) : P3_NONE;
     const uint alternate = sec_at(p, 9u, r.mode, 7u);
-    // The generated Calamity request reserves the second slot for Paths.
-    const uint special = uint(!fill && word(p, 3u) == 0xd523u && target == 1u && target < slots.count);
+    const uint special = uint(word(p, 3u) == 0xd523u && target == 1u && target < slots.count);
     const uint row = draw_effect(p, slots, prior, target, special, 0u, fill ? 2u : 1u, alternate, old_id, rng);
     if (row == P3_NONE) return {P3_NONE, 0u};
     const uint roll = roll_percent(p, cfg(p, fill ? 14u : 13u), rng);
     return make_slot(p, row, roll, target, 0u, fill);
 }
 
-__device__ __forceinline__ bool finalize_r4(Plan p, const P3Record& r, Slots& slots) {
+__device__ __forceinline__ bool finalize_slots(Plan p, const P3Record& r, Slots& slots) {
+    const uint rarity = word(p, 6u);
     Slots prior;
     prior.count = 0u;
     #pragma unroll
@@ -3285,7 +3394,7 @@ __device__ __forceinline__ bool finalize_r4(Plan p, const P3Record& r, Slots& sl
     for (uint i = 0u; i < slots.count; ++i) {
         const P3Slot old = read_slot(slots, i);
         if ((old.metadata & 0x24000u) != 0u || effect_id_of(p, old.row) == 1u) continue;
-        const P3Slot cand = replace_slot(p, r, slots, prior, i, false);
+        const P3Slot cand = replace_slot(p, r, slots, prior, i, false, 0u, rarity);
         if (cand.row == P3_NONE) return false;
         set_slot(prior, prior.count, cand);
         ++prior.count;
@@ -3295,22 +3404,86 @@ __device__ __forceinline__ bool finalize_r4(Plan p, const P3Record& r, Slots& sl
             break;
         }
     }
-    uint occupied = 0u;
-    bool placeholder = false;
+    if (rarity == 4u) {
+        uint occupied = 0u;
+        bool placeholder = false;
+        #pragma unroll
+        for (uint i = 0u; i < 7u; ++i) {
+            if (i >= slots.count) continue;
+            if (sec_at(p, 6u, slots.rows[i], 1u) == 0u) continue;
+            ++occupied;
+            if (effect_id_of(p, slots.rows[i]) == 1u) placeholder = true;
+        }
+        if (occupied < 6u && placeholder) {
+            prior.count = 0u;
+            if ((word(p, 13u) & P3_MASTERPIECE_CHECK) != 0u) {
+                for (uint i = 0u; i < slots.count; ++i) {
+                    const P3Slot old = read_slot(slots, i);
+                    if ((old.metadata & 0x24000u) != 0u || effect_id_of(p, old.row) == 1u) continue;
+                    const P3Slot cand = replace_slot(p, r, slots, prior, i, true, 0u, 5u);
+                    if (cand.row == P3_NONE) return false;
+                    set_slot(prior, prior.count, cand);
+                    ++prior.count;
+                }
+            }
+            const P3Slot cand = replace_slot(p, r, slots, prior, occupied, true, 0u, 5u);
+            if (cand.row == P3_NONE || slots.count >= 7u) return false;
+            set_slot(slots, slots.count, cand);
+            ++slots.count;
+        }
+    }
+    return true;
+}
+
+__device__ __forceinline__ bool apply_r5_revision(Plan p, const P3Record& r, Slots& slots) {
+    if (slots.count != 6u) return false;
+    const uint attempts = painting_attempts(p, r.seed);
+    if (attempts == 0u) return false;
+    Slots empty_prior;
+    empty_prior.count = 0u;
     #pragma unroll
-    for (uint i = 0u; i < 7u; ++i) {
-        if (i >= slots.count) continue;
-        if (sec_at(p, 6u, slots.rows[i], 1u) == 0u) continue;
-        ++occupied;
-        if (effect_id_of(p, slots.rows[i]) == 1u) placeholder = true;
+    for (uint i = 0u; i < 7u; ++i) { empty_prior.rows[i] = 0u; empty_prior.meta[i] = 0u; }
+    const P3Slot painted = replace_slot(p, r, slots, empty_prior, slots.count, true, attempts, 5u);
+    if (painted.row == P3_NONE) return false;
+    uint insert_at = slots.count;
+    #pragma unroll
+    for (uint i = 0u; i < 6u; ++i) {
+        if (insert_at == slots.count && (slots.meta[i] & 0x20000u) != 0u) insert_at = i;
     }
-    if (occupied < 6u && placeholder) {
-        prior.count = 0u;
-        const P3Slot cand = replace_slot(p, r, slots, prior, occupied, true);
-        if (cand.row == P3_NONE || slots.count >= 7u) return false;
-        set_slot(slots, slots.count, cand);
-        ++slots.count;
+    #pragma unroll
+    for (uint i = 6u; i > 0u; --i) {
+        if (i > insert_at && i <= slots.count) {
+            set_slot(slots, i, read_slot(slots, i - 1u));
+        }
     }
+    set_slot(slots, insert_at, painted);
+    ++slots.count;
+    return true;
+}
+
+__device__ __forceinline__ bool apply_r4_mp_upgrade(Plan p, const P3Record& r, uint mp_grace, Slots& slots) {
+    const uint d = r.seed & 0x0fffffffu;
+    uint rng = ((d + 5u) << 16) + 5u + (d >> 16);
+    Slots up;
+    up.count = 0u;
+    #pragma unroll
+    for (uint i = 0u; i < 7u; ++i) { up.rows[i] = 0u; up.meta[i] = 0u; }
+    for (uint i = 0u; i < slots.count; ++i) {
+        P3Slot s = read_slot(slots, i);
+        if (effect_id_of(p, s.row) == 1u) continue;
+        const uint old_roll = s.metadata & 255u;
+        const uint new_roll = roll_percent(p, cfg(p, 14u), rng);
+        if (new_roll > old_roll) {
+            s.metadata = (s.metadata & ~255u) | new_roll;
+        }
+        set_slot(up, up.count, s);
+        ++up.count;
+    }
+    const uint g_row = find_effect(p, mp_grace);
+    if (g_row == P3_NONE || up.count >= 7u) return false;
+    set_slot(up, up.count, make_slot(p, g_row, 0u, up.count, 0x82u, false));
+    ++up.count;
+    slots = up;
     return true;
 }
 
@@ -3412,29 +3585,88 @@ __device__ __forceinline__ bool effects_match(Plan p, const Slots& slots) {
 __device__ __forceinline__ void eval_effects(Plan p, P3Record& r, bool filtering) {
     uint rng = r.seed;
     uint grace = P3_NONE;
+    uint mp_grace = P3_NONE;
+    uint draw1 = 0u;
     const uint plan_flags = word(p, 13u);
-    if ((plan_flags & 1u) != 0u) {
-        grace = word(p, sec_off(p, 4u) + next_u16(rng));
+    const bool has_grace = (plan_flags & 1u) != 0u;
+    const bool has_mp_upgrade = (plan_flags & P3_MASTERPIECE_UPGRADE) != 0u;
+    if (has_grace) {
+        draw1 = next_u16(rng);
+        const uint raw = word(p, sec_off(p, 4u) + draw1);
+        if (has_mp_upgrade) {
+            grace = raw & 0xFFFFu;
+            mp_grace = raw >> 16;
+        } else {
+            grace = raw;
+        }
+    } else if (has_mp_upgrade) {
+        uint tmp = r.seed;
+        draw1 = next_u16(tmp);
+        mp_grace = word(p, sec_off(p, 4u) + draw1);
     }
-    if (!filtering && (plan_flags & P3_R4_PRIMARY_PIVOT) != 0u) {
-        if (!r4_pivot_accepts(p, rng)) {
-            r.flags |= P3_PIVOT_REJECT;
+
+    const bool has_cur_g = (p.accel->flags & 2u) != 0u;
+    const bool has_mp_g = (p.accel->flags & 4u) != 0u;
+    const bool cur_g_ok = has_cur_g && has_grace &&
+        ((__ldg(p.accel->cur_grace_ok + (draw1 >> 5)) >> (draw1 & 31u)) & 1u) != 0u;
+    const bool mp_g_ok = has_mp_g && has_mp_upgrade &&
+        ((__ldg(p.accel->mp_grace_ok + (draw1 >> 5)) >> (draw1 & 31u)) & 1u) != 0u;
+
+    const bool total_aux = (plan_flags & P3_TOTAL_AUXILIARY) != 0u;
+    const bool has_non_grace_cheap = (p.accel->flags & 1u) != 0u;
+    if (total_aux && (has_cur_g || has_mp_g) && !cur_g_ok && !mp_g_ok) return;
+
+    bool ctx_resolved = false;
+    if (!total_aux || has_non_grace_cheap) {
+        if (!resolve_context(p, r.seed | word(p, 9u), r)) {
+            r.flags |= P3_FAULT;
             return;
         }
+        ctx_resolved = true;
+        if (total_aux && !cheap_non_grace_fast(p, r)) return;
     }
-    if (!resolve_context(p, r.seed | word(p, 9u), r)) {
-        r.flags |= P3_FAULT;
-        return;
-    }
+
     Slots slots;
     slots.count = 0u;
     #pragma unroll
     for (uint i = 0u; i < 7u; ++i) { slots.rows[i] = 0u; slots.meta[i] = 0u; }
-    if (!stage_slots(p, grace, rng, slots)) { r.flags |= P3_FAULT; return; }
-    if (word(p, 6u) == 4u && !finalize_r4(p, r, slots)) { r.flags |= P3_FAULT; return; }
-    if (!cheap_match(p, r, grace)) return;
+    bool is_mp = false;
+    bool early_reject = false;
+    if (!stage_slots(p, grace, rng, slots, is_mp, early_reject)) { r.flags |= P3_FAULT; return; }
+    if (early_reject) return;
+    if (!ctx_resolved) {
+        if (!resolve_context(p, r.seed | word(p, 9u), r)) {
+            r.flags |= P3_FAULT;
+            return;
+        }
+    }
+    const uint stage_len = slots.count;
+    const uint rarity = word(p, 6u);
+    if (rarity == 4u || (plan_flags & P3_FIRST_CLEAR_REVEAL) != 0u) {
+        if (!finalize_slots(p, r, slots)) { r.flags |= P3_FAULT; return; }
+    }
+    if ((plan_flags & P3_R5_REVISION) != 0u) {
+        if (!apply_r5_revision(p, r, slots)) { r.flags |= P3_FAULT; return; }
+    }
+    if (!cheap_non_grace_fast(p, r)) return;
+    bool finished_ok = false;
+    if (is_mp && has_mp_upgrade && mp_g_ok) {
+        finished_ok = finishing_accepted(p, r.seed);
+    }
+    if (has_cur_g || has_mp_g) {
+        const bool cur_valid = !is_mp && cur_g_ok;
+        if (!cur_valid && !finished_ok) return;
+    }
     r.flags |= P3_CHEAP;
-    if (effects_match(p, slots)) r.flags |= P3_EFFECT;
+    if (rarity == 4u && finished_ok && slots.count > stage_len) {
+        if (!apply_r4_mp_upgrade(p, r, mp_grace, slots)) { r.flags |= P3_FAULT; return; }
+    }
+    if (effects_match(p, slots)) {
+        r.flags |= P3_EFFECT;
+        if ((plan_flags & P3_TOTAL_AUXILIARY) != 0u && (p.accel->flags & 8u) == 0u) {
+            r.flags |= P3_ENEMY_RULE | P3_OCCURRENCE;
+        }
+    }
 }
 
 // --- Auxiliary evaluator ---
@@ -3879,7 +4111,10 @@ __device__ __forceinline__ void eval_auxiliary(Plan p, P3Record& r) {
     P3Observe obs{0u, 0u, 0u, 0u, P3_NONE};
     bool enemies_match = true;
     bool occ_match = true;
-    for (uint phase = 0u; phase < 2u + g_count; ++phase) {
+    const bool fast_enemies = !use_occ && ((p.accel->flags & 16u) != 0u);
+    uint enemy_hit_mask = 0u;
+    const uint phases = fast_enemies ? 1u : (2u + g_count);
+    for (uint phase = 0u; phase < phases; ++phase) {
         obs.phase = phase;
         obs.found = 0u;
         if (phase == 1u) {
@@ -3912,7 +4147,12 @@ __device__ __forceinline__ void eval_auxiliary(Plan p, P3Record& r) {
             } else {
                 wave = read_wave(waves, idx);
             }
-            if (wave.special != P3_NONE) observe_enemy(p, wave.special, obs, blocked);
+            if (wave.special != P3_NONE) {
+                observe_enemy(p, wave.special, obs, blocked);
+                if (fast_enemies && p.accel->enemy_target_mask != 0u) {
+                    enemy_hit_mask |= __ldg(p.accel->enemy_grp_mask + wave.special);
+                }
+            }
             uint local = wave.local;
             for (uint draw = 0u; wave.budget > 0.0f && !obs.found; ++draw) {
                 const uint row = pick_enemy(p, c, waves, idx, wave, 0u, true, local);
@@ -3921,6 +4161,9 @@ __device__ __forceinline__ void eval_auxiliary(Plan p, P3Record& r) {
                     set_removed(waves, idx, row, sec_at(p, 11u, row, 6u) & 255u);
                 }
                 observe_enemy(p, row, obs, blocked);
+                if (fast_enemies && p.accel->enemy_target_mask != 0u) {
+                    enemy_hit_mask |= __ldg(p.accel->enemy_grp_mask + row);
+                }
                 if (wave.highest != 0u) break;
                 const float next_budget = fsub(wave.budget, fbits(sec_at(p, 11u, row, 1u)));
                 if (!(next_budget < wave.budget) || draw >= 65536u) {
@@ -3934,6 +4177,9 @@ __device__ __forceinline__ void eval_auxiliary(Plan p, P3Record& r) {
             if (sec_at(p, 16u, obs.group, 0u) == 7u) enemies_match = false;
             else occ_match = false;
         }
+    }
+    if (fast_enemies) {
+        enemies_match = (enemy_hit_mask & p.accel->enemy_target_mask) == p.accel->enemy_target_mask;
     }
     uint picks_row[3] = {0u, 0u, 0u};
     const uint count = eval_rules(p, r, blocked, picks_row);
@@ -3968,7 +4214,9 @@ __device__ __forceinline__ uint warp_atomic_reserve(uint* counter, bool keep) {
     return base + __popc(mask & ((1u << lane) - 1u));
 }
 
-__global__ void pc3_cuda_enumerate(const uint* __restrict__ words, pc3::Dispatch d,
+__global__ void pc3_cuda_enumerate(const uint* __restrict__ words,
+                                   const pc3_fast::AccelHeader* __restrict__ accel,
+                                   pc3::Dispatch d,
                                    const uint* __restrict__ seeds,
                                    P3Record* __restrict__ records,
                                    uint* __restrict__ compact) {
@@ -3976,9 +4224,13 @@ __global__ void pc3_cuda_enumerate(const uint* __restrict__ words, pc3::Dispatch
     uint seed = 0u;
     bool keep = false;
     if (i < d.count) {
+        const pc3_fast::Plan plan{words, accel};
         seed = d.filtering ? __ldg(seeds + d.offset + i)
-                           : pc3_fast::enumerate({words}, d.family, d.flat + i);
+                           : pc3_fast::enumerate(plan, d.family, d.flat + i);
         keep = p3Natural(seed);
+        if (keep && !d.filtering && ((__ldg(words + 13u) & P3_R4_PRIMARY_PIVOT) != 0u)) {
+            keep = pc3_fast::r4_pivot_accepts_fast(plan, seed);
+        }
     }
     const uint slot = warp_atomic_reserve(compact, keep);
     if (keep) {
@@ -3987,39 +4239,48 @@ __global__ void pc3_cuda_enumerate(const uint* __restrict__ words, pc3::Dispatch
 }
 
 __global__ void pc3_cuda_effects(const uint* __restrict__ words,
+                                 const pc3_fast::AccelHeader* __restrict__ accel,
                                  P3Record* __restrict__ records,
                                  uint* __restrict__ compact,
                                  uint* __restrict__ aux_indices,
                                  bool filtering,
-                                 bool total_auxiliary) {
-    const uint i = blockDim.x * blockIdx.x + threadIdx.x;
+                                 bool total_auxiliary,
+                                 bool run_aux_stage) {
     const uint n = __ldg(compact);
-    bool run_aux = false;
-    if (i < n) {
-        P3Record r = records[i];
-        pc3_fast::eval_effects({words}, r, filtering);
-        records[i] = r;
-        run_aux = !(r.flags & P3_FAULT) && !(r.flags & P3_PIVOT_REJECT) &&
-                  (!total_auxiliary || (r.flags & P3_EFFECT) != 0u);
-    }
-    const uint slot = warp_atomic_reserve(compact + 1u, run_aux);
-    if (run_aux) {
-        aux_indices[slot] = i;
+    const uint stride = gridDim.x * blockDim.x;
+    const uint limit = (n + 31u) & ~31u;
+    for (uint i = blockDim.x * blockIdx.x + threadIdx.x; i < limit; i += stride) {
+        bool run_aux = false;
+        if (i < n) {
+            P3Record r = records[i];
+            pc3_fast::eval_effects({words, accel}, r, filtering);
+            records[i] = r;
+            run_aux = run_aux_stage && !(r.flags & P3_FAULT) && !(r.flags & P3_PIVOT_REJECT) &&
+                      (!total_auxiliary || (r.flags & P3_EFFECT) != 0u);
+        }
+        if (run_aux_stage) {
+            const uint slot = warp_atomic_reserve(compact + 1u, run_aux);
+            if (run_aux) {
+                aux_indices[slot] = i;
+            }
+        }
     }
 }
 
 template<bool WideBlocks>
 __global__ void pc3_cuda_auxiliary(const uint* __restrict__ words,
+                                   const pc3_fast::AccelHeader* __restrict__ accel,
                                    P3Record* __restrict__ records,
                                    const uint* __restrict__ compact,
                                    const uint* __restrict__ aux_indices) {
-    const uint i = blockDim.x * blockIdx.x + threadIdx.x;
     const uint n = __ldg(compact + 1u);
-    if (i >= n) return;
-    const uint rec_idx = __ldg(aux_indices + i);
-    P3Record r = records[rec_idx];
-    pc3_fast::eval_auxiliary<WideBlocks>({words}, r);
-    records[rec_idx] = r;
+    const uint stride = gridDim.x * blockDim.x;
+    for (uint i = blockDim.x * blockIdx.x + threadIdx.x; i < n; i += stride) {
+        const uint rec_idx = __ldg(aux_indices + i);
+        P3Record r = records[rec_idx];
+        pc3_fast::eval_auxiliary<WideBlocks>({words, accel}, r);
+        records[rec_idx] = r;
+    }
 }
 
 __global__ void pc3_cuda_finish(pc3::Dispatch d,
@@ -4027,36 +4288,39 @@ __global__ void pc3_cuda_finish(pc3::Dispatch d,
                                 const uint* __restrict__ compact,
                                 uint* __restrict__ stats,
                                 uint* __restrict__ output) {
-    const uint i = blockDim.x * blockIdx.x + threadIdx.x;
     const uint n = __ldg(compact);
-    uint flags = 0u;
-    uint offset = 0u;
-    uint seed = 0u;
-    const bool valid = (i < n);
-    if (valid) {
-        const P3Record r = records[i];
-        flags = r.flags;
-        offset = r.offset;
-        seed = r.seed;
-    }
+    const uint stride = gridDim.x * blockDim.x;
+    const uint limit = (n + 31u) & ~31u;
     const uint lane = threadIdx.x & 31u;
-    #pragma unroll
-    for (uint bit = 0u; bit < 5u; ++bit) {
-        const uint m = __ballot_sync(0xffffffffu, valid && ((flags & (1u << bit)) != 0u));
-        if (lane == 0u && m != 0u) atomicAdd(stats + bit + 1u, __popc(m));
-    }
-    const bool is_fault = valid && ((flags & P3_FAULT) != 0u);
-    if (is_fault) {
-        atomicMax(stats + 6u, P3_NONE - offset);
-    }
-    const bool is_match = valid && !is_fault && ((flags & P3_MATCH) == P3_MATCH);
-    const uint slot = warp_atomic_reserve(stats, is_match);
-    if (is_match) {
-        if (d.filtering) {
-            output[offset] = 1u;
-        } else if (slot < d.capacity) {
-            output[2u * slot] = seed;
-            output[2u * slot + 1u] = offset;
+    for (uint i = blockDim.x * blockIdx.x + threadIdx.x; i < limit; i += stride) {
+        uint flags = 0u;
+        uint offset = 0u;
+        uint seed = 0u;
+        const bool valid = (i < n);
+        if (valid) {
+            const P3Record r = records[i];
+            flags = r.flags;
+            offset = r.offset;
+            seed = r.seed;
+        }
+        #pragma unroll
+        for (uint bit = 0u; bit < 5u; ++bit) {
+            const uint m = __ballot_sync(0xffffffffu, valid && ((flags & (1u << bit)) != 0u));
+            if (lane == 0u && m != 0u) atomicAdd(stats + bit + 1u, __popc(m));
+        }
+        const bool is_fault = valid && ((flags & P3_FAULT) != 0u);
+        if (is_fault) {
+            atomicMax(stats + 6u, P3_NONE - offset);
+        }
+        const bool is_match = valid && !is_fault && ((flags & P3_MATCH) == P3_MATCH);
+        const uint slot = warp_atomic_reserve(stats, is_match);
+        if (is_match) {
+            if (d.filtering) {
+                output[offset] = 1u;
+            } else if (slot < d.capacity) {
+                output[2u * slot] = seed;
+                output[2u * slot + 1u] = offset;
+            }
         }
     }
 }
@@ -4150,20 +4414,319 @@ struct Pc3PinnedBuf {
     }
 };
 
+inline pc3_fast::FastDiv pc3_make_fast_div(uint32_t d) noexcept {
+    pc3_fast::FastDiv fd{d, 0u, 0u, 0u};
+    if (d <= 1u) {
+        fd.d = 1u;
+        return fd;
+    }
+    if ((d & (d - 1u)) == 0u) {
+        uint32_t shift = 0u;
+        uint32_t v = d;
+        while ((v & 1u) == 0u) { v >>= 1; ++shift; }
+        fd.shift = shift;
+        fd.is_pow2 = 1u;
+        return fd;
+    }
+    uint32_t l = 1u;
+    while ((1ull << l) < d) ++l;
+    const uint64_t m_full = ((1ull << (32u + l)) / d) + 1ull;
+    fd.magic = static_cast<uint32_t>(m_full - (1ull << 32u));
+    fd.shift = l;
+    return fd;
+}
+
+struct Pc3HostAccel {
+    pc3_fast::AccelHeader header{};
+    std::vector<uint16_t> id_to_row;
+    std::vector<pc3_fast::FastEffect> buckets;
+    std::vector<uint32_t> r4_primary_ok;
+    std::vector<uint32_t> cur_grace_ok;
+    std::vector<uint32_t> mp_grace_ok;
+    std::vector<uint32_t> enemy_grp_mask;
+};
+
+inline bool pc3_host_group_contains(const pc3::Plan& plan, uint32_t group_idx, uint32_t key) noexcept {
+    const uint32_t g = plan.offset(Pc3CriteriaGroups) + 4u * group_idx;
+    const uint32_t alt_base = plan.offset(Pc3Alternatives) + 3u * plan.words[g + 2u];
+    const uint32_t alt_n = plan.words[g + 3u];
+    for (uint32_t i = 0u; i < alt_n; ++i) {
+        if (plan.words[alt_base + 3u * i] == key) return true;
+    }
+    return false;
+}
+
+inline uint32_t pc3_build_host_accel(const pc3::Plan& plan, Pc3HostAccel& out) {
+    out = Pc3HostAccel{};
+    auto& h = out.header;
+    const uint32_t plan_flags = plan.words[13];
+    const uint32_t cfg_off = plan.offset(Pc3Config);
+    if (plan.words[10] == 1u) {
+        h.pivot_div = pc3_make_fast_div(plan.count(Pc3PivotWords));
+    } else {
+        h.pivot_div = pc3_make_fast_div(1u);
+    }
+
+    // Modes by branch (0..2).
+    const uint32_t mode_off = plan.offset(Pc3Modes);
+    const uint32_t mode_n = plan.count(Pc3Modes);
+    for (uint32_t i = 0u; i < mode_n; ++i) {
+        const uint32_t branch = plan.words[mode_off + 8u * i + 1u];
+        if (branch >= 3u || i >= 256u || h.mode_count[branch] >= 32u) return Pc3Invalid;
+        h.modes[branch][h.mode_count[branch]++] = static_cast<uint8_t>(i);
+    }
+
+    // Terrains by branch (0..2), matching p3TerrainAllowed exactly.
+    const uint32_t terr_off = plan.offset(Pc3Terrain);
+    const uint32_t terr_n = plan.count(Pc3Terrain);
+    const uint32_t ng = plan.words[5];
+    if (terr_n > 256u) return Pc3Invalid;
+    for (uint32_t i = 0u; i < terr_n; ++i) {
+        const uint32_t flags = plan.words[terr_off + 6u * i + 2u];
+        if ((flags & 0x100u) != 0u) continue;
+        if ((flags & 0x200u) != 0u && ng < 4u) continue;
+        h.terrains[2][h.terrain_count[2]++] = static_cast<uint8_t>(i);
+        if ((flags & 2u) == 0u) {
+            h.terrains[0][h.terrain_count[0]++] = static_cast<uint8_t>(i);
+            h.terrains[1][h.terrain_count[1]++] = static_cast<uint8_t>(i);
+        }
+    }
+
+    // id_to_row LUT + 12 compact FastEffect buckets.
+    const uint32_t eff_off = plan.offset(Pc3Effects);
+    const uint32_t eff_n = plan.count(Pc3Effects);
+    if (eff_n >= 65535u) return Pc3Invalid;
+    const uint32_t fill_off = plan.offset(Pc3FillWeights);
+    const uint32_t fill_n = plan.count(Pc3FillWeights);
+    const uint32_t rev_off = plan.offset(Pc3RevealWeights);
+    const uint32_t rev_n = plan.count(Pc3RevealWeights);
+
+    out.id_to_row.assign(65536u, 0xFFFFu);
+    std::vector<pc3_fast::FastEffect> bucket_vecs[12];
+    for (uint32_t row = 0u; row < eff_n; ++row) {
+        const uint32_t er = eff_off + 12u * row;
+        const uint32_t id = plan.words[er];
+        const uint32_t group = plan.words[er + 1u];
+        const uint32_t cat = plan.words[er + 2u];
+        const uint32_t m3 = plan.words[er + 3u];
+        const uint32_t m4 = plan.words[er + 4u];
+        const uint32_t f7 = plan.words[er + 7u];
+        if (id >= 65536u || group >= 65536u || cat >= 32u) return Pc3Invalid;
+        if (out.id_to_row[id] == 0xFFFFu) {
+            out.id_to_row[id] = static_cast<uint16_t>(row);
+        }
+        const uint32_t bonus = f7 & 1u;
+        const uint32_t special = (f7 >> 1) & 1u;
+        const uint32_t w_stage = plan.words[er + 8u];
+        const uint32_t w_rev0 = plan.words[er + 9u];
+        const uint32_t w_rev1 = (rev_n != 0u) ? plan.words[rev_off + row] : 0u;
+        const uint32_t w_fill0 = plan.words[er + 10u];
+        const uint32_t w_fill1 = (fill_n != 0u) ? plan.words[fill_off + row] : 0u;
+        auto push = [&](uint32_t b, uint32_t w) {
+            if (w == 0u) return;
+            bucket_vecs[b].push_back(pc3_fast::FastEffect{
+                w, m3, m4,
+                static_cast<uint16_t>(row),
+                static_cast<uint16_t>(group),
+                static_cast<uint16_t>(id),
+                static_cast<uint8_t>(cat),
+                0u
+            });
+        };
+        push(special * 2u + bonus, w_stage);
+        push(4u + special, w_rev0);
+        push(6u + special, w_rev1);
+        push(8u + special, w_fill0);
+        push(10u + special, w_fill1);
+    }
+    size_t total_bucket_elems = 0u;
+    for (uint32_t b = 0u; b < 12u; ++b) total_bucket_elems += bucket_vecs[b].size();
+    out.buckets.reserve(std::max<size_t>(1u, total_bucket_elems));
+    for (uint32_t b = 0u; b < 12u; ++b) {
+        h.bucket_off[b] = static_cast<uint32_t>(out.buckets.size());
+        h.bucket_len[b] = static_cast<uint32_t>(bucket_vecs[b].size());
+        out.buckets.insert(out.buckets.end(), bucket_vecs[b].begin(), bucket_vecs[b].end());
+    }
+    if (out.buckets.empty()) {
+        out.buckets.push_back(pc3_fast::FastEffect{});
+    }
+
+    // Cheap criteria bitsets (terrain, attempts, grace) & aux metadata.
+    for (uint32_t i = 0u; i < 8u; ++i) {
+        h.terrain_ok[i] = 0xFFFFFFFFu;
+        h.attempts_ok[i] = 0xFFFFFFFFu;
+    }
+    const uint32_t g_off = plan.offset(Pc3CriteriaGroups);
+    const uint32_t g_n = plan.count(Pc3CriteriaGroups);
+    const uint32_t att_lo = plan.words[cfg_off + 10u];
+    const uint32_t att_hi = plan.words[cfg_off + 11u];
+    if (att_hi >= 256u) return Pc3Invalid;
+
+    bool has_non_grace_cheap = false;
+    bool has_cur_grace = false;
+    bool has_mp_grace = false;
+    bool has_aux = false;
+    bool has_occ_enemy = false;
+    uint32_t k7_groups[32] = {};
+    uint32_t k7_count = 0u;
+    bool k7_overflow = false;
+    std::vector<uint32_t> primary_groups;
+    std::vector<uint32_t> cur_grace_groups;
+    std::vector<uint32_t> mp_grace_groups;
+
+    for (uint32_t gi = 0u; gi < g_n; ++gi) {
+        const uint32_t kind = plan.words[g_off + 4u * gi];
+        const uint32_t scope = plan.words[g_off + 4u * gi + 1u];
+        if (kind == 1u) {
+            if (scope == 0u) {
+                has_cur_grace = true;
+                cur_grace_groups.push_back(gi);
+            } else if (scope == 1u) {
+                has_mp_grace = true;
+                mp_grace_groups.push_back(gi);
+            }
+        } else if (kind == 2u) {
+            primary_groups.push_back(gi);
+        } else if (kind == 4u) {
+            has_non_grace_cheap = true;
+            for (uint32_t t = 0u; t < terr_n; ++t) {
+                const uint32_t k0 = plan.words[terr_off + 6u * t + 4u];
+                const uint32_t k1 = plan.words[terr_off + 6u * t + 5u];
+                const bool ok = (k0 != 0u && pc3_host_group_contains(plan, gi, k0)) ||
+                                (k1 != 0u && pc3_host_group_contains(plan, gi, k1));
+                if (!ok) h.terrain_ok[t >> 5] &= ~(1u << (t & 31u));
+            }
+        } else if (kind == 5u) {
+            has_non_grace_cheap = true;
+            for (uint32_t t = 0u; t < terr_n; ++t) {
+                if (!pc3_host_group_contains(plan, gi, t)) {
+                    h.terrain_ok[t >> 5] &= ~(1u << (t & 31u));
+                }
+            }
+        } else if (kind == 8u) {
+            has_non_grace_cheap = true;
+            for (uint32_t a = att_lo; a <= att_hi; ++a) {
+                if (!pc3_host_group_contains(plan, gi, a)) {
+                    h.attempts_ok[a >> 5] &= ~(1u << (a & 31u));
+                }
+            }
+        } else if (kind == 6u) {
+            has_aux = true;
+        } else if (kind == 7u) {
+            has_aux = true;
+            if (k7_count < 32u) k7_groups[k7_count++] = gi;
+            else k7_overflow = true;
+        } else if (kind == 10u) {
+            has_aux = true;
+            has_occ_enemy = true;
+        }
+    }
+
+    if (has_non_grace_cheap) h.flags |= 1u;
+    if (has_cur_grace) h.flags |= 2u;
+    if (has_mp_grace) h.flags |= 4u;
+    if (has_aux) h.flags |= 8u;
+
+    const bool has_grace = (plan_flags & 1u) != 0u;
+    const bool has_mp_upgrade = (plan_flags & PC3_PLAN_FLAG_MASTERPIECE_UPGRADE) != 0u;
+    if (has_cur_grace) {
+        out.cur_grace_ok.assign(2048u, 0u);
+        if (has_grace) {
+            const uint32_t grace_off = plan.offset(Pc3Grace);
+            for (uint32_t d = 0u; d < 65536u; ++d) {
+                const uint32_t raw = plan.words[grace_off + d];
+                const uint32_t gid = has_mp_upgrade ? (raw & 0xFFFFu) : raw;
+                bool ok = true;
+                for (uint32_t gi : cur_grace_groups) {
+                    if (!pc3_host_group_contains(plan, gi, gid)) { ok = false; break; }
+                }
+                if (ok) out.cur_grace_ok[d >> 5] |= (1u << (d & 31u));
+            }
+        }
+    }
+    if (has_mp_grace) {
+        out.mp_grace_ok.assign(2048u, 0u);
+        if (has_mp_upgrade) {
+            const uint32_t grace_off = plan.offset(Pc3Grace);
+            for (uint32_t d = 0u; d < 65536u; ++d) {
+                const uint32_t raw = plan.words[grace_off + d];
+                const uint32_t gid = has_grace ? (raw >> 16) : raw;
+                bool ok = true;
+                for (uint32_t gi : mp_grace_groups) {
+                    if (!pc3_host_group_contains(plan, gi, gid)) { ok = false; break; }
+                }
+                if (ok) out.mp_grace_ok[d >> 5] |= (1u << (d & 31u));
+            }
+        }
+    }
+    const bool has_prim_lut = (plan.count(Pc3PrimaryLookups) == 131072u) && !primary_groups.empty();
+    if (((plan_flags & PC3_PLAN_FLAG_R4_PRIMARY_PIVOT) != 0u) || has_prim_lut) {
+        if (has_prim_lut) h.flags |= 32u;
+        out.r4_primary_ok.assign(4096u, 0u);
+        const uint32_t prim_off = plan.offset(Pc3PrimaryLookups);
+        for (uint32_t bonus = 0u; bonus < 2u; ++bonus) {
+            for (uint32_t d = 0u; d < 65536u; ++d) {
+                const uint32_t id = plan.words[prim_off + bonus * 65536u + d];
+                bool ok = true;
+                for (uint32_t gi : primary_groups) {
+                    if (!pc3_host_group_contains(plan, gi, id)) { ok = false; break; }
+                }
+                if (ok) out.r4_primary_ok[bonus * 2048u + (d >> 5)] |= (1u << (d & 31u));
+            }
+        }
+    }
+    if (has_aux && !has_occ_enemy && !k7_overflow) {
+        h.flags |= 16u;
+        if (k7_count != 0u) {
+            h.enemy_target_mask = (k7_count == 32u) ? 0xFFFFFFFFu : ((1u << k7_count) - 1u);
+            const uint32_t enemy_off = plan.offset(Pc3Enemies);
+            const uint32_t enemy_n = plan.count(Pc3Enemies);
+            out.enemy_grp_mask.assign(enemy_n, 0u);
+            for (uint32_t e = 0u; e < enemy_n; ++e) {
+                const uint32_t key = plan.words[enemy_off + 8u * e];
+                uint32_t mask = 0u;
+                for (uint32_t b = 0u; b < k7_count; ++b) {
+                    if (pc3_host_group_contains(plan, k7_groups[b], key)) mask |= (1u << b);
+                }
+                out.enemy_grp_mask[e] = mask;
+            }
+        }
+    }
+    return Pc3Ok;
+}
+
 struct Pc3PlanCacheSlot {
     Pc3DevBuf<uint> dev_words;
+    Pc3DevBuf<pc3_fast::AccelHeader> dev_accel;
+    Pc3DevBuf<uint16_t> dev_id_to_row;
+    Pc3DevBuf<pc3_fast::FastEffect> dev_buckets;
+    Pc3DevBuf<uint32_t> dev_r4_primary_ok;
+    Pc3DevBuf<uint32_t> dev_cur_grace_ok;
+    Pc3DevBuf<uint32_t> dev_mp_grace_ok;
+    Pc3DevBuf<uint32_t> dev_enemy_grp_mask;
     std::vector<uint> shadow;
     uint64_t digest_lo = 0;
     uint64_t digest_hi = 0;
+    uint64_t family_end = 0;
+    uint32_t accel_flags = 0;
     uint64_t last_used = 0;
     void invalidate_meta() noexcept {
         shadow.clear();
         digest_lo = 0;
         digest_hi = 0;
+        family_end = 0;
+        accel_flags = 0;
         last_used = 0;
     }
     void reset() noexcept {
         dev_words.reset();
+        dev_accel.reset();
+        dev_id_to_row.reset();
+        dev_buckets.reset();
+        dev_r4_primary_ok.reset();
+        dev_cur_grace_ok.reset();
+        dev_mp_grace_ok.reset();
+        dev_enemy_grp_mask.reset();
         invalidate_meta();
     }
 };
@@ -4223,7 +4786,14 @@ struct Pc3CudaContext {
         return cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
     }
 
-    cudaError_t get_or_upload_plan(const pc3::Plan& plan, const uint** out_dev_ptr) {
+    uint32_t get_or_upload_plan(const pc3::Plan& plan, bool filtering,
+                                uint64_t start, uint64_t stop,
+                                const uint** out_dev_ptr,
+                                const pc3_fast::AccelHeader** out_accel_ptr,
+                                uint32_t& out_accel_flags,
+                                cudaError_t& out_cuda_err) {
+        out_cuda_err = cudaSuccess;
+        if (!plan.words || plan.size < pc3::header_words) return Pc3Invalid;
         const size_t bytes = size_t(plan.size) * sizeof(uint);
         uint64_t dlo = 0, dhi = 0;
         pc3_plan_digest(plan.words, plan.size, dlo, dhi);
@@ -4233,11 +4803,23 @@ struct Pc3CudaContext {
                 slot.digest_lo == dlo &&
                 slot.digest_hi == dhi &&
                 std::memcmp(slot.shadow.data(), plan.words, bytes) == 0) {
+                const uint32_t bounds = pc3::validate_window_bounds(slot.family_end, filtering, start, stop);
+                if (bounds != Pc3Ok) return bounds;
                 slot.last_used = ++use_clock;
                 *out_dev_ptr = slot.dev_words.ptr;
-                return cudaSuccess;
+                *out_accel_ptr = slot.dev_accel.ptr;
+                out_accel_flags = slot.accel_flags;
+                return Pc3Ok;
             }
         }
+
+        // Cache miss: validate the full plan once and build acceleration tables on CPU.
+        const uint32_t val = pc3::validate(plan, filtering, start, stop);
+        if (val != Pc3Ok) return val;
+        Pc3HostAccel accel;
+        const uint32_t build_status = pc3_build_host_accel(plan, accel);
+        if (build_status != Pc3Ok) return build_status;
+
         size_t victim = 0;
         for (size_t i = 1; i < kPlanCacheSlots; ++i) {
             if (!plans[i].dev_words.ptr) { victim = i; break; }
@@ -4250,25 +4832,57 @@ struct Pc3CudaContext {
         new_shadow.assign(plan.words, plan.words + plan.size);
 
         auto& slot = plans[victim];
-        // Invalidate victim metadata before releasing or overwriting device memory.
         slot.invalidate_meta();
 
-        cudaError_t err = slot.dev_words.ensure(plan.size, 4096u);
-        if (err != cudaSuccess) return err;
-        err = pinned_plan.ensure(plan.size, 4096u);
-        if (err != cudaSuccess) return err;
-        std::memcpy(pinned_plan.ptr, plan.words, bytes);
-        err = cudaMemcpyAsync(slot.dev_words.ptr, pinned_plan.ptr, bytes,
-                              cudaMemcpyHostToDevice, stream);
-        if (err != cudaSuccess) return err;
+        auto upload_vec = [&](auto& dev_buf, const auto& vec, size_t align) -> cudaError_t {
+            if (vec.empty()) return cudaSuccess;
+            cudaError_t e = dev_buf.ensure(vec.size(), align);
+            if (e != cudaSuccess) return e;
+            return cudaMemcpyAsync(dev_buf.ptr, vec.data(), vec.size() * sizeof(vec[0]),
+                                   cudaMemcpyHostToDevice, stream);
+        };
 
-        // Nonthrowing metadata commit after async upload has been enqueued.
+        cudaError_t err = slot.dev_words.ensure(plan.size, 4096u);
+        if (err == cudaSuccess) err = pinned_plan.ensure(plan.size, 4096u);
+        if (err == cudaSuccess) {
+            std::memcpy(pinned_plan.ptr, plan.words, bytes);
+            err = cudaMemcpyAsync(slot.dev_words.ptr, pinned_plan.ptr, bytes,
+                                  cudaMemcpyHostToDevice, stream);
+        }
+        if (err == cudaSuccess) err = upload_vec(slot.dev_id_to_row, accel.id_to_row, 1024u);
+        if (err == cudaSuccess) err = upload_vec(slot.dev_buckets, accel.buckets, 256u);
+        if (err == cudaSuccess) err = upload_vec(slot.dev_r4_primary_ok, accel.r4_primary_ok, 256u);
+        if (err == cudaSuccess) err = upload_vec(slot.dev_cur_grace_ok, accel.cur_grace_ok, 256u);
+        if (err == cudaSuccess) err = upload_vec(slot.dev_mp_grace_ok, accel.mp_grace_ok, 256u);
+        if (err == cudaSuccess) err = upload_vec(slot.dev_enemy_grp_mask, accel.enemy_grp_mask, 256u);
+        if (err == cudaSuccess) err = slot.dev_accel.ensure(1u);
+        if (err == cudaSuccess) {
+            accel.header.id_to_row = slot.dev_id_to_row.ptr;
+            accel.header.buckets = slot.dev_buckets.ptr;
+            accel.header.r4_primary_ok = accel.r4_primary_ok.empty() ? nullptr : slot.dev_r4_primary_ok.ptr;
+            accel.header.cur_grace_ok = accel.cur_grace_ok.empty() ? nullptr : slot.dev_cur_grace_ok.ptr;
+            accel.header.mp_grace_ok = accel.mp_grace_ok.empty() ? nullptr : slot.dev_mp_grace_ok.ptr;
+            accel.header.enemy_grp_mask = accel.enemy_grp_mask.empty() ? nullptr : slot.dev_enemy_grp_mask.ptr;
+            err = cudaMemcpyAsync(slot.dev_accel.ptr, &accel.header, sizeof(accel.header),
+                                  cudaMemcpyHostToDevice, stream);
+        }
+        // Synchronize host-stack/vector copies on cache miss before returning so local vectors remain valid.
+        if (err == cudaSuccess) err = cudaStreamSynchronize(stream);
+        if (err != cudaSuccess) {
+            out_cuda_err = err;
+            return Pc3DeviceFailure;
+        }
+
         slot.shadow.swap(new_shadow);
         slot.digest_lo = dlo;
         slot.digest_hi = dhi;
+        slot.family_end = pc3::compute_family_end(plan);
+        slot.accel_flags = accel.header.flags;
         slot.last_used = ++use_clock;
         *out_dev_ptr = slot.dev_words.ptr;
-        return cudaSuccess;
+        *out_accel_ptr = slot.dev_accel.ptr;
+        out_accel_flags = slot.accel_flags;
+        return Pc3Ok;
     }
 };
 
@@ -4393,7 +5007,6 @@ Pc3CudaContext* pc3_get_context(Pc3GlobalState& state, int& out_device, bool& ou
 uint pc3_run_cuda(const pc3::Plan& plan, bool filtering, uint64_t start, uint64_t stop,
                   uint capacity, const uint* seeds, void* output, Pc3PageInfo& info) noexcept {
     uint stats[pc3::counters] = {};
-    if (start == stop) return pc3::complete(info, start, stop, capacity, stats);
 
     Pc3GlobalState* state = pc3_global_state();
     if (!state) {
@@ -4426,13 +5039,24 @@ uint pc3_run_cuda(const pc3::Plan& plan, bool filtering, uint64_t start, uint64_
                 return false;
             };
 
+            const uint* dev_plan = nullptr;
+            const pc3_fast::AccelHeader* dev_accel = nullptr;
+            uint32_t accel_flags = 0u;
+            cudaError_t plan_cuda_err = cudaSuccess;
+            const uint32_t plan_status = ctx->get_or_upload_plan(
+                plan, filtering, start, stop, &dev_plan, &dev_accel, accel_flags, plan_cuda_err);
+            if (plan_status != Pc3Ok) {
+                if (plan_status == Pc3DeviceFailure) return fail(plan_cuda_err);
+                info.native_stage = Pc3NoStage;
+                return plan_status;
+            }
+            if (start == stop) return pc3::complete(info, start, stop, capacity, stats);
+
             const auto count = static_cast<uint>(stop - start);
             const uint output_words = filtering ? count : std::max(1u, capacity * 2u);
             const uint record_cap = std::min(count, pc3::dispatch_limit);
-            const uint* dev_plan = nullptr;
 
-            if (!check(ctx->get_or_upload_plan(plan, &dev_plan)) ||
-                !check(ctx->dev_results.ensure(output_words, 4096u)) ||
+            if (!check(ctx->dev_results.ensure(output_words, 4096u)) ||
                 !check(ctx->dev_totals.ensure(pc3::counters)) ||
                 !check(ctx->dev_compact.ensure(2u)) ||
                 !check(ctx->dev_records.ensure(record_cap, 1024u)) ||
@@ -4458,8 +5082,9 @@ uint pc3_run_cuda(const pc3::Plan& plan, bool filtering, uint64_t start, uint64_
             }
 
             const bool total_aux = (plan.words[13] & PC3_PLAN_FLAG_TOTAL_AUXILIARY) != 0u;
+            const bool run_aux_stage = !total_aux || ((accel_flags & 8u) != 0u);
             const bool wide_blocks = (plan.count(Pc3BlockedKeys) > 64u);
-            constexpr uint kEnumThreads = 128u;
+            constexpr uint kEnumThreads = 256u;
             constexpr uint kEvalThreads = 64u;
             constexpr uint kFinishThreads = 128u;
 
@@ -4467,42 +5092,40 @@ uint pc3_run_cuda(const pc3::Plan& plan, bool filtering, uint64_t start, uint64_
             for (uint64_t first = start; first < stop; ) {
                 const auto d = pc3::dispatch(plan, first, stop, start, capacity, filtering);
                 const uint enum_grid = (d.count + kEnumThreads - 1u) / kEnumThreads;
-                const uint eval_grid = (d.count + kEvalThreads - 1u) / kEvalThreads;
-                const uint fin_grid = (d.count + kFinishThreads - 1u) / kFinishThreads;
+                const uint eval_grid = std::min((d.count + kEvalThreads - 1u) / kEvalThreads, 1024u);
+                const uint fin_grid = std::min((d.count + kFinishThreads - 1u) / kFinishThreads, 512u);
                 if (!check(cudaMemsetAsync(ctx->dev_compact.ptr, 0, 2u * sizeof(uint), ctx->stream))) {
                     return fail(static_cast<cudaError_t>(info.native_code));
                 }
                 pc3_cuda_enumerate<<<enum_grid, kEnumThreads, 0, ctx->stream>>>(
-                    dev_plan, d, ctx->dev_seeds.ptr, ctx->dev_records.ptr, ctx->dev_compact.ptr);
+                    dev_plan, dev_accel, d, ctx->dev_seeds.ptr, ctx->dev_records.ptr, ctx->dev_compact.ptr);
                 if (!check(cudaGetLastError())) return fail(static_cast<cudaError_t>(info.native_code));
                 pc3_cuda_effects<<<eval_grid, kEvalThreads, 0, ctx->stream>>>(
-                    dev_plan, ctx->dev_records.ptr, ctx->dev_compact.ptr,
-                    ctx->dev_aux_indices.ptr, filtering, total_aux);
+                    dev_plan, dev_accel, ctx->dev_records.ptr, ctx->dev_compact.ptr,
+                    ctx->dev_aux_indices.ptr, filtering, total_aux, run_aux_stage);
                 if (!check(cudaGetLastError())) return fail(static_cast<cudaError_t>(info.native_code));
-                if (wide_blocks) {
-                    pc3_cuda_auxiliary<true><<<eval_grid, kEvalThreads, 0, ctx->stream>>>(
-                        dev_plan, ctx->dev_records.ptr, ctx->dev_compact.ptr, ctx->dev_aux_indices.ptr);
-                } else {
-                    pc3_cuda_auxiliary<false><<<eval_grid, kEvalThreads, 0, ctx->stream>>>(
-                        dev_plan, ctx->dev_records.ptr, ctx->dev_compact.ptr, ctx->dev_aux_indices.ptr);
+                if (run_aux_stage) {
+                    if (wide_blocks) {
+                        pc3_cuda_auxiliary<true><<<eval_grid, kEvalThreads, 0, ctx->stream>>>(
+                            dev_plan, dev_accel, ctx->dev_records.ptr, ctx->dev_compact.ptr, ctx->dev_aux_indices.ptr);
+                    } else {
+                        pc3_cuda_auxiliary<false><<<eval_grid, kEvalThreads, 0, ctx->stream>>>(
+                            dev_plan, dev_accel, ctx->dev_records.ptr, ctx->dev_compact.ptr, ctx->dev_aux_indices.ptr);
+                    }
+                    if (!check(cudaGetLastError())) return fail(static_cast<cudaError_t>(info.native_code));
                 }
-                if (!check(cudaGetLastError())) return fail(static_cast<cudaError_t>(info.native_code));
                 pc3_cuda_finish<<<fin_grid, kFinishThreads, 0, ctx->stream>>>(
                     d, ctx->dev_records.ptr, ctx->dev_compact.ptr, ctx->dev_totals.ptr, ctx->dev_results.ptr);
                 if (!check(cudaGetLastError())) return fail(static_cast<cudaError_t>(info.native_code));
                 first += d.count;
             }
-            // Explicit dispatch completion boundary so async kernel faults stay attributed to Pc3Dispatch.
-            if (!check(cudaStreamSynchronize(ctx->stream))) {
-                return fail(static_cast<cudaError_t>(info.native_code));
-            }
-
-            info.native_stage = Pc3Readback;
+            // Queue tiny stats copy before a single sync so 0-hit windows pay only 1 host-GPU sync.
             if (!check(cudaMemcpyAsync(ctx->pinned_stats.ptr, ctx->dev_totals.ptr, sizeof(stats),
                                        cudaMemcpyDeviceToHost, ctx->stream)) ||
                 !check(cudaStreamSynchronize(ctx->stream))) {
                 return fail(static_cast<cudaError_t>(info.native_code));
             }
+            info.native_stage = Pc3Readback;
             std::memcpy(stats, ctx->pinned_stats.ptr, sizeof(stats));
             if (!stats[6] && stats[0] <= capacity) {
                 const size_t result_words = filtering ? size_t(count) : size_t(2u) * stats[0];
@@ -4600,8 +5223,6 @@ extern "C" __declspec(dllexport) uint32_t pc3_seed_search_collect(
     try {
         if (!pc3::begin(info, 1) || !pc3::window(w, hits)) return Pc3Invalid;
         const pc3::Plan plan{words, size};
-        const auto status = pc3::validate(plan, false, w->start_flat, w->stop_flat);
-        if (status != Pc3Ok) return status;
         return pc3_run_cuda(plan, false, w->start_flat, w->stop_flat, w->output_capacity, nullptr, hits, *info);
     } catch (...) {
         if (info && info->struct_bytes == sizeof(Pc3PageInfo)) {
@@ -4616,8 +5237,6 @@ extern "C" __declspec(dllexport) uint32_t pc3_seed_search_filter(
     try {
         if (!pc3::begin(info, 1) || (count && (!seeds || !outcomes))) return Pc3Invalid;
         const pc3::Plan plan{words, size};
-        const auto status = pc3::validate(plan, true, 0, count);
-        if (status != Pc3Ok) return status;
         return pc3_run_cuda(plan, true, 0, count, count, seeds, outcomes, *info);
     } catch (...) {
         if (info && info->struct_bytes == sizeof(Pc3PageInfo)) {

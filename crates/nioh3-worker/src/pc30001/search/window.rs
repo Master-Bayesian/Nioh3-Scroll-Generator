@@ -181,7 +181,7 @@ impl Scan {
         let start = b.start_after_trial.min(size);
         let end = start.saturating_add(b.max_trials_per_batch).min(size);
         let mut cursor = start;
-        let initial_capacity = b.result_count.clamp(1, MAX_HITS_PER_WINDOW as usize) as u32;
+        let initial_capacity = MAX_HITS_PER_WINDOW;
         let mut matches = Vec::new();
         let mut report = IntersectionReport {
             start_after_trial: start,
@@ -279,16 +279,18 @@ impl Scan {
                     break;
                 }
             }
-            decided.fixed_seeds =
-                if decided.cursor == window.end && !matches!(self.pivot, Pivot::R4Primary { .. }) {
-                    info.natural_count
-                } else {
-                    let mut count = 0;
-                    for trial in window.start + 1..=decided.cursor {
-                        count += u64::from(pivot_seed(&self.pivot, trial)?.is_some());
-                    }
-                    count
-                };
+            decided.fixed_seeds = if decided.cursor == window.end
+                && (fused.device.supports_full_projection()
+                    || !matches!(self.pivot, Pivot::R4Primary { .. }))
+            {
+                info.natural_count
+            } else {
+                let mut count = 0;
+                for trial in window.start + 1..=decided.cursor {
+                    count += u64::from(pivot_seed(&self.pivot, trial)?.is_some());
+                }
+                count
+            };
             if cancelled() {
                 break;
             }

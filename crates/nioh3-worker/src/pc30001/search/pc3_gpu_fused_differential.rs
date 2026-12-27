@@ -727,3 +727,111 @@ fn random_positive_and_negative_windows() {
         }
     }
 }
+
+#[test]
+fn full_projection_r4_rev2_r5_revision_and_masterpiece_parity() {
+    let Some((pc, device)) = fixture() else {
+        return;
+    };
+    assert!(device.supports_full_projection(), "expected PC3_FEATURE_FULL_PROJECTION");
+    let mut state = 0x7123_c5a9u32;
+    let seeds: Vec<u32> = (0..4096)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state & sc::DISPLAY_MASK) | 1
+        })
+        .collect();
+
+    // 1. R4 rev 2 with Grace map (Unfinished Masterpiece + TemporaryFill) — plain, star, grace, and masterpiece_grace_ids!
+    for (category, extra) in [(3, false), (5, false), (5, true)] {
+        let mut q = query(&pc, 2, 4, category, extra);
+        check_plain_and_star(
+            &pc,
+            &device,
+            &q,
+            &seeds,
+            &format!("full_proj R4 rev2 cat={category} extra={extra}"),
+        );
+        let p = Profile::parse(&query_params(&q, 0)).unwrap();
+        if let Some(cur_map) = pc.map(p) {
+            q.grace_effect_ids = vec![cur_map.ranges[0].effect_id];
+            check_seeds(
+                &pc,
+                &device,
+                &q,
+                &seeds,
+                &format!("full_proj R4 rev2 grace cat={category} extra={extra}"),
+            );
+        }
+        if let Some(mp_map) = pc.masterpiece_map(p) {
+            q.grace_effect_ids.clear();
+            q.masterpiece_grace_ids = vec![mp_map.ranges[0].effect_id];
+            check_seeds(
+                &pc,
+                &device,
+                &q,
+                &seeds,
+                &format!("full_proj R4 rev2 mp_grace cat={category} extra={extra}"),
+            );
+            // Combined current grace + masterpiece grace!
+            if let Some(cur_map) = pc.map(p) {
+                q.grace_effect_ids = vec![cur_map.ranges[0].effect_id];
+                check_seeds(
+                    &pc,
+                    &device,
+                    &q,
+                    &seeds,
+                    &format!("full_proj R4 rev2 cur+mp_grace cat={category} extra={extra}"),
+                );
+            }
+        }
+    }
+
+    // 2. R3 with masterpiece_grace_ids and ID-1 occurrence!
+    {
+        let mut q = query(&pc, 2, 3, 5, true);
+        let p = Profile::parse(&query_params(&q, 0)).unwrap();
+        if let Some(mp_map) = pc.masterpiece_map(p) {
+            q.masterpiece_grace_ids = vec![mp_map.ranges[0].effect_id];
+            check_seeds(&pc, &device, &q, &seeds, "full_proj R3 mp_grace");
+        }
+        let mut q_id1 = query(&pc, 2, 3, 5, true);
+        q_id1.effect_occurrences = vec![EffectOccurrence {
+            scope: OccurrenceScope::Any,
+            alternatives: vec![EffectAlternative {
+                effect_id: 1,
+                minimum_roll_percent: 0,
+            }],
+        }];
+        check_seeds(&pc, &device, &q_id1, &seeds, "full_proj R3 ID-1 occurrence");
+    }
+
+    // 3. R5 Revision (include_revision_prediction = true) with star + secondary + roll!
+    for (category, extra) in [(3, false), (5, false), (5, true)] {
+        let mut q = query(&pc, 2, 5, category, extra);
+        q.include_revision_prediction = true;
+        check_plain_and_star(
+            &pc,
+            &device,
+            &q,
+            &seeds,
+            &format!("full_proj R5 revision cat={category} extra={extra}"),
+        );
+        // Pick a witness effect from the painted 7th slot of seed 0x13579 and require it!
+        let mat = pc.materialize(&q, 0x13579, 1).unwrap();
+        let proj = mat.projected_effects.as_ref().unwrap();
+        let painted_idx = proj.len() - 2; // slot right before Grace
+        q.required_secondary_ids = vec![proj[painted_idx].effect_id];
+        q.minimum_roll_percent_by_effect_id = vec![(
+            proj[painted_idx].effect_id,
+            proj[painted_idx].roll_percent.unwrap_or(0),
+        )];
+        check_seeds(
+            &pc,
+            &device,
+            &q,
+            &seeds,
+            &format!("full_proj R5 revision secondary+roll cat={category} extra={extra}"),
+        );
+    }
+}

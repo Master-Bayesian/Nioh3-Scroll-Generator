@@ -5,6 +5,7 @@
 #define PC3_SEED_SEARCH_ABI 3u
 #define PC3_SECTION_COUNT 21u
 #define PC3_FEATURE_CALAMITY_PATH_REVEAL (1u << 4)
+#define PC3_FEATURE_FULL_PROJECTION (1u << 5)
 #define PC3_DISPLAY_MASK 0x0fffffffu
 #define PC3_CALAMITY 0xd523u
 #define PC3_NONE 0xffffffffu
@@ -28,6 +29,10 @@ enum Pc3PlanFlags : uint32_t {
     PC3_QUERY_FLAG_REQUIRE_STAR_EFFECT = 2u,
     PC3_PLAN_FLAG_TOTAL_AUXILIARY = 4u,
     PC3_PLAN_FLAG_R4_PRIMARY_PIVOT = 8u,
+    PC3_PLAN_FLAG_FIRST_CLEAR_REVEAL = 16u,
+    PC3_PLAN_FLAG_R5_REVISION = 32u,
+    PC3_PLAN_FLAG_MASTERPIECE_CHECK = 64u,
+    PC3_PLAN_FLAG_MASTERPIECE_UPGRADE = 128u,
 };
 enum Pc3Revision : uint32_t { Pc3Revision1 = 1, Pc3Revision2 = 2 };
 enum Pc3Pivot : uint32_t { Pc3NaturalPivot = 1, Pc3FixedDrawPivot = 2 };

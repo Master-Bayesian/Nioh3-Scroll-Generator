@@ -104,16 +104,15 @@ impl Factory {
         d3d11_mode: DirectComputeMode,
         pivot: &Pivot,
         needs_calamity_path_reveal: bool,
-        allow_fused: bool,
+        allow_legacy_fused: bool,
     ) -> GpuRoute {
         let Ok(effective_preference) = effective_backend_preference(preference, d3d11_mode) else {
             return GpuRoute::Unavailable;
         };
         let mut legacy_choice = None;
         for &backend in candidate_backends(effective_preference) {
-            let allow_fused_for_backend = allow_fused
-                && !(backend == pc3::Backend::DirectCompute
-                    && d3d11_mode == DirectComputeMode::Legacy);
+            let allow_fused_for_backend = !(backend == pc3::Backend::DirectCompute
+                && d3d11_mode == DirectComputeMode::Legacy);
             if allow_fused_for_backend {
                 let cached = match backend {
                     pc3::Backend::Cuda => &self.cuda,
@@ -123,7 +122,9 @@ impl Factory {
                     pc3::Device::load(&self.root, self.cuda_override.as_deref(), backend)
                         .map(Arc::new)
                 }) {
-                    if !needs_calamity_path_reveal || device.supports_calamity_path_reveal() {
+                    if (allow_legacy_fused || device.supports_full_projection())
+                        && (!needs_calamity_path_reveal || device.supports_calamity_path_reveal())
+                    {
                         return GpuRoute::Fused(device.clone());
                     }
                 }
@@ -227,37 +228,71 @@ impl SearchFactory for Factory {
         )
         .map_err(failed)?;
         let (backend, fused, continuation) = if qualified {
-            let relaxed_query = fused_superset(q);
-            let plan_query = relaxed_query.as_ref().unwrap_or(q);
-            let plan =
-                plan::Plan::compile(&pc.r, p, plan_query, &pivot, pc.map(p)).map_err(failed)?;
             // Older fused shaders do not model Unfinished Masterpiece (ID 1) on R4 rev 2,
             // future Grace targets, or R3 queries sensitive to ID 1 presence/absence.
-            let needs_masterpiece_replay = needs_masterpiece_replay(p, q, pc.map(p));
-            let continuation = Some(continuation_identity_for_query(
-                plan.identity(),
-                p,
-                q,
-                needs_masterpiece_replay,
-            ));
+            let legacy_needs_mp_replay = needs_masterpiece_replay(p, q, pc.map(p));
             let needs_calamity_path_reveal = p.ctx.item == sc::CALAMITY && p.ctx.grade.get() == 4;
             match self.gpu_route(
                 preference,
                 d3d11_mode,
                 &pivot,
                 needs_calamity_path_reveal,
-                !needs_masterpiece_replay,
+                !legacy_needs_mp_replay,
             ) {
-                GpuRoute::Fused(device) => (
-                    None,
-                    Some(
-                        window::Fused::new(device, plan, self.root.clone())
-                            .with_relaxed_query(relaxed_query),
-                    ),
-                    continuation,
-                ),
-                GpuRoute::Legacy(backend) => (Some(backend), None, continuation),
-                GpuRoute::Unavailable => (None, None, continuation),
+                GpuRoute::Fused(device) => {
+                    let full_projection = device.supports_full_projection();
+                    let relaxed_query = fused_superset_for_device(q, full_projection);
+                    let plan_query = relaxed_query.as_ref().unwrap_or(q);
+                    let plan = plan::Plan::compile_for_device(
+                        &pc.r,
+                        p,
+                        plan_query,
+                        &pivot,
+                        pc.map(p),
+                        pc.masterpiece_map(p),
+                        full_projection,
+                    )
+                    .map_err(failed)?;
+                    let continuation = Some(continuation_identity_for_query(
+                        plan.identity(),
+                        p,
+                        q,
+                        !full_projection && legacy_needs_mp_replay,
+                    ));
+                    (
+                        None,
+                        Some(
+                            window::Fused::new(device, plan, self.root.clone())
+                                .with_relaxed_query(relaxed_query),
+                        ),
+                        continuation,
+                    )
+                }
+                route => {
+                    let relaxed_query = fused_superset_for_device(q, true);
+                    let plan_query = relaxed_query.as_ref().unwrap_or(q);
+                    let plan = plan::Plan::compile_for_device(
+                        &pc.r,
+                        p,
+                        plan_query,
+                        &pivot,
+                        pc.map(p),
+                        pc.masterpiece_map(p),
+                        true,
+                    )
+                    .map_err(failed)?;
+                    let continuation = Some(continuation_identity_for_query(
+                        plan.identity(),
+                        p,
+                        q,
+                        false,
+                    ));
+                    match route {
+                        GpuRoute::Legacy(backend) => (Some(backend), None, continuation),
+                        GpuRoute::Unavailable => (None, None, continuation),
+                        GpuRoute::Fused(_) => unreachable!(),
+                    }
+                }
             }
         } else {
             (self.legacy.clone(), None, None)
@@ -300,10 +335,15 @@ fn has_reveal_sensitive_constraint(q: &SearchQuery) -> bool {
 
 /// The device has no winner-dependent coarse predicate. Replay the same
 /// superset on CPU before discarding hits rejected by the original query.
+#[cfg(test)]
 fn fused_superset(q: &SearchQuery) -> Option<SearchQuery> {
-    // The fused R3/R5 shaders see the original slots. A reveal may add a
-    // star or remove any unlocked secondary before optional painting.
-    if matches!(q.rarity, 3 | 5) && has_reveal_sensitive_constraint(q) {
+    fused_superset_for_device(q, false)
+}
+
+fn fused_superset_for_device(q: &SearchQuery, full_projection: bool) -> Option<SearchQuery> {
+    // Legacy fused R3/R5 shaders see only original slots. Full-projection shaders
+    // evaluate FirstClear reveal, R5 Revision painting, and Finishing Touches on GPU.
+    if !full_projection && matches!(q.rarity, 3 | 5) && has_reveal_sensitive_constraint(q) {
         return Some(relaxed_reveal_query(q));
     }
     if !q

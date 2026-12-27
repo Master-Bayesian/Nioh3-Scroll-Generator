@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 pub const PREIMAGE_LIBRARY: &str = "nioh3_effect_preimage_accelerator.dll";
 /// SHA-256 of the verified shipped effect and seed DirectCompute helper.
 pub const PREIMAGE_SHA256: &str =
-    "46dc65f126860b777ac9f486846b41852fe546e36efe9b8db1e3d72560547196";
+    "292efd93a5aa47764e0ca5728f5321a66b64384b739c0b70aa42634445af96a4";
 
 // This shipped ABI 1 artifact predates the optional PC3 exports.
 const LEGACY_PREIMAGE_SHA256: &str =

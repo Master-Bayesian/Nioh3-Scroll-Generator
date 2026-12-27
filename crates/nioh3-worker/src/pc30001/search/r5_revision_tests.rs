@@ -159,9 +159,10 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
     let natural_pivot = Pivot::Natural {
         values: (0..=u16::MAX).collect(),
     };
+    const TEST_SPAN: u64 = 16_384;
     let mut painted_only = None;
     let mut painted_star_only = None;
-    for trial in 1..=pc3::WINDOW_TRIALS {
+    for trial in 1..=TEST_SPAN {
         let Some(seed) = pivot_seed(&natural_pivot, trial).unwrap() else {
             continue;
         };
@@ -232,14 +233,16 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
 
         for (dev_name, dev) in [("CUDA", &cuda), ("DirectCompute", &dc)] {
             let Some(dev) = dev else { continue };
-            let gpu_plan = plan::Plan::compile(&pc.r, p, plan_query, &pivot, pc.map(p)).unwrap();
+            let dev_relaxed = fused_superset_for_device(&q, dev.supports_full_projection());
+            let dev_plan_query = dev_relaxed.as_ref().unwrap_or(&q);
+            let gpu_plan = plan::Plan::compile(&pc.r, p, dev_plan_query, &pivot, pc.map(p)).unwrap();
             let gpu_scan = Scan {
                 preference: SeedBackendPreference::Auto,
                 d3d11_mode: DirectComputeMode::Auto,
                 backend: None,
                 fused: Some(
                     Fused::new(dev.clone(), gpu_plan, root.clone())
-                        .with_relaxed_query(relaxed.clone()),
+                        .with_relaxed_query(dev_relaxed),
                 ),
                 continuation: Some(continuation_identity_for_query(
                     plan.identity(),
@@ -275,7 +278,7 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
         "painted_only_secondary_on",
         q_sec.clone(),
         0,
-        pc3::WINDOW_TRIALS,
+        TEST_SPAN,
     );
     assert!(
         hits_on.contains(&po_seed),
@@ -288,7 +291,7 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
         "painted_only_secondary_off",
         q_sec_off,
         0,
-        pc3::WINDOW_TRIALS,
+        TEST_SPAN,
     );
     assert!(
         !hits_off.contains(&po_seed),
@@ -309,7 +312,7 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
     q_prim_sec["primary_effect_ids"] = json!([po_primary]);
     q_prim_sec["required_secondary_ids"] = json!([po_painted_id]);
     q_prim_sec["include_revision_prediction"] = json!(true);
-    let (hits_pp, _) = run_compare("primary_pivot_relaxed", q_prim_sec, 0, pc3::WINDOW_TRIALS);
+    let (hits_pp, _) = run_compare("primary_pivot_relaxed", q_prim_sec, 0, TEST_SPAN);
     assert!(!hits_pp.is_empty());
 
     // Case D: painted-only star (if witness found in first window).
@@ -317,16 +320,16 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
         let mut q_star = base_r5_query(5, true);
         q_star["require_star_effect"] = json!(true);
         q_star["include_revision_prediction"] = json!(true);
-        let win_start = (star_trial - 1) / pc3::WINDOW_TRIALS * pc3::WINDOW_TRIALS;
+        let win_start = (star_trial - 1) / TEST_SPAN * TEST_SPAN;
         let (star_on, _) = run_compare(
             "painted_star_on",
             q_star.clone(),
             win_start,
-            pc3::WINDOW_TRIALS,
+            TEST_SPAN,
         );
         assert!(star_on.contains(&star_seed));
         q_star["include_revision_prediction"] = json!(false);
-        let (star_off, _) = run_compare("painted_star_off", q_star, win_start, pc3::WINDOW_TRIALS);
+        let (star_off, _) = run_compare("painted_star_off", q_star, win_start, TEST_SPAN);
         assert!(!star_off.contains(&star_seed));
     }
 
@@ -337,7 +340,7 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
         {"scope": "secondary", "alternatives": [{"effect_id": po_painted_id, "minimum_roll_percent": 0}]},
         {"scope": "secondary", "alternatives": [{"effect_id": po_painted_id, "minimum_roll_percent": 0}]}
     ]);
-    let (occ_hits, _) = run_compare("distinct_occurrences", q_occ, 0, pc3::WINDOW_TRIALS);
+    let (occ_hits, _) = run_compare("distinct_occurrences", q_occ, 0, TEST_SPAN);
     assert!(
         !occ_hits.contains(&po_seed),
         "single painted slot must not satisfy two distinct occurrences"

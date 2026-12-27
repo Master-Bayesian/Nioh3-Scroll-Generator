@@ -7,9 +7,10 @@ use std::{
 
 const ABI: u32 = 3;
 const CALAMITY_PATH_REVEAL: u32 = 1 << 4;
+const FULL_PROJECTION: u32 = 1 << 5;
 #[cfg(windows)]
-const CUDA_PC3_SHA256: &str = "c97b5619e15a515f63262c0b3b3ced83d01843f06dbbcbb352662be59675351d";
-pub const WINDOW_TRIALS: u64 = 16_384;
+const CUDA_PC3_SHA256: &str = "bec0400d7408be6308de9b5a7481d7f7c82c833431de48111a2967ee0854dec6";
+pub const WINDOW_TRIALS: u64 = 262_144;
 const EVALUATION_FAULT: u32 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +130,10 @@ impl EvaluationFault {
 impl Device {
     pub fn supports_calamity_path_reveal(&self) -> bool {
         self.feature_bits & CALAMITY_PATH_REVEAL != 0
+    }
+
+    pub fn supports_full_projection(&self) -> bool {
+        self.feature_bits & FULL_PROJECTION != 0
     }
 
     pub fn load(root: &Path, cuda_override: Option<&Path>, backend: Backend) -> Option<Self> {
