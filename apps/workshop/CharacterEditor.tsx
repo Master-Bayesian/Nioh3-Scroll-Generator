@@ -45,6 +45,8 @@ import { scrollEffectRarity } from "./scroll-effect-labels";
 import { GraceSeeker } from "./GraceSeeker";
 import type { GraceCharacterEquipment } from "../../packages/contracts/grace-seeker";
 import { LiveCharacterAuthority } from "./live-character-authority";
+import { liveEditReceipt, planLiveRebase, rebaseCurrencies, type LiveEditReceipt, type LiveEditTarget,
+  type LiveRebase } from "./live-character-receipt";
 import { LoadoutPanel } from "./LoadoutPanel";
 import { LiveEquipmentAdd, pendingEquipmentAddition } from "./LiveEquipmentAdd";
 import {
@@ -62,7 +64,7 @@ import { EMPTY_EFFECT, EffectPicker, pickerLabel, pickerScope, hex, parseEffectI
 import { favoriteKey, importEquipmentFavorites, removeEquipmentFavorite, toggleEquipmentFavorite, useEquipmentFavorites, type EquipmentFavorite } from "./equipment-favorites";
 import { decodeLoadout, encodeLoadout, type LoadoutPiece } from "./loadout-code";
 import { ADD_CATALOG, ADD_SETS, ADD_TYPES, FacetFilter, MAJOR_ORDER, SET_MAJOR, TYPE_ORDER, byOrder, facetsOf, itemCatalog, kindOf, matchesClass, nameLabel, setName, setOf } from "./equipment-facets";
-import { errorText, publicError, stripErrorPrefix } from "./public-errors";
+import { errorText, FAILURE_ADVICE, publicError, stripErrorPrefix } from "./public-errors";
 import { findHigherTierHint, PickerUnlockHint, TierGuidanceStrip } from "./equipment-tier-guidance";
 import {
   createEmptyHeaderConflicts,
@@ -849,6 +851,8 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   const automaticCharacterLoad = useRef("");
   const authority = useRef(new LiveCharacterAuthority()).current;
   const [reviewLiveDraft, setReviewLiveDraft] = useState(false);
+  const [liveReceipt, setLiveReceipt] = useState<LiveEditReceipt | null>(null);
+  const readBlocked = mode === "live" && liveReceipt?.readback === "failed";
   useEffect(() => {
     if (section === "loadout") return;
     const currentCharacter = character && (mode !== "save" || characterMatchesSave);
@@ -894,12 +898,15 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   const draftRevision = useMemo(() => [draft, itemDraft, currencyDraft, queue, liveAddDraft, reviewLiveDraft],
     [draft, itemDraft, currencyDraft, queue, liveAddDraft, reviewLiveDraft]);
   useReviewDraft("character", !!(dirty || dirtyCurrencies || queue.length || liveAddDraft || reviewLiveDraft), draftRevision);
-  const latest = useRef({ selected, selectedItem, dirty, dirtyCurrencies, character, busy, filtered, filteredItems, itemRows });
-  latest.current = { selected, selectedItem, dirty, dirtyCurrencies, character, busy, filtered, filteredItems, itemRows };
+  const latest = useRef({ selected, selectedItem, dirty, dirtyCurrencies, character, busy, filtered, filteredItems, itemRows,
+    draft, equipmentDirty, currencyDraft, itemDraft, readBlocked });
+  latest.current = { selected, selectedItem, dirty, dirtyCurrencies, character, busy, filtered, filteredItems, itemRows,
+    draft, equipmentDirty, currencyDraft, itemDraft, readBlocked };
   const invalidateLiveSnapshot = useCallback(() => {
     const snapshot = latest.current;
     const preserve = snapshot.character?.mode === "live" && (snapshot.dirty || snapshot.dirtyCurrencies);
     authority.invalidate(preserve);
+    setLiveReceipt(prior => prior ? { ...prior, readback: "stale" } : null);
     if (snapshot.character?.mode !== "live") return;
     setFollowNote("");
     if (preserve) {
@@ -920,11 +927,15 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     return () => window.removeEventListener("nioh3:compatibility-accepted", invalidateLiveSnapshot);
   }, [invalidateLiveSnapshot]);
   useEffect(() => {
-    if (reviewLiveDraft || !follow || mode !== "live" || !character || section !== "edit") return;
+    if (readBlocked || reviewLiveDraft || !follow || mode !== "live" || !character || section !== "edit") return;
     const revision = authority.revision;
     let inFlight = false;
     let stopped = false;
     const reloadOnce = (key: string) => {
+      if (latest.current.dirty || latest.current.dirtyCurrencies) {
+        setFollowNote("当前有未应用的修改，已暂停跟随");
+        return;
+      }
       setFollowNote("游戏内选中的物品不在已读取的列表中，正在重新读取");
       if (missingRef.current !== key) {
         missingRef.current = key;
@@ -938,6 +949,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         const result = await window.operations.execute({ method: "runtime.menu_selection", params: {} });
         if (stopped || !authority.permits(revision) || !result || !("menu_open" in result)) return;
         const now = latest.current;
+        if (now.busy || now.readBlocked) return;
         if (!result.menu_open) { setFollowNote("游戏内的持有物品菜单未打开"); return; }
         if (result.item_id == null) { setFollowNote("持有物品菜单已打开，请在游戏中选中一件物品"); return; }
         if (result.slot_index == null) { setFollowNote("游戏内选中的物品无法修改"); return; }
@@ -996,7 +1008,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       }
     }, 300);
     return () => { stopped = true; window.clearInterval(timer); };
-  }, [follow, mode, character, section, reviewLiveDraft, authority]);
+  }, [follow, mode, character, section, readBlocked, reviewLiveDraft, authority]);
   // In the single-column layout the editor sits below the list; bring it up.
   useEffect(() => {
     if (selected == null && selectedItem == null) return;
@@ -2127,17 +2139,17 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     ...(draftNeedsRoll && !draftStaticNotes.length ? ["词条数值尚未确认"] : []),
   ])].filter(note => note !== headerSummaryFirst && !inlineReasonSet.has(note));
 
-  function adopt(next: Character) {
-    resetSlotEditGuards();
+  function adopt(next: Character, rebase?: Extract<LiveRebase, {kind:"current"}>, savedAmounts?: Record<Currency,string>) {
+    if (!rebase?.keepEquipment) resetSlotEditGuards();
     setCharacter(next);
-    setCurrencyDraft({
+    setCurrencyDraft(rebase?.currencies ?? savedAmounts ?? {
       amrita: next.currencies.amrita == null ? "" : String(next.currencies.amrita),
       gold: next.currencies.gold == null ? "" : String(next.currencies.gold),
     });
     // After an add, select the new record; while adding, keep the add form.
     const target = pendingSelect.current ?? selected;
     pendingSelect.current = null;
-    if (target !== NEW_SLOT) {
+    if (target !== NEW_SLOT && !rebase?.keepEquipment) {
       const kept = next.equipment.find(entry => entry.slot_index === target);
       setSelected(kept ? target : null);
       setDraft(kept ? draftOf(kept) : null);
@@ -2147,7 +2159,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     if (stacks.length) {
       const entry: ItemRow = { item_id: stacks[0].item_id };
       for (const stack of stacks) entry[stack.container] ??= stack;
-      setItemDraft(itemDraftOf(entry));
+      setItemDraft({ ...itemDraftOf(entry), ...rebase?.quantities });
     } else setSelectedItem(null);
   }
 
@@ -2184,8 +2196,8 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     }
   }
 
-  function load(target: Mode = mode, automatic = false) {
-    if (target === "live" && authority.reviewRequired) return;
+  function load(target: Mode = mode, automatic = false, submitted?: SubmittedFields) {
+    if (target === "live" && (authority.reviewRequired || readBlocked)) return;
     return run(async () => {
       if (target === "save" && saveSession?.getReview()?.owner === "character")
         throw new Error("请先写入或放弃当前修改计划。");
@@ -2234,7 +2246,12 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         if (current.selected?.save_id !== selectedSave.save_id || current.inventory?.snapshot_id !== snapshot?.snapshot_id ||
           current.inventory?.source_sha256 !== (result as SaveCharacter).source_sha256) return;
         rememberGeneration(result as SaveCharacter);
-        adopt({ ...(result as SaveCharacter), mode: "save" });
+        const next = result as SaveCharacter;
+        const amounts = submitted && character?.mode === "save" && "save_id" in character && character.save_id === next.save_id
+          ? rebaseCurrencies(character.currencies, next.currencies, latest.current.currencyDraft,
+            submitted.currency ? { [submitted.currency.key]: submitted.currency.text } : {})
+          : undefined;
+        adopt({ ...next, mode: "save" }, undefined, amounts);
       }
     });
   }
@@ -2267,6 +2284,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     if (authority.reviewRequired) return;
     setQueue([]);
     setTitleConfirmed(false);
+    setLiveReceipt(null);
     setMode(next);
     pausedFollow.current = null;
     automaticCharacterLoad.current = "";
@@ -2282,6 +2300,56 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     clearDockNotice();
   }
 
+  async function readLiveResult(receipt: LiveEditReceipt) {
+    if (!authority.permits(receipt.revision)) return;
+    const before = latest.current.character;
+    if (before?.mode !== "live" || !("source" in before) || before.source !== "runtime") return;
+    setLiveReceipt({ ...receipt, readback: "reading" });
+    let next: LiveCharacter;
+    try {
+      const result = await window.operations.execute({ method: "runtime.character_snapshot", params: {} });
+      if (!result || !("source" in result) || result.source !== "runtime") throw Error("UNEXPECTED_CHARACTER_SNAPSHOT");
+      next = result;
+    } catch {
+      if (authority.permits(receipt.revision)) setLiveReceipt({ ...receipt, readback: "failed" });
+      return;
+    }
+    if (!authority.permits(receipt.revision) || before !== latest.current.character) return;
+    if (next.compatibility)
+      window.dispatchEvent(new CustomEvent("nioh3:compatibility-detected", { detail: next.compatibility }));
+    if (!authority.permits(receipt.revision)) return;
+    const rebase = planLiveRebase(before, next, receipt.target, latest.current);
+    if (rebase.kind === "stale") {
+      invalidateLiveSnapshot();
+      setLiveReceipt({ ...receipt, readback: "stale" });
+      return;
+    }
+    adopt({ ...next, mode: "live" }, rebase);
+    const equipment = receipt.target.equipment;
+    if (equipment && !rebase.keepEquipment && equipment.slot === latest.current.selected) {
+      if (equipment.remove && receipt.state === "verified") {
+        setSelected(null);
+        setDraft(null);
+      } else if (next.equipment.some(row => row.slot_index === equipment.slot)) {
+        // Only the matching current row owns the dock. Failed reloads and
+        // removals must remain visible even without an equipment selection.
+        const reason = receipt.detail ? publicError(receipt.detail, "equipment") : "";
+        showDockNotice({
+          tone: receipt.state === "verified" ? "success" : "error",
+          text: receipt.state === "verified"
+            ? "已写入游戏。到神社存档即可保存到存档文件。"
+            : receipt.state === "uncertain"
+              ? "本次写入结果不确定。请先核对游戏中的数值，不要重复写入。"
+              : localize("本次修改被拒绝，没有写入游戏。") +
+                (reason && !reason.endsWith(FAILURE_ADVICE) ? " " + localize(reason) : ""),
+        });
+        setLiveReceipt(null);
+        return;
+      }
+    }
+    setLiveReceipt({ ...receipt, readback: "current" });
+  }
+
   async function submit(edit: {
     currencies?: Record<string, number>;
     equipment?: { slot_index: number; patch: Record<string, unknown> }[];
@@ -2291,7 +2359,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   }) {
     if (!character || character !== latest.current.character) return;
     if (character.mode === "live") {
-      if (authority.reviewRequired) return;
+      if (authority.reviewRequired || latest.current.readBlocked) return;
       const revision = authority.revision;
       const live = character as LiveCharacter & { mode: Mode };
       const equipment = (edit.equipment ?? []).map(item => ({
@@ -2309,45 +2377,41 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       }));
       const expected: Record<string, number> = {};
       for (const key of Object.keys(edit.currencies ?? {})) expected[key] = Number(live.currencies[key as Currency]);
-      const result = await runtimeObserver!.run(() => {
-        if (!authority.permits(revision)) throw new Error("CHARACTER_PROCESS_STALE");
-        return window.operations.execute({
-          method: "runtime.character_edit",
-          params: {
-            process_id: live.process_id,
-            ...(edit.currencies ? { currencies: edit.currencies, expected_currencies: expected } : {}),
-            ...(equipment.length ? { equipment } : {}),
-            ...(items.length ? { items } : {}),
-            ...(remove.length ? { remove } : {}),
-          },
+      const target: LiveEditTarget = {
+        currencies: Object.fromEntries(Object.keys(expected).map(key => [key, currencyDraft[key as Currency]])),
+        equipment: equipment.length || remove.length
+          ? { slot: (equipment[0] ?? remove[0]).slot_index, draft, remove: !!remove.length } : null,
+        itemId: selectedItem, items: Object.fromEntries(items.map(({container}) => [container, itemDraft[container]])),
+      };
+      let submitted = false;
+      let receipt: LiveEditReceipt;
+      try {
+        const result = await runtimeObserver!.run(() => {
+          if (!authority.permits(revision)) throw new Error("CHARACTER_PROCESS_STALE");
+          submitted = true;
+          return window.operations.execute({
+            method: "runtime.character_edit",
+            params: {
+              process_id: live.process_id,
+              ...(edit.currencies ? { currencies: edit.currencies, expected_currencies: expected } : {}),
+              ...(equipment.length ? { equipment } : {}),
+              ...(items.length ? { items } : {}),
+              ...(remove.length ? { remove } : {}),
+            },
+          });
         });
-      });
-      if (!authority.permits(revision)) return;
-      const outcome = result && "character_edit" in result ? result.character_edit : null;
-      if (!outcome) throw new Error("UNEXPECTED_CHARACTER_EDIT");
-      const isEquipmentAction = equipment.length > 0 || remove.length > 0;
-      if (outcome.state === "verified" && remove.length) {
-        setSelected(null);
-        resetSlotEditGuards();
-        setDraft(null);
-        showDockNotice(
-          { tone: "success", text: "已从游戏中移除。在游戏里切换一下菜单页即可看到它消失；到神社存档即可保存到存档文件。" },
-          null,
-        );
-      } else if (outcome.state === "verified") {
-        if (isEquipmentAction) showDockNotice({ tone: "success", text: "已写入游戏。到神社存档即可保存到存档文件。" });
-        else setMessage("已写入游戏。到神社存档即可保存到存档文件。");
-      } else if (outcome.state === "rejected") {
-        const text = "没有写入：" + (outcome.error ?? "");
-        if (isEquipmentAction) showDockNotice({ tone: "error", text });
-        else setMessage(text);
-      } else {
-        const text = "写入结果不确定，请重新读取后核对：" + (outcome.error ?? "");
-        if (isEquipmentAction) showDockNotice({ tone: "error", text });
-        else setMessage(text);
+        receipt = liveEditReceipt(result && "character_edit" in result ? result.character_edit : null,
+          live.process_id, revision, target);
+      } catch (error) {
+        if (!submitted) throw error;
+        // Losing the reply is not evidence that the write failed.
+        receipt = liveEditReceipt(null, live.process_id, revision, target, errorText(error, "equipment"));
       }
-      const refreshed = await window.operations.execute({ method: "runtime.character_snapshot", params: {} });
-      if (authority.permits(revision) && refreshed && "source" in refreshed && refreshed.source === "runtime") adopt({ ...refreshed, mode: "live" });
+      if (!authority.permits(revision)) {
+        setLiveReceipt({ ...receipt, readback: "stale" });
+        return;
+      }
+      await readLiveResult(receipt);
     } else {
       if (!characterMatchesSave) throw new Error("SAVE_VIEW_STALE");
       const { remove, add, ...rest } = edit;
@@ -2642,7 +2706,9 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         const receipt = await saveSession!.commit(plan.plan_id);
         warning = commitWarning(receipt);
         committed = receipt.commit_status === "committed" || !!warning;
-        if (!committed) failure = "写入结果不确定，请在存档管理中核对操作结果。";
+        if (!committed) failure = receipt.commit_status === "not_committed"
+          ? "已确认：上次写入没有写进存档，存档保持原样，已解锁。"
+          : "写入结果不确定，请在存档管理中核对操作结果。";
       } catch (error) {
         if (saveSession!.getReview()?.planId === plan.plan_id) {
           setTitleConfirmed(false);
@@ -2655,7 +2721,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       setTitleConfirmed(false);
       if (committed && added.length) setQueue([]);
       // Reading the save again clears the message, so it is set afterwards.
-      if (!saveSession!.getSnapshot().uncertainOperationId) await load("save");
+      if (!saveSession!.getSnapshot().uncertainOperationId) await load("save", false, plan.fields ?? {});
       setMessage(
         !committed
           ? failure
@@ -4061,6 +4127,8 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     </section>
   ) : null;
 
+  const refusal = liveReceipt?.state === "rejected" && liveReceipt.detail
+    ? publicError(liveReceipt.detail, "equipment") : "";
   const characterControls = <>
       <div className="character-sections with-loadouts" role="group" aria-label="功能">
         <button type="button" aria-pressed={section === "edit"} className={section === "edit" ? "active" : ""}
@@ -4161,7 +4229,32 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
 
   return (
     <main className="equipment-page character-page">
-      {reviewLiveDraft ? <>
+      {mode === "live" && liveReceipt && (
+        <div className="character-edit-result" data-live-result={liveReceipt.state} data-readback={liveReceipt.readback}>
+          <Notice subject="equipment" technical={liveReceipt.detail} dismissible={false}
+            explanation={refusal.endsWith(FAILURE_ADVICE) ? undefined : refusal}
+            tone={liveReceipt.state === "verified" ? "success" : liveReceipt.state === "rejected" ? "error" : "warning"}
+            text={liveReceipt.state === "verified"
+              ? liveReceipt.target.equipment?.remove
+                ? "已从游戏中移除。在游戏里切换一下菜单页即可看到它消失；到神社存档即可保存到存档文件。"
+                : "已写入游戏。到神社存档即可保存到存档文件。"
+              : liveReceipt.state === "rejected"
+                ? "本次修改被拒绝，没有写入游戏。"
+                : "本次写入结果不确定。请先核对游戏中的数值，不要重复写入。"} />
+          {liveReceipt.readback === "failed" ? (
+            <div className="character-draft-review" role="alert">
+              <span>未能重新读取角色。旧数据已暂停编辑，重试只会读取，不会再次写入。</span>
+              <button disabled={busy} onClick={() => switchMode("save")}>修改存档文件</button>
+              <button disabled={busy} data-action="retry-character-read"
+                onClick={() => void run(() => readLiveResult(liveReceipt))}>重新读取</button>
+            </div>
+          ) : liveReceipt.readback !== "reading" && (
+            <button className="character-result-dismiss" type="button" aria-label="关闭"
+              onClick={() => setLiveReceipt(null)}>×</button>
+          )}
+        </div>
+      )}
+      {reviewLiveDraft && (
         <div className="character-draft-review">
           <Notice tone="warning" text="角色实时快照已失效，实时写入已停止。可查看或复制未应用的修改，放弃草稿后可重新读取。" />
           <button data-action="copy-stale-live-draft" onClick={() => void copyText(JSON.stringify({
@@ -4171,8 +4264,10 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
           }, null, 2)).catch(error => setMessage(errorText(error, "equipment")))}>复制未应用的修改</button>
           <button data-action="discard-stale-live-draft" disabled={busy} onClick={discardAndReloadLiveDraft}>重新读取实时状态（放弃草稿）</button>
         </div>
-        <fieldset className="character-controls" aria-label="角色编辑" disabled>{characterControls}</fieldset>
-      </> : characterControls}
+      )}
+      <fieldset className="character-controls" aria-label="角色编辑" disabled={readBlocked || reviewLiveDraft}>
+        {characterControls}
+      </fieldset>
     </main>
   );
 }

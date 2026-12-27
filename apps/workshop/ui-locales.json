@@ -13719,6 +13719,18 @@
     "返回绘卷编辑核对修改": [
       "Return to the scroll review",
       "絵巻編集に戻って変更を確認"
+    ],
+    "本次修改被拒绝，没有写入游戏。": [
+      "This edit was rejected. Nothing was written.",
+      "変更が拒否されました。ゲームには書き込まれていません。"
+    ],
+    "本次写入结果不确定。请先核对游戏中的数值，不要重复写入。": [
+      "The write is unconfirmed. Check the values in the game before making another change.",
+      "書き込み結果は未確認です。繰り返し書き込まず、先にゲーム内の値を確認してください。"
+    ],
+    "未能重新读取角色。旧数据已暂停编辑，重试只会读取，不会再次写入。": [
+      "Could not reload the character. Editing is paused. Reloading will only read the data.",
+      "キャラクターを再読み込みできませんでした。編集を停止しました。再読み込みで書き込みは行われません。"
     ]
   },
   "game": {

@@ -391,9 +391,9 @@ window.__seed.execute = async (command) => {
         row.level = edit.patch.level;
         row.effects[5] = {...edit.patch.effects[0]};
         window.__seed.adoptZero = false;
-        return {character_edit:{state:'verified'}};
+        return {character_edit:{state:'verified',process_id:params.process_id}};
       }
-      return { character_edit: { state: 'rejected', error: 'No live write in the test' } };
+      return { character_edit: { state: 'rejected', process_id: params.process_id, error: 'No live write in the test' } };
     }
     throw new Error('E2E_BOUNDARY: live writes are forbidden');
   }

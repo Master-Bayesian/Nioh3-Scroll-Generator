@@ -23,6 +23,8 @@ interface NoticeProps {
   tone?: NoticeTone;
   className?: string;
   installationRecovery?: boolean;
+  dismissible?: boolean;
+  explanation?: string;
   subject?: ErrorSubject;
   technical?: string;
   names?: ErrorNameContext;
@@ -56,6 +58,8 @@ export function Notice({
   tone,
   className = "",
   installationRecovery = true,
+  dismissible = true,
+  explanation,
   subject = "scroll",
   technical: providedTechnical = "",
   names,
@@ -103,7 +107,7 @@ export function Notice({
       className={`notice notice-${effective} ${className}`.trim()}
       role={effective === "error" ? "alert" : "status"}
     >
-      {effective === "error" && (
+      {effective === "error" && dismissible && (
         <button
           type="button"
           className="notice-close"
@@ -115,6 +119,7 @@ export function Notice({
         </button>
       )}
       {React.createElement("p", notice.literal ? { dir: "auto", style: literalStyle } : null, display)}
+      {explanation && <p>{localize(explanation)}</p>}
       {effective === "error" && (
         <div className="notice-actions">
           {technical && (

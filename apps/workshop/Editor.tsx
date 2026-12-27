@@ -307,7 +307,11 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
   const [feedback, setFeedback] = useState<{ text: string; previousStopped?: true }>({text:""});
   const setMessage = (text: string) => setFeedback({text});
   const message = feedback.text;
+  const [unreadCommit, setUnreadCommit] = useState<string | null>(null);
+  const failedReadback = unreadCommit && saveState?.receipt?.operation_id === unreadCommit && !saveState.inventory;
   const editorNotice = <>
+    {failedReadback && <Notice tone="warning" className="editor-reload"
+      text="写入已完成，重新读取失败。请重新读取存档，不要重复写入。" />}
     {feedback.previousStopped && <Notice tone="warning" className="editor-replacement"
       text="上一次临时修改已停止。新修改尚未确认，请检查生效状态。" />}
     <Notice text={message} className="editor-notice" />
@@ -1087,8 +1091,11 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
               ? "已确认：上次写入没有写进存档，存档保持原样，已解锁。"
               : "写入结果尚未确认，请核对操作回执。",
       );
-      if (receipt.commit_status.startsWith("committed"))
-        await saveSession!.refresh();
+      setUnreadCommit(null);
+      if (receipt.commit_status.startsWith("committed")) {
+        try { await saveSession!.refresh(); }
+        catch { setUnreadCommit(receipt.operation_id); }
+      }
     } catch (error) {
       setMessage(errorText(error));
     } finally {

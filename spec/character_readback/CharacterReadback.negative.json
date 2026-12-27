@@ -1,0 +1,8 @@
+[
+  {"name":"foreign-reply","overrides":{"BindReceipt":false},"expected":"Invariant ReceiptIsAuthoritative is violated"},
+  {"name":"swallow-outcome","overrides":{"KeepOutcome":false},"expected":"Invariant ReceiptIsAuthoritative is violated"},
+  {"name":"retry-write","overrides":{"ReadOnly":false},"expected":"Invariant NoReplay is violated"},
+  {"name":"reset-draft","overrides":{"KeepDraft":false},"expected":"Invariant NoLostDraft is violated"},
+  {"name":"stale-write","overrides":{"BlockStale":false},"expected":"Invariant NoStaleEdit is violated"},
+  {"name":"reassign-draft","overrides":{"BindDraft":false},"expected":"Invariant NeverReassign is violated"}
+]
