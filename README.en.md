@@ -19,6 +19,14 @@ WebView2 Runtime, normally already present on Windows.
 [Download the latest release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [Read the current release notes](packaging/release-notes.md)
 
+## 0.8.29 highlights
+
+[Release details](docs/product/releases/v0.8.29.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.29/Nioh3Studio-0.8.29-win-x64.exe)
+
+- **Custom scroll challenges (#81).** Pick enemies, arrange waves or roll a boss rush on PC 3.1.1.0. The default Standard mode and the owned scroll stay unchanged.
+- **Shorter codes.** Share loadouts, single items or up to 100 equipment pieces. Paste older codes directly. Hold Shift while copying for 0.8.28, which supports up to 64 equipment pieces.
+- **Edit and recovery protections.** Studio rechecks scroll selections, game sessions and Blood Jade targets, protects active equipment references and keeps backup history accessible. R4 upgrade filtering and co-op sharing guidance are available on PC 3.1.1.0.
+
 ## 0.8.28 highlights
 
 Published as the [0.8.28 stable release](docs/product/releases/v0.8.28.md) ([direct EXE download](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.28/Nioh3Studio-0.8.28-win-x64.exe)). Adds Soul Core & Prepared Onmyo direct equip (Module B Scope 2), service-first loadout import with 4-state legality, framed offline share codes, Set/Grace bonus aggregation, One-Click Eye Comfort beginner UX with live DX12 sync acceptance, Title Progress absent enemy-defeat insertion support, and confirmed Glory save-bound persistence.

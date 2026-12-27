@@ -1,13 +1,16 @@
 # Product feature catalog
 
-## Under review for the next maintenance release
+## [v0.8.29](releases/v0.8.29.md) (release candidate)
+
+- **[Custom scroll challenges](../knowledge/versions/pc-v3.01.01/custom-encounters.md).** Select enemies and arrange temporary waves on PC 3.1.1.0. Standard remains the default.
+- **[Blood Jade](../../spec/shura_jade_intent/README.md).** Check the full plan again after recording each intent. Stop at the confirmed prefix if the reviewed targets drift.
 
 - **Scroll review.** Consent covers the exact selected and locked records on the reviewed snapshot. The save selector distinguishes duplicate summaries. Inspecting and stopping a temporary encounter stays available without an inventory. See [ScrollReview](../../spec/scroll_review/ScrollReview.tla).
 - **Batch addition.** A first-child refresh must still refer to the same game process lifetime. Inventory drift alone retains the existing refresh path.
 - **Save inventory.** Removing a verified worn record updates the corresponding active references. Insertion avoids occupied identities and unrelated dangling destinations. See [SaveInventory](../../spec/save_inventory/README.md).
 - **Backup recovery.** [History](../../spec/backup_history/README.md) remains available with an unreadable inventory. [Restore proof and retention](../../spec/save_recovery/README.md) keep required backups accessible until review and refuse mixed generations. Restore still requires a readable snapshot.
 
-- **[Shorter share codes](../engineering/LOADOUT_AND_PRESETS.md#compact-offline-codes-under-review).** Full loadouts, individual items and equipment collections retain old import support. Hold Shift while copying to share with 0.8.28. The new equipment format carries all 100 favorites.
+- **[Shorter share codes](../engineering/LOADOUT_AND_PRESETS.md#compact-offline-codes).** Full loadouts, individual items and equipment collections retain old import support. Hold Shift while copying to share with 0.8.28. The new equipment format carries all 100 favorites.
 
 - **[Co-op sharing guidance](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/issues/82).** On a known PC 3.1.1.0 installation, the Grace picker and add review flag reports of R5 changing on receipt. A directory filter reveals valid upgrade targets without changing the query. Current and predicted Graces are alternatives. Other R4 filters still refer to first clear. The card labels the predicted Grace and the no-swap preview. Sharing advice preserves the original R4 and makes no guarantee about the recipient.
 

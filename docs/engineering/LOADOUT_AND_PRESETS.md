@@ -13,7 +13,7 @@ framed offline share codes (`N3L1-START:...:N3L1-END` and `N3I1-START:...:N3I1-E
 PC 3.1.1.0 Set/Grace bonus aggregation (`ord 273`, localized via `archive_17.bin`) ship in v0.8.28.
 PC 3.1.1.0 live reload of a Scope 2 Yang/Yin swap (`SAVEDATA02`, slots `0 <-> 2`) was confirmed in-game.
 
-## Compact offline codes under review
+## Compact offline codes
 
 Copy chooses a lossless text representation locally. Hold Shift when clicking Copy or pressing Enter
 to create a code for 0.8.28. Pasting an older code requires no conversion. JSON import and export

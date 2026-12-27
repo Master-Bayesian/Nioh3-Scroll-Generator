@@ -15,6 +15,14 @@
 [下载最新版本](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [查看当前发布说明](packaging/release-notes.md)
 
+## 0.8.29 更新内容
+
+[查看版本说明](docs/product/releases/v0.8.29.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.29/Nioh3Studio-0.8.29-win-x64.exe)
+
+- **自定义绘卷挑战（#81）**。PC 3.1.1.0 可在绘卷的临时任务设置中选择敌人、编排波次或随机生成连战。默认仍为标准模式，原绘卷保持不变。
+- **三类分享码缩短**。整套配装、单件和装备收藏都支持短码。旧码可以直接导入。要发给 0.8.28 用户，按住 Shift 再复制。装备收藏新码最多 100 件，旧码最多 64 件。
+- **编辑与恢复**。删除前复核所选绘卷，保护穿戴引用和备份。游戏重启或血玉写入目标发生变化时会停止相关操作。新增 R4 升级目标筛选和联机分享提示。
+
 ## 0.8.28 更新内容
 
 已正式发布 [0.8.28 稳定版](docs/product/releases/v0.8.28.md)（[直链下载 EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.28/Nioh3Studio-0.8.28-win-x64.exe)）：开放魂核与阴阳术直接穿戴（Module B Scope 2）、服务优先配装导入与四态合法性标注、防截断离线分享码、套装/恩宠词条汇总修复、一键护眼模式新手引导与实机 DX12 同步验收、称号缺失讨伐记录插入支持，以及确认武功联机同步持久化。
