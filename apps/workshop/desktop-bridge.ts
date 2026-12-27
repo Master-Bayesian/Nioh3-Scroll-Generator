@@ -349,6 +349,7 @@ export function candidateSample(
       installable: pc30001 ? candidate.installable : candidate.installation_available,
     },
     effects: revealed,
+    ...(pc30001 ? { previewContext: candidate.context_digest } : {}),
     ...(candidate.search_stage ? {searchStage: candidate.search_stage} : {}),
     ...(first ? {firstClearReplacement: {
       slot: first.replacement_slot,

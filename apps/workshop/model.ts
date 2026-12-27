@@ -70,6 +70,8 @@ export type Sample = InstalledFields & Omit<CatalogSample, "effects"> & {
   previewMatches?: boolean;
   encounterReady?: boolean;
   effects: SampleEffect[];
+  /** Display provenance only. A saved snapshot never grants insertion authority. */
+  previewContext?: string;
   searchStage?: ScrollPreviewStage;
   firstClearReplacement?: { slot: number; original: SampleEffect };
   masterpieceUpgrade?: {

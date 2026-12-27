@@ -26,3 +26,9 @@ On PC 3.1.1.0, the fresh branch at RVA `0x23728F8` checks the enabled input and 
 A co-op recipient can receive a rebuilt R4. Share the unchanged green item before Finishing Touches. Preferred Grace and actual play can alter the outcome. This model checks stage selection and isolation. It does not prove the lottery, a multiplayer transfer or a particular player's input.
 
 Run `./tools/check_models.ps1 -Model ScrollPreview`. The four negative controls deliberately match before finishing, paint from the original, send a displayed view, or use a projected input for ordinary rerolls. Installed worker regressions cover IDs 981716930, 897778371, 897778563 and 897778777. The protected fixture checks the installation bytes. The multilingual scroll filter test checks card selections and the add review.
+
+## Favorites from earlier releases
+
+A PC 3.x favorite can contain the initial effects and a projection from an earlier worker. The optional previewContext is a display hint. It cannot authorize a transfer. Current favorites keep their selected stage. Historical items request a new unretained preview using the saved generation settings when the tab opens. The original file and reference are preserved. A current preview may differ from a historical projection. Only an explicit cart action requests a retained current original. Removal and copying stay available if preview fails.
+
+In FavoritePreview, Open covers a visible item or a retry in useFavoritePreviews. Replace covers a list or context change, removal or leaving the tab. Resolve checks the saved key, profile and current digest in checkedFavoritePreview, plus effect cleanup and batch ownership on delivery. Add is the enabled cart control through retainSample. The negative runs expose stale display, late completion and an incompatible profile. Unavailable previews have no active add control. Offline legacy samples without installed profiles keep their prior behavior.

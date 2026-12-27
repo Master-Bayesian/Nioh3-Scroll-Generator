@@ -313,6 +313,9 @@ html .scroll>footer button,html .scroll .scroll-id button{height:28px;padding:0 
 
 /* ---------- other pages: shared surfaces ---------- */
 html .favorites-page .compare-grid{gap:14px}
+html .favorite-preview-note{color:var(--a-text);font-size:.8125rem;line-height:1.5;margin:0 0 8px;overflow-wrap:anywhere}
+html div.favorite-preview-note{padding:16px;border:1px solid var(--a-line);border-radius:12px}
+html .favorite-preview-note p{margin:6px 0 0;color:var(--a-mute)}
 html .collection-actions button{height:30px;padding:0 11px;font-size:0.75rem}
 html .toast{background:var(--a-card);color:var(--a-text);border:1px solid var(--a-line);border-radius:14px;box-shadow:var(--a-pop);top:72px}
 html dialog{background:var(--a-card);color:var(--a-text);border:1px solid var(--a-line);border-radius:20px;box-shadow:var(--a-pop)}

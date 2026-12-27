@@ -443,6 +443,9 @@ R5 · 橙色	R5 · Orange	R5 · 橙
 安全退出并安装更新	Exit safely and install	安全に終了してインストール
 源码启动版请使用发行包测试安装更新。	Use a packaged build to test update installation.	更新のインストールは配布版で確認してください。
 收藏夹读取失败。	Could not load favorites.	お気に入りを読み込めませんでした。
+已按当前版本重新预览，原收藏未改动。	Updated preview. Your saved favorite is unchanged.	現行版のプレビューです。元のお気に入りは変更されません。
+正在重新预览旧版收藏…	Updating the preview of this older favorite…	旧版のお気に入りを再プレビュー中…
+暂时无法重新预览，原收藏已保留。	Preview unavailable. Your favorite is still saved.	現在はプレビューできません。お気に入りは保持されています。
 购物车最多保存 50 张绘卷。	The cart holds up to 50 scrolls.	カートには最大50枚まで追加できます。
 收藏夹最多保存 50 张绘卷。	Favorites holds up to 50 scrolls.	お気に入りは最大50枚まで登録できます。
 绘卷	Scroll	絵巻

@@ -1,5 +1,6 @@
 [
   {"name":"nonexclusive-dispatch-claim","overrides":{"ExclusiveClaim":false},"expected":"Invariant AtMostOneDispatch is violated"},
   {"name":"mark-submitted-as-refused","overrides":{"RefuseOnlyBeforeDispatch":false},"expected":"Invariant RefusalTruthful is violated"},
+  {"name":"missing-is-not-refusal","overrides":{"RequireRefusalEvidence":false},"expected":"Invariant RefusalHasEvidence is violated"},
   {"name":"recovery-without-native-proof","overrides":{"RecoverChecksEvidence":false},"expected":"Invariant SettledDispatched is violated"}
 ]

@@ -1,0 +1,5 @@
+[
+  {"name":"render-stale-cache","overrides":{"UseStaleCache":true},"expected":"Invariant NoStaleDisplay is violated"},
+  {"name":"accept-late-result","overrides":{"AcceptLate":true},"expected":"Invariant CurrentOwner is violated"},
+  {"name":"accept-wrong-profile","overrides":{"AcceptWrongProfile":true},"expected":"Invariant ProfileMatched is violated"}
+]

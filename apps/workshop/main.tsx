@@ -11,6 +11,7 @@ import {
   useDialogBackdropDismiss,
 } from "./use-dialog-backdrop-dismiss";
 import { collectionKey, useCollections } from "./collections";
+import { useFavoritePreviews } from "./favorite-preview";
 import { Updates, UpdateNotice } from "./Updates";
 import { StarIcon } from "./StarIcon";
 import { SectionHelp } from "./SectionHelp";
@@ -1616,12 +1617,17 @@ function App() {
           )}
         </nav>
   ), [page,locale,glide,playerBusy,favorites.length]);
+  const favoriteContext = pc30001 && connected
+    ? searchController?.getSnapshot().handshake?.context.context_digest : undefined;
+  const { views: favoriteViews, retry: retryFavorite } = useFavoritePreviews(
+    favorites, desktop && page === "favorites", favoriteContext,
+  );
   const favoriteQuery = favoriteFind.trim().toLocaleLowerCase();
   const visibleFavorites = favoriteQuery
-    ? favorites.filter((sample) =>
-        collectionSearchText(sample).includes(favoriteQuery),
-      )
-    : favorites;
+    ? favoriteViews.filter(({ sample, kind }) => kind === "current" || kind === "refreshed"
+      ? collectionSearchText(sample).includes(favoriteQuery)
+      : sample.seed.includes(favoriteQuery))
+    : favoriteViews;
   return (
     <div className="shell">
       <FollowSave apply={follow} locked={followLocked}/>
@@ -3243,17 +3249,27 @@ function App() {
               <p className="empty-list">收藏夹中没有匹配的绘卷。</p>
             )}
             <div className="compare-grid">
-              {visibleFavorites.map((s) => (
-                <div className="collection-card-item favorite-card" key={cartKey(s)}>
-                  <ScrollCard sample={s} level={submitted.recommended} />
+              {visibleFavorites.map(({ sample: s, kind }) => (
+                <div className="collection-card-item favorite-card" key={cartKey(s)} data-favorite-preview={kind}>
+                  {kind === "current" || kind === "refreshed" ? <>
+                    {kind === "refreshed" && <p className="favorite-preview-note">
+                      已按当前版本重新预览，原收藏未改动。
+                    </p>}
+                    <ScrollCard sample={s} level={submitted.recommended} />
+                  </> : <div className="favorite-preview-note" role="status">
+                    <strong>R{s.rarity} · ID {s.seed}</strong>
+                    <p>{kind === "refreshing" ? "正在重新预览旧版收藏…" : "暂时无法重新预览，原收藏已保留。"}</p>
+                  </div>}
                   <div className="collection-actions">
                     {favoriteButton(s)}
-                    <button
-                      disabled={cart.some((c) => cartKey(c) === cartKey(s))}
-                      onClick={() => void addCart(s)}
-                    >
-                      加入购物车
-                    </button>
+                    {kind === "unavailable" ? <button onClick={retryFavorite}>重试</button> : (
+                      <button
+                        disabled={kind === "refreshing" || cart.some((c) => cartKey(c) === cartKey(s))}
+                        onClick={() => void addCart(s)}
+                      >
+                        加入购物车
+                      </button>
+                    )}
                     <button onClick={() => void copyText(s.seed)}>
                       复制 ID
                     </button>

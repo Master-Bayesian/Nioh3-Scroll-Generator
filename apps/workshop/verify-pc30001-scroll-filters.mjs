@@ -111,7 +111,7 @@ const server = createServer((request, response) => {
 await new Promise(ready => server.listen(0, '127.0.0.1', ready));
 const origin = 'http://127.0.0.1:' + server.address().port;
 
-function mockDesktop({ current, progress, locale, installed, capability, restore, terrains, theme, pickerEntries, onlyPickerEffects }) {
+function mockDesktop({ current, oldFavorite, progress, locale, installed, capability, restore, terrains, theme, pickerEntries, onlyPickerEffects }) {
   localStorage.setItem('nioh3-ui-locale', locale);
   localStorage.setItem('nioh3-theme', theme);
   const log = (method, params) => state.requests.push({ method, params: structuredClone(params) });
@@ -225,10 +225,19 @@ function mockDesktop({ current, progress, locale, installed, capability, restore
   window.review = readOnly({
     preview: async params => {
       log('candidate.preview', params);
+      if (oldFavorite && !window.scrollFilters.retried) {
+        window.scrollFilters.retried = true;
+        throw Error('Simulated failure on an older saved item');
+      }
       return { candidate: candidate(params, params.seed), reference_id: params.retain ? 'fixture-ref' : undefined };
     },
     retain: async () => ({ reference_id: 'fixture-ref' }),
-    release: async () => null, favorites: async () => [], listFavorites: async () => [],
+    release: async () => null, favorites: async () => oldFavorite ? [{
+      seed:'897778371', rarity:4,level:190,revision:2,record_type:record[5],mode_mask:4,
+      playthrough:5,calamity_extra:true,capacity:3,rules:[],enemies:[],terrainKeys:[],enemyKeys:[],
+      effects:[{id:'11',name:'stale-snapshot',role:'主词条',roll:83}],
+      backend:{referenceId:'old-ref',candidateId:'old-id',installable:true}
+    }] : [], listFavorites: async () => [],
     update: async () => ({ phase: 'current', canApply: true }), log: async () => null,
     gameInstallation: async () => ({
       executable: 'D:/fixture/Nioh3.exe', file_version: installed ? (current ? '3.1.1.0' : '3.0.2.0') : '2.0.2.0',
@@ -475,6 +484,11 @@ try {
       check(id + ' tier visibility', await tier.count(), ng === 5 ? 1 : 0);
       if (tierLabel) check(id + ' tier label', await tier.locator('option:checked').innerText(), t(tierLabel));
       await page.getByText(t(help), { exact: true }).waitFor();
+      // Changing journey can initially request Normal before the depth change settles.
+      await page.waitForFunction(({before, ng, extra}) => {
+        const last = window.scrollFilters.requests.slice(before).findLast(r => r.method === 'search.feasibility');
+        return last?.params.query.playthrough === ng && last.params.query.calamity_extra === extra;
+      }, {before, ng, extra}, {timeout:5000});
       const preflight = await lastRequest(page, 'search.feasibility', before);
       checkPayload(id + ' preflight payload',
         [preflight.query.playthrough, preflight.query.revision, preflight.query.calamity_extra,
@@ -754,6 +768,25 @@ try {
     await coop.locator('.cart-review [data-coop-sharing="r5"]').waitFor();
     await coop.locator('.cart-review [data-first-clear-advice]').waitFor();
     await close(coop,locale+'-masterpiece');
+
+    const old = await open(locale,viewports[1],{current:true,oldFavorite:true,theme:index===1?'dark':'light'});
+    await old.locator('.search-page[data-search-ready=true]').waitFor();
+    await old.getByRole('button', name('收藏夹')).click();
+    const historical = old.locator('.favorite-card');
+    await old.locator('[data-favorite-preview="unavailable"]').waitFor();
+    check(locale + ' old preview failure hides cached effects',await historical.locator('article').count(),0);
+    check(locale + ' old preview failure removes add',await historical.getByRole('button',name('加入购物车')).count(),0);
+    await historical.getByRole('button',name('重试')).click();
+    await old.locator('[data-favorite-preview="refreshed"]').waitFor();
+    check(locale + ' old preview restored the exact ID',await historical.locator('footer strong').innerText(),'897778371');
+    check(locale + ' old preview makes three views available',await historical.locator('[data-stage]').count(),3);
+    check(locale + ' old preview never uses stale text',(await historical.innerText()).includes('stale-snapshot'),false);
+    check(locale + ' re-preview never retains a transfer',await old.evaluate(()=>window.scrollFilters.requests
+      .filter(r=>r.method==='candidate.preview').every(r=>r.params.retain===false)),true);
+    await historical.locator('[data-stage="finishing_touches"]').click();
+    check(locale + ' rebuilt favorite has six effects',await historical.locator('[data-effect-id]').count(),6);
+    await screenshot(old,locale+'-favorite-replay');
+    await close(old,locale+'-favorite-replay');
 
     const partial = await open(locale, viewports[0], {
       restore: { ...plain, query: { ...plain.query, terrain_selection_ids: ['terrain:D4'] } },

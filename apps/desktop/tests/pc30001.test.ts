@@ -10,6 +10,7 @@ import { graceRestriction, hydrateCatalog, installedPool, scrollTypeLabel, terra
 import { initialQuery, initialScrollStage, matches, previewEffects, primaryAllowed, queryProblem, ruleValueLabel } from "../../workshop/model";
 import { scrollEffectMetadata, scrollEffectRarity } from "../../workshop/scroll-effect-labels";
 import { knownIdDeepShura, knownIdPreviewState } from "../../workshop/known-id-preview";
+import { checkedFavoritePreview, needsFavoritePreview } from "../../workshop/favorite-preview";
 import { searchStartParams } from "../../workshop/search-policy";
 import { sampleKey, FavoritesStore } from "../src/favorites-store";
 import labels from "../../workshop/ui-locales.json";
@@ -169,6 +170,24 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
     assert.throws(()=>hydrateCatalog(5,profile,{...catalog,ordinary_effects:[]}),/PC30001_CONTEXT_MISMATCH/);
     assert.throws(()=>hydrateCatalog(5,profile,{...catalog,terrain_options:[{...catalog.terrain_options![0],option_id:"bad:2A"}]}),/PC30001_TERRAIN_MISMATCH/);
     const sample=await previewSeed(42,5,200,true,"solo",5,profile);
+    const digest = "a".repeat(64);
+    const old = { ...sample, previewContext: undefined, searchStage: "first_clear" as const };
+    const refreshedSample = { ...sample, backend: { ...sample.backend!, referenceId: undefined } };
+    assert.equal(sample.previewContext, digest);
+    assert(needsFavoritePreview(old, digest));
+    assert(needsFavoritePreview(sample, "b".repeat(64)));
+    assert(!needsFavoritePreview(sample, digest));
+    assert(!needsFavoritePreview({ ...old, revision: undefined }, digest));
+    assert(!needsFavoritePreview({ ...old, revision: 0 }, digest));
+    const restored = checkedFavoritePreview(old, refreshedSample, digest);
+    assert.equal(restored.searchStage, "first_clear");
+    assert.equal(restored.backend?.referenceId, undefined);
+    assert.equal(old.previewContext, undefined);
+    for (const mismatch of [{ seed: "99" }, { level: 1 }, { record_type: 123 },
+        { mode_mask: 2 }, { revision: 2 }, { backend: undefined }, { previewContext: "b".repeat(64) },
+        { backend: { ...refreshedSample.backend, referenceId: "old" } }, { backend: { ...refreshedSample.backend, installable: false } }] as const) {
+      assert.throws(() => checkedFavoritePreview(old, { ...refreshedSample, ...mismatch }, digest), /CONTEXT_MISMATCH/);
+    }
     assert.equal(calls.length,3);
     assert.deepEqual(calls[2],{...profile,seed:42,rarity:5,level:200,retain:true});
     assert.equal(installedPool(5,5,false,1)?.graces.length,0);

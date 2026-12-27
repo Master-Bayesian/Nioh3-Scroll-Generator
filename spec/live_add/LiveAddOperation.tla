@@ -6,7 +6,8 @@ EXTENDS Naturals
 CONSTANTS
     ExclusiveClaim,
     RefuseOnlyBeforeDispatch,
-    RecoverChecksEvidence
+    RecoverChecksEvidence,
+    RequireRefusalEvidence
 
 Procs == {"a", "b"}
 
@@ -23,9 +24,9 @@ Snapshots == {
     <<"dispatch", "dispatched_unverified", "dispatched_unverified">>
 }
 
-VARIABLES claim, receipt, dispatches, pc
+VARIABLES claim, receipt, dispatches, pc, zeroProof
 
-vars == <<claim, receipt, dispatches, pc>>
+vars == <<claim, receipt, dispatches, pc, zeroProof>>
 
 State ==
     LET matching == {row \in Snapshots : row[1] = claim /\ row[2] = receipt}
@@ -35,6 +36,7 @@ Init ==
     /\ claim = "none"
     /\ receipt = "none"
     /\ dispatches = 0
+    /\ zeroProof = FALSE
     /\ pc = [p \in Procs |-> "idle"]
 
 Claim(p) ==
@@ -43,19 +45,19 @@ Claim(p) ==
     /\ receipt = "none"
     /\ claim' = "dispatch"
     /\ pc' = [pc EXCEPT ![p] = "claimed"]
-    /\ UNCHANGED <<receipt, dispatches>>
+    /\ UNCHANGED <<receipt, dispatches, zeroProof>>
 
 Cancel(p) ==
     /\ pc[p] = "idle"
     /\ claim = "none"
     /\ claim' = "cancel"
-    /\ UNCHANGED <<receipt, dispatches, pc>>
+    /\ UNCHANGED <<receipt, dispatches, pc, zeroProof>>
 
 Dispatch(p) ==
     /\ pc[p] = "claimed"
     /\ dispatches' = dispatches + 1
     /\ pc' = [pc EXCEPT ![p] = "dispatched"]
-    /\ UNCHANGED <<claim, receipt>>
+    /\ UNCHANGED <<claim, receipt, zeroProof>>
 
 \* EquipmentAddition::execute can close the claim on a synchronous
 \* NotSubmitted witness. Missing evidence on restart cannot trigger Refuse.
@@ -64,32 +66,43 @@ Refuse(p) ==
        ELSE pc[p] \in {"claimed", "dispatched"}
     /\ receipt = "none"
     /\ receipt' = "rejected_before_dispatch"
+    /\ zeroProof' = TRUE
     /\ pc' = [pc EXCEPT ![p] = "idle"]
     /\ UNCHANGED <<claim, dispatches>>
+
+\* A recorded, conclusive refusal with zero redirects can be recovered.
+\* A crash with only the original claim cannot create this evidence.
+RecordZeroProof(p) ==
+    /\ pc[p] = "claimed"
+    /\ receipt = "none"
+    /\ zeroProof' = TRUE
+    /\ pc' = [pc EXCEPT ![p] = "idle"]
+    /\ UNCHANGED <<claim, receipt, dispatches>>
 
 Finish(p) ==
     /\ pc[p] = "dispatched"
     /\ receipt = "none"
     /\ receipt' \in Settled
     /\ pc' = [pc EXCEPT ![p] = "idle"]
-    /\ UNCHANGED <<claim, dispatches>>
+    /\ UNCHANGED <<claim, dispatches, zeroProof>>
 
 Crash(p) ==
     /\ pc[p] # "idle"
     /\ pc' = [pc EXCEPT ![p] = "idle"]
-    /\ UNCHANGED <<claim, receipt, dispatches>>
+    /\ UNCHANGED <<claim, receipt, dispatches, zeroProof>>
 
 Recover ==
     /\ \A p \in Procs : pc[p] = "idle"
     /\ claim = "dispatch"
     /\ receipt = "none"
     /\ IF RecoverChecksEvidence
-       THEN receipt' \in (IF dispatches = 0 THEN {"rejected_before_dispatch"} ELSE Settled)
-       ELSE receipt' \in Receipts \ {"none"}
-    /\ UNCHANGED <<claim, dispatches, pc>>
+       THEN /\ (dispatches > 0 \/ zeroProof \/ ~RequireRefusalEvidence)
+            /\ receipt' \in (IF dispatches = 0 THEN {"rejected_before_dispatch"} ELSE Settled)
+       ELSE receipt' \in Settled
+    /\ UNCHANGED <<claim, dispatches, pc, zeroProof>>
 
 Next ==
-    \/ \E p \in Procs : Claim(p) \/ Cancel(p) \/ Dispatch(p) \/ Refuse(p) \/ Finish(p) \/ Crash(p)
+    \/ \E p \in Procs : Claim(p) \/ Cancel(p) \/ Dispatch(p) \/ Refuse(p) \/ RecordZeroProof(p) \/ Finish(p) \/ Crash(p)
     \/ Recover
 
 Spec == Init /\ [][Next]_vars
@@ -98,12 +111,14 @@ TypeOK ==
     /\ claim \in {"none", "dispatch", "cancel"}
     /\ receipt \in Receipts
     /\ dispatches \in Nat
+    /\ zeroProof \in BOOLEAN
     /\ pc \in [Procs -> {"idle", "claimed", "dispatched"}]
 
 SnapshotDefined == State # "invalid"
 AtMostOneDispatch == dispatches <= 1
 CancelledNeverDispatched == claim = "cancel" => dispatches = 0
 RefusalTruthful == receipt = "rejected_before_dispatch" => dispatches = 0
+RefusalHasEvidence == receipt = "rejected_before_dispatch" => zeroProof
 SettledDispatched == receipt \in Settled => dispatches = 1
 OnlyPreparedDispatches == \A p \in Procs : pc[p] # "idle" => claim = "dispatch"
 
