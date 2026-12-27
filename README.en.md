@@ -19,6 +19,14 @@ WebView2 Runtime, normally already present on Windows.
 [Download the latest release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [Read the current release notes](packaging/release-notes.md)
 
+## 0.8.30 highlights
+
+[Release details](docs/product/releases/v0.8.30.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.30/Nioh3Studio-0.8.30-win-x64.exe)
+
+- **Search by upgraded effects (#82).** On PC 3.1.1.0, choose Revision 2 and R4. In Grace, check **Show upgrade targets only** and select a target. Compare the six effects after Finishing Touches with first clear and Revision. Share the original green scroll before upgrading. The recipient's result may vary.
+- **Scroll predictions.** First clear accounts for automatic star replacement. Older PC 3.x favorites refresh on open. Full IDs show the encoded Deep Shura depth.
+- **Live equipment and startup.** A confirmed refusal before submission no longer blocks the next addition. Uncertain writes retain recovery protection. An explicit profile no longer depends on the default roaming folder.
+
 ## 0.8.29 highlights
 
 [Release details](docs/product/releases/v0.8.29.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.29/Nioh3Studio-0.8.29-win-x64.exe)

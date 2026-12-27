@@ -1,7 +1,9 @@
 # Product feature catalog
 
-## Unreleased
+## [v0.8.30](releases/v0.8.30.md) (release candidate)
 
+- **[Scroll favorites](../../spec/scroll_preview/FavoritePreview.tla).** Resolve older PC 3.x projections against the active worker on open. Keep saved entries intact. If identity verification fails, allow retry, copying the ID and removal without offering a stale addition.
+- **[Live equipment](../../spec/live_add/README.md).** A proven refusal before submission settles the operation. Missing or contradictory evidence still requires recovery. Diagnostics record bounded cause codes.
 - **Isolated startup.** An explicit `--user-data-dir` or `--profile` works even if Windows cannot resolve the default roaming directory. Invalid overrides still fail without redirecting data to another profile. Standard launches keep their existing storage and migration rules.
 - **[Scroll preview stages](../../spec/scroll_preview/README.md).** Fresh predictions include the first eligible automatic star replacement. Green R4 upgrade targets use the six effects after Finishing Touches for matching and sorting. Switch between first clear, Finishing Touches and Revision on the same card. Adding the result keeps the original scroll. Co-op recipients can have different outcomes. For a full Deep Shura ID, the ID summary and result use the encoded depth. The search form keeps the selected depth for short IDs.
 

@@ -15,6 +15,14 @@
 [下载最新版本](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [查看当前发布说明](packaging/release-notes.md)
 
+## 0.8.30 更新内容
+
+[查看版本说明](docs/product/releases/v0.8.30.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.30/Nioh3Studio-0.8.30-win-x64.exe)
+
+- **按画龙点睛后的词条搜绿色绘卷（#82）。** 在 PC 3.1.1.0 选择修订 2、R4，在「恩宠」中勾选「只看升级目标」后选中目标恩宠。搜索按点睛后、添画前的 6 条词条匹配，结果卡可切换首通、画龙点睛和添画。添加的仍是绿色原卷，请在点睛前分享。接收方的恩宠加成可能影响结果。
+- **绘卷预测。** 首通计入自动星号词条替换。打开收藏夹时会重新计算旧版 PC 3.x 预览。输入完整 ID 时，结果显示该 ID 对应的深层修罗层数。
+- **实时装备与启动。** 确认尚未提交就被拒绝的操作不再卡住后续添加。结果不明的写入仍受恢复保护。指定独立配置目录启动时，不再依赖系统默认的漫游目录。
+
 ## 0.8.29 更新内容
 
 [查看版本说明](docs/product/releases/v0.8.29.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.29/Nioh3Studio-0.8.29-win-x64.exe)
