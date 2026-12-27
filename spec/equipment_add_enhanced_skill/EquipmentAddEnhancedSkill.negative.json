@@ -1,4 +1,8 @@
 [
   {"name":"reuse-field-claim","overrides":{"ReuseFieldClaim":true},"expected":"Invariant AtMostOneFieldWrite is violated"},
-  {"name":"success-without-field-readback","overrides":{"IgnoreReadback":true},"expected":"Invariant VerifiedReadback is violated"}
+  {"name":"success-without-field-readback","overrides":{"IgnoreReadback":true},"expected":"Invariant VerifiedReadback is violated"},
+  {"name":"remark-on-recovery","overrides":{"RemarkOnRecovery":true},"expected":"Invariant FreshMarkOnly is violated"},
+  {"name":"remark-after-view","overrides":{"RemarkAfterView":true},"expected":"Invariant FreshMarkOnly is violated"},
+  {"name":"trust-changed-slot","overrides":{"TrustChangedSlot":true},"expected":"Invariant ChangedSlotStopsEdits is violated"},
+  {"name":"accept-unconfirmed-mark","overrides":{"IgnoreMarkReadback":true},"expected":"Invariant ConfirmedNewItem is violated"}
 ]

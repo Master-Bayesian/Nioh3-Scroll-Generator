@@ -4049,11 +4049,9 @@ mod imp {
                                 false,
                             )
                         };
-                    if rules.item(item_id).is_none() {
-                        return Err(HostError::rejected(
-                            "Select equipment from the current game's item table",
-                        ));
-                    }
+                    let equipment = rules.item(item_id).ok_or_else(|| {
+                        HostError::rejected("Select equipment from the current game's item table")
+                    })?;
                     let id = param_str(&params, "operation_id")?;
                     let source = match params.get("save_path").and_then(Value::as_str) {
                         Some(path) => PathBuf::from(path),
@@ -4075,6 +4073,8 @@ mod imp {
                     let mut params = params;
                     params["save_checkpoint"] = checkpoint;
                     params["set_bonus_plus"] = json!(set_bonus_plus);
+                    // Only the installed item row supplies the native acquisition class.
+                    params["equipment_class"] = json!(equipment.hell_class);
                     let result = self
                         .equipment_application(None, Some(&approved))?
                         .prepare(&id, &params)

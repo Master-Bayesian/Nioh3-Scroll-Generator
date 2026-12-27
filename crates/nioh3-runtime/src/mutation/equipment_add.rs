@@ -2,6 +2,9 @@
 //! thread, with durable at-most-once claims and the shared native admission lock.
 //! Equipment has its own container/counter proof; no scroll-index proof is claimed.
 
+mod new_item;
+use new_item::{MarkResult, MarkReview, Observation};
+
 use super::count::{exclusive_json, is_canonical_uuid, new_operation_id, read_json, sha256_hex};
 use super::evidence::{verify_dispatch, verify_dispatch_evidence};
 use super::inventory::hex_decode;
@@ -13,6 +16,7 @@ use super::native_executor::{
     SAVE_GENERATION_SERIAL_MAX,
 };
 use super::operations::LiveAddOperations;
+use crate::character::InventoryOwner;
 use crate::RuntimeError;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -520,16 +524,17 @@ fn equipment_creation_time(plan: &Value) -> Result<u64, RuntimeError> {
         .map_err(|_| rejected("Invalid equipment process creation time"))
 }
 
-fn write_inserted_skill(
+fn write_inserted_field(
     pid: u32,
     creation: u64,
     build: crate::pc30001::Pc3Build,
+    owner: Option<InventoryOwner>,
     slot_index: usize,
     expected: &[u8],
     replacement: &[u8],
 ) -> Result<bool, RuntimeError> {
     use crate::{
-        character::{apply_live_edits_with_layout, character_layout, LiveEdit, LiveEditOutcome},
+        character::{apply_live_edits_for_owner, character_layout, LiveEdit, LiveEditOutcome},
         mutation::memory::WindowsProcess,
         ProcessInventoryMemory, ReadOnlyProcess, GAME_MODULE_NAME,
     };
@@ -545,7 +550,7 @@ fn write_inserted_skill(
         replacement: replacement.to_vec(),
     };
     Ok(
-        apply_live_edits_with_layout(&memory, &mut writer, pid, &[edit], version)
+        apply_live_edits_for_owner(&memory, &mut writer, pid, &[edit], version, owner)
             == LiveEditOutcome::Verified,
     )
 }
@@ -949,6 +954,9 @@ impl EquipmentAddition {
         };
         let mut public = json!({"operation_id":id,"plan_digest":digest,"state":snapshot.state.as_str(),
             "process_id":plan["pid"],"preview_record_hex":preview,"slot_index":slot,"error":Value::Null});
+        if let Some(mark) = receipt.and_then(|r| r.get("new_item_mark")) {
+            public["new_item_mark"] = mark.clone();
+        }
         if receipt.is_some_and(|r| r["unverified_reason"] == "enhanced_skill_write_unconfirmed") {
             public["enhanced_skill_unverified"] = json!(true);
             public["error"] = json!(format!("Equipment was inserted at slot {slot}, but the Enhanced Martial Art was not confirmed."));
@@ -1088,6 +1096,12 @@ impl EquipmentAddition {
         }
         capture["slot"] = json!(slot);
         capture["save_checkpoint"] = checkpoint;
+        new_item::bind(
+            self.abi,
+            input["equipment_class"].as_u64(),
+            &raw,
+            &mut capture,
+        );
         let skill_plan =
             resolve_enhanced_skill_plan(self.abi.pc3_build().is_some(), enhanced_skill, &raw)?;
         if let Some(skill) = skill_plan.target_skill() {
@@ -1182,7 +1196,8 @@ impl EquipmentAddition {
             .transport
             .dispatch_with_evidence(DispatchMode::Insert, &params)
         {
-            Ok(_) => self.recover(id),
+            // Only the single dispatch claimant has this fresh completion.
+            Ok(_) => self.finish_insertion(id, Observation::JustInserted),
             Err(DispatchFailure::NotSubmitted(error)) => {
                 self.operations.complete_equipment(
                     id,
@@ -1234,6 +1249,14 @@ impl EquipmentAddition {
         )
     }
     pub fn recover(&mut self, id: &str) -> Result<Value, RuntimeError> {
+        self.finish_insertion(id, Observation::Recovery)
+    }
+
+    fn finish_insertion(
+        &mut self,
+        id: &str,
+        observation: Observation,
+    ) -> Result<Value, RuntimeError> {
         let Ok(plan) = self.dispatched_plan(id) else {
             let note = read_json(&self.request_path(id)?)?;
             let child = text(&note, "preview_operation_id")?;
@@ -1245,22 +1268,23 @@ impl EquipmentAddition {
         };
         // Serialize recovery across hosts so a second observer cannot settle
         // the receipt while the first is between the field write and readback.
-        let _recovery_guard = if requested_enhanced_skill(&plan)?.is_some() {
-            let path = self.enhanced_write_claim(id)?.with_extension("lock");
-            let guard = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(path)
-                .map_err(|error| rejected(error.to_string()))?;
-            if guard.try_lock().is_err() {
-                return self.public(id);
-            }
-            Some(guard)
-        } else {
-            None
-        };
+        let _recovery_guard =
+            if requested_enhanced_skill(&plan)?.is_some() || new_item::enabled(self.abi, &plan) {
+                let path = self.enhanced_write_claim(id)?.with_extension("lock");
+                let guard = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(path)
+                    .map_err(|error| rejected(error.to_string()))?;
+                if guard.try_lock().is_err() {
+                    return self.public(id);
+                }
+                Some(guard)
+            } else {
+                None
+            };
         if self.operations.snapshot(id)?.can_dispatch {
             return self.public(id);
         }
@@ -1321,6 +1345,42 @@ impl EquipmentAddition {
             Ok(value) => value,
             Err(_) => return self.public(id),
         };
+        self.settle_inserted_slot(
+            id,
+            &plan,
+            &receipt,
+            &observed,
+            observation,
+            |owner, slot, expected, replacement| {
+                let build = self
+                    .abi
+                    .pc3_build()
+                    .ok_or_else(|| rejected("Invalid equipment layout"))?;
+                write_inserted_field(
+                    self.pid(),
+                    equipment_creation_time(&plan)?,
+                    build,
+                    owner,
+                    slot,
+                    expected,
+                    replacement,
+                )
+            },
+        )
+    }
+
+    /// The native acknowledgement is final. A field edit can only update
+    /// this exact slot. It must never submit a second insertion.
+    fn settle_inserted_slot(
+        &self,
+        id: &str,
+        plan: &Value,
+        receipt: &Value,
+        observed: &Value,
+        observation: Observation,
+        mut apply: impl FnMut(Option<InventoryOwner>, usize, &[u8], &[u8]) -> Result<bool, RuntimeError>,
+    ) -> Result<Value, RuntimeError> {
+        let slot = number(plan, "slot")? as usize;
         // The game acknowledged the insertion, but the inventory moved on before
         // this readback (the item was sold, or the game restarted). Settle it as
         // done without byte proof, so it never blocks the player or replays.
@@ -1342,17 +1402,37 @@ impl EquipmentAddition {
         }
         // Verify this one item in its slot; the rest of the inventory and the
         // counters may have moved on with ordinary play since the dispatch.
-        let expected = hex_decode(text(&plan, "container_hex")?)?;
-        let observed_bytes = hex_decode(text(&observed, "container_hex")?)?;
-        let source = hex_decode(text(&receipt, "source_hex")?)?;
-        let destination = &observed_bytes[slot * 0xF0..(slot + 1) * 0xF0];
-        let free = &expected[slot * 0xF0..(slot + 1) * 0xF0];
+        let source = hex_decode(text(receipt, "source_hex")?)?;
+        let owner = if new_item::enabled(self.abi, plan) {
+            let Some(owner) =
+                new_item::owner(plan).filter(|owner| Some(*owner) == new_item::owner(observed))
+            else {
+                unverified(&self.operations, "inventory_owner_changed", None)?;
+                return self.public(id);
+            };
+            if !new_item::source_matches_plan(plan, &source) {
+                unverified(&self.operations, "insertion_source_changed", None)?;
+                return self.public(id);
+            }
+            Some(owner)
+        } else {
+            None
+        };
+        let expected = hex_decode(text(plan, "container_hex")?)?;
+        let observed_bytes = hex_decode(text(observed, "container_hex")?)?;
+        let (Some(destination), Some(free)) = (
+            observed_bytes.as_chunks::<0xF0>().0.get(slot),
+            expected.as_chunks::<0xF0>().0.get(slot),
+        ) else {
+            unverified(&self.operations, "inventory_changed", None)?;
+            return self.public(id);
+        };
         // Exact copy 0x552DD0 plus acquisition setter 0x54C380. Opaque ranges
         // stay byte-equal to the free slot; they are not ignored or guessed.
-        let request = requested_enhanced_skill(&plan)?;
+        let request = requested_enhanced_skill(plan)?;
         let claim = self.enhanced_write_claim(id)?;
         let allow_skill_claim_override = request.is_some() && claim.is_file();
-        let acquisition_order = number(&plan, "acquisition_order")?;
+        let acquisition_order = number(plan, "acquisition_order")?;
         let ack_destination = receipt
             .get("destination_hex")
             .and_then(Value::as_str)
@@ -1367,9 +1447,17 @@ impl EquipmentAddition {
                 allow_skill_claim_override,
             )
         });
+        let mark = MarkReview::inspect(
+            self.abi,
+            plan,
+            observation,
+            &source,
+            ack_destination.as_deref(),
+            destination,
+        );
         let readback_check = classify_destination_mismatch(
             destination,
-            &source,
+            &mark.comparison_source(&source),
             free,
             acquisition_order,
             allow_skill_claim_override,
@@ -1401,21 +1489,9 @@ impl EquipmentAddition {
                 // A crash after this durable claim may leave either value in the
                 // slot. Recovery can verify the new value, but never writes twice.
                 let outcome: Result<Option<Vec<u8>>, RuntimeError> = (|| {
-                    let build = self
-                        .abi
-                        .pc3_build()
-                        .ok_or_else(|| rejected("Invalid enhanced skill layout"))?;
                     let replacement = with_enhanced_skill(destination, skill)?;
-                    let creation = equipment_creation_time(&plan)?;
                     exclusive_json(&claim, &json!({"operation_id":id,"slot_index":slot}))?;
-                    let verified = write_inserted_skill(
-                        self.pid(),
-                        creation,
-                        build,
-                        slot,
-                        destination,
-                        &replacement,
-                    )?;
+                    let verified = apply(owner, slot, destination, &replacement)?;
                     Ok(verified.then_some(replacement))
                 })();
                 let Ok(Some(replacement)) = outcome else {
@@ -1429,16 +1505,39 @@ impl EquipmentAddition {
                 verified_replacement = Some(replacement);
             }
         }
-        self.operations.complete_equipment(
+        let inserted = verified_replacement.as_deref().unwrap_or(destination);
+        let result = mark.finish(inserted, |expected, marked| {
+            apply(owner, slot, expected, marked).unwrap_or(false)
+        });
+        let marker = match result {
+            MarkResult::NativeOnly => None,
+            MarkResult::Absent => Some("absent"),
+            MarkResult::Present => Some("present"),
+            MarkResult::Restored(marked) => {
+                verified_replacement = Some(marked);
+                Some("present")
+            }
+            MarkResult::Unconfirmed => {
+                self.operations.complete_equipment(id, &json!({
+                    "operation_id":id, "state":"dispatched_unverified", "inserted_slot":slot,
+                    "native_insertion_acknowledged":true, "dispatch_and_cleanup_verified":true,
+                    "new_item_mark":"unconfirmed", "unverified_reason":"new_item_mark_unconfirmed",
+                    "native_receipt":receipt,
+                }))?;
+                return self.public(id);
+            }
+        };
+        let mut completed = verified_equipment_receipt(
             id,
-            &verified_equipment_receipt(
-                id,
-                slot,
-                &receipt,
-                observed_bytes,
-                verified_replacement.as_deref(),
-            ),
-        )?;
+            slot,
+            receipt,
+            observed_bytes,
+            verified_replacement.as_deref(),
+        );
+        if let Some(marker) = marker {
+            completed["new_item_mark"] = json!(marker);
+        }
+        self.operations.complete_equipment(id, &completed)?;
         self.public(id)
     }
 }

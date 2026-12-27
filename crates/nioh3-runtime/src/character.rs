@@ -704,6 +704,13 @@ pub enum LiveEditOutcome {
     Uncertain(String),
 }
 
+/// The inventory pair reviewed by the caller before a delayed field edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InventoryOwner {
+    pub(crate) manager: u64,
+    pub(crate) data: u64,
+}
+
 /// Apply `edits` as compare-and-swap writes.
 ///
 /// `memory` is the verified read view and `writer` a minimal write handle on
@@ -729,6 +736,17 @@ pub fn apply_live_edits_with_layout(
     edits: &[LiveEdit],
     version: CharacterLayout,
 ) -> LiveEditOutcome {
+    apply_live_edits_for_owner(memory, writer, expected_pid, edits, version, None)
+}
+
+pub(crate) fn apply_live_edits_for_owner(
+    memory: &dyn InventoryMemory,
+    writer: &mut dyn TargetProcess,
+    expected_pid: u32,
+    edits: &[LiveEdit],
+    version: CharacterLayout,
+    owner: Option<InventoryOwner>,
+) -> LiveEditOutcome {
     let declared = memory.process();
     if declared.pid != expected_pid || writer.pid() != expected_pid {
         return LiveEditOutcome::Rejected(
@@ -747,6 +765,11 @@ pub fn apply_live_edits_with_layout(
         Ok(player) => player,
         Err(error) => return LiveEditOutcome::Rejected(error.to_string()),
     };
+    if owner
+        .is_some_and(|expected| roots.manager != expected.manager || roots.data != expected.data)
+    {
+        return LiveEditOutcome::Rejected("Inventory owner changed".into());
+    }
     let mut planned = Vec::new();
     for edit in edits {
         let (address, replacement) = match edit.target(roots) {
@@ -1815,6 +1838,71 @@ mod tests {
         write_item(1, 0, 0, 0x40);
         assert!(read_character_with_layout(&f, version)?.items.is_ok());
         Ok(())
+    }
+
+    #[test]
+    fn pc30101_new_item_updates_only_the_reviewed_slot_and_owner() {
+        let f = pc30001_memory();
+        let build = crate::pc30001::Pc3Build::V30101;
+        let manager = BASE + 0x4800000;
+        f.put(BASE + build.player(), &PLAYER.to_le_bytes());
+        f.put(PLAYER, &(BASE + build.player_vtable()).to_le_bytes());
+        f.put(BASE + build.manager(), &manager.to_le_bytes());
+        f.put(manager, &DATA.to_le_bytes());
+        let slot_index = 9;
+        let at = DATA + CONTAINER_BIAS + (slot_index * EQUIPMENT_RECORD_BYTES) as u64;
+        let mut expected = vec![0x45; EQUIPMENT_RECORD_BYTES];
+        expected[0x18] = 0x84;
+        f.put(at, &expected);
+        let mut replacement = expected.clone();
+        replacement[0x18] |= 2;
+        let edits = [LiveEdit::Equipment {
+            slot_index,
+            expected: expected.clone(),
+            replacement: replacement.clone(),
+        }];
+        let mut writer = Writer {
+            fake: &f,
+            writes: Vec::new(),
+            creation: f.creation,
+        };
+        let apply = |w: &mut Writer<'_>, owner| {
+            apply_live_edits_for_owner(&f, w, 42, &edits, PC_V30101_CHARACTER_LAYOUT, Some(owner))
+        };
+        let owner = InventoryOwner {
+            manager,
+            data: DATA,
+        };
+        for other in [
+            InventoryOwner {
+                manager: manager + 8,
+                ..owner
+            },
+            InventoryOwner {
+                data: DATA + 8,
+                ..owner
+            },
+        ] {
+            assert!(matches!(
+                apply(&mut writer, other),
+                LiveEditOutcome::Rejected(_)
+            ));
+        }
+        f.put(at + 0x58, &[0x19]);
+        assert!(matches!(
+            apply(&mut writer, owner),
+            LiveEditOutcome::Rejected(_)
+        ));
+        assert!(writer.writes.is_empty());
+        f.put(at, &expected);
+        assert_eq!(apply(&mut writer, owner), LiveEditOutcome::Verified);
+        assert_eq!(writer.writes, vec![(at + 0x18, vec![0x86])]);
+        assert_eq!(f.read(at, EQUIPMENT_RECORD_BYTES).unwrap(), replacement);
+        assert!(matches!(
+            apply(&mut writer, owner),
+            LiveEditOutcome::Rejected(_)
+        ));
+        assert_eq!(writer.writes.len(), 1);
     }
 
     #[test]

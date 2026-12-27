@@ -1181,7 +1181,10 @@ R5 预测 · 不洗词条	R5 · No rerolls	R5 予測・入れ替えなし
 已模拟五轮；可从当前存档重新开始。	Five rounds simulated; restart from the current save to begin again.	5回分を予測しました。現在のセーブからやり直せます。
 实时添加装备	Add equipment live	装備をリアルタイムで追加
 先由游戏按种子生成预览，确认后再加入背包。难度、进度和已习得信息由当前游戏角色决定。	Let the game generate a seeded preview, then confirm to add it to your inventory. The current character supplies difficulty, progress and learned state.	ゲームでシードからプレビューを生成し、確認後に所持品へ追加します。難易度・進行状況・習得情報は現在のキャラクターに従います。
-请先读档进入角色，操作时让游戏停在菜单。添加后到神社存档即可保存，无需关闭游戏。	Load your character and leave the game in a menu during the operation. Save at a shrine after adding; the game can stay open.	キャラクターをロードし、操作中はゲームのメニューを開いてください。追加後に社でセーブすれば保存できます。ゲームの終了は不要です。
+请先读档进入角色，关闭「持有物品」和「装备」画面，停在游戏菜单再添加。添加后到神社存档即可保存。	Load your character, close Inventory and Equipment, and stay in the game menu while adding gear. Save at a shrine afterward.	キャラクターをロードし、「所持品」と「装備」を閉じてゲーム内メニューで追加してください。追加後は社でセーブしてください。
+装备已加入背包并回读核对。重新打开「持有物品」，在「新道具」中查看。到神社存档后即可保存。	Equipment added and verified. Reopen Inventory and select NEW ITEMS. Save at a shrine to keep it.	装備の追加を確認しました。「所持品」を開き直し、「新しいアイテム」を確認してください。社でセーブすると保存できます。
+装备已加入背包，当前没有「新道具」标记。请在背包中按名称查找，无需重复添加。	Equipment added without a NEW ITEMS marker. Look for it by name in Inventory. No need to add it again.	装備を追加しました。「新しいアイテム」の印はありません。所持品で名前を確認してください。再度追加する必要はありません。
+装备已加入背包，但未能确认「新道具」标记。请在背包中按名称查找，不要重复添加。	Equipment added. The NEW ITEMS marker could not be verified. Look for it by name in Inventory. Do not add it again.	装備を追加しましたが、「新しいアイテム」の印を確認できませんでした。所持品で名前を確認し、再度追加しないでください。
 搜索装备	Search equipment	装備を検索
 请选择装备	Select equipment	装備を選択してください
 生成种子	Generation seed	生成シード

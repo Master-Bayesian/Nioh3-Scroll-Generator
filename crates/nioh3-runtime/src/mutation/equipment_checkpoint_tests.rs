@@ -645,3 +645,279 @@ fn pinned_preview_skill_matches_live_l1_reroll_and_binds_plan_digest() {
     let receipt = verified_equipment_receipt(ID, slot, &json!({}), container, None);
     assert_eq!(receipt["container_sha256"], observed_sha);
 }
+
+// Complete the real post-insertion path using owned bytes and a durable
+// journal. The only substituted boundary is the external field operation.
+struct InsertedGear {
+    plan: Value,
+    source: Vec<u8>,
+    ack: Option<Vec<u8>>,
+    observed: Vec<u8>,
+    owner: Value,
+}
+
+impl InsertedGear {
+    fn new() -> Self {
+        let mut preview = vec![0; 0xF0];
+        preview[..2].copy_from_slice(&0x1234u16.to_le_bytes());
+        preview[0x18..0x1C].copy_from_slice(&0x000a_0006u32.to_le_bytes());
+        preview[0x22..0x24].copy_from_slice(&0x1234u16.to_le_bytes());
+        preview[0x28..0x30].fill(0xff);
+        preview[0x30] = 5;
+        preview[0x34..0xE4].fill(0x35);
+        let serial = 11u64;
+        let order = 123u32;
+        let mut free = vec![0; 0xF0];
+        free[0x24..0x28].fill(0x23);
+        free[0xE4..].fill(0x68);
+        let mut plan = json!({
+            "operation_id": ID, "kind": "equipment_native_add", "slot": 1,
+            "pid": u32::MAX, "process_creation_time": "77", "manager": 5, "data": 6,
+            "serial": serial, "acquisition_order": order,
+            "preview_record_hex": hex(&preview), "container_hex": hex(&free.repeat(3)),
+        });
+        new_item::bind(EquipmentAbi::Pc30101, Some(1), &preview, &mut plan);
+        let mut source = preview;
+        source[0x28..0x30].copy_from_slice(&serial.to_le_bytes());
+        let mut observed = source.clone();
+        observed[0x18] = (source[0x18] | 0x80) & !2;
+        observed[0x1C..0x20].copy_from_slice(&order.to_le_bytes());
+        observed[0x24..0x28].copy_from_slice(&free[0x24..0x28]);
+        observed[0xE4..].copy_from_slice(&free[0xE4..]);
+        Self {
+            owner: plan.clone(),
+            plan,
+            source,
+            ack: Some(observed.clone()),
+            observed,
+        }
+    }
+
+    fn settle(
+        self,
+        observation: Observation,
+        fail_at: Option<usize>,
+    ) -> (Value, Value, Vec<Vec<u8>>) {
+        let fixture = Fixture::new();
+        let open = || {
+            EquipmentAddition::new_for_abi(u32::MAX, &fixture.root, EquipmentAbi::Pc30101).unwrap()
+        };
+        let app = open();
+        let digest = app.operations.prepare(ID, &self.plan).unwrap().plan_digest;
+        app.operations.claim(ID, &digest).unwrap();
+        let receipt = json!({
+            "slot": 1, "source_hex": hex(&self.source),
+            "destination_hex": self.ack.as_deref().map(hex),
+        });
+        let mut container = vec![0x33; 3 * 0xF0];
+        container[0xF0..0x1E0].copy_from_slice(&self.observed);
+        let mut observed = self.owner;
+        observed["container_hex"] = json!(hex(&container));
+        let mut edits = Vec::new();
+        let state = app
+            .settle_inserted_slot(
+                ID,
+                &self.plan,
+                &receipt,
+                &observed,
+                observation,
+                |owner, slot, before, after| {
+                    assert_eq!(slot, 1);
+                    assert_eq!(
+                        owner,
+                        Some(InventoryOwner {
+                            manager: 5,
+                            data: 6
+                        })
+                    );
+                    assert_eq!(&container[0xF0..0x1E0], before);
+                    edits.push(after.to_vec());
+                    if fail_at == Some(edits.len()) {
+                        return Ok(false);
+                    }
+                    container[0xF0..0x1E0].copy_from_slice(after);
+                    Ok(true)
+                },
+            )
+            .unwrap();
+        drop(app);
+        let mut restarted = open();
+        let stored = restarted.operations.snapshot(ID).unwrap().receipt.unwrap();
+        if state["state"] == "verified" {
+            assert_eq!(stored["container_sha256"], sha256_hex(&container));
+        }
+        assert_eq!(restarted.status(ID).unwrap(), state);
+        assert_eq!(restarted.recover(ID).unwrap(), state);
+        assert_eq!(restarted.execute(ID, &digest).unwrap(), state);
+        assert!(restarted.operations.claim(ID, &digest).is_err());
+        (state, stored, edits)
+    }
+}
+
+#[test]
+fn new_item_clear_is_the_only_additional_destination_difference() {
+    let sample = InsertedGear::new();
+    let source = &sample.source;
+    let free = hex_decode(sample.plan["container_hex"].as_str().unwrap()).unwrap();
+    let check =
+        |dst: &[u8], src: &[u8]| classify_destination_mismatch(dst, src, &free[..0xF0], 123, false);
+    let observed = &sample.observed;
+    assert_eq!(check(observed, source).unwrap_err().first_diff_offset, 0x18);
+    let inspect = |dst: &[u8]| {
+        MarkReview::inspect(
+            EquipmentAbi::Pc30101,
+            &sample.plan,
+            Observation::JustInserted,
+            source,
+            Some(dst),
+            dst,
+        )
+    };
+    let review = inspect(observed);
+    assert_eq!(review, MarkReview::Restore);
+    assert!(check(observed, &review.comparison_source(source)).is_ok());
+    // Even if the native acknowledgement and the first read agree on
+    // corrupted bytes, the independent full-slot comparison must reject.
+    for bit in 0..(0xF0 * 8) {
+        let mut changed = observed.clone();
+        changed[bit / 8] ^= 1 << (bit % 8);
+        let review = inspect(&changed);
+        let valid = check(&changed, &review.comparison_source(source)).is_ok();
+        assert_eq!(valid, bit == 0x18 * 8 + 1, "bit {bit}");
+        assert!(!valid || review == MarkReview::Marked);
+    }
+}
+
+#[test]
+fn new_item_correction_preserves_the_verified_skill_and_every_other_bit() {
+    for skill in [None, Some(0x91b3)] {
+        let mut gear = InsertedGear::new();
+        let mut expected = gear.observed.clone();
+        if let Some(id) = skill {
+            gear.plan["enhanced_skill"] = json!(id);
+            expected = with_enhanced_skill(&expected, id).unwrap();
+        }
+        let (state, _, edits) = gear.settle(Observation::JustInserted, None);
+        assert_eq!(state["state"], "verified");
+        assert_eq!(state["new_item_mark"], "present");
+        assert_eq!(edits.len(), if skill.is_some() { 2 } else { 1 });
+        if skill.is_some() {
+            assert_eq!(edits[0], expected);
+        }
+        expected[0x18] |= 2;
+        assert_eq!(edits.last(), Some(&expected));
+    }
+}
+
+#[test]
+fn new_item_does_not_remark_on_recovery_or_after_viewing() {
+    for observation in [Observation::JustInserted, Observation::Recovery] {
+        for (ack_new, observed_new, mark) in [(true, true, "present"), (true, false, "absent")] {
+            let mut gear = InsertedGear::new();
+            if ack_new {
+                gear.ack.as_mut().unwrap()[0x18] |= 2;
+            }
+            if observed_new {
+                gear.observed[0x18] |= 2;
+            }
+            let (result, _, edits) = gear.settle(observation, None);
+            assert!(edits.is_empty());
+            assert_eq!(result["state"], "verified");
+            assert_eq!(result["new_item_mark"], mark);
+        }
+    }
+    let (result, _, edits) = InsertedGear::new().settle(Observation::Recovery, None);
+    assert_eq!(result["new_item_mark"], "absent");
+    assert!(edits.is_empty());
+}
+
+#[test]
+fn new_item_unconfirmed_is_durable_and_never_resubmits() {
+    for (skill, rejected_edit) in [(false, 1), (true, 1), (true, 2)] {
+        let mut gear = InsertedGear::new();
+        if skill {
+            gear.plan["enhanced_skill"] = json!(0x91b3);
+        }
+        let (result, stored, edits) = gear.settle(Observation::JustInserted, Some(rejected_edit));
+        assert_eq!(edits.len(), rejected_edit);
+        assert_eq!(result["state"], "dispatched_unverified");
+        assert!(stored["container_sha256"].is_null());
+        if skill && rejected_edit == 1 {
+            assert!(result["new_item_mark"].is_null());
+            assert_eq!(result["enhanced_skill_unverified"], true);
+        } else {
+            assert_eq!(result["new_item_mark"], "unconfirmed");
+            assert!(result["enhanced_skill_unverified"].is_null());
+        }
+    }
+}
+
+#[test]
+fn new_item_requires_bound_owner_source_and_acknowledgement() {
+    for fault in [
+        "manager",
+        "data",
+        "process_creation_time",
+        "missing",
+        "short",
+        "stale",
+        "no_pickup",
+        "old_plan",
+        "foreign_serial",
+        "foreign_marked",
+        "changed_flag",
+        "changed_effect",
+    ] {
+        let mut gear = InsertedGear::new();
+        match fault {
+            "manager" | "data" | "process_creation_time" => gear.owner[fault] = json!(9),
+            "missing" => gear.ack = None,
+            "short" => gear.ack.as_mut().unwrap().truncate(0xef),
+            "stale" => gear.ack.as_mut().unwrap()[0x28] ^= 1,
+            "no_pickup" => {
+                gear.observed[0x18] &= !0x80;
+                gear.ack = Some(gear.observed.clone());
+            }
+            "old_plan" => {
+                gear.plan.as_object_mut().unwrap().remove("new_item_policy");
+            }
+            "foreign_serial" | "foreign_marked" => {
+                gear.plan["serial"] = json!(88);
+                if fault == "foreign_marked" {
+                    gear.observed[0x18] |= 2;
+                    gear.ack = Some(gear.observed.clone());
+                }
+            }
+            "changed_flag" => gear.observed[0x1a] ^= 8,
+            "changed_effect" => gear.observed[0x4a] ^= 1,
+            _ => unreachable!(),
+        }
+        let (result, _, edits) = gear.settle(Observation::JustInserted, None);
+        assert!(edits.is_empty(), "{fault}");
+        assert_eq!(result["state"], "dispatched_unverified", "{fault}");
+        assert!(result["new_item_mark"].is_null(), "{fault}");
+    }
+}
+
+#[test]
+fn new_item_policy_is_only_bound_for_known_fresh_equipment() {
+    for abi in [
+        EquipmentAbi::Pc202,
+        EquipmentAbi::Pc30001,
+        EquipmentAbi::Pc30002,
+        EquipmentAbi::Pc30101,
+    ] {
+        for class in [None, Some(0), Some(1), Some(2), Some(3), Some(4), Some(9)] {
+            for flags in [0, 2, 0x80, 0x82] {
+                let mut preview = [0; 0xf0];
+                preview[0x18] = flags;
+                let mut plan = json!({});
+                new_item::bind(abi, class, &preview, &mut plan);
+                assert_eq!(
+                    new_item::enabled(abi, &plan),
+                    abi == EquipmentAbi::Pc30101 && matches!(class, Some(1..=3)) && flags == 2
+                );
+            }
+        }
+    }
+}

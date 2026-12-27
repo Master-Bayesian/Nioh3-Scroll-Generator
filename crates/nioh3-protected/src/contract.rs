@@ -138,6 +138,10 @@ fn extend(value: &mut Value) {
                         "enhanced_skill_unverified".into(),
                         json!({"type":"boolean"}),
                     );
+                    p.insert(
+                        "new_item_mark".into(),
+                        json!({"enum":["present","absent","unconfirmed"]}),
+                    );
                 }
                 if (p.contains_key("level_before_forge") && p.contains_key("familiarity"))
                     || (p.contains_key("candidate_digest")
@@ -1294,6 +1298,22 @@ fn pc3_contract_extensions_preserve_base_digest() -> Result<(), String> {
         }}
     });
     assert!(base_contract.response_valid(&added));
+    for (state, mark) in [
+        ("verified", "present"),
+        ("verified", "absent"),
+        ("dispatched_unverified", "unconfirmed"),
+    ] {
+        let mut marked = added.clone();
+        marked["result"]["equipment_add"]["state"] = json!(state);
+        marked["result"]["equipment_add"]["new_item_mark"] = json!(mark);
+        assert!(c.response_valid(&marked));
+        assert!(!base_contract.response_valid(&marked));
+    }
+    for invalid in [Value::Null, json!("restored"), json!(true)] {
+        let mut damaged = added.clone();
+        damaged["result"]["equipment_add"]["new_item_mark"] = invalid;
+        assert!(!c.response_valid(&damaged));
+    }
     let addition = &mut added["result"]["equipment_add"];
     addition["enhanced_skill_unverified"] = json!(true);
     addition["preview"]["enhanced_skill"] = json!(0x0606);

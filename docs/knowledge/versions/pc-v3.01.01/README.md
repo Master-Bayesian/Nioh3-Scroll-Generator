@@ -7,6 +7,8 @@ This directory records offline archive parity, save-format evolution, runtime of
 - Baseline profile: [PC v3.00.02 (`3.0.2.0`)](../pc-v3.00.02/README.md) and [PC v3.00.01 (`3.0.1.0`)](../pc-v3.00.01/README.md)
 - Runtime constants anchor: `crates/nioh3-runtime/src/pc30001.rs`
 
+See [Equipment in New Items](equipment-new-items.md) for the equipment marker, inventory refresh and recovery contract.
+
 See [Temporary custom scroll encounters](custom-encounters.md) for the experimental mission-entry override and its evidence limits.
 
 ## Save format (`0x0301_0001`) and unchanged inventory offsets

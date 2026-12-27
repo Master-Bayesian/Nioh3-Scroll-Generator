@@ -73,6 +73,9 @@ const fixture=()=>{
     window.__states[id].state='dispatched_unverified';
     window.__states[id].slot_index=7;
     window.__states[id].enhanced_skill_unverified=true;
+   }else if(window.__mark){
+    window.__states[id].state=window.__mark==='unconfirmed'?'dispatched_unverified':'verified';
+    window.__states[id].new_item_mark=window.__mark;
    }else window.__states[id].state='verified';
    if(window.__lost){window.__lost=false;throw Error('RESPONSE_LOST');}
   }else if(command.method==='runtime.equipment_add_cancel')window.__states[id].state='cancelled';
@@ -122,6 +125,8 @@ try{
   const lost=await calls();
   check(locale+' lost execute reply reads receipt without replay',lost.map(c=>c.method).join('|')==='runtime.equipment_add_prepare|runtime.equipment_add_execute|runtime.equipment_add_status'&&lost.every(c=>c.id===lost[0].id));
   check(locale+' verified receipt refreshes once',await page.evaluate(()=>window.__added===1));
+  check(locale+' verified receipt supersedes lost response error',
+    await page.locator('.live-equipment-status-card [role=alert]').count()===0);
   await next.click();await resetCalls();await page.evaluate(()=>{window.__fault='unknown';});await prepare.click();await settled('uncertain');
   const unknown=await calls(),unknownId=unknown[0].id;
   check(locale+' uncertain result keeps operation fenced',await next.count()===0&&await backup.isDisabled()&&await page.evaluate(id=>JSON.parse(localStorage.getItem('nioh3-live-equipment-add')).operation_id===id,unknownId));
@@ -410,6 +415,46 @@ try{
   check(locale+' status does not reinsert after the field failure',
     await enhanced.evaluate(()=>window.__calls.filter(call=>call.method==='runtime.equipment_add_execute').length===1));
   await enhanced.close();
+  for(const mark of ['present','absent','unconfirmed']){
+    const receiptPage=await browser.newPage();
+    await receiptPage.addInitScript(locale=>{localStorage.clear();localStorage.setItem('nioh3-ui-locale',locale);},locale);
+    await receiptPage.goto('http://127.0.0.1:'+server.address().port+'/?pc3');
+    const heading=await receiptPage.locator('.live-equipment-add > .equipment-notes').first().innerText();
+    check(locale+' closes inventory before insertion',heading.includes(({'zh-CN':'关闭「持有物品」','en-US':'close Inventory','ja-JP':'「所持品」と「装備」を閉じて'})[locale]));
+    await receiptPage.evaluate(mark=>{
+      window.__mark=mark;
+      window.__lost=mark==='present';
+      window.__previewEffects=[44634];
+    },mark);
+    await receiptPage.locator('[data-action=pick-equipment]').first().click();
+    await receiptPage.locator('[data-field=seed]').fill('123');
+    await receiptPage.locator('[data-action=prepare-equipment]').click();
+    await receiptPage.locator('[data-action=confirm-equipment]').check();
+    await receiptPage.locator('[data-action=execute-equipment]').click();
+    const terminal=mark==='unconfirmed'?'dispatched_unverified':'verified';
+    const panel=receiptPage.locator('.live-equipment-state-panel[data-state='+terminal+']');
+    await panel.waitFor();
+    const message=await panel.innerText();
+    check(locale+' '+mark+' no stale failure after inserted receipt',
+      await receiptPage.locator('.live-equipment-status-card [role=alert]').count()===0);
+    const assertion={
+      present:{'zh-CN':'重新打开「持有物品」','en-US':'Reopen Inventory','ja-JP':'「所持品」を開き直し'},
+      absent:{'zh-CN':'当前没有','en-US':'without a NEW ITEMS marker','ja-JP':'印はありません'},
+      unconfirmed:{'zh-CN':'未能确认','en-US':'marker could not be verified','ja-JP':'印を確認できませんでした'},
+    }[mark][locale];
+    check(locale+' '+mark+' localized New Items receipt',message.includes(assertion)
+      &&message.includes(({'zh-CN':'新道具','en-US':'NEW ITEMS','ja-JP':'新しいアイテム'})[locale]));
+    const markShot=join(output,'equipment-'+locale+'-new-item-'+mark+'.png');
+    await receiptPage.locator('.live-equipment-status-card').screenshot({path:markShot,animations:'disabled'});
+    report.screenshots.push(markShot);
+    const geometry=await panel.evaluate(el=>[el,el.closest('.live-equipment-add')].every(node=>node.scrollWidth<=node.clientWidth+2));
+    check(locale+' '+mark+' receipt fits',geometry);
+    await receiptPage.locator('[data-action=status-equipment]').click();
+    await receiptPage.waitForFunction(()=>!document.querySelector('[data-action=status-equipment]').disabled);
+    check(locale+' '+mark+' rereads without duplication', (await panel.innerText())===message &&
+      await receiptPage.evaluate(()=>window.__added===1&&window.__calls.filter(c=>c.method==='runtime.equipment_add_execute').length===1));
+    await receiptPage.close();
+  }
  }
  report.pass=true;
 }catch(error){report.error=error.stack||String(error);}

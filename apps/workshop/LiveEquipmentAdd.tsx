@@ -37,11 +37,26 @@ type BaseAddition = EquipmentAddition["equipment_add"];
 type Addition = BaseAddition & {
   comparison?:Comparison;
   enhanced_skill_unverified?: boolean;
+  new_item_mark?: "present" | "absent" | "unconfirmed";
   preview: (NonNullable<BaseAddition["preview"]> & EnhancedSkillFields & Pc3SetBonusPlusField & {
     enhanced_skill_bonus_kind?: EnhancedSkillBonusKind;
   }) | null;
 };
 type PendingAction = "prepare" | "execute" | "status" | "recover" | "cancel" | "seed_search" | null;
+
+function hasInsertedEquipment(addition: Addition): boolean {
+  return addition.state === "verified" || addition.enhanced_skill_unverified === true ||
+    (addition.state === "dispatched_unverified" && addition.new_item_mark === "unconfirmed");
+}
+
+function verifiedEquipmentText(mark: Addition["new_item_mark"]): string {
+  switch (mark) {
+    case "present": return "装备已加入背包并回读核对。重新打开「持有物品」，在「新道具」中查看。到神社存档后即可保存。";
+    case "absent": return "装备已加入背包，当前没有「新道具」标记。请在背包中按名称查找，无需重复添加。";
+    case "unconfirmed": return "装备已加入背包，但未能确认「新道具」标记。请在背包中按名称查找，不要重复添加。";
+    case undefined: return "装备已加入背包并回读核对。到神社存档后即可保存。";
+  }
+}
 
 const PENDING_LABEL: Record<Exclude<PendingAction, null>, string> = {
   prepare: "正在请求游戏生成预览…",
@@ -252,7 +267,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
       if(addition.error && !addition.enhanced_skill_unverified)setNotice(addition.error, "main");
       // A repeated read that changes nothing must still answer the click.
       else if((action==="status"||action==="recover")&&reply.equipment_add.state==="uncertain")setNotice("仍无法确认结果。请回到游戏菜单后再点“恢复核对”；如果游戏已重启或一直无法确认，请看背包里有没有这件装备，再点“放下此记录”。", "recovery");
-      if(action==="execute"&&(addition.state==="verified"||addition.enhanced_skill_unverified))callbacks.current.onAdded?.();
+      if(action==="execute"&&hasInsertedEquipment(addition))callbacks.current.onAdded?.();
     }catch(error){
       if(mounted.current&&current.current===id){
         setConfirmed(false);setResult(previous=>({...previous,operation_id:id,state:"uncertain",plan_digest:previous?.plan_digest??null,process_id:previous?.process_id??0,slot_index:previous?.slot_index??null,preview:previous?.preview??null,error:null}));
@@ -268,8 +283,14 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
             const addition: Addition = checked.equipment_add;
             observeEquipmentAddResult(addition);
             setResult(addition);
-            if (!addition.enhanced_skill_unverified) setNotice(addition.error||"已读取本次操作状态，未重新执行添加。", "recovery");
-            if(action==="execute"&&(addition.state==="verified"||addition.enhanced_skill_unverified))callbacks.current.onAdded?.();
+            if (action === "execute" && hasInsertedEquipment(addition)) {
+              // The same operation's receipt supersedes the lost reply.
+              // Keep its actual outcome visible without a second failure banner.
+              clearNotices();
+              callbacks.current.onAdded?.();
+            } else if (!addition.enhanced_skill_unverified) {
+              setNotice(addition.error || "已读取本次操作状态，未重新执行添加。", "recovery");
+            }
           }catch(statusError){
             if(mounted.current&&current.current===id){
               const raw = stripErrorPrefix(errorText(statusError)).trim();
@@ -342,7 +363,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
       <h2>实时添加装备</h2>
       <p>先由游戏按种子生成预览，确认后再加入背包。难度、进度和已习得信息由当前游戏角色决定。</p>
     </header>
-    <p className="equipment-notes">请先读档进入角色，操作时让游戏停在菜单。添加后到神社存档即可保存，无需关闭游戏。</p>
+    <p className="equipment-notes">请先读档进入角色，关闭「持有物品」和「装备」画面，停在游戏菜单再添加。添加后到神社存档即可保存。</p>
     {showStatusCard && (
       <section className="live-equipment-status-card" ref={statusCardRef} aria-live="polite">
         {pendingAction && (
@@ -380,9 +401,13 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
             </div>
           </>}
           {result.state==="uncertain"&&<p>结果尚未确认。请读取状态或恢复核对，程序不会再次执行添加。</p>}
-          {result.state==="verified"&&<Notice subject="equipment" tone="success" text="装备已加入背包并回读核对。到神社存档后即可保存。"/>}
+          {result.state==="verified"&&<Notice subject="equipment" tone="success" text={verifiedEquipmentText(result.new_item_mark)}/>}
           {result.enhanced_skill_unverified && <p>{localize("装备已加入背包，但强化武技未能回读确认。请在游戏中核对栏位")} {result.slot_index == null ? "—" : result.slot_index + 1}。</p>}
-          {result.state==="dispatched_unverified"&&!result.enhanced_skill_unverified&&<p>游戏已执行添加，未能逐项确认装备。请查看背包，勿重复添加。</p>}
+          {result.state==="dispatched_unverified"&&!result.enhanced_skill_unverified&&<p>
+            {result.new_item_mark==="unconfirmed"
+              ? localize("装备已加入背包，但未能确认「新道具」标记。请在背包中按名称查找，不要重复添加。")
+              : localize("游戏已执行添加，未能逐项确认装备。请查看背包，勿重复添加。")}
+          </p>}
           {result.state==="cancelled"&&<p>本次添加已取消。</p>}
           {result.state==="rejected_before_dispatch"&&<p>本次添加未执行。可重新选择装备或种子。</p>}
           {result.state==="rejected_before_insertion"&&<p>本次添加未执行写入，插入前校验未通过。已核对背包未变，可先查看本次添加状态后再重新准备。</p>}
