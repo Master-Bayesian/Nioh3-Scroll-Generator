@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod batch_history;
 mod broker;
 mod close_review;
 mod game_install;
@@ -468,6 +469,16 @@ async fn desktop_request(
                 .open_url(url, None::<&str>)
                 .map_err(|e| e.to_string())?;
             Ok(Value::Null)
+        }
+        "review:live-batch-history" => {
+            let page = value
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or("BATCH_HISTORY_PAGE")?;
+            let data = broker.data.clone();
+            tauri::async_runtime::spawn_blocking(move || batch_history::claims(&data, page))
+                .await
+                .map_err(|_| "BATCH_HISTORY_UNAVAILABLE".to_string())?
         }
         "review:backup-folder" | "review:save-folder" => {
             let path = if channel == "review:backup-folder" {

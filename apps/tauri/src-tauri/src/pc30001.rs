@@ -158,6 +158,7 @@ pub fn allowed(channel: &str, value: &Value) -> bool {
         | "review:reveal-exported-loadout"
         | "review:game-installation"
         | "review:visual-addon"
+        | "review:live-batch-history"
         | "review:backup-folder"
         | "review:save-folder"
         | "review:log"
@@ -318,6 +319,7 @@ mod tests {
             "review:preview",
             "review:visual-addon",
             "review:export-loadout",
+            "review:live-batch-history",
             "review:reveal-exported-loadout",
             "operations:install",
             "operations:live-add",

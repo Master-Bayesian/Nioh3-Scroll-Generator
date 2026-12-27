@@ -236,14 +236,17 @@ pub const REQUEST_SCHEMA: &str = "protected-request.schema.json";
 /// Response schema file name.
 pub const RESPONSE_SCHEMA: &str = "protected-response.schema.json";
 
-fn allow_scroll_dispatched_unverified(response: &mut Value) {
-    if let Some(states) =
-        response["definitions"]["LiveAddOperation"]["properties"]["state"]["enum"].as_array_mut()
-    {
-        if !states.iter().any(|entry| entry == "dispatched_unverified") {
-            states.push(json!("dispatched_unverified"));
-        }
-    }
+fn extend_live_receipts(response: &mut Value) -> Result<(), String> {
+    let states: Value = serde_json::from_str(include_str!(
+        "../../../packages/contracts/live-add-outcomes.json"
+    ))
+    .map_err(|error| error.to_string())?;
+    let definitions = &mut response["definitions"];
+    definitions["LiveAddOperation"]["properties"]["state"]["enum"] = states["operation"].clone();
+    definitions["LiveBatch"]["properties"]["item_states"] = json!({
+        "type":"array", "minItems":1, "maxItems":200, "items":{"enum":states["items"]}
+    });
+    Ok(())
 }
 
 fn extend_equipment_unlock(request: &mut Value, response: &mut Value) -> Result<(), String> {
@@ -1093,7 +1096,7 @@ impl Contract {
         }
         let mut schemas = [parse(&request_bytes)?, parse(&response_bytes)?];
         let [request, response] = &mut schemas;
-        allow_scroll_dispatched_unverified(response);
+        extend_live_receipts(response)?;
         extend_equipment_unlock(request, response)?;
         extend_player_editor(request, response)?;
         extend_skill_capacity(request, response)?;
@@ -1233,6 +1236,37 @@ fn pc3_contract_extensions_preserve_base_digest() -> Result<(), String> {
         Contract::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts"))?;
     assert_eq!(digest, base_contract.digest());
     assert!(base_contract.response_valid(&unverified_live_add));
+    let mut batch = json!({"protocol":1,"id":"batch","ok":true,"result":{"live_batch":{
+        "batch_id":"20000000-0000-4000-8000-000000000002", "plan_digest":"a".repeat(64),
+        "state":"partial","count":3,"verified_count":1,
+        "child_operation_ids":["20000000-0000-4000-8000-000000000001"],
+        "item_states":["verified","not_started","not_started"]
+    }}});
+    assert!(base_contract.response_valid(&batch) && c.response_valid(&batch));
+    for bad in [
+        json!(["executed"]),
+        json!([]),
+        json!(vec!["unresolved"; 201]),
+    ] {
+        batch["result"]["live_batch"]["item_states"] = bad;
+        assert!(!base_contract.response_valid(&batch) && !c.response_valid(&batch));
+    }
+    let mut child = json!({"protocol":1,"id":"child","ok":true,"result":{"live_add":{
+        "operation_id":"20000000-0000-4000-8000-000000000001","plan_digest":"b".repeat(64),
+        "state":"uncertain","can_dispatch":false,"can_cancel":false,"receipt":null
+    }}});
+    for state in [
+        "preparing_preview",
+        "preview_completed",
+        "rejected_after_preview",
+        "rejected_before_insertion",
+        "dispatched_unverified",
+    ] {
+        child["result"]["live_add"]["state"] = json!(state);
+        assert!(base_contract.response_valid(&child) && c.response_valid(&child));
+    }
+    child["result"]["live_add"]["state"] = json!("unknown");
+    assert!(!base_contract.response_valid(&child) && !c.response_valid(&child));
     let mut inventory = json!({
         "protocol": 1,
         "id": "r",

@@ -3,14 +3,17 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-fn allow_scroll_dispatched_unverified(response: &mut Value) {
-    if let Some(states) =
-        response["definitions"]["LiveAddOperation"]["properties"]["state"]["enum"].as_array_mut()
-    {
-        if !states.iter().any(|entry| entry == "dispatched_unverified") {
-            states.push(json!("dispatched_unverified"));
-        }
-    }
+fn extend_live_receipts(response: &mut Value) -> Result<(), String> {
+    let states: Value = serde_json::from_str(include_str!(
+        "../../../../packages/contracts/live-add-outcomes.json"
+    ))
+    .map_err(|error| error.to_string())?;
+    let definitions = &mut response["definitions"];
+    definitions["LiveAddOperation"]["properties"]["state"]["enum"] = states["operation"].clone();
+    definitions["LiveBatch"]["properties"]["item_states"] = json!({
+        "type":"array", "minItems":1, "maxItems":200, "items":{"enum":states["items"]}
+    });
+    Ok(())
 }
 
 fn extend_equipment_unlock(request: &mut Value, response: &mut Value) -> Result<(), String> {
@@ -707,7 +710,7 @@ pub(super) fn compile_schemas(
     let mut request = parse(request_bytes)?;
     let mut response = parse(response_bytes)?;
     if matches!(role, "save" | "runtime") {
-        allow_scroll_dispatched_unverified(&mut response);
+        extend_live_receipts(&mut response)?;
         extend_equipment_unlock(&mut request, &mut response)?;
         extend_player_editor(&mut request, &mut response)?;
         extend_skill_capacity(&mut request, &mut response)?;
@@ -1033,6 +1036,37 @@ fn pc3_protected_schemas_preserve_base_digest() -> Result<(), String> {
     let response = include_bytes!("../../../../packages/contracts/protected-response.schema.json");
     let legacy = compile_schemas("runtime", request, response, false)?;
     let installed = compile_schemas("runtime", request, response, true)?;
+    let mut batch = json!({"protocol":1,"id":"batch","ok":true,"result":{"live_batch":{
+        "batch_id":"20000000-0000-4000-8000-000000000002", "plan_digest":"a".repeat(64),
+        "state":"partial","count":3,"verified_count":1,
+        "child_operation_ids":["20000000-0000-4000-8000-000000000001"],
+        "item_states":["verified","not_started","not_started"]
+    }}});
+    assert!(legacy.response.is_valid(&batch) && installed.response.is_valid(&batch));
+    for bad in [
+        json!(["executed"]),
+        json!([]),
+        json!(vec!["unresolved"; 201]),
+    ] {
+        batch["result"]["live_batch"]["item_states"] = bad;
+        assert!(!legacy.response.is_valid(&batch) && !installed.response.is_valid(&batch));
+    }
+    let mut child = json!({"protocol":1,"id":"child","ok":true,"result":{"live_add":{
+        "operation_id":"20000000-0000-4000-8000-000000000001","plan_digest":"b".repeat(64),
+        "state":"uncertain","can_dispatch":false,"can_cancel":false,"receipt":null
+    }}});
+    for state in [
+        "preparing_preview",
+        "preview_completed",
+        "rejected_after_preview",
+        "rejected_before_insertion",
+        "dispatched_unverified",
+    ] {
+        child["result"]["live_add"]["state"] = json!(state);
+        assert!(legacy.response.is_valid(&child) && installed.response.is_valid(&child));
+    }
+    child["result"]["live_add"]["state"] = json!("unknown");
+    assert!(!legacy.response.is_valid(&child) && !installed.response.is_valid(&child));
     assert_eq!(installed.digest, legacy.digest);
     let mut challenge = json!({"protocol":1,"id":"challenge","method":"runtime.start_override","params":{"profile":{
         "seed":42,"revision":2,"enemy_keys":[],"terrain_value":null,"special_rule_keys":null,

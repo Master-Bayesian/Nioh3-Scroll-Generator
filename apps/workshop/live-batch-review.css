@@ -1,0 +1,91 @@
+.batch-reminder-banner,
+.batch-actions,
+.batch-counts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.batch-reminder-banner {
+  justify-content: space-between;
+  padding: 6px 12px;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, #c48a32 12%, transparent);
+  font-size: 0.8125rem;
+}
+.batch-review-dialog {
+  padding: 18px;
+  max-height: calc(100dvh - 150px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.batch-review {
+  min-width: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.batch-review p,
+.batch-review h3 {
+  margin: 0;
+}
+.batch-review > button {
+  align-self: flex-start;
+}
+.batch-review button {
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-block: 5px;
+}
+.batch-summary {
+  display: grid;
+  gap: 8px;
+  border-block: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  padding-block: 10px;
+}
+.batch-summary summary {
+  cursor: pointer;
+}
+.batch-counts span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 0.875rem;
+}
+.batch-counts strong {
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+}
+.batch-summary ol {
+  max-height: 32dvh;
+  overflow: auto;
+  margin-block: 6px 0;
+  padding-inline-start: 3em;
+}
+.batch-summary li {
+  padding: 2px 4px;
+}
+.batch-summary [data-result="unresolved"] {
+  font-weight: 700;
+}
+.batch-history {
+  display: grid;
+  gap: 6px;
+  max-height: 44dvh;
+  overflow: auto;
+  padding: 3px;
+}
+.batch-history button[data-claim] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  justify-content: space-between;
+}
+.batch-review code {
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}

@@ -13747,6 +13747,82 @@
     "游戏进程编号": [
       "Game process ID",
       "ゲームプロセス ID"
+    ],
+    "已核实添加": [
+      "Verified",
+      "追加を確認"
+    ],
+    "已中止，未写入": [
+      "Stopped before insertion",
+      "書き込み前に中止"
+    ],
+    "未开始": [
+      "Not started",
+      "未開始"
+    ],
+    "待核对": [
+      "Unconfirmed",
+      "未確認"
+    ],
+    "上次实时添加的结果还没有确认。": [
+      "The last in-game addition still needs to be checked.",
+      "前回のリアルタイム追加の結果は未確認です。"
+    ],
+    "无法读取上次实时添加的本地记录。": [
+      "The local reminder for the last in-game addition is unreadable.",
+      "前回のリアルタイム追加のローカル記録を読み取れません。"
+    ],
+    "请先在游戏背包中核对待确认的绘卷，不要重复添加。": [
+      "Check the unconfirmed scrolls in your inventory before adding anything again.",
+      "重複して追加しないよう、未確認の絵巻をゲーム内の所持品で確認してください。"
+    ],
+    "绘卷已加入游戏背包。请在游戏里正常存档。": [
+      "The scrolls are in your inventory. Save normally in the game.",
+      "絵巻を所持品に追加しました。ゲーム内で通常どおりセーブしてください。"
+    ],
+    "逐张查看添加结果": [
+      "View each scroll in order",
+      "絵巻ごとの結果を表示"
+    ],
+    "仅勾选未开始的绘卷": [
+      "Select only scrolls that were not started",
+      "未開始の絵巻だけを選択"
+    ],
+    "无法更新本地记录。请重新读取添加状态。": [
+      "Could not update the local reminder. Check the addition status again.",
+      "ローカル記録を更新できませんでした。追加状況を再度確認してください。"
+    ],
+    "无法读取本地批次记录。": [
+      "Could not read local batch history.",
+      "ローカルの一括追加履歴を読み取れません。"
+    ],
+    "无法读取上次实时添加的本地记录。请选择批次查看，程序不会再次添加。": [
+      "The local reminder is unreadable. Select a batch to view it. Nothing will be added again.",
+      "ローカル記録を読み取れません。確認する一括追加を選んでください。再追加は行われません。"
+    ],
+    "取消未执行的计划": [
+      "Cancel the unstarted plan",
+      "未実行の計画を取り消す"
+    ],
+    "本地批次记录": [
+      "Local batch history",
+      "ローカルの一括追加履歴"
+    ],
+    "此配置下没有可供查询的批次。请先检查游戏背包。": [
+      "No batches were found in this profile. Check your inventory in the game first.",
+      "このプロファイルに履歴はありません。先にゲーム内の所持品を確認してください。"
+    ],
+    "请先在游戏背包里确认上次的绘卷。放下记录只会关闭本地提醒，不会撤销或重新执行添加。": [
+      "Check the previous scrolls in your inventory first. Dismissing this reminder will neither undo nor repeat the addition.",
+      "先にゲーム内の所持品を確認してください。記録を閉じても、追加の取り消しや再実行は行われません。"
+    ],
+    "实时添加记录": [
+      "In-game addition history",
+      "リアルタイム追加履歴"
+    ],
+    "无法保存添加记录，本次没有执行添加。请检查本地存储后重试。": [
+      "The addition was stopped before dispatch because its record could not be saved. Check local storage and try again.",
+      "記録を保存できなかったため、追加は実行していません。ローカルストレージを確認してから再度お試しください。"
     ]
   },
   "game": {

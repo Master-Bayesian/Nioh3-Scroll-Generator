@@ -1,0 +1,10 @@
+[
+  {"name":"write-before-retain","overrides":{"Persist":false},"expected":"Invariant DurableBeforeDispatch is violated"},
+  {"name":"replay-on-open","overrides":{"Passive":false},"expected":"Invariant NeverReplay is violated"},
+  {"name":"retry-unknown","overrides":{"PreserveHoles":false},"expected":"Invariant ExactAccounting is violated"},
+  {"name":"label-all-attempted","overrides":{"KeepSuffix":false},"expected":"Invariant ExactAccounting is violated"},
+  {"name":"guess-from-history","overrides":{"MatchOwner":false},"expected":"Invariant RequireIdentity is violated"},
+  {"name":"select-everything","overrides":{"OnlyUntouched":false},"expected":"Invariant RetrySelection is violated"},
+  {"name":"forget-unresolved","overrides":{"KeepReminder":false},"expected":"Invariant KeepPending is violated"},
+  {"name":"accept-after-close","overrides":{"VisibleOnly":false},"expected":"Invariant ClosedRetains is violated"}
+]

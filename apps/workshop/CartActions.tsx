@@ -6,6 +6,8 @@ import {collectionKey} from "./collections";
 import { Notice } from "./Notice";
 import { errorText, isStaleSnapshotError } from "./public-errors";
 import { PreparedLiveBatchOwner } from "./prepared-live-batch";
+import { decodeMarker, readMarker, retainBatch, retireMarker } from "./live-batch-receipt";
+import { useBatchReview } from "./LiveBatchReview";
 import React, { useState, useSyncExternalStore, useEffect, useRef } from "react";
 import {
   saveSession,
@@ -232,12 +234,18 @@ export function DesktopCartActions({
   mode,
   query,
   onAdded,
+  onReviewed,
+  onSelectRemaining,
+  available,
   autoPrepare = false,
 }: {
   samples: Sample[];
   mode: string;
   query: Query;
   onAdded?: (keys: string[]) => void;
+  onReviewed?: (keys: string[]) => void;
+  onSelectRemaining?: (keys: string[]) => void;
+  available?: string[];
   autoPrepare?: boolean;
 }) {
   const runtime = useSyncExternalStore(
@@ -248,21 +256,20 @@ export function DesktopCartActions({
     saveSession!.subscribe,
     saveSession!.getSnapshot,
   );
-  const [busy, setBusy] = useState(false),
+  const [working, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [titleConfirmed, setTitleConfirmed] = useState(false);
+  const review = useBatchReview({onAdded,onReviewed,onSelectRemaining,available}, working);
+  const busy = working || review.busy;
+  const uncertain = mode === "live" ? review.pending : review.blocked;
   const [plan, setPlan] = useState<{
     signature: string;
     savePlan?: string;
     batch?: LiveBatch;
     count: number;
   } | null>(null);
-  const [uncertain, setUncertain] = useState(
-    () => !!localStorage.getItem("nioh3-review-live-batch"),
-  );
   const [refreshFailed, setRefreshFailed] = useState(false);
   useEffect(() => { if (state.inventory) setRefreshFailed(false); }, [state.inventory]);
-  const [inspectFailed, setInspectFailed] = useState(false);
   const [blockedOperationId, setBlockedOperationId] = useState<string | null>(null);
   const preparedOwner = useRef<PreparedLiveBatchOwner | null>(null);
   if (!preparedOwner.current) {
@@ -276,11 +283,9 @@ export function DesktopCartActions({
       if (!result || !("live_batch" in result)) throw Error("LIVE_BATCH_CANCEL_RECEIPT_REQUIRED");
       return result.live_batch;
     }, batch => {
-      const marker = JSON.parse(localStorage.getItem("nioh3-review-live-batch") || "null");
-      if (marker?.batch_id === batch.batch_id && marker?.plan_digest === batch.plan_digest) {
-        localStorage.removeItem("nioh3-review-live-batch");
-        window.dispatchEvent(new Event("nioh3-live-batch-cancelled"));
-      }
+      const marker = decodeMarker(readMarker());
+      if (marker.kind === "owned" && marker.ref.batch_id === batch.batch_id &&
+          marker.ref.plan_digest === batch.plan_digest) retireMarker(marker);
     });
   }
   useEffect(() => () => {
@@ -291,14 +296,6 @@ export function DesktopCartActions({
       // Keep the matching recovery marker when cancellation cannot be confirmed.
       void window.review.log(`Prepared live batch cleanup: ${String(error)}`).catch(() => {});
     });
-  }, []);
-  useEffect(() => {
-    // A newly opened view may overlap the previous view's cancellation response.
-    const cancelled = () => {
-      if (!localStorage.getItem("nioh3-review-live-batch")) setUncertain(false);
-    };
-    window.addEventListener("nioh3-live-batch-cancelled", cancelled);
-    return () => window.removeEventListener("nioh3-live-batch-cancelled", cancelled);
   }, []);
   const references = samples.map((s) => s.backend?.referenceId || "");
   const signatureFor = (snapshotId: string | undefined) =>
@@ -333,7 +330,8 @@ export function DesktopCartActions({
       void withdrawCart().catch(error => setMessage(errorText(error)));
     }
   }, [signature, plan, busy, state.busy, state.plan, state.planOwner, state.pendingDiscard]);
-  const initialPreparation = useRef(false);
+  // Settling an older operation is not consent to start a new preview.
+  const initialPreparation = useRef(uncertain);
   useEffect(() => {
     if (!autoPrepare || initialPreparation.current || !state.inventory || state.busy || busy || uncertain || state.plan)
       return;
@@ -345,7 +343,8 @@ export function DesktopCartActions({
     setBusy(true);
     setMessage("");
     try {
-      if (uncertain) throw Error("请先核对上次添加结果。");
+      if (uncertain || (mode === "live" && readMarker() !== null)) throw Error("请先核对上次添加结果。");
+      review.clear();
       if (state.plan && (state.planOwner !== "cart" || saveOwner.current?.id !== state.plan.plan_id))
         throw Error("REVIEWED_PLAN_REQUIRED");
       setTitleConfirmed(false);
@@ -457,16 +456,13 @@ export function DesktopCartActions({
           params: { operation_id: blockedOperationId },
         }),
       );
-      if (!recovered || !("live_add" in recovered)) {
+      if (!recovered || !("live_add" in recovered) || recovered.live_add.operation_id !== blockedOperationId) {
         throw Error("未取得未确认操作的核对结果。");
       }
-      const nextState = recovered.live_add.state as
-        | typeof recovered.live_add.state
-        | "dispatched_unverified";
-      if (nextState !== "uncertain") {
+      const nextState: string = recovered.live_add.state;
+      if (["verified","cancelled","rejected_before_dispatch","rejected_before_insertion",
+        "rejected_after_preview","dispatched_unverified"].includes(nextState)) {
         setBlockedOperationId(null);
-        setUncertain(false);
-        setInspectFailed(false);
         if (nextState === "dispatched_unverified") {
           setMessage("游戏已确认接收过上次那张绘卷，但核对前背包或游戏进程已经变化。请先在游戏背包里确认那张绘卷在不在，再点“核对添加”避免重复。");
         } else if (nextState === "verified") {
@@ -501,18 +497,10 @@ export function DesktopCartActions({
           catch { setRefreshFailed(true); }
         }
       } else if (plan.batch) {
+        const marker = retainBatch(plan.batch, samples.map(collectionKey));
         preparedOwner.current!.beginExecution(plan.batch.batch_id);
-        // From here the outcome must be confirmed from receipts before another
-        // addition, even if this view closes mid-way.
-        localStorage.setItem(
-          "nioh3-review-live-batch",
-          JSON.stringify({
-            batch_id: plan.batch.batch_id,
-            plan_digest: plan.batch.plan_digest,
-            keys: samples.map(collectionKey),
-          }),
-        );
-        setUncertain(true);
+        setMessage("");
+        setPlan(null);
         const result = await runtimeObserver!.run(() =>
           window.operations.execute({
             method: "runtime.live_batch_execute",
@@ -522,114 +510,17 @@ export function DesktopCartActions({
             },
           }),
         );
-        if (
-          !result ||
-          !("live_batch" in result) ||
-          result.live_batch.batch_id !== plan.batch.batch_id
-        )
-          throw Error("添加回执不匹配。");
-        setPlan(result.live_batch.state === "complete" ? null : { ...plan, batch: result.live_batch });
-        setUncertain(result.live_batch.state === "uncertain");
-        onAdded?.(samples.slice(0, result.live_batch.verified_count).map(collectionKey));
-        if (result.live_batch.state !== "uncertain")
-          localStorage.removeItem("nioh3-review-live-batch");
-        setMessage(
-          `已验证添加 ${result.live_batch.verified_count} / ${result.live_batch.count} 张。${result.live_batch.state === "complete" ? "游戏背包里已经能看到；之后在游戏里正常存档（例如在神社休息），它才会写进存档文件。" : "其余操作尚未全部确认，请先核对结果，不要重复添加。"}`,
-        );
+        if (!result || !("live_batch" in result)) throw Error("添加回执不匹配。");
+        review.accept(result.live_batch, marker);
       }
     } catch (error) {
-      setMessage(String(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function inspect() {
-    const ref = JSON.parse(
-      localStorage.getItem("nioh3-review-live-batch") || "null",
-    );
-    if (!ref) {
-      // Nothing is waiting: that is an answer, not a failure.
-      setUncertain(false);
-      setMessage("没有待核对的实时添加。");
-      return;
-    }
-    setBusy(true);
-    try {
-      await runtimeObserver!.recover();
-      const result = await runtimeObserver!.run(() =>
-        window.operations.execute({
-          method: "runtime.live_batch_status",
-          params: { batch_id: ref.batch_id },
-        }),
-      );
-      if (!result || !("live_batch" in result)) throw Error("未取得添加回执。");
-      let batch = result.live_batch;
-      for (const operationId of batch.child_operation_ids) {
-        const child = await runtimeObserver!.run(() =>
-          window.operations.execute({
-            method: "runtime.live_add_status",
-            params: { operation_id: operationId },
-          }),
-        );
-        if (
-          child &&
-          "live_add" in child &&
-          child.live_add.state === "uncertain"
-        )
-          await runtimeObserver!.run(() =>
-            window.operations.execute({
-              method: "runtime.live_add_recover",
-              params: { operation_id: operationId },
-            }),
-          );
-      }
-      const refreshed = await runtimeObserver!.run(() =>
-        window.operations.execute({
-          method: "runtime.live_batch_status",
-          params: { batch_id: ref.batch_id },
-        }),
-      );
-      if (!refreshed || !("live_batch" in refreshed))
-        throw Error("未取得核对后的添加回执。");
-      batch = refreshed.live_batch;
-      if(Array.isArray(ref.keys))onAdded?.(ref.keys.slice(0,batch.verified_count));
-      if (batch.state === "prepared") {
-        await runtimeObserver!.run(() =>
-          window.operations.execute({
-            method: "runtime.live_batch_cancel",
-            params: { batch_id: batch.batch_id },
-          }),
-        );
-        setMessage("上次计划尚未执行，已取消，可以重新核对添加。");
-      } else if (batch.state === "partial") {
-        setMessage(
-          `已验证添加 ${batch.verified_count} / ${batch.count} 张；其余操作中游戏已执行添加，但核对期间背包或游戏进程发生了变化。请先在游戏背包里查看是否已经收到对应绘卷，避免重复添加。`,
-        );
-      } else {
-        setMessage(
-          `已验证添加 ${batch.verified_count} / ${batch.count} 张；${batch.state === "complete" ? "已完成" : batch.state === "cancelled" ? "已取消" : "请核对剩余操作，避免重复添加"}`,
-        );
-      }
-      setBlockedOperationId(null);
-      setUncertain(batch.state === "uncertain");
-      // A check that still cannot settle offers the same way out as a failed one.
-      setInspectFailed(batch.state === "uncertain");
-      if (batch.state !== "uncertain") {
-        localStorage.removeItem("nioh3-review-live-batch");
-        setPlan(null);
-      }
-    } catch (error) {
-      // Only an unsettled marker keeps new additions closed; a check that found
-      // nothing to settle must not lock the view until it is reopened.
-      setUncertain(!!localStorage.getItem("nioh3-review-live-batch"));
-      setInspectFailed(true);
       setMessage(String(error));
     } finally {
       setBusy(false);
     }
   }
   return (
-    <section className="cart-execution">
+    <section className="cart-execution" ref={review.connect}>
       <SavePicker />
       {busy && runtime.job?.kind === "runtime.live_batch_execute" && (
         <div>
@@ -658,7 +549,7 @@ export function DesktopCartActions({
       )}
       <p>
         本次选择 {samples.length} 张 · 推荐等级 {query.recommended} · 转手次数{" "}
-        {query.transfers}
+        {query.transfers === -1 ? "保留原值" : query.transfers}
       </p>
       {mode === "save" && (
         <p className="temporary-warning">
@@ -675,11 +566,7 @@ export function DesktopCartActions({
           正在核对，需要等游戏响应，最多十几秒…
         </p>
       )}
-      {uncertain && (
-        <p className="cart-hint">
-          上次实时添加的结果还没有确认。请先点“核对上次实时添加”，确认后才能继续添加，避免重复。
-        </p>
-      )}
+      {review.content}
       <button
         disabled={busy || !samples.length || !state.inventory || uncertain || state.busy ||
           !!state.pendingDiscard || (!!state.plan && state.plan.plan_id !== plan?.savePlan)}
@@ -687,34 +574,10 @@ export function DesktopCartActions({
       >
         核对添加
       </button>
-      {uncertain && (
-        <button disabled={busy} onClick={() => void inspect()}>
-          核对上次实时添加
-        </button>
-      )}
       {blockedOperationId && !uncertain && (
         <button disabled={busy} onClick={() => void recoverBlockedOperation()}>
           核对未确认操作
         </button>
-      )}
-      {uncertain && inspectFailed && !busy && (
-        <div className="cart-forget">
-          <p>
-            如果游戏已经重启过，上次的结果可能无法再核对。可以先在游戏背包里看那张绘卷在不在，再决定是否继续。
-          </p>
-          <button
-            onClick={() => {
-              // The durable record stays in the backend for later recovery;
-              // only this view's reminder is dropped, at the player's request.
-              localStorage.removeItem("nioh3-review-live-batch");
-              setUncertain(false);
-              setInspectFailed(false);
-              setMessage("已不再提醒上次的实时添加。继续添加前，请先在游戏背包里确认上次那张是否已经加进去，避免重复。");
-            }}
-          >
-            不再核对，继续添加
-          </button>
-        </div>
       )}
       {plan && (
         <div className="prepared-cart">

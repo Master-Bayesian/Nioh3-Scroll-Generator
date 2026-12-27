@@ -71,6 +71,7 @@ import {
   updateTelemetryEnabled,
 } from "./telemetry";
 import { DesktopCartActions, SavePicker } from "./CartActions";
+import { BatchReminderBanner, BatchReviewDialog } from "./LiveBatchReview";
 import { FeedbackSaved, Notice } from "./Notice";
 import { startupProblems, unsupportedExecutable, errorText, publicError, type ErrorNameContext } from "./public-errors";
 import {
@@ -765,6 +766,15 @@ function App() {
     setCartSelected((old) => old.filter((key) => !keys.includes(key)));
   }
   const cartKey = collectionKey;
+  const [reviewedKeys,setReviewedKeys] = useState<string[]>([]);
+  function recordReviewed(keys:string[]) {
+    setReviewedKeys(old=>[...new Set([...old,...keys])]);
+    setCartSelected(old=>old.filter(key=>!keys.includes(key)));
+  }
+  function remaining(keys:string[]) {
+    setCartSelected(cart.map(cartKey).filter(key=>keys.includes(key)));
+    open("购物车");
+  }
 
   const [matchedCount, setMatchedCount] = useState(0);
   const [popupPosition, setPopupPosition] = useState({ top: 64, right: 16 });
@@ -1763,6 +1773,7 @@ function App() {
         )}
       </header>
       <div className="shell-banners">
+        {desktop && <BatchReminderBanner open={()=>open("实时添加记录")}/>}
         {desktop && page !== "editor" && !pc30001Problem && <RetainedReview onReturn={() => setPage("editor")} />}
         {legacyProfileHint && <Notice tone="warning" text={localize("本次更新以独立配置启动，未加载设置中的数据目录。若要使用原来的数据，请退出后按平时的方式打开工作室。")} />}
         {startup.resource && <Notice tone="error" text={startup.resource} />}
@@ -3003,7 +3014,7 @@ function App() {
                   className="compare-button"
                   disabled={!cart.length}
                   onClick={() => {
-                    setCartSelected(cart.filter(s=>!addedKeys.includes(cartKey(s))).map(cartKey));
+                    setCartSelected(cart.filter(s=>!addedKeys.includes(cartKey(s)) && !reviewedKeys.includes(cartKey(s))).map(cartKey));
                     open("购物车");
                   }}
                 >
@@ -3418,6 +3429,9 @@ function App() {
               </section>
             ))}
           </div>
+        ) : modal === "实时添加记录" ? (
+          <BatchReviewDialog onAdded={recordAdded} onReviewed={recordReviewed}
+            available={cart.map(cartKey)} onSelectRemaining={remaining}/>
         ) : modal === "添加当前绘卷" && directAdd ? (
           <div className="current-add-review">
             <p className="current-add-summary">
@@ -3431,6 +3445,7 @@ function App() {
                 mode={directAdd.mode}
                 query={directAdd.query}
                 onAdded={recordAdded}
+                onReviewed={recordReviewed}
                 autoPrepare
               />
             ) : <p>此界面预览暂不执行游戏或存档写入。</p>}
@@ -3478,6 +3493,9 @@ function App() {
                 mode={installMode}
                 query={q}
                 onAdded={recordAdded}
+                onReviewed={recordReviewed}
+                available={cart.map(cartKey)}
+                onSelectRemaining={remaining}
               />
             ) : (
               <button

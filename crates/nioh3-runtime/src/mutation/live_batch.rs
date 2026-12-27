@@ -20,6 +20,103 @@ fn rejected(detail: &str) -> RuntimeError {
     }
 }
 
+/// UI accounting is independent of the transport's terminal state. A durable
+/// claim with no final receipt is not proof that an absent child never ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BatchItem {
+    Verified,
+    Rejected,
+    NotStarted,
+    Unresolved,
+}
+
+impl BatchItem {
+    fn observed(state: OperationState) -> Self {
+        match state {
+            OperationState::Verified => Self::Verified,
+            OperationState::Cancelled
+            | OperationState::RejectedBeforeDispatch
+            | OperationState::RejectedBeforeInsertion
+            | OperationState::RejectedAfterPreview => Self::Rejected,
+            OperationState::Uncertain
+            | OperationState::Prepared
+            | OperationState::PreparingPreview
+            | OperationState::PreviewCompleted
+            | OperationState::DispatchedUnverified => Self::Unresolved,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Verified => "verified",
+            Self::Rejected => "rejected",
+            Self::NotStarted => "not_started",
+            Self::Unresolved => "unresolved",
+        }
+    }
+}
+
+fn account_items(
+    requested: usize,
+    children: &[OperationSnapshot],
+    claimed: bool,
+    receipt: &Value,
+    batch_id: &str,
+) -> Result<Vec<BatchItem>, RuntimeError> {
+    let invalid = || rejected("Inconsistent batch evidence");
+    if !(1..=200).contains(&requested)
+        || children.len() > requested
+        || (!claimed && !children.is_empty())
+    {
+        return Err(invalid());
+    }
+    let mut items = Vec::with_capacity(requested);
+    let mut ids = std::collections::HashSet::new();
+    for child in children {
+        // Execution stops at the first unverified child. Never shift a suffix
+        // onto another requested index after corruption or incomplete reads.
+        if !ids.insert(&child.operation_id)
+            || items
+                .last()
+                .is_some_and(|item| *item != BatchItem::Verified)
+        {
+            return Err(invalid());
+        }
+        items.push(BatchItem::observed(child.state));
+    }
+    let finished = !receipt.is_null();
+    if finished {
+        let records = receipt["results"].as_array().ok_or_else(invalid)?;
+        let coherent = match receipt["state"].as_str() {
+            Some("cancelled") => children.is_empty(),
+            Some("complete") => {
+                children.len() == requested && items.iter().all(|item| *item == BatchItem::Verified)
+            }
+            Some("partial") => true,
+            _ => false,
+        };
+        if !claimed
+            || receipt["batch_id"] != batch_id
+            || !coherent
+            || records.len() != children.len()
+            || records
+                .iter()
+                .zip(children)
+                .any(|(row, child)| row["operation_id"] != child.operation_id)
+        {
+            return Err(invalid());
+        }
+    }
+    let stopped = items.last() == Some(&BatchItem::Rejected);
+    let suffix = if !claimed || finished || stopped {
+        BatchItem::NotStarted
+    } else {
+        BatchItem::Unresolved
+    };
+    items.resize(requested, suffix);
+    Ok(items)
+}
+
 /// `live_add_batch.LiveAddBatch`, expressed over the shared application.
 pub struct LiveAddBatch;
 
@@ -300,13 +397,24 @@ impl LiveAddBatch {
             .get("plan")
             .cloned()
             .ok_or_else(|| rejected("Batch review digest differs"))?;
+        if plan["batch_id"] != batch_id
+            || stored["digest"] != sha256_hex(&canonical_json(&plan).into_bytes())
+        {
+            return Err(rejected("Batch review digest differs"));
+        }
         let mut children: Vec<OperationSnapshot> = Vec::new();
         let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(&directory)
             .map_err(|error| RuntimeError::Io {
                 path: directory.display().to_string(),
                 detail: error.to_string(),
             })?
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .map(|entry| entry.map(|value| value.path()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| RuntimeError::Io {
+                path: directory.display().to_string(),
+                detail: error.to_string(),
+            })?
+            .into_iter()
             .filter(|path| {
                 path.file_name()
                     .and_then(|name| name.to_str())
@@ -314,26 +422,48 @@ impl LiveAddBatch {
             })
             .collect();
         paths.sort();
-        for path in paths {
+        for (index, path) in paths.into_iter().enumerate() {
+            if path != directory.join(format!("child-{index:03}.json")) {
+                return Err(rejected("Missing or unordered batch child"));
+            }
             let child = read_json(&path)?;
             let operation_id = child
                 .get("operation_id")
                 .and_then(Value::as_str)
                 .ok_or_else(|| rejected("Batch review digest differs"))?;
-            children.push(operations.snapshot(operation_id)?);
+            let snapshot = operations.snapshot(operation_id)?;
+            if let Some(digest) = child.get("plan_digest") {
+                if digest != &snapshot.plan_digest {
+                    return Err(rejected("Batch child digest differs"));
+                }
+            }
+            children.push(snapshot);
         }
         let receipt_path = directory.join("receipt.json");
-        let receipt = if receipt_path.is_file() {
+        let receipt = if receipt_path
+            .try_exists()
+            .map_err(|error| RuntimeError::Io {
+                path: receipt_path.display().to_string(),
+                detail: error.to_string(),
+            })? {
             read_json(&receipt_path)?
         } else {
             Value::Null
         };
-        let claimed = directory.join("claim.json").is_file();
+        let claim_path = directory.join("claim.json");
+        let claimed = claim_path.try_exists().map_err(|error| RuntimeError::Io {
+            path: claim_path.display().to_string(),
+            detail: error.to_string(),
+        })?;
+        if claimed && read_json(&claim_path)?["digest"] != stored["digest"] {
+            return Err(rejected("Batch claim digest differs"));
+        }
         let requested = plan
             .get("candidates")
             .and_then(Value::as_array)
             .map(Vec::len)
             .ok_or_else(|| rejected("Batch review digest differs"))?;
+        let items = account_items(requested, &children, claimed, &receipt, batch_id)?;
         let mut state = receipt
             .get("state")
             .and_then(Value::as_str)
@@ -364,10 +494,106 @@ impl LiveAddBatch {
             "state": state,
             "claimed": claimed,
             "requested_count": requested,
+            "item_states": items.iter().map(|item| item.as_str()).collect::<Vec<_>>(),
             "children": children
                 .iter()
                 .map(OperationSnapshot::to_json)
                 .collect::<Vec<_>>(),
         }))
+    }
+}
+
+#[cfg(test)]
+mod accounting {
+    use super::*;
+
+    fn child(id: usize, state: OperationState) -> OperationSnapshot {
+        OperationSnapshot {
+            operation_id: format!("20000000-0000-4000-8000-{id:012}"),
+            plan_digest: "a".repeat(64),
+            state,
+            can_dispatch: false,
+            can_cancel: false,
+            receipt: None,
+        }
+    }
+
+    #[test]
+    fn cancellation_never_converts_a_suffix_to_dispatch() -> Result<(), RuntimeError> {
+        for size in [1, 3, 200] {
+            for completed in 0..=size {
+                let children = (0..completed)
+                    .map(|i| child(i, OperationState::Verified))
+                    .collect::<Vec<_>>();
+                let receipt = json!({
+                    "state": if completed == size {"complete"} else {"partial"},
+                    "batch_id": "test",
+                    "results": children.iter().map(OperationSnapshot::to_json).collect::<Vec<_>>(),
+                });
+                let items = account_items(size, &children, true, &receipt, "test")?;
+                assert_eq!(items.len(), size);
+                assert!(items[..completed]
+                    .iter()
+                    .all(|item| *item == BatchItem::Verified));
+                assert!(items[completed..]
+                    .iter()
+                    .all(|item| *item == BatchItem::NotStarted));
+                let interrupted = account_items(size, &children, true, &Value::Null, "test")?;
+                assert!(interrupted[completed..]
+                    .iter()
+                    .all(|item| *item == BatchItem::Unresolved));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_proven_refusals_stop_the_batch_before_the_next_child() -> Result<(), RuntimeError> {
+        use BatchItem::{NotStarted, Rejected, Unresolved, Verified};
+        for state in [
+            OperationState::RejectedBeforeDispatch,
+            OperationState::RejectedBeforeInsertion,
+            OperationState::RejectedAfterPreview,
+            OperationState::Cancelled,
+        ] {
+            let children = [child(0, OperationState::Verified), child(1, state)];
+            assert_eq!(
+                account_items(3, &children, true, &Value::Null, "test")?,
+                [Verified, Rejected, NotStarted]
+            );
+        }
+        for state in [
+            OperationState::Prepared,
+            OperationState::Uncertain,
+            OperationState::PreparingPreview,
+            OperationState::PreviewCompleted,
+            OperationState::DispatchedUnverified,
+        ] {
+            let pending = [child(0, state)];
+            assert_eq!(
+                account_items(2, &pending, true, &Value::Null, "test")?,
+                [Unresolved, Unresolved]
+            );
+            let receipt =
+                json!({"state":"partial","batch_id":"test","results":[pending[0].to_json()]});
+            assert_eq!(
+                account_items(2, &pending, true, &receipt, "test")?,
+                [Unresolved, NotStarted]
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn inconsistent_evidence_never_enables_a_retry() {
+        let v = child(0, OperationState::Verified);
+        let pending = child(1, OperationState::Uncertain);
+        assert!(account_items(3, &[v.clone(), v.clone()], true, &Value::Null, "test").is_err());
+        assert!(account_items(3, &[pending, v.clone()], true, &Value::Null, "test").is_err());
+        let receipt = json!({"state":"partial","batch_id":"test","results":[]});
+        assert!(account_items(3, &[v], true, &receipt, "test").is_err());
+        assert!(account_items(3, &[], false, &receipt, "test").is_err());
+        assert!(account_items(3, &[], true, &receipt, "another").is_err());
+        assert!(account_items(201, &[], true, &receipt, "test").is_err());
     }
 }

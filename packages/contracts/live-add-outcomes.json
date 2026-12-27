@@ -1,0 +1,20 @@
+{
+  "operation": [
+    "prepared",
+    "preparing_preview",
+    "preview_completed",
+    "cancelled",
+    "uncertain",
+    "verified",
+    "rejected_before_dispatch",
+    "rejected_before_insertion",
+    "dispatched_unverified",
+    "rejected_after_preview"
+  ],
+  "items": [
+    "verified",
+    "rejected",
+    "not_started",
+    "unresolved"
+  ]
+}

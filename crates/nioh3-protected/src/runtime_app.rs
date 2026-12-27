@@ -3283,6 +3283,7 @@ mod imp {
                     "state": value.get("state").cloned().unwrap_or(Value::Null),
                     "count": value.get("requested_count").cloned().unwrap_or(Value::Null),
                     "verified_count": verified,
+                    "item_states": value["item_states"].clone(),
                     "child_operation_ids": children
                         .iter()
                         .map(|child| child["operation_id"].clone())
@@ -4922,6 +4923,10 @@ mod receipt_control_tests {
         let restarted = fixture.invoke("live_batch_status", params);
         assert_eq!(restarted["result"]["live_batch"]["state"], "cancelled");
         assert_eq!(
+            restarted["result"]["live_batch"]["item_states"],
+            json!(["not_started"])
+        );
+        assert_eq!(
             fixture
                 .operations
                 .snapshot(OPERATION)
@@ -4957,6 +4962,10 @@ mod receipt_control_tests {
         let status = fixture.invoke("live_batch_status", params.clone());
         assert_eq!(status["state"], "completed", "{status}");
         assert_eq!(status["result"]["live_batch"]["state"], "uncertain");
+        assert_eq!(
+            status["result"]["live_batch"]["item_states"],
+            json!(["unresolved"])
+        );
         let cancelled = fixture.invoke("live_batch_cancel", params);
         assert_eq!(cancelled["state"], "failed", "{cancelled}");
         assert_eq!(std::fs::read(directory.join("claim.json")).unwrap(), claim);
