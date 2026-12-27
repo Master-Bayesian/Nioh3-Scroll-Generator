@@ -76,6 +76,9 @@ impl HostError {
         if let nioh3_save::SaveReadError::ShuraJadeGain(gain) = error {
             return Self::coded(gain.code(), gain.to_string());
         }
+        if let nioh3_save::SaveReadError::BackupRequired = error {
+            return Self::coded("SAVE_BACKUP_REQUIRED", error.to_string());
+        }
         if let nioh3_save::SaveReadError::ActiveReference = error {
             return Self::coded("SAVE_ACTIVE_REFERENCE", error.to_string());
         }

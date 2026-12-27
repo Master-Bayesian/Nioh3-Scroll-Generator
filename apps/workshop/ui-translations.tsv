@@ -3316,3 +3316,11 @@ ReShade 已禁用插件。请检查 DisabledAddons，启用 RenoDX 后重新检�
 绘卷 ID {seed} 的挑战已就绪。进入对应绘卷即可触发。停止后退出任务即可恢复。	Challenge ready for scroll ID {seed}. Enter that scroll to trigger it. Stop the override and exit the mission to restore normal play.	絵巻 ID {seed} のチャレンジを準備しました。対象の絵巻に入ると発動します。停止してミッションを退出すると元に戻ります。
 特殊规则按绘卷 ID 生效，次数上限按 ID 和修订生效，可能影响其他同 ID 绘卷。	Rules match the scroll ID. Attempt limits match the ID and revision. Other scrolls with the same ID may be affected.	特殊ルールは絵巻 ID、挑戦回数上限は ID と改訂で照合するため、同じ ID の絵巻にも影響する場合があります。
 无法安全解除当前配装中的引用。请先在游戏中卸下相关物品或魂核，保存后重新读取。	Studio can’t safely remove this item from the active loadout. Unequip the item or Soul Core in the game, save, then reload.	現在の装備から安全に外せません。ゲーム内で対象の装備や魂代を外してセーブし、再読み込みしてください。
+这份备份仍用于核对未完成的操作。请先查看操作回执，再刷新备份。	This backup is needed to check an unfinished operation. Review the receipt, then refresh the backups.	未完了の操作を確認するために必要なバックアップです。処理結果を確認してから一覧を更新してください。
+等待操作核对，暂时保留	Kept until the operation is checked	処理結果の確認まで保持
+暂时无法核实备份用途，刷新后重试	Couldn’t check whether this backup is needed. Refresh to retry.	バックアップの使用状況を確認できません。一覧を更新してください。
+存档内容读取失败。仍可查看备份，恢复前需重新读取存档。	The save couldn’t be read. You can still browse backups. Reload the save before restoring.	セーブデータを読み込めませんでした。バックアップは確認できます。復元前に再読み込みしてください。
+重新读取存档内容	Reload save data	セーブデータを再読み込み
+正在读取备份列表…	Loading backups…	バックアップを読み込み中…
+备份列表读取失败。请点击“刷新备份”重试。	Couldn’t load the list. Select Refresh backups to try again.	一覧を読み込めませんでした。バックアップを更新して再試行してください。
+请先核对未完成的操作，再恢复存档。	Check the unfinished operation before restoring a save.	セーブデータを復元する前に、未完了の操作を確認してください。

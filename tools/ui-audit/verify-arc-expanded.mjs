@@ -190,9 +190,9 @@ const bridge = String.raw`
     empty_slots: 500, entries: [inventoryEntry(0), inventoryEntry(1)],
   });
   const backups = [
-    { backup_id: 'arc-backup-newest', timestamp: '1791859200000', action: 'edit', file_count: 3 },
-    { backup_id: 'arc-backup-restore', timestamp: '1791859100000', action: 'restore-backup', file_count: 3 },
-    { backup_id: 'arc-backup-old', timestamp: '1791859000000', action: 'install', file_count: 2 },
+    { recycle_status: 'ready', backup_id: 'arc-backup-newest', timestamp: '1791859200000', action: 'edit', file_count: 3 },
+    { recycle_status: 'ready', backup_id: 'arc-backup-restore', timestamp: '1791859100000', action: 'restore-backup', file_count: 3 },
+    { recycle_status: 'ready', backup_id: 'arc-backup-old', timestamp: '1791859000000', action: 'install', file_count: 2 },
   ];
   const effects = (seed) => [
     { slot: 1, effect_id: 15, value: 50, metadata: 0, prefix: 0, tail_0: 0, tail_1: 0, roll_percent: 90 },

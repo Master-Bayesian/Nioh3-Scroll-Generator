@@ -1,0 +1,9 @@
+[
+  {"name":"interrupted-read-trap","overrides":{"AllowRetry":false},"expected":"Invariant HistoryReachable is violated"},
+  {"name":"require-inventory-to-list","overrides":{"Independent":false},"expected":"Invariant HistoryReachable is violated"},
+  {"name":"later-read-steals-result","overrides":{"DeliverFirst":false},"expected":"Invariant ExactDelivery is violated"},
+  {"name":"old-rows-visible","overrides":{"ScopeOwner":false},"expected":"Invariant SameOwner is violated"},
+  {"name":"restore-unreadable","overrides":{"RequireInventory":false},"expected":"Invariant RestoreReady is violated"},
+  {"name":"restore-over-receipt","overrides":{"RequireSettled":false},"expected":"Invariant RestoreReady is violated"},
+  {"name":"conceal-failure","overrides":{"ReportFailure":false},"expected":"Invariant FailureVisible is violated"}
+]

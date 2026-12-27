@@ -131,6 +131,7 @@ pub enum SaveReadError {
     ShuraJadeGain(nioh3_domain::shura_jade::GainError),
     LoadoutWrite(nioh3_domain::loadout::WriteError),
     ActiveReference,
+    BackupRequired,
     /// A stored plan or receipt failed validation as untrusted input.
     TamperedRecord {
         kind: &'static str,
@@ -277,6 +278,7 @@ impl fmt::Display for SaveReadError {
             Self::AllocationValue { field } => {
                 write!(formatter, "the {field} is outside its supported range")
             }
+            Self::BackupRequired => write!(formatter,"backup retention is required until the operation can be verified"),
             Self::ActiveReference => write!(formatter, "an active reference cannot be detached safely"),
             Self::InvalidTransform { message } => {
                 write!(formatter, "the product transform was refused: {message}")

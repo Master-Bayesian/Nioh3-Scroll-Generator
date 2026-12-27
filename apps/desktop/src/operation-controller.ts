@@ -40,8 +40,11 @@ export class OperationController {
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private update(values: Partial<OperationState>) {
-    this.state = { ...this.state, ...values }; this.listeners.forEach(listener => listener());
+    this.state = { ...this.state, ...values };
+    // Deliver this generation to its callers before a subscriber can start
+    // another operation and change both the epoch and the published state.
     this.waiters.forEach(listener => listener(this.state));
+    this.listeners.forEach(listener => listener());
   }
   connect() { this.disposed = false; return this.recover(); }
   /** Explicit retry only. Recover the same observer without replaying a submission. */
@@ -59,8 +62,11 @@ export class OperationController {
     if (!this.canStart()) await this.whenStartable(this.startWaitMs);
     if (!this.canStart()) throw new Error('BUSY: recover the protected operation before continuing');
     const epoch = this.epoch + 1;
-    await this.start(operation, operationId);
-    return this.waitForResult(epoch);
+    // Register while submitting. A queued read may start in the very next
+    // microtask, before awaiting start() alone would register this waiter.
+    const started = this.start(operation, operationId);
+    const [, result] = await Promise.all([started, this.waitForResult(epoch)]);
+    return result;
   }
   waitForResult(epoch: number | null = null) {
     return new Promise<OperationState['result']>((resolve, reject) => {

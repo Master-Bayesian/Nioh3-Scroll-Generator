@@ -1,5 +1,5 @@
 import { commitWarning } from "./operation-feedback";
-import {sessionOwner, sessionRead} from "../desktop/src/session-reads";
+import {backupOwner, sessionRead} from "../desktop/src/session-reads";
 import { pc30001, resourceEpoch } from "../tauri/pc30001-data";
 import { Notice } from "./Notice";
 import React, {
@@ -17,6 +17,9 @@ type Backup = {
   timestamp: string;
   action: string;
   file_count: number;
+  // The base generated type predates the required desktop extension.
+  // A missing value cannot authorize a recycle.
+  recycle_status?: "ready" | "required" | "unverified";
 };
 /** Unix milliseconds from the worker, shown in local time; older workers sent the directory name. */
 function backupTime(timestamp: string) {
@@ -56,16 +59,24 @@ function ConnectedBackups() {
     [confirmed, setConfirmed] = useState(false),
     [resign, setResign] = useState<{ id: string; preview: Record<string, unknown> } | null>(null),
     [resignConfirmed, setResignConfirmed] = useState(false);
+  const [history, setHistory] = useState<"idle" | "reading" | "ready" | "failed">("idle");
   const loadedSnapshot = useRef("");
   const locked = busy || state.busy || !saveObserver!.canStart();
-  const owner = sessionOwner(state,resourceEpoch);
+  const readBlocked = busy || state.busy || (!saveObserver!.canStart() &&
+    !(operation.phase === "interrupted" && !operation.operationId));
+  const owner = backupOwner(state,resourceEpoch);
+  const recyclable = history === "ready" && selected.length > 0 && selected.every(id =>
+    items.some(item => item.backup_id === id && item.recycle_status === "ready"));
+  const canRestore = history === "ready" && !!state.inventory && !state.uncertainOperationId &&
+    selected.length === 1 && items.some(item => item.backup_id === selected[0] && item.recycle_status === "ready");
   const request = useRef(0);
   async function load(refresh = true) {
     const snapshot = saveSession!.getSnapshot();
-    const key = sessionOwner(snapshot, resourceEpoch);
+    const key = backupOwner(snapshot, resourceEpoch);
     if (!snapshot.selected || !key) return;
     const save_id = snapshot.selected.save_id;
     const generation = ++request.current;
+    setHistory("reading");
     setBusy(true);
     try {
       const rows = await listing.read(key,async () => {
@@ -73,29 +84,32 @@ function ConnectedBackups() {
         if (!result || !("backups" in result)) throw Error("BACKUP_LIST_EXPECTED");
         return newestFirst(result.backups);
       },refresh);
-      if (generation !== request.current || key !== sessionOwner(saveSession!.getSnapshot(),resourceEpoch)) return;
+      if (generation !== request.current || key !== backupOwner(saveSession!.getSnapshot(),resourceEpoch)) return;
       setItems(rows);
+      setHistory("ready");
       setSelected([]);
-    } catch (error) {
-      if (generation === request.current) setMessage(errorText(error));
+    } catch {
+      if (generation === request.current) setHistory("failed");
     } finally {
       if (generation === request.current) setBusy(false);
     }
   }
   useEffect(() => {
     loadedSnapshot.current = "";
+    setHistory("idle");
     setItems([]); setSelected([]); setPlan(null); setConfirmed(false);
     setResign(null); setResignConfirmed(false);
     setBusy(false);
     return () => { request.current++; };
   },[owner]);
   useEffect(() => {
-    if (owner && !locked && loadedSnapshot.current !== owner) {
+    if (owner && !readBlocked && loadedSnapshot.current !== owner) {
       loadedSnapshot.current = owner;
       void load(false);
     }
-  }, [owner, state.busy, busy, operation.phase]);
+  }, [owner, readBlocked]);
   async function prepare() {
+    if (!canRestore || locked) return;
     setBusy(true);
     try {
       setResign(null);
@@ -123,7 +137,7 @@ function ConnectedBackups() {
       );
       if (receipt.commit_status.startsWith("committed")) {
         await saveSession!.refresh();
-        loadedSnapshot.current = sessionOwner(saveSession!.getSnapshot(),resourceEpoch);
+        loadedSnapshot.current = backupOwner(saveSession!.getSnapshot(),resourceEpoch);
         await load();
       }
     } catch (e) {
@@ -173,7 +187,7 @@ function ConnectedBackups() {
       );
       if (receipt.commit_status.startsWith("committed")) {
         await saveSession!.refresh();
-        loadedSnapshot.current = sessionOwner(saveSession!.getSnapshot(),resourceEpoch);
+        loadedSnapshot.current = backupOwner(saveSession!.getSnapshot(),resourceEpoch);
         await load();
       }
     } catch (e) {
@@ -183,6 +197,7 @@ function ConnectedBackups() {
     }
   }
   async function recycle() {
+    if (!recyclable || locked) return;
     listing.clear();
     setBusy(true);
     try {
@@ -212,6 +227,7 @@ function ConnectedBackups() {
     "local-effect-edit": "编辑绘卷",
     "local-scroll-delete": "删除绘卷",
     "restore-backup": "恢复前备份",
+    "pre-restore-checkpoint": "恢复前备份",
     "v2-local-edit": "编辑绘卷",
     "v2-local-delete": "删除绘卷",
     "v2-cart-install": "添加绘卷",
@@ -227,9 +243,15 @@ function ConnectedBackups() {
     resign: "存档改签",
   };
   return (
-    <section className="backup-page" aria-busy={locked}>
+    <section className="backup-page" aria-busy={readBlocked}>
       <h2>存档管理</h2>
-      <SavePicker />
+      <SavePicker refresh={!!state.inventory} />
+      {state.selected && !state.inventory && !state.busy && <div role="status">
+        <p>存档内容读取失败。仍可查看备份，恢复前需重新读取存档。</p>
+        <button disabled={readBlocked || !!state.plan} onClick={() =>
+          void saveSession!.refresh().catch(error => setMessage(errorText(error)))}>重新读取存档内容</button>
+      </div>}
+      {state.uncertainOperationId && <p role="status">请先核对未完成的操作，再恢复存档。</p>}
       <div className="backup-toolbar">
         <span className="backup-toolbar-gap" aria-hidden="true" />
         <button
@@ -274,7 +296,7 @@ function ConnectedBackups() {
         ))}
         <button
           className="backup-action"
-          disabled={locked || !state.selected}
+          disabled={readBlocked || !state.selected || !owner}
           onClick={() => void load()}
         >
           刷新备份
@@ -292,21 +314,23 @@ function ConnectedBackups() {
         </button>
         <button
           className="backup-action primary"
-          disabled={locked || selected.length !== 1}
+          disabled={locked || !canRestore}
           onClick={() => void prepare()}
         >
           恢复选中备份
         </button>
         <button
           className="backup-action"
-          disabled={locked || !selected.length}
+          disabled={locked || !recyclable}
           onClick={() => void recycle()}
         >
           移入回收站
         </button>
       </div>
       <div className="backup-list">
-        {items.length ? (
+        {history === "failed" ? <p role="alert">备份列表读取失败。请点击“刷新备份”重试。</p>
+          : history !== "ready" && state.selected ? <p role="status">正在读取备份列表…</p>
+          : items.length ? (
           <table>
             <thead>
               <tr>
@@ -322,7 +346,7 @@ function ConnectedBackups() {
                   <td>
                     <input
                       type="checkbox"
-                      disabled={locked}
+                      disabled={locked || history !== "ready" || item.recycle_status !== "ready"}
                       aria-label={"选择备份" + item.backup_id}
                       checked={selected.includes(item.backup_id)}
                       onChange={(e) => {
@@ -336,7 +360,10 @@ function ConnectedBackups() {
                     />
                   </td>
                   <td title={item.backup_id}>{backupTime(item.timestamp)}</td>
-                  <td>{labels[item.action] || "存档备份"}</td>
+                  <td>{labels[item.action] || "存档备份"}
+                    {item.recycle_status !== "ready" && <div>{item.recycle_status === "required"
+                      ? "等待操作核对，暂时保留" : "暂时无法核实备份用途，刷新后重试"}</div>}
+                  </td>
                   <td>{item.file_count}</td>
                 </tr>
               ))}
@@ -362,7 +389,7 @@ function ConnectedBackups() {
             {"游戏已回到标题界面"}
           </label>
           <button
-            disabled={!confirmed || locked}
+            disabled={!confirmed || locked || !canRestore}
             onClick={() => void restore()}
           >
             确认恢复存档

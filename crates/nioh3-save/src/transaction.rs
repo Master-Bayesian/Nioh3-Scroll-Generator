@@ -29,6 +29,11 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
+mod restore_evidence;
+mod retention;
+use restore_evidence::RestoreProof;
+pub use retention::BackupDependencies;
+
 /// The shipped quiescence window, in milliseconds.
 ///
 /// Mirrors `savegame.SAVE_QUIESCENCE_SECONDS = 0.20`: the main, backup and
@@ -1197,6 +1202,12 @@ fn lock_save_directory(save_path: &Path) -> Result<fs::File, SaveReadError> {
         .ok_or_else(|| SaveReadError::SaveChanged {
             path: save_path.display().to_string(),
         })?;
+    lock_directory(directory)
+}
+
+/// All writers acquire their save directory before the common backup root.
+/// Separate registered copies of one slot may share the latter.
+fn lock_directory(directory: &Path) -> Result<fs::File, SaveReadError> {
     let refused = |error: std::io::Error| {
         let advice = if matches!(
             error.kind(),
@@ -1248,7 +1259,8 @@ fn lock_save_directory(save_path: &Path) -> Result<fs::File, SaveReadError> {
 /// `state` is `A_source` when the target holds the generation this operation
 /// installs, `B_checkpoint` when it still holds the pre-operation generation the
 /// checkpoint recorded, `external_C` when it holds neither, `missing` when the
-/// role has no file, and `unknown` when the operation did not record enough
+/// role has no file, `unchanged` when both digests match, `absent_before`
+/// for a proven missing preimage, and `unknown` when the operation did not record enough
 /// identity to decide.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetRoleState {
@@ -1268,6 +1280,10 @@ pub enum RoleGeneration {
     Source,
     #[serde(rename = "B_checkpoint")]
     Checkpoint,
+    #[serde(rename = "unchanged")]
+    Unchanged,
+    #[serde(rename = "absent_before")]
+    AbsentBefore,
     #[serde(rename = "external_C")]
     External,
     #[serde(rename = "missing")]
@@ -1281,6 +1297,8 @@ impl RoleGeneration {
         match self {
             Self::Source => "A_source",
             Self::Checkpoint => "B_checkpoint",
+            Self::Unchanged => "unchanged",
+            Self::AbsentBefore => "absent_before",
             Self::External => "external_C",
             Self::Missing => "missing",
             Self::Unknown => "unknown",
@@ -1354,7 +1372,11 @@ fn classify_role_state(
     };
     let equals = |digest: &str| digest.eq_ignore_ascii_case(current);
     if source.is_some_and(equals) {
-        return RoleGeneration::Source;
+        return if checkpoint.is_some_and(equals) {
+            RoleGeneration::Unchanged
+        } else {
+            RoleGeneration::Source
+        };
     }
     if checkpoint.is_some_and(equals) {
         return RoleGeneration::Checkpoint;
@@ -1569,14 +1591,18 @@ impl SaveTransactionHost {
 
     fn receipt_operation_ids(&self) -> Result<Vec<String>, SaveReadError> {
         let directory = self.receipt_dir();
-        if !directory.is_dir() {
-            return Ok(Vec::new());
-        }
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => {
+                return Err(SaveReadError::Io {
+                    path: directory.display().to_string(),
+                    message: error.to_string(),
+                })
+            }
+        };
         let mut names: Vec<String> = Vec::new();
-        for entry in fs::read_dir(&directory).map_err(|error| SaveReadError::Io {
-            path: directory.display().to_string(),
-            message: error.to_string(),
-        })? {
+        for entry in entries {
             let entry = entry.map_err(|error| SaveReadError::Io {
                 path: directory.display().to_string(),
                 message: error.to_string(),
@@ -1612,6 +1638,12 @@ impl SaveTransactionHost {
                 message: "authoritative operation record disappeared while it was read".to_string(),
             })?;
             validate_receipt(&receipt)?;
+            if receipt.operation_id != name {
+                return Err(SaveReadError::TamperedRecord {
+                    kind: "receipt",
+                    message: "operation record has a different id from its file name".to_owned(),
+                });
+            }
             receipts.push(receipt);
         }
         Ok(receipts)
@@ -1680,28 +1712,39 @@ impl SaveTransactionHost {
         let current = read_digest_if_present(SaveRole::Main, save_path)?;
         let same = |digest: Option<&str>| matches!((digest, current.as_deref()), (Some(left), Some(right)) if left.eq_ignore_ascii_case(right));
         let replacement = self.replacement_intent(operation_id)?;
+        let restore = receipt.kind == PlanKind::Restore.label();
+        let restore_proof = if restore {
+            RestoreProof::evaluate(&fence)
+        } else {
+            RestoreProof::Unresolved
+        };
         let proof = if let Some(intent) = &replacement {
             if receipt.message.is_none() {
                 receipt.message = Some(intent.warning());
             }
             None
-        } else if receipt.kind == PlanKind::Restore.label() {
-            if !fence.roles.is_empty()
-                && fence
-                    .roles
-                    .iter()
-                    .all(|role| role.state == RoleGeneration::Source)
-            {
-                Some(ReceiptOutcome::Committed)
-            } else if !fence.roles.is_empty()
-                && fence
-                    .roles
-                    .iter()
-                    .all(|role| role.state == RoleGeneration::Checkpoint)
-            {
-                Some(ReceiptOutcome::NotCommitted)
-            } else {
-                None
+        } else if restore {
+            let main = fence
+                .roles
+                .iter()
+                .find(|r| r.role == SaveRole::Main.label());
+            let consistent = main.is_some_and(|r| {
+                r.current_sha256 == current
+                    && reviewed_source_sha256.is_none_or(|digest| {
+                        r.checkpoint_sha256
+                            .as_deref()
+                            .is_some_and(|h| h.eq_ignore_ascii_case(digest))
+                    })
+            });
+            match restore_proof {
+                RestoreProof::Before if consistent => Some(ReceiptOutcome::NotCommitted),
+                RestoreProof::After | RestoreProof::Equivalent if consistent => {
+                    Some(ReceiptOutcome::Committed)
+                }
+                RestoreProof::Before
+                | RestoreProof::After
+                | RestoreProof::Equivalent
+                | RestoreProof::Unresolved => None,
             }
         } else {
             let checkpoint = fence
@@ -1732,14 +1775,15 @@ impl SaveTransactionHost {
                     .as_deref()
                     .is_none_or(|message| !message.contains(ROLLBACK_FAILURE))
                 {
-                    receipt.message = Some(format!(
-                        "{SETTLED_FROM_BYTES}: the save holds this operation's {} generation ({evidence})",
-                        if outcome == ReceiptOutcome::Committed {
-                            "output"
-                        } else {
-                            "pre-write"
-                        }
-                    ));
+                    let observation = if restore_proof == RestoreProof::Equivalent {
+                        "the output and pre-write generations are identical. Replacement history is unknown"
+                    } else if outcome == ReceiptOutcome::Committed {
+                        "the save holds this operation's output generation"
+                    } else {
+                        "the save holds this operation's pre-write generation"
+                    };
+                    receipt.message =
+                        Some(format!("{SETTLED_FROM_BYTES}: {observation} ({evidence})"));
                 }
                 receipt.installed_sha256 = if outcome == ReceiptOutcome::Committed {
                     current
@@ -1875,7 +1919,9 @@ impl SaveTransactionHost {
         receipt: &OperationReceipt,
         requested_paths: &[PathBuf],
     ) -> Result<Option<TargetFence>, SaveReadError> {
-        let journal = self.restore_journal_for_operation(&receipt.operation_id)?;
+        if receipt.kind == PlanKind::Restore.label() {
+            return self.restore_fence(receipt, requested_paths);
+        }
         let receipt_manifest = match receipt.backup_id.as_deref() {
             Some(backup_id) if is_safe_component(backup_id) => {
                 self.read_manifest_if_present(backup_id)?
@@ -1887,84 +1933,7 @@ impl SaveTransactionHost {
         let mut operation_slot = None;
         let mut write_paths: Vec<PathBuf> = Vec::new();
 
-        if let Some(journal) = journal.as_ref() {
-            operation_account = journal.get("steam_account_id").and_then(Value::as_u64);
-            operation_slot = journal
-                .get("save_slot_index")
-                .and_then(Value::as_u64)
-                .map(|value| value as u8);
-            for entry in journal
-                .get("role_results")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                let Some(target_path) = entry.get("target_path").and_then(Value::as_str) else {
-                    continue;
-                };
-                write_paths.push(PathBuf::from(target_path));
-                roles.push(TargetRoleState {
-                    role: entry
-                        .get("role")
-                        .and_then(Value::as_str)
-                        .unwrap_or("unknown")
-                        .to_string(),
-                    target_path: target_path.to_string(),
-                    state: RoleGeneration::Unknown,
-                    current_sha256: None,
-                    source_sha256: entry
-                        .get("source_sha256")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                    checkpoint_sha256: entry
-                        .get("target_before_sha256")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                    replacement_started: entry
-                        .get("replacement_started")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
-                });
-            }
-        } else if receipt.kind == PlanKind::Restore.label() {
-            // A restore receipt's `backup_id` is source A, never checkpoint B.
-            // If the journal is unavailable, join A to the separately discovered
-            // pre-restore checkpoint rather than relabelling A as the target's
-            // former generation.
-            let checkpoint =
-                self.restore_checkpoint_manifest_for_operation(&receipt.operation_id)?;
-            if let Some(checkpoint) = checkpoint.as_ref() {
-                operation_account = Some(checkpoint.steam_account_id);
-                operation_slot = Some(checkpoint.save_slot_index);
-                for file in &checkpoint.backup_files {
-                    if file.source_path.is_empty() {
-                        continue;
-                    }
-                    let source_sha256 = receipt_manifest.as_ref().and_then(|source| {
-                        source
-                            .backup_files
-                            .iter()
-                            .find(|entry| entry.source_role == file.source_role)
-                            .map(|entry| entry.sha256.to_ascii_lowercase())
-                    });
-                    // A role the readable source bundle does not hold was never a
-                    // restore target; it keeps the checkpoint generation.
-                    if receipt_manifest.is_some() && source_sha256.is_none() {
-                        continue;
-                    }
-                    write_paths.push(PathBuf::from(&file.source_path));
-                    roles.push(TargetRoleState {
-                        role: file.source_role.clone(),
-                        target_path: file.source_path.clone(),
-                        state: RoleGeneration::Unknown,
-                        current_sha256: None,
-                        source_sha256,
-                        checkpoint_sha256: Some(file.sha256.to_ascii_lowercase()),
-                        replacement_started: false,
-                    });
-                }
-            }
-        } else if let Some(manifest) = receipt_manifest.as_ref() {
+        if let Some(manifest) = receipt_manifest.as_ref() {
             operation_account = Some(manifest.steam_account_id);
             operation_slot = Some(manifest.save_slot_index);
             for file in &manifest.backup_files {
@@ -2022,42 +1991,6 @@ impl SaveTransactionHost {
         }))
     }
 
-    /// The restore journal one unresolved operation wrote, if it wrote one.
-    ///
-    /// The checkpoint directory is named `<timestamp>-<operation_id>`, so the
-    /// bundle root is scanned once and each journal must name this operation
-    /// before it is trusted.
-    fn restore_journal_for_operation(
-        &self,
-        operation_id: &str,
-    ) -> Result<Option<Value>, SaveReadError> {
-        let root = &self.backup_root;
-        if !root.is_dir() {
-            return Ok(None);
-        }
-        let entries = fs::read_dir(root).map_err(|error| SaveReadError::Io {
-            path: root.display().to_string(),
-            message: error.to_string(),
-        })?;
-        for entry in entries {
-            let entry = entry.map_err(|error| SaveReadError::Io {
-                path: root.display().to_string(),
-                message: error.to_string(),
-            })?;
-            let path = entry.path().join("restore-journal.json");
-            let Ok(text) = fs::read_to_string(&path) else {
-                continue;
-            };
-            let Ok(journal) = serde_json::from_str::<Value>(&text) else {
-                continue;
-            };
-            if journal.get("operation_id").and_then(Value::as_str) == Some(operation_id) {
-                return Ok(Some(journal));
-            }
-        }
-        Ok(None)
-    }
-
     /// Read one checkpoint bundle's manifest when it is present and readable.
     fn read_manifest_if_present(
         &self,
@@ -2070,55 +2003,6 @@ impl SaveTransactionHost {
             Err(_) => return Ok(None),
         };
         Ok(serde_json::from_str::<crate::backup::BackupManifest>(&text).ok())
-    }
-
-    /// Find the rollback checkpoint B for one restore operation.
-    fn restore_checkpoint_manifest_for_operation(
-        &self,
-        operation_id: &str,
-    ) -> Result<Option<crate::backup::BackupManifest>, SaveReadError> {
-        if !self.backup_root.is_dir() {
-            return Ok(None);
-        }
-        let suffix = format!("-{operation_id}");
-        let mut found = None;
-        for entry in fs::read_dir(&self.backup_root).map_err(|error| SaveReadError::Io {
-            path: self.backup_root.display().to_string(),
-            message: error.to_string(),
-        })? {
-            let entry = entry.map_err(|error| SaveReadError::Io {
-                path: self.backup_root.display().to_string(),
-                message: error.to_string(),
-            })?;
-            let name = entry.file_name().to_string_lossy().to_string();
-            if !name.ends_with(&suffix) {
-                continue;
-            }
-            let path = entry.path().join("backup-manifest.json");
-            let text = fs::read_to_string(&path).map_err(|error| SaveReadError::Io {
-                path: path.display().to_string(),
-                message: error.to_string(),
-            })?;
-            let manifest: crate::backup::BackupManifest =
-                serde_json::from_str(&text).map_err(|error| SaveReadError::TamperedRecord {
-                    kind: "restore checkpoint manifest",
-                    message: error.to_string(),
-                })?;
-            if manifest.operation_id != operation_id || manifest.action != "pre-restore-checkpoint"
-            {
-                continue;
-            }
-            if found.is_some() {
-                return Err(SaveReadError::TamperedRecord {
-                    kind: "restore checkpoint manifest",
-                    message: format!(
-                        "operation {operation_id} has more than one rollback checkpoint"
-                    ),
-                });
-            }
-            found = Some(manifest);
-        }
-        Ok(found)
     }
 
     /// Refuse a new plan while the same save owns an unresolved operation.
@@ -2479,6 +2363,7 @@ impl SaveTransactionHost {
             .ok_or_else(|| SaveReadError::SaveChanged {
                 path: plan.save_path.display().to_string(),
             })?;
+        let _backup_lock = self.lock_backup_root()?;
         let checkpoint = self.write_backup(&plan.plan_id, plan.kind.label(), &plan.baseline)?;
         let backup_id = checkpoint.id.clone();
         timing("checkpoint", stage);
@@ -2667,6 +2552,7 @@ impl SaveTransactionHost {
                     message: "the plan has no authenticated restore source".to_string(),
                 })?;
         self.require_generation_unchanged(&plan.save_path, &plan.baseline)?;
+        let _backup_lock = self.lock_backup_root()?;
         // Re-read and authenticate the complete source immediately before any
         // checkpoint or target mutation. The returned bytes are the only bytes
         // used by this commit, closing a prepare/commit source-swap race.
@@ -4230,6 +4116,7 @@ mod tests {
 
     use super::*;
     use std::sync::mpsc;
+    mod recovery;
 
     #[test]
     fn fault_points_fire_once_across_concurrent_clones_and_can_be_rearmed() {

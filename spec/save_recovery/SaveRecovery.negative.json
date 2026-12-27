@@ -1,0 +1,13 @@
+[
+  {"name":"source-loss","overrides":{"PinSource":false},"expected":"Invariant KeepSource is violated"},
+  {"name":"checkpoint-loss","overrides":{"PinCheckpoint":false},"expected":"Invariant KeepCheckpoint is violated"},
+  {"name":"stuck-after-terminal","overrides":{"ReleasePins":false},"expected":"Invariant TerminalReleases is violated"},
+  {"name":"stale-page","overrides":{"CheckAgain":false},"expected":"Invariant FreshAuthority is violated"},
+  {"name":"partial-before-refusal","overrides":{"Preflight":false},"expected":"Invariant WholeSelection is violated"},
+  {"name":"foreign-target","overrides":{"RequireIdentity":false},"expected":"Invariant ProvenOnly is violated"},
+  {"name":"intent-unsettled","overrides":{"RequireStable":false},"expected":"Invariant ProvenOnly is violated"},
+  {"name":"main-alone","overrides":{"RequireAllRoles":false},"expected":"Invariant EveryRole is violated"},
+  {"name":"assume-absent","overrides":{"CheckUnknown":false},"expected":"Invariant EveryRole is violated"},
+  {"name":"same-is-ambiguous","overrides":{"TreatSameAsBoth":false},"expected":"Invariant CompleteEvidence is violated"},
+  {"name":"known-absence-lost","overrides":{"HonorAbsence":false},"expected":"Invariant CompleteEvidence is violated"}
+]

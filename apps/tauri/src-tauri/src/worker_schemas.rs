@@ -350,6 +350,23 @@ fn merge_editor_extension(
 // no resource-profile transformation can weaken a terminal result guard.
 fn bind_protected_jobs(response: &mut Value) -> Result<(), String> {
     let job = &mut response["definitions"]["ProtectedJob"];
+    // Preserve the frozen base and require the same closed retention state
+    // for every listing returned by either backup job.
+    let row = job["properties"]["result"]["anyOf"]
+        .as_array_mut()
+        .and_then(|items| {
+            items
+                .iter_mut()
+                .find(|item| item.pointer("/properties/backups/items").is_some())
+        })
+        .and_then(|item| item.pointer_mut("/properties/backups/items"))
+        .ok_or("missing backup row")?;
+    row["properties"]["recycle_status"] =
+        json!({"type":"string","enum":["ready","required","unverified"]});
+    row["required"]
+        .as_array_mut()
+        .ok_or("missing backup fields")?
+        .push(json!("recycle_status"));
     let kinds = job["properties"]["kind"]["enum"]
         .as_array()
         .ok_or("missing job kinds")?
@@ -2904,6 +2921,36 @@ fn protected_job_state_and_variant_are_bound_in_both_profiles() -> Result<(), St
             assert!(!valid(&frame), "{method} accepted a swapped plan");
         }
         check_clan_semantics(valid);
+    }
+    Ok(())
+}
+
+#[test]
+fn backup_jobs_require_a_known_retention_status() -> Result<(), String> {
+    let mut response: Value = serde_json::from_slice(include_bytes!(
+        "../../../../packages/contracts/protected-response.schema.json"
+    ))
+    .map_err(|e| e.to_string())?;
+    bind_protected_jobs(&mut response)?;
+    let validator = jsonschema::validator_for(&json!({
+        "definitions":response["definitions"],
+        "$ref":"#/definitions/ProtectedJob"
+    }))
+    .map_err(|e| e.to_string())?;
+    for kind in ["save.backups", "save.recycle_backups"] {
+        let mut job = json!({"job_id":"1".repeat(32),"kind":kind,"sequence":2,
+            "state":"completed","error":null,"progress":null,"cancellable":false,
+            "result":{"backups":[{"backup_id":"fixture","timestamp":"1","action":"test",
+                "manifest_schema":"fixture","file_count":1}]}});
+        assert!(!validator.is_valid(&job));
+        for state in ["ready", "required", "unverified", "unknown", ""] {
+            job["result"]["backups"][0]["recycle_status"] = json!(state);
+            assert_eq!(
+                validator.is_valid(&job),
+                matches!(state, "ready" | "required" | "unverified"),
+                "{kind} {state}"
+            );
+        }
     }
     Ok(())
 }

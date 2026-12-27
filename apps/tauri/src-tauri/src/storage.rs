@@ -175,6 +175,7 @@ pub(crate) fn safe_code(error: &str) -> Option<&str> {
             | "RUST_WORKER_CHANGED"
             | "RUST_WORKER_MISSING"
             | "SAVE_ACTIVE_REFERENCE"
+            | "SAVE_BACKUP_REQUIRED"
             | "SAVE_COMMIT_UNCERTAIN"
             | "SAVE_LOCKED"
             | "SAVE_PLAN_EXPIRED"

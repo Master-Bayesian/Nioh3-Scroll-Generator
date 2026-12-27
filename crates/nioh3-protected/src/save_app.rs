@@ -44,7 +44,7 @@ use nioh3_domain::record::{
 };
 use nioh3_domain::sequence::generate_challenge_attempt_count;
 use nioh3_domain::sequence::materialize_ng3_rarity4_stage_one_record;
-use nioh3_save::backup::{backup_page, move_backup_to_recycle_bin};
+use nioh3_save::backup::backup_page;
 use nioh3_save::character::{
     build_equipment_record, equipment_fields, equipment_record, equipment_reservations,
     equipment_slot_is_empty, free_equipment_slot_unequipping, item_quantity, item_quantity_limit,
@@ -2055,8 +2055,14 @@ impl SaveApplication {
             self.source.installed().is_some(),
         )
         .map_err(HostError::from_save)?;
+        let pins = self.host().backup_dependencies();
         let mut backups = Vec::new();
         for listing in entries {
+            let retention = match &pins {
+                Ok(dependencies) if dependencies.requires_listing(&listing) => "required",
+                Ok(_) => "ready",
+                Err(_) => "unverified",
+            };
             let entry = listing.entry;
             let modified = listing
                 .modified
@@ -2066,6 +2072,7 @@ impl SaveApplication {
             backups.push(json!({
                 "timestamp": modified,
                 "backup_id": entry.backup_id,
+                "recycle_status":retention,
                 "action": entry.action,
                 "manifest_schema": entry.manifest_schema.unwrap_or_default(),
                 "file_count": entry.file_count,
@@ -2079,29 +2086,23 @@ impl SaveApplication {
             .as_array()
             .filter(|list| !list.is_empty())
             .ok_or_else(|| HostError::rejected("Select backups belonging to this save"))?;
-        let allowed: Vec<String> = self.backups(save_id)?["backups"]
-            .as_array()
-            .map(|entries| {
-                entries
-                    .iter()
-                    .filter_map(|entry| entry["backup_id"].as_str().map(str::to_string))
-                    .collect()
+        let ids = requested
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| HostError::rejected("Select backups belonging to this save"))
             })
-            .unwrap_or_default();
-        let mut seen: Vec<String> = Vec::new();
-        for id in requested {
-            let id = id
-                .as_str()
-                .ok_or_else(|| HostError::rejected("Select backups belonging to this save"))?;
-            if !allowed.iter().any(|entry| entry == id) {
-                return Err(HostError::rejected("Select backups belonging to this save"));
-            }
-            if seen.iter().any(|entry| entry == id) {
-                continue;
-            }
-            seen.push(id.to_string());
-            move_backup_to_recycle_bin(&self.state_root, id).map_err(HostError::from_save)?;
-        }
+            .collect::<Result<Vec<_>, HostError>>()?;
+        let save = self.save_path(save_id)?;
+        self.host()
+            .recycle_backups(
+                &self.state_root,
+                &save,
+                &ids,
+                self.source.installed().is_some(),
+            )
+            .map_err(HostError::from_save)?;
         self.backups(save_id)
     }
 
@@ -2247,7 +2248,12 @@ impl SaveApplication {
                         (current.as_deref(), reviewed.as_deref()),
                         (Some(current), Some(reviewed)) if current.eq_ignore_ascii_case(reviewed)
                     );
-                    if unchanged {
+                    // An interrupted restore can replace a companion before the
+                    // main role. Missing core evidence cannot disprove a write
+                    // once this restore's checkpoint or replacement exists.
+                    let eligible = details["kind"] != "restore"
+                        || self.host().restore_not_started(plan_id).unwrap_or(false);
+                    if unchanged && eligible {
                         Some(Settlement::ReviewedSource)
                     } else if acknowledge {
                         Some(Settlement::Acknowledged)
@@ -2434,7 +2440,7 @@ impl SaveApplication {
         // death anywhere after this point leaves a receipt naming the operation,
         // the save and the reviewed identity, so a restart can report `unknown`
         // with the shipped warning instead of losing the claimed write.
-        let intent = json!({
+        let mut intent = json!({
             "operation_id": plan_id,
             "save_id": save_id,
             "commit_status": CommitStatus::Executing.label(),
@@ -2445,6 +2451,9 @@ impl SaveApplication {
                 "kind": kind,
             },
         });
+        if let Some(source) = &save_plan.restore_source {
+            intent["details"]["backup_id"] = json!(source.backup_id);
+        }
         self.write_ledger(plan_id, &intent, LedgerWrite::FirstIntent)?;
         let core_started = std::time::Instant::now();
         let gate = self
@@ -4542,6 +4551,48 @@ mod tests {
                 assert!(app
                     .plans
                     .contains_key(next["plan_id"].as_str().ok_or("new plan")?));
+            }
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn missing_restore_core_cannot_settle_from_main_alone() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use std::fs;
+        let root =
+            std::env::temp_dir().join(format!("nioh3-partial-restore-{}", new_snapshot_id()));
+        let path = root.join("123/SAVEDATA00/SAVEDATA.BIN");
+        fs::create_dir_all(path.parent().ok_or("parent")?)?;
+        fs::write(&path, b"unchanged-main")?;
+        fs::write(path.with_file_name("BACKUP.BIN"), b"replacement")?;
+        let mut app = test_save_application(root.join("state"))?;
+        fs::create_dir_all(app.ledger_dir())?;
+        for started in [false, true] {
+            let id = new_snapshot_id();
+            let host = app.host();
+            let checkpoint = format!("fixture-{id}");
+            if started {
+                fs::create_dir_all(host.backup_root().join(&checkpoint))?;
+            }
+            let intent = json!({"operation_id":id,"save_id":"fixture","commit_status":"executing","warning":null,
+                "details":{"kind":"restore","backup_id":"source","save_path":python_path_string(&path),
+                "reviewed_source_sha256":sha256_bytes(b"unchanged-main")}});
+            fs::write(
+                app.ledger_dir().join(format!("{id}.json")),
+                intent.to_string(),
+            )?;
+            let observed = app.operation(&id, false)?;
+            assert_eq!(
+                observed["commit_status"],
+                if started { "unknown" } else { "not_committed" }
+            );
+            assert_eq!(host.backup_dependencies()?.requires("source"), started);
+            if started {
+                assert!(host.backup_dependencies()?.requires(&checkpoint));
+                assert_eq!(app.operation(&id, true)?["commit_status"], "acknowledged");
+                assert!(!host.backup_dependencies()?.requires("source"));
             }
         }
         fs::remove_dir_all(root)?;

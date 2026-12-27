@@ -14,6 +14,29 @@ function api(overrides: Partial<OperationsApi> = {}): OperationsApi {
     execute: async () => { throw new Error('Unexpected submission'); }, ...overrides } as OperationsApi;
 }
 
+test('a queued discovery cannot take the result of an immediately completed read', async () => {
+  const observer = new OperationController('save', api());
+  try {
+    const read = observer.run(async () => ({...running,kind:'save.backups',state:'completed',result:{backups: []}}));
+    const scan = observer.run(async () => ({...running,kind:'save.discover',state:'completed',result:{saves: []}}));
+    assert.deepEqual(await Promise.all([read,scan]), [{backups: []},{saves: []}]);
+  } finally { observer.dispose(); }
+});
+
+test('a subscriber starting a new read cannot erase a terminal response', async () => {
+  const observer = new OperationController('save', api());
+  let next: ReturnType<typeof observer.run> | undefined;
+  try {
+    const unsubscribe = observer.subscribe(() => {
+      if (observer.getSnapshot().phase !== 'completed') return;
+      unsubscribe();
+      next = observer.run(async () => ({...running,kind:'save.discover',state:'completed',result:{saves: []}}));
+    });
+    assert.deepEqual(await observer.run(async () => ({...running,kind:'save.backups',state:'completed',result:{backups: []}})), {backups: []});
+    assert.deepEqual(await next, {saves: []});
+  } finally { observer.dispose(); }
+});
+
 test('protected interruption retains job identity and never replays an operation', async () => {
   let submits = 0, available = false;
   const controller = new OperationController('runtime', api({ snapshot: async (_role, id) => {

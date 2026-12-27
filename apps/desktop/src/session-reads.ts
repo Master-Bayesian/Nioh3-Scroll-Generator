@@ -28,6 +28,15 @@ export function sessionOwner(state: SaveSessionState, epoch: number) {
   ]);
 }
 
+// Backup metadata is bound to a registered save. A failed inventory read
+// must not hide its backups or authorize a restore.
+export function backupOwner(state: SaveSessionState, epoch: number) {
+  const { selected, inventory, uncertainOperationId } = state;
+  if (!selected || (inventory && !sessionOwner(state, epoch))) return "";
+  return JSON.stringify([epoch, revision, selected.account_id, selected.save_slot, selected.save_id,
+    state.selectionEpoch, inventory?.snapshot_id, uncertainOperationId]);
+}
+
 export function requireReportSource<T extends {source_sha256?:string}>(report:T, expected:string) {
   if (!/^[a-f0-9]{64}$/i.test(expected) || report.source_sha256?.toLowerCase() !== expected.toLowerCase())
     throw Error("SOURCE_STALE");

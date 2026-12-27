@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use nioh3_save::backup::{list_backup_entries, move_backup_to_recycle_bin};
+use nioh3_save::backup::list_backup_entries;
 use nioh3_save::error::SaveReadError;
 use nioh3_save::transaction::{
     is_operation_id, FaultPoint, PlanCommand, PlanKind, SaveTransactionHost, TransactionFaults,
@@ -762,7 +762,8 @@ fn run() -> Result<(), String> {
                 .backup_id
                 .clone()
                 .ok_or("--backup-id is required")?;
-            move_backup_to_recycle_bin(&arguments.state_root, &backup_id)
+            SaveTransactionHost::for_backup_management(&arguments.state_root)
+                .recycle_backups(&arguments.state_root, &save_path, &[backup_id], true)
                 .map_err(|error| error.to_string())?;
             println!("recycled");
             Ok(())

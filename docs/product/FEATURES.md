@@ -1,5 +1,12 @@
 # Product feature catalog
 
+## Under review for the next maintenance release
+
+- **Scroll review.** Consent covers the exact selected and locked records on the reviewed snapshot. The save selector distinguishes duplicate summaries. Inspecting and stopping a temporary encounter stays available without an inventory. See [ScrollReview](../../spec/scroll_review/ScrollReview.tla).
+- **Batch addition.** A first-child refresh must still refer to the same game process lifetime. Inventory drift alone retains the existing refresh path.
+- **Save inventory.** Removing a verified worn record updates the corresponding active references. Insertion avoids occupied identities and unrelated dangling destinations. See [SaveInventory](../../spec/save_inventory/README.md).
+- **Backup recovery.** [History](../../spec/backup_history/README.md) remains available with an unreadable inventory. [Restore proof and retention](../../spec/save_recovery/README.md) keep required backups accessible until review and refuse mixed generations. Restore still requires a readable snapshot.
+
 ## [v0.8.28](releases/v0.8.28.md) (published stable)
 
 - **Soul Core & Prepared Onmyo Direct Equip (`LOADOUT-PRESETS`, Module B Scope 2):** Keeps 22-slot gear/scroll equip (`equipment_and_scrolls`) as the default and adds an explicit opt-in checkbox for 30-slot equip (`equipment_scrolls_and_cores`) synchronizing equipped Soul Cores (`0xAB0E9943`), Prepared Onmyo (`0xBBFB81A6`), and Seen Items (`0xB4801375`) inside one atomic backed-up transaction (`prepare_equip_with_cores`, `equip_all_ready`, `equip_all_blockers`, `soul_cores_untouched: false` preview). Extended `Loadout.tla` (`37/37` positive + negative controls). Live-verified on PC `3.1.1.0` `SAVEDATA02` (`soul_cores_changed: 2`, `prepared_onmyo_written: 8`, `serials_consumed: 8`, `cores_match: true`, confirmed in game, backup restored).

@@ -86,7 +86,8 @@ const diagnosticCodes = new Set([
   "PLAYER_UNAVAILABLE", "PRESTIGE_CHARACTER_UNLOADED", "PRESTIGE_RECOVERY_REQUIRED", "PRESTIGE_REFUSED",
   "PRESTIGE_STALE", "PRESTIGE_STATE_INVALID", "PRESTIGE_UNSUPPORTED", "PRIVATE_OPERATION_JOB", "READ_FAILED",
   "REQUEST_REJECTED", "RESET_WORKER_BUSY", "RESOURCE_MISMATCH", "RUST_PROTECTED_WORKER_MISSING",
-  "RUST_WORKER_CHANGED", "RUST_WORKER_MISSING", "SAVE_ACTIVE_REFERENCE", "SAVE_COMMIT_UNCERTAIN", "SAVE_LOCKED", "SAVE_PLAN_EXPIRED",
+  "RUST_WORKER_CHANGED", "RUST_WORKER_MISSING", "SAVE_ACTIVE_REFERENCE", "SAVE_BACKUP_REQUIRED",
+  "SAVE_COMMIT_UNCERTAIN", "SAVE_LOCKED", "SAVE_PLAN_EXPIRED",
   "SAVE_PLAN_IDENTITY_MISMATCH", "SAVE_PLAN_MISMATCH", "SAVE_PRE_INTENT_REFUSED", "SAVE_UNREADABLE",
   "SAVE_VIEW_STALE", "SEARCH_FAILED", "SEARCH_INVALID_REQUEST", "SOURCE_STALE", "TITLE_PROGRESS_CANCELLED",
   "TITLE_PROGRESS_DISPATCH_UNCERTAIN", "TITLE_PROGRESS_GATE_UNVERIFIED", "TITLE_PROGRESS_IDLE_TIMEOUT",
@@ -390,7 +391,7 @@ export function createDiagnosticInvoker(rawInvoke: Invoke, diagnosticTimeoutMs =
     const header = (kind: string) => `[operation] ${kind} request=${id} channel=${safeChannel}` + (action ? ` action=${action}` : "");
     const started = Date.now();
     const elapsed = () => counter(Date.now() - started) ?? 0;
-    if (typeof input?.method === "string" && /\.(?:commit|recycle_backups|.*_execute|.*_recover|backup|restore|resign)$/.test(input.method))
+    if (typeof input?.method === "string" && /\.(?:commit|operation|recycle_backups|.*_execute|.*_recover|backup|restore|resign)$/.test(input.method))
       invalidateSessionReads();
 
     if (channel === "review:export-loadout" || channel === "review:reveal-exported-loadout") {

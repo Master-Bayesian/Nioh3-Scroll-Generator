@@ -427,7 +427,7 @@ pub fn reauthenticate_restore_source(
     Ok(authenticated)
 }
 
-fn validate_manifest_header(manifest: &BackupManifest) -> Result<(), SaveReadError> {
+pub(crate) fn validate_manifest_header(manifest: &BackupManifest) -> Result<(), SaveReadError> {
     if manifest.backup_manifest_schema != BACKUP_MANIFEST_SCHEMA {
         return Err(SaveReadError::TamperedRecord {
             kind: "backup manifest",
@@ -456,7 +456,7 @@ fn role_from_label(label: &str) -> Result<SaveRole, SaveReadError> {
 }
 
 /// Resolve one bundle directory, refusing links and escaped identifiers.
-fn validated_backup_directory(
+pub(crate) fn validated_backup_directory(
     state_root: &Path,
     backup_id: &str,
 ) -> Result<PathBuf, SaveReadError> {
@@ -528,6 +528,8 @@ pub fn backup_page(
 /// Read-only directory evidence. Restore and recycle revalidate the selected bundle.
 pub struct ListedBackup {
     pub entry: BackupEntry,
+    /// Retained for dependency checks even if the directory has been renamed.
+    pub operation_id: Option<String>,
     pub save_schema_profile: Option<String>,
     pub modified: Option<std::time::SystemTime>,
 }
@@ -593,6 +595,7 @@ fn scan_backups(
             .map(|digest| digest.to_ascii_uppercase()),
         };
         entries.push(ListedBackup {
+            operation_id: manifest.as_ref().map(|m| m.operation_id.clone()),
             entry: BackupEntry {
                 backup_id: name,
                 action: manifest
@@ -636,6 +639,33 @@ pub fn list_backups_for(
 /// so the bundle stays recoverable. On any other platform the operation refuses
 /// rather than deleting.
 pub fn move_backup_to_recycle_bin(state_root: &Path, backup_id: &str) -> Result<(), SaveReadError> {
+    let manifest = read_backup_manifest(state_root, backup_id)?;
+    let main = manifest
+        .backup_files
+        .iter()
+        .find(|file| file.source_role == crate::transaction::SaveRole::Main.label())
+        .ok_or(SaveReadError::BackupRequired)?;
+    let path = Path::new(&main.source_path);
+    if !path.is_absolute()
+        || !path.is_file()
+        || crate::paths::account_id_from_save_path(path)? != manifest.steam_account_id
+        || crate::paths::save_slot_index_from_path(path)? != manifest.save_slot_index
+    {
+        return Err(SaveReadError::BackupRequired);
+    }
+    crate::transaction::SaveTransactionHost::for_backup_management(state_root).recycle_backups(
+        state_root,
+        path,
+        &[backup_id.to_owned()],
+        true,
+    )
+}
+
+/// Only call from the locked batch after checking every selected directory.
+pub(crate) fn recycle_verified_directory(
+    state_root: &Path,
+    backup_id: &str,
+) -> Result<(), SaveReadError> {
     let directory = validated_backup_directory(state_root, backup_id)?;
     if !cfg!(windows) {
         return Err(SaveReadError::InvalidTransform {

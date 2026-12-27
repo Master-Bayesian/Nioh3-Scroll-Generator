@@ -103,6 +103,7 @@ fn scroll_install_exclusion(error: nioh3_save::SaveReadError) -> CreateExclusion
         | SaveReadError::AllocationValue { .. }
         | SaveReadError::InvalidTransform { .. }
         | SaveReadError::ActiveReference
+        | SaveReadError::BackupRequired
         | SaveReadError::ShuraJadeGain(_)
         | SaveReadError::LoadoutWrite(_)
         | SaveReadError::TamperedRecord { .. }
