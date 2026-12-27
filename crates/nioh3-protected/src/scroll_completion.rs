@@ -636,6 +636,99 @@ mod tests {
         ScrollRecordBytes::from_slice(&bytes).map_err(|e| format!("{e:?}"))
     }
 
+    // Keep the full post-sort record. The forecast may model one extra
+    // attempt only on an exhausted *copy*. A positive count must have no
+    // other effect on the ordinary-completion projection.
+    #[test]
+    fn installed_completion_forecast_replays_choices_and_extra_attempts() -> Result<(), String> {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let eq = crate::pc30001::Equipment::load(&exe)?;
+        let mut capture = std::collections::BTreeMap::new();
+        let mut compared = 0;
+        let original = decode_record(FEEDBACK_627_HEX)?;
+        let root = *original.as_bytes();
+        let mut roots = Vec::new();
+        for remaining in [root[51], 1] {
+            let mut start = root;
+            start[51] = remaining;
+            roots.push(start.iter().map(|b| format!("{b:02x}")).collect::<String>());
+            let step = evaluate_step(&eq.r, None, &start, 0)?;
+            for first in 0..step.branches.len() {
+                let mut input = start;
+                for round in 0..10 {
+                    if input[51] == 0 {
+                        input[51] = 1;
+                    }
+                    let key = input.iter().map(|b| format!("{b:02x}")).collect::<String>();
+                    let record = decode_record(&key)?;
+                    let actual = installed_prediction(&eq.r, &record, 0)?;
+                    assert_eq!(record.as_bytes(), &input);
+                    assert_eq!(actual["completion_prediction"]["attempts"], input[51]);
+                    assert_eq!(actual["completion_prediction"]["counter"], word(&input, 12));
+                    let mut control = input;
+                    control[51] = input[51] + 1;
+                    let left = evaluate_step(&eq.r, None, &input, 0)?;
+                    let right = evaluate_step(&eq.r, None, &control, 0)?;
+                    assert_eq!(
+                        left.offers.iter().map(offer_json).collect::<Vec<_>>(),
+                        right.offers.iter().map(offer_json).collect::<Vec<_>>()
+                    );
+                    assert_eq!(left.painting.draw, right.painting.draw);
+                    assert_eq!(left.painting.success, right.painting.success);
+                    assert_eq!(left.branches.len(), right.branches.len());
+                    for (a, b) in left.branches.iter().zip(&right.branches) {
+                        assert_eq!(a.choice, b.choice);
+                        assert_eq!(
+                            a.painting.as_ref().map(offer_json),
+                            b.painting.as_ref().map(offer_json)
+                        );
+                        let mut normalized = b.record;
+                        normalized[51] -= 1;
+                        assert_eq!(normalized, a.record);
+                        assert_eq!(a.record[51], input[51] - 1);
+                        assert_eq!(word(&a.record, 12), word(&input, 12) + 1);
+                        compared += 1;
+                        // The UI can compare immediate alternatives from any
+                        // visible row. No recursive tree is materialized here.
+                        let mut child = a.record;
+                        child[51] = child[51].max(1);
+                        let child_key =
+                            child.iter().map(|b| format!("{b:02x}")).collect::<String>();
+                        if let std::collections::btree_map::Entry::Vacant(entry) =
+                            capture.entry(child_key)
+                        {
+                            let child_record = decode_record(entry.key())?;
+                            entry.insert(installed_prediction(&eq.r, &child_record, 0)?);
+                        }
+                    }
+                    input = left.branches[if round == 0 { first } else { 0 }].record;
+                    capture.insert(key, actual);
+                }
+            }
+        }
+        assert_eq!(original.as_bytes(), &root);
+        assert!(compared >= 100);
+        eprintln!(
+            "PC ordinary completion records={}, attempt controls={compared}",
+            capture.len()
+        );
+        if let Some(dir) = std::env::var_os("NIOH3_SCROLL_FORECAST_ARTIFACTS") {
+            let root = std::path::PathBuf::from(dir);
+            std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+            std::fs::write(
+                root.join("installed-forecast.json"),
+                serde_json::to_vec(&json!({
+                    "roots":roots,"compared":compared,"predictions":capture
+                }))
+                .map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn pool_index_matches_resources_candidates_order_and_weights() -> Result<(), String> {
         let Some(exe) = crate::pc30001_test_input::game() else {

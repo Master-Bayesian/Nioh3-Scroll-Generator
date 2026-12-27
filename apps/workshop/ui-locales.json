@@ -13491,6 +13491,146 @@
     "已选 {n} 件，写入后可继续补齐其余物品。": [
       "{n} selected. Continue with the next batch after saving.",
       "{n}個選択中。書き込み後に残りを追加できます。"
+    ],
+    "第 {slot} 位换成 {name}": [
+      "Slot {slot} → {name}",
+      "{slot}枠目を{name}に変更"
+    ],
+    "本轮没有可替换的词条": [
+      "No effects to replace this round",
+      "今回は入れ替え可能な特殊効果がありません"
+    ],
+    "游戏数据已更新，请重新观星。": [
+      "Game data changed. Start a new forecast.",
+      "ゲームデータが更新されました。予測をやり直してください。"
+    ],
+    "本轮预测与所选绘卷不一致，请重新读取。": [
+      "The prediction does not match this scroll. Reload the scroll.",
+      "今回の予測が選択中の絵巻と一致しません。絵巻を再読み込みしてください。"
+    ],
+    "请核对当前游戏版本和绘卷数据。": [
+      "Check the game version and scroll data.",
+      "ゲームのバージョンと絵巻のデータを確認してください。"
+    ],
+    "观星按普通通关逐轮推演，默认保留词条。选一轮改换词条，后面的结果会跟着更新。": [
+      "Forecast ordinary completions with your current effects. Change a choice in any round to update the rest of the path.",
+      "通常クリア時に特殊効果を維持した場合の結果を予測します。任意の回で入れ替えると、その後の予測が更新されます。"
+    ],
+    "只做预览，不改存档。首次揭秘和画龙点睛另算，每轮按消耗 1 次挑战计算。": [
+      "Preview only. Your save stays unchanged. Each round uses one attempt. First reveal and Finishing Touches are separate.",
+      "プレビューのみでセーブデータは変更しません。1回ごとに挑戦回数を1消費する想定です。初回の解明と画竜点睛は別扱いです。"
+    ],
+    "按补充次数观星": [
+      "Forecast with extra attempts",
+      "挑戦回数を補充した場合を予測"
+    ],
+    "观星 · 预览 {n} 轮": [
+      "Forecast {n} rounds",
+      "{n}回分を予測"
+    ],
+    "撤销改选": [
+      "Undo choice",
+      "変更を元に戻す"
+    ],
+    "按补充次数继续": [
+      "Continue with simulated attempts",
+      "回数を補充したと仮定して続ける"
+    ],
+    "继续预测": [
+      "Resume forecast",
+      "予測を再開"
+    ],
+    "继续到第 {n} 轮": [
+      "Extend to round {n}",
+      "{n}回目まで予測"
+    ],
+    "停止预测": [
+      "Stop forecast",
+      "予測を停止"
+    ],
+    "正在比较下一轮…": [
+      "Comparing next-round options…",
+      "次回の候補を比較中…"
+    ],
+    "预测已停止，已算出的结果仍可查看。": [
+      "Forecast stopped. Completed rounds remain visible.",
+      "予測を停止しました。計算済みの結果は引き続き確認できます。"
+    ],
+    "已预览完现有挑战次数。继续时只在模拟中补充次数。": [
+      "This path uses all remaining attempts. Continue to simulate extra attempts.",
+      "残りの挑戦回数を使い切ります。続けると予測上でのみ回数を補充します。"
+    ],
+    "标为“模拟补充”的轮次假设你已在游戏中补充挑战次数。": [
+      "Rounds marked “Extra attempt” assume you replenish attempts in game.",
+      "「補充想定」の回は、ゲーム内で挑戦回数を補充した場合の予測です。"
+    ],
+    "每轮可替换的词条": [
+      "Available effects by round",
+      "各回の入れ替え候補"
+    ],
+    "左侧为位置，右侧为分位": [
+      "Slot on the left, percentile on the right",
+      "左は枠番号、右は分位"
+    ],
+    "观星路线": [
+      "Forecast path",
+      "予測の流れ"
+    ],
+    "第 {n} 轮": [
+      "Round {n}",
+      "{n}回目"
+    ],
+    "模拟补充": [
+      "Extra attempt",
+      "補充想定"
+    ],
+    "剩余挑战次数 {n}": [
+      "{n} attempts left",
+      "残り挑戦回数 {n}"
+    ],
+    "上一轮": [
+      "Previous round",
+      "前の回"
+    ],
+    "下一轮": [
+      "Next round",
+      "次の回"
+    ],
+    "比较各选项的下一轮": [
+      "Compare next round for each choice",
+      "選択肢ごとに次回の結果を比較"
+    ],
+    "改选后第 {n} 轮会出现什么": [
+      "Round {n} by choice",
+      "選択肢別の{n}回目の結果"
+    ],
+    "高亮表示与不替换相比有变化。选择一行即可改道。": [
+      "Underlined options differ from keeping your effects. Select a row to follow that choice.",
+      "下線は入れ替えない場合との差分です。行を選ぶと、その選択で予測します。"
+    ],
+    "展开观星": [
+      "Expand forecast",
+      "予測を拡大"
+    ],
+    "收起观星": [
+      "Collapse forecast",
+      "予測を縮小"
+    ],
+    "绘卷观星": [
+      "Scroll forecast",
+      "絵巻の予測"
+    ],
+    "返回路线": [
+      "Back to path",
+      "予測一覧に戻る"
+    ],
+    "从头预测": [
+      "Restart",
+      "最初から予測"
+    ],
+    "普通通关 · 默认不替换，每轮消耗 1 次": [
+      "Ordinary clears · Keep by default, one attempt per round",
+      "通常クリア · 既定は入れ替えなし、毎回1回分消費"
     ]
   },
   "game": {

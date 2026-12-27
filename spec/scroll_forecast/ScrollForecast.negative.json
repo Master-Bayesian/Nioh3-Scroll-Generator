@@ -1,0 +1,9 @@
+[
+  {"name":"overlap","overrides":{"Parallel":true},"expected":"Invariant SingleRead is violated"},
+  {"name":"expand-descendants","overrides":{"Recurse":true},"expected":"Invariant ImmediateAlternatives is violated"},
+  {"name":"late-reply","overrides":{"Leak":true},"expected":"Invariant VisibleOwner is violated"},
+  {"name":"keep-wrong-path","overrides":{"StaleSuffix":true},"expected":"Invariant ExactBranch is violated"},
+  {"name":"assume-extra","overrides":{"AutoFill":true},"expected":"Invariant ExplicitExtra is violated"},
+  {"name":"publish-write","overrides":{"Install":true},"expected":"Invariant ReadOnly is violated"},
+  {"name":"erase-on-error","overrides":{"DropPrefix":true},"expected":"Invariant PrefixKept is violated"}
+]

@@ -196,6 +196,19 @@ try {
   assert.ok((await page.locator('.completion-painting').innerText()).includes('66'));
   await page.locator('.completion-painting summary').click();
   assert.ok((await page.locator('.completion-painting').innerText()).includes('3388'));
+  // A recorded second step must survive navigation and the wide view.
+  const reads=await page.evaluate(()=>window.__calls.length);
+  assert.equal(await page.locator('[data-forecast-round]').count(),2);
+  await page.locator('[data-action=expand-forecast]').click();
+  await page.locator('.forecast-dialog[open]').waitFor();
+  await page.locator('[data-action=previous]').click();
+  await page.locator('.completion-round[data-round="1"]').waitFor();
+  assert.equal(await page.locator('.completion-choices button').nth(1).getAttribute('aria-pressed'),'true');
+  await page.locator('[data-forecast-round="2"]').click();
+  await page.keyboard.press('Escape');
+  await page.locator('.forecast-dialog').waitFor({state:'detached'});
+  await page.locator('.completion-round[data-round="2"]').waitFor();
+  assert.equal(await page.evaluate(()=>window.__calls.length),reads);
 
   await page.locator('[data-testid=planner-unavailable]').waitFor();
   assert.equal(await page.locator('.scroll-route-planner').count(),0);
@@ -310,7 +323,7 @@ try {
   assert.equal(await planner.locator('[data-action="plan-route"]').isDisabled(),true);
   assert.equal(await page.evaluate(()=>window.__calls.every(c=>c.method==='save.scroll_completion_plan')),true);
   assert.deepEqual(errors,[]);
-  checks.push({locale,jobId,queuedCancellation:true,pc2Unavailable:true,keyInvalidation:true,keyboardFolding:true,choices:4,branchRound:true,painting:true,plannerFound:true,plannerTies:true,plannerImpossible:true,plannerDepthLimit:true,plannerCancel:true,dirtyDisabled:true,staleIgnored:true,readOnly:true});
+  checks.push({locale,jobId,queuedCancellation:true,pc2Unavailable:true,keyInvalidation:true,keyboardFolding:true,choices:4,branchRound:true,forecastNavigation:true,painting:true,plannerFound:true,plannerTies:true,plannerImpossible:true,plannerDepthLimit:true,plannerCancel:true,dirtyDisabled:true,staleIgnored:true,readOnly:true});
   await page.close();
  }
  await writeFile(join(output,'completion-ui-e2e.json'),JSON.stringify({pass:true,boundary:'Chromium; no game/save writes',prediction:'PC2 recorded Rust host replies',planner:'PC3 scripted installed effects and running/completed jobs via production OperationController; cancellation by returned ID',viewport:{width:1280,height:900},checks,screenshots},null,2));

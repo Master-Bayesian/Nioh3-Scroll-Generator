@@ -1,0 +1,197 @@
+.forecast-panel {
+  min-width: 0;
+  container-type: inline-size;
+  color: var(--a-text);
+  font-size: .8125rem;
+  line-height: 1.5;
+}
+.forecast-panel p { margin: 0 0 .45rem; }
+.forecast-panel .forecast-limit,
+.forecast-panel .forecast-head small,
+.forecast-path,
+.forecast-comparison p {
+  font-size: .75rem;
+  color: var(--a-text2);
+}
+.forecast-panel .completion-actions { margin: .2rem 0 .5rem; }
+.forecast-panel button { white-space: normal; overflow-wrap: anywhere; height: auto; }
+.forecast-status:not(:empty) {
+  margin: .4rem 0;
+  color: var(--a-text2);
+  padding-left: .55rem;
+  border-left: 2px solid var(--a-line2);
+}
+.forecast-head, .forecast-panel .completion-round {
+  display: flex;
+  align-items: center;
+  gap: .35rem .65rem;
+  flex-wrap: wrap;
+  margin: .75rem 0 .4rem;
+}
+.forecast-head { justify-content: space-between; }
+.forecast-trail, .forecast-comparison {
+  display: grid;
+  gap: .35rem;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.forecast-trail > button, .forecast-comparison > button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(4.75rem, 14%) minmax(0, 1fr);
+  text-align: left;
+  gap: .4rem .6rem;
+  align-items: center;
+  font-weight: 400;
+  background: var(--a-fill);
+  color: var(--a-text);
+  border: 1px solid var(--a-line2);
+  border-radius: .45rem;
+  padding: .5rem .65rem;
+  font-size: inherit;
+}
+.forecast-panel .forecast-trail > button[aria-current],
+.forecast-panel .forecast-comparison > button[aria-pressed="true"],
+.forecast-panel .completion-choices > button.chosen {
+  background: color-mix(in srgb, var(--a-ok) 7%, var(--a-card));
+  border-color: var(--a-ok);
+  box-shadow: inset .2rem 0 var(--a-ok);
+}
+.forecast-trail > button:enabled:hover, .forecast-comparison > button:enabled:hover {
+  border-color: var(--a-text2);
+}
+.forecast-step { font-weight: 650; }
+.forecast-panel [data-extra] {
+  display: block;
+  color: var(--a-warn, #8c5617);
+  font-size: .75rem;
+  font-weight: 500;
+}
+.forecast-path { display: block; margin-top: .2rem; }
+.forecast-offers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  align-items: baseline;
+  gap: .3rem .85rem;
+  line-height: 1.4;
+}
+.forecast-offer {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+  gap: .3rem;
+  align-items: baseline;
+}
+.forecast-offer > small { color: var(--a-text2); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.forecast-slot {
+  display: inline-block;
+  text-align: center;
+  font-weight: 650;
+  background: var(--a-card);
+  border: 1px solid var(--a-line2);
+  border-radius: .25rem;
+  color: var(--a-text2);
+  font-size: .72rem;
+}
+.forecast-offer[data-changed], .forecast-offer[data-picked] {
+  font-weight: 650;
+  text-decoration: underline;
+  text-decoration-color: var(--a-ok);
+  text-underline-offset: .2em;
+}
+.forecast-panel .completion-round > span { margin-left: 0; color: var(--a-text2); }
+.forecast-panel .completion-round > button[data-action="previous"] { margin-left: auto; }
+.forecast-panel .completion-choices > button { min-width: 0; }
+.forecast-panel .completion-choices .scroll-effect-label { flex: 1 1 auto; min-width: 0; }
+.forecast-panel .completion-painting { background: var(--a-fill); border-color: var(--a-line2); }
+.forecast-comparison > button { grid-template-columns: minmax(7rem, 30%) minmax(0, 1fr); }
+.forecast-comparison > h4 { margin: .45rem 0 .1rem; font-size: .875rem; }
+.forecast-panel button:focus-visible { outline: 2px solid var(--a-text); outline-offset: 2px; }
+@container (max-width: 25rem) {
+  .forecast-trail > button, .forecast-comparison > button { grid-template-columns: minmax(0, 1fr); }
+  .forecast-step { display: flex; align-items: baseline; gap: .5rem; }
+  .forecast-panel .completion-round > button[data-action="previous"] { margin-left: 0; }
+}
+
+.forecast-overview, .forecast-inspector { min-width: 0; }
+.forecast-inspector { scroll-margin-top: .2rem; }
+.forecast-inspector:focus { outline: none; }
+.forecast-panel [data-action="expand-forecast"] { margin-inline-start: auto; }
+.forecast-dialog {
+  width: min(94vw, 1260px);
+  height: min(93dvh, 920px);
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 0;
+  color: var(--a-text);
+  background: var(--a-card);
+  border: 1px solid var(--a-line2);
+  border-radius: .9rem;
+  box-shadow: 0 18px 70px #161b2c35;
+  overflow: hidden;
+}
+.forecast-dialog::backdrop { background: rgb(17 24 39 / 42%); }
+.forecast-dialog[open] { display: flex; flex-direction: column; }
+.forecast-dialog > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: .7rem 1.1rem;
+  border-bottom: 1px solid var(--a-line2);
+  flex: none;
+}
+.forecast-dialog > header h3 { font-size: 1rem; margin: 0; color: var(--a-text); }
+.forecast-dialog > header > button[data-action="collapse-forecast"] {
+  flex: none;
+  font: 500 1.25rem/1 system-ui, sans-serif;
+  width: 2rem;
+  height: 2rem;
+  border-radius: .4rem;
+  padding: 0;
+  border: 1px solid var(--a-line2);
+  background: var(--a-fill);
+  color: var(--a-text);
+}
+.forecast-overview .forecast-assumptions { display: block; flex-basis: 100%; }
+.forecast-dialog .forecast-panel {
+  padding: .85rem 1.1rem;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+.forecast-dialog .forecast-panel > * { flex: none; }
+.forecast-dialog .completion-results { min-height: 0; }
+@container (min-width: 52rem) {
+  .forecast-panel > .completion-results {
+    flex: 1 1 auto;
+    min-height: 15rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    gap: 1rem;
+    border-top: 1px solid var(--a-line2);
+    margin-top: .65rem;
+  }
+  .forecast-overview, .forecast-inspector {
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 0 .4rem .4rem .18rem;
+    scrollbar-gutter: stable;
+  }
+  .forecast-inspector { border-left: 1px solid var(--a-line2); padding-left: 1rem; }
+  .forecast-panel .forecast-back { display: none; }
+  .forecast-panel .completion-round > button[data-action="previous"] { margin-inline-start: auto; }
+  .forecast-panel .completion-round, .forecast-panel .forecast-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin: 0 0 .35rem;
+    padding: .6rem 0 .4rem;
+    background: var(--a-card);
+  }
+  .forecast-panel .forecast-trail > button { scroll-margin-block: 3.5rem .3rem; }
+}
