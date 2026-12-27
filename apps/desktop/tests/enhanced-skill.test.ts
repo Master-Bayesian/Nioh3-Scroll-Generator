@@ -44,6 +44,7 @@ test('enhanced bonus tags and hints reflect all three R4/R5 bonus kinds', () => 
 test('favoriteKey stays backward-compatible when enhanced_skill is absent or zero', () => {
   const base = { item_id: 0x8d5b, level: 200, plus: 0, rarity: 5, hell: false, hell_skill: 0, effects: [] };
   assert.equal(favoriteKey(base), favoriteKey({ ...base, enhanced_skill: 0 }));
+  assert.notEqual(favoriteKey({...base,level_before_forge:180}), favoriteKey({...base,level_before_forge:190}));
   assert.notEqual(favoriteKey(base), favoriteKey({ ...base, enhanced_skill: 0x91b3 }));
   // Hell items ignore enhanced_skill in their key.
   const hell = { ...base, hell: true, hell_skill: 0x3435 };

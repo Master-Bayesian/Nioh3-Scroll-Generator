@@ -1248,7 +1248,8 @@ test("Single item permissions suppress both writes, full scope requires capabili
 
 test("Legality and share errors have complete translations and advisory status never removes eligibility", () => {
   const messages = JSON.parse(readFileSync(new URL("../../workshop/ui-locales.json", import.meta.url), "utf8")).ui;
-  assert.deepEqual([legalityLabels, legalityReasons, shareErrors].map(m => Object.keys(m).length), [4, 18, 8]);
+  assert.deepEqual([legalityLabels, legalityReasons, shareErrors].map(m => Object.keys(m).length), [4, 18, 9]);
+  assert.match(shareErrors.EQUIPMENT_CODE, /添加新装备/);
   for (const key of Object.values({ ...legalityLabels, ...legalityReasons, ...shareErrors })) {
     assert.ok(messages[key]?.every(Boolean), key);
   }

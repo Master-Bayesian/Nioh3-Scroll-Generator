@@ -101,10 +101,14 @@ test("all 30 positions, both origins and builds, and cross-style references roun
       assertPortable(pkg);
       assert.equal(pkg.records.length, shared ? 27 : 30);
       const code = await encodeLoadoutShareCode(pkg);
-      assert.match(code, /^N3L1-START:[A-Za-z0-9_-]+:N3L1-END$/);
+      assert.match(code, /^N3L2:[A-Za-z0-9_-]+:END$/);
+      const previous = await encodeLoadoutShareCode(pkg,"legacy");
+      assert.match(previous, /^N3L1-START:[A-Za-z0-9_-]+:N3L1-END$/);
+      assert.ok(code.length < previous.length);
+      assert.deepEqual(await decodeShareCode(previous), {kind:"loadout",package:pkg});
       t.diagnostic(build + " " + origin + " (" + pkg.records.length + " records): " + code.length + " chars");
       assert.ok(code.length < 1200);
-      assert.equal(inspect(code).compression, 1);
+      assert.equal(inspect(previous).compression, 1);
       assert.deepEqual(await decodeShareCode(code), { kind: "loadout", package: pkg });
     }
   }
@@ -114,10 +118,14 @@ test("all single-item targets retain the original reference and wrap into exactl
   for (let position = 0; position < 30; position++) {
     const input: SingleItemV1 = { build: builds[position % 2], position, record: recordAt(position, 30) };
     const code = await encodeSingleItemShareCode(input);
-    assert.match(code, /^N3I1-START:[A-Za-z0-9_-]+:N3I1-END$/);
+    assert.match(code, /^N3I2:[A-Za-z0-9_-]+:END$/);
+    const previous = await encodeSingleItemShareCode(input,"legacy");
+    assert.match(previous, /^N3I1-START:[A-Za-z0-9_-]+:N3I1-END$/);
+    assert.ok(code.length < previous.length);
+    assert.deepEqual(await decodeShareCode(previous), {kind:"item",...input});
     if ([0, 10, 21, 22].includes(position)) t.diagnostic(input.record.kind + " #" + position + ": " + code.length + " chars");
     assert.ok(code.length < 140, "slot " + position + " took " + code.length + " chars");
-    inspect(code);
+    inspect(previous);
     const decoded = await decodeShareCode(code);
     assert.deepEqual(decoded, { kind: "item", ...input });
     assert.equal(decoded.kind, "item");
@@ -232,8 +240,8 @@ test("independent V1 raw vector and compressed variant decode to the same item",
   assert.equal(raw.record.kind, "equipment");
   assert.deepEqual(raw.record.effects, Array(7).fill(null));
   assert.deepEqual(await decodeShareCode(wire(minimal, 1)), raw);
-  assert.deepEqual(inspect(await encodeSingleItemShareCode(raw)).raw, minimal);
-  const dense = await encodeSingleItemShareCode({ build: builds[0], position: 0, record: recordAt(0) });
+  assert.deepEqual(inspect(await encodeSingleItemShareCode(raw,"legacy")).raw, minimal);
+  const dense = await encodeSingleItemShareCode({ build: builds[0], position: 0, record: recordAt(0) },"legacy");
   assert.equal(inspect(dense).compression, 0);
 });
 
@@ -243,7 +251,7 @@ test("V1 codes remain readable when the encoder changes", async () => {
   assert.deepEqual(await decodeShareCode(loadoutCode), { kind: "loadout", package: parseLoadoutPackage(canary) });
   assert.deepEqual(await decodeShareCode(scrollCode), { kind: "item", build: builds[0], position: 10, record: recordAt(10, 30) });
   // Pin the complete 30-record body independently of the compressor's byte choices.
-  const code = await encodeLoadoutShareCode(full(builds[0], "active", false));
+  const code = await encodeLoadoutShareCode(full(builds[0], "active", false),"legacy");
   assert.equal(crc32(inspect(code).raw), 0x4bc3_ef0e);
 });
 
@@ -308,6 +316,56 @@ test("encoding and wrapping reject incompatible positions, invalid numbers and n
     change(pkg);
     await assert.rejects(encodeLoadoutShareCode(pkg), hasCode("INVALID_PAYLOAD"));
   }
+});
+
+test("V2 vectors bind flags and reject truncation, duplicate frames and kind changes", async () => {
+  const load = "N3L2:AgEl6iPZY5jd8vASEwMNgQOIANsCAA:END";
+  const single = "N3I2:AgJ5lB41KfvDiP-IIAMAgISQoQKBj-efp6-3VwQBqKpipKoKUFUkJwMEASIUGQrWEGD9H8BjmNhQNyBYAA:END";
+  assert.deepEqual(await decodeShareCode(load), {kind:"loadout",package:parseLoadoutPackage(canary)});
+  assert.deepEqual(await decodeShareCode(single), {kind:"item",build:builds[0],position:10,record:recordAt(10,30)});
+  await assert.rejects(decodeShareCode("N3E1-AQrIAcgBAQUABwAAAAAAAAAAAAAAAAAADj4"),hasCode("EQUIPMENT_CODE"));
+  assert.equal(extractShareCode("Tag:ENDGAME "+wire(minimal)),wire(minimal));
+  assert.equal(extractShareCode("Tag:ENDGAME "+single),single);
+  const buf = Buffer.from(single.split(":")[1],"base64url");
+  assert.equal(buf[0],2);
+  assert.equal(buf[1],2);
+  const raw = buf.subarray(6);
+  assert.equal(buf.readUInt32BE(2),crc32(Buffer.concat([buf.subarray(0,2),raw])));
+  const withBytes = (b:Buffer) => "N3I2:"+b.toString("base64url")+":END";
+  function tagged(raw:Buffer){
+    const header = Buffer.from(buf.subarray(0,6));
+    header.writeUInt32BE(crc32(Buffer.concat([header.subarray(0,2),raw])),2);
+    return withBytes(Buffer.concat([header,raw]));
+  }
+  for (let size = 0; size < raw.length; size++)
+    await assert.rejects(decodeShareCode(tagged(raw.subarray(0,size))),hasCode("INVALID_PAYLOAD"));
+  await assert.rejects(decodeShareCode(tagged(Buffer.concat([raw,Buffer.of(0)]))),hasCode("INVALID_PAYLOAD"));
+  for (const bad of [single + single, load + wire(minimal), wire(minimal) + load,
+    single + ":END", "N3I1-START:" + load, single.replace(":END",":N3I1-END")])
+    await assert.rejects(decodeShareCode(bad),hasCode("MIXED_MARKERS"));
+  await assert.rejects(decodeShareCode(single.slice(0,-4)),hasCode("MISSING_END_MARKER"));
+  await assert.rejects(decodeShareCode(single.replace("N3I2","N3L2")),hasCode("INVALID_PAYLOAD"));
+  await assert.rejects(decodeShareCode(single.replace("N3I2","N3I3")),hasCode("UNSUPPORTED_VERSION"));
+  buf[1] = 0;
+  await assert.rejects(decodeShareCode(withBytes(buf)),hasCode("CHECKSUM_MISMATCH"));
+  buf[1] = 4;
+  await assert.rejects(decodeShareCode(withBytes(buf)),hasCode("INVALID_ENCODING"));
+});
+
+test("a full configuration retains sparse bindings, ordered skills and shared slots", async () => {
+  const pkg = full("3.1.1.0","active",true);
+  pkg.configuration = {
+    bindings:Array.from({length:5894},(_,i) => i%27 === 0 ? (i*53)%65536 : 0),
+    controls:Array.from({length:27},(_,i) => [i,i%6]),
+    skills:Array.from({length:875},(_,i) => [101+i*7,i%4,i%3]),
+    prestige:Array.from({length:70},(_,i) => [1400+i,1+i%13]),
+    allocations:Array.from({length:10},(_,i) => i*100),
+    benefits:[[0,0],[4,2],[5,7],[0xffffffff,0xffff]],
+  };
+  const compact = await encodeLoadoutShareCode(pkg);
+  const previous = await encodeLoadoutShareCode(pkg,"legacy");
+  assert.ok(compact.length < previous.length * 0.8, compact.length+" vs "+previous.length);
+  for(const code of [compact,previous]) assert.deepEqual(await decodeShareCode(code),{kind:"loadout",package:pkg});
 });
 
 test("input and streamed output have separate limits, including malformed and oversized deflate", async () => {

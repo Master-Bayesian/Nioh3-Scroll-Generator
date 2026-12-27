@@ -2910,9 +2910,10 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     clearDockNotice();
   };
   /** Copy pieces as a loadout code (#16). */
-  const copyLoadout = async (pieces: LoadoutPiece[], what: string) => {
+  const copyHint = (action: string) => localize(action) + "\n" + localize("按住 Shift 复制旧版可读的分享码。");
+  const copyLoadout = async (pieces: LoadoutPiece[], what: string, legacy: boolean) => {
     try {
-      await copyText(encodeLoadout(pieces));
+      await copyText(encodeLoadout(pieces, legacy ? "legacy" : "compact"));
       setMessage("已复制" + what + "的配装码（" + pieces.length + " 件）。别人可以在“添加新装备 → 收藏”里粘贴导入。");
     } catch (error) {
       setMessage(errorText(error, "equipment"));
@@ -3057,8 +3058,8 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
           )}
           <button type="button" className="loadout-copy" data-action="copy-worn-loadout"
             disabled={!character?.equipment.some(entry => entry.worn)}
-            title="把当前穿戴中的全部装备复制成一段配装码，可以发给别人导入"
-            onClick={() => copyLoadout(character!.equipment.filter(entry => entry.worn), "当前穿戴")}>复制穿戴配装码</button>
+            title={copyHint("把当前穿戴中的全部装备复制成一段配装码，可以发给别人导入")} aria-keyshortcuts="Shift+Enter"
+            onClick={event => copyLoadout(character!.equipment.filter(entry => entry.worn), "当前穿戴", event.shiftKey)}>复制穿戴配装码</button>
         </div>
       </div>
       <div className="character-table-wrap" ref={tableWrap}>
@@ -3178,11 +3179,11 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
             onKeyDown={event => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) importLoadout();
             }}
-            placeholder="粘贴配装码（N3E1- 开头）" aria-label="配装码" />
+            placeholder="粘贴配装码（N3E 开头）" aria-label="配装码" />
           <button type="button" data-action="import-loadout" disabled={!loadoutCode.trim()} onClick={importLoadout}>导入</button>
           <button type="button" data-action="copy-favorites-loadout" disabled={!equipmentFavorites.length}
-            title="把收藏里的全部装备复制成一段配装码"
-            onClick={() => copyLoadout(equipmentFavorites, "全部收藏")}>复制全部收藏</button>
+            title={copyHint("把收藏里的全部装备复制成一段配装码")} aria-keyshortcuts="Shift+Enter"
+            onClick={event => copyLoadout(equipmentFavorites, "全部收藏", event.shiftKey)}>复制全部收藏</button>
           <button type="button" data-action="queue-favorites" disabled={!shownFavorites.length || busy}
             title="把下面列出的收藏装备全部以魔改方式加入待添加清单"
             onClick={() => queueFavorites(shownFavorites)}>全部加入清单</button>
@@ -3203,8 +3204,8 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
                 </td>
                 <td className="character-num">{favorite.level}{favorite.plus ? <small> +{favorite.plus}</small> : null}</td>
                 <td className="character-num">{favorite.rarity}</td>
-                <td className="favorite-actions"><button type="button" className="loadout-copy-one" aria-label="复制配装码" title="复制这件装备的配装码"
-                  onClick={event => { event.stopPropagation(); void copyLoadout([favorite], "这件装备"); }}>码</button><button type="button" className="character-queue-remove" aria-label="移除收藏"
+                <td className="favorite-actions"><button type="button" className="loadout-copy-one" aria-label="复制配装码" title={copyHint("复制这件装备的配装码")} aria-keyshortcuts="Shift+Enter"
+                  onClick={event => { event.stopPropagation(); void copyLoadout([favorite], "这件装备", event.shiftKey); }}>码</button><button type="button" className="character-queue-remove" aria-label="移除收藏"
                   onClick={event => { event.stopPropagation(); removeEquipmentFavorite(favorite.key); }}>×</button></td>
               </tr>
             ))}
@@ -3405,8 +3406,8 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
           })()}
           {adding ? null : (
             <button type="button" className="loadout-copy-one" data-action="copy-equipment-code"
-              title="复制这件装备的配装码（按存档里的数值，不含右侧未应用的修改）"
-              onClick={() => void copyLoadout([row], "这件装备")}>复制配装码</button>
+              title={copyHint("复制这件装备的配装码（按存档里的数值，不含右侧未应用的修改）")} aria-keyshortcuts="Shift+Enter"
+              onClick={event => void copyLoadout([row], "这件装备", event.shiftKey)}>复制配装码</button>
           )}
         </h3>
         {adding ? null : <span className={"character-draft-state" + (dirty ? " changed" : "")}

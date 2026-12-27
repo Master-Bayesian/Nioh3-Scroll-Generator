@@ -1,3 +1,4 @@
+import {COLLECTION_LIMIT as FAVORITE_LIMIT} from "./loadout-code";
 import { useSyncExternalStore } from "react";
 import type { CharacterEquipment } from "../../packages/contracts/protected-responses";
 
@@ -22,7 +23,7 @@ export interface EquipmentFavorite {
 }
 
 const STORAGE = "nioh3-equipment-favorites";
-export const FAVORITE_LIMIT = 100;
+export {FAVORITE_LIMIT};
 const listeners = new Set<() => void>();
 let cache: EquipmentFavorite[] | null = null;
 
@@ -48,8 +49,8 @@ function write(next: EquipmentFavorite[]) {
 }
 
 /** The same item with the same values is one favorite. */
-export function favoriteKey(item: Pick<CharacterEquipment, "item_id" | "level" | "plus" | "rarity"> & { effects: readonly { effect_id: number; value: number; star?: boolean }[]; hell?: boolean; hell_skill?: number; enhanced_skill?: number }) {
-  const base = [item.item_id, item.level, item.plus, item.rarity, item.hell ? item.hell_skill ?? 0 : "-",
+export function favoriteKey(item: Pick<CharacterEquipment, "item_id" | "level" | "plus" | "rarity"> & { level_before_forge?:number; effects: readonly { effect_id: number; value: number; star?: boolean }[]; hell?: boolean; hell_skill?: number; enhanced_skill?: number }) {
+  const base = [item.item_id, item.level, item.level_before_forge ?? item.level, item.plus, item.rarity, item.hell ? item.hell_skill ?? 0 : "-",
     ...item.effects.map(effect => effect.effect_id + ":" + effect.value + (effect.star == null ? "" : effect.star ? "*" : "-"))];
   if (!item.hell && item.enhanced_skill) base.push("e:" + item.enhanced_skill);
   return base.join("|");

@@ -13,6 +13,39 @@ framed offline share codes (`N3L1-START:...:N3L1-END` and `N3I1-START:...:N3I1-E
 PC 3.1.1.0 Set/Grace bonus aggregation (`ord 273`, localized via `archive_17.bin`) ship in v0.8.28.
 PC 3.1.1.0 live reload of a Scope 2 Yang/Yin swap (`SAVEDATA02`, slots `0 <-> 2`) was confirmed in-game.
 
+## Compact offline codes under review
+
+Copy chooses a lossless text representation locally. Hold Shift when clicking Copy or pressing Enter
+to create a code for 0.8.28. Pasting an older code requires no conversion. JSON import and export
+continue to use the same schema. A code contains portable values, with no dependence on remote storage
+or an equipment table shared by the sender and recipient.
+
+| Family | Default copy | Older readers | Import destination |
+| --- | --- | --- | --- |
+| Entire loadout | `N3L2:<body>:END` | `N3L1-START:<body>:N3L1-END` | Loadouts. All positions, repeated references, coverage and configuration survive. |
+| One item | `N3I2:<body>:END` | `N3I1-START:<body>:N3I1-END` | Loadouts. Review just the given item. Direct equip and preset writes remain unavailable. |
+| Equipment | Shortest of `N3E1-`, `N3E2-` and `N3E3-` for up to 64 pieces, then V3 up to 100 | V1 or V2, at most 64 pieces | Add new equipment / Saved. Preserve order, pre-forge level, the appropriate skill and all effect positions. Identical entries count once. Reject collection overflow before adding anything. |
+
+- The full and single-item writers validate the V1 shape first. V2 has a version byte,
+  layout and compression flags, and a big-endian CRC32 over those two bytes followed by the
+  uncompressed body. The body identifies its kind. The writer compares row order and packed
+  columns, tries raw and raw DEFLATE storage, and selects the smallest complete body. Full
+  loadouts can also group effects by slot. Both forms share the original shape checks.
+- Equipment V3 extends the six-bit count at 63, encodes the pre-forge level relative to the
+  current level, and groups effects by piece or slot. It uses the existing 16-bit checksum
+  with the family and version included. Single values and unsigned columns use bounded widths.
+  The column writer compares direct values, offsets from the minimum, signed modular differences
+  and a nonzero mask. Both layouts retain vacant slots and nonzero values.
+- The reader rejects mixed full/item frames, incomplete markers, bad checksums, unsupported
+  versions, counts outside the schema, trailing data and nonzero padding. Full/item text and
+  inflated bytes remain bounded at 64 KiB and 256 KiB. Equipment text is limited to 16 KiB
+  after removing whitespace. A checksum catches copy errors. The normal local review remains
+  responsible for availability, identity, eligibility and write permissions.
+- Regression coverage lives in `apps/desktop/tests/{loadout-share-code,loadout-code,packed-series}.test.ts`,
+  `apps/workshop/verify-loadout.mjs` and `apps/workshop/verify-character-draft.mjs`.
+  Check both click modes and the manual copy fallback. Compare decoded values and complete
+  character counts, including markers. Sample lengths depend on the configuration.
+
 ## State and transitions
 
 | State | Event and guard | Outcome |

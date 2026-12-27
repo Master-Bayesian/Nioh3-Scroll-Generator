@@ -381,7 +381,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
   }
 
   async function importRawIntoDraft(rawText: string, fileName?: string) {
-    if (!rawText.trimStart().startsWith("{") || /N3[LI]\d+-START:|:N3[LI]\d+-END/.test(rawText)) {
+    if (!rawText.trimStart().startsWith("{") || /N3[LI]\d+(?:-START)?:|:N3[LI]\d+-END/.test(rawText)) {
       const decoded = await decodeShareCode(rawText);
       if (decoded.kind === "item") {
         if (!canReview) throw Error("LOADOUT_UNSUPPORTED");
@@ -636,12 +636,14 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
     if (!activePkg) return null;
     const pkg = activePkg;
     return <button type="button" data-copy-position={position}
+      title={localize("按住 Shift 复制旧版可读的分享码。")} aria-keyshortcuts="Shift+Enter"
       style={{ fontSize: "0.75rem", padding: "0.15rem 0.4rem", maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere" }}
       onClick={async event => {
         event.preventDefault();
         const request = ++copyRequest.current;
         try {
-          const code = await (record ? encodeSingleItemShareCode({ build: pkg.build, position, record }) : encodeLoadoutShareCode(pkg));
+          const format = event.shiftKey ? "legacy" : "compact";
+          const code = await (record ? encodeSingleItemShareCode({ build: pkg.build, position, record },format) : encodeLoadoutShareCode(pkg,format));
           await copyFrame(code, position, request);
         } catch (error) {
           if (request !== copyRequest.current) return;

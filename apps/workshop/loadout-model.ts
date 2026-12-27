@@ -38,6 +38,7 @@ export const legalityReasons: Record<LoadoutLegalityReason, string> = {
 };
 
 export const shareErrors: Record<ShareCodeErrorCode, string> = {
+  EQUIPMENT_CODE: "这是装备收藏码。请到“装备与道具 → 添加新装备 → 收藏”导入。",
   MISSING_END_MARKER: "分享码缺少结束标记。",
   MISSING_START_MARKER: "分享码缺少起始标记。",
   MIXED_MARKERS: "分享码标记不匹配，请一次粘贴一个。",

@@ -862,17 +862,20 @@ try {
           await page.locator('[data-loadout-review-trigger="direct"]').waitFor();
 
           await page.locator('[data-loadout-source="draft:recoverable"]').click();
-          const copy = async pos => {
+          const copy = async (pos,legacy=false) => {
             await page.evaluate(()=>{window.copiedCode=null;});
-            await page.locator('[data-copy-position="'+pos+'"]').click();
+            await page.locator('[data-copy-position="'+pos+'"]').click({modifiers:legacy ? ["Shift"] : []});
             await page.waitForFunction(()=>window.copiedCode);
             return page.evaluate(()=>window.copiedCode);
           };
           const loadoutCode = await copy(-1);
-          assert.match(loadoutCode,/^N3L1-START:.*:N3L1-END$/);
+          assert.match(loadoutCode,/^N3L2:[A-Za-z0-9_-]+:END$/);
+          const previousCode = await copy(-1,true);
+          assert.match(previousCode,/^N3L1-START:[A-Za-z0-9_-]+:N3L1-END$/);
+          assert.match(await copy(0,true),/^N3I1-START:[A-Za-z0-9_-]+:N3I1-END$/);
           const itemCode = await copy(0);
-          assert.match(itemCode,/^N3I1-START:.*:N3I1-END$/);
-          for (const pos of [10,22,24]) assert.match(await copy(pos),/^N3I1-START:/);
+          assert.match(itemCode,/^N3I2:[A-Za-z0-9_-]+:END$/);
+          for (const pos of [10,22,24]) assert.match(await copy(pos),/^N3I2:/);
           for (const mode of ["missing","rejected"]) for (const [pos,frame] of [[-1,loadoutCode],[0,itemCode]]) {
             await page.evaluate(mode=>{window.setClipboard(mode);window.copiedCode=null;},mode);
             await page.locator('[data-copy-position="'+pos+'"]').click();
@@ -898,8 +901,10 @@ try {
             await page.locator(".lo-import-dialog[open]").waitFor({state:"hidden"});
           };
           await styleButtons.nth(1).click();
-          assert.match(await copy(11),/^N3I1-START:/);
+          assert.match(await copy(11),/^N3I2:/);
           await styleButtons.nth(0).click();
+          await paste(previousCode);
+          assert.equal(await page.locator(".lo-equip-grid details").count(),10);
           await paste(loadoutCode);
           assert.equal(await page.locator(".lo-equip-grid details").count(),10);
           await setScenario("items_to_equip");

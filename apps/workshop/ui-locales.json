@@ -13299,6 +13299,30 @@
     "请先核对未完成的操作，再恢复存档。": [
       "Check the unfinished operation before restoring a save.",
       "セーブデータを復元する前に、未完了の操作を確認してください。"
+    ],
+    "粘贴配装码（N3E 开头）": [
+      "Paste a loadout code (starts with N3E)",
+      "装備コードを貼り付け（N3E で始まる）"
+    ],
+    "配装码无效：可能复制不完整或被改动过。请重新完整复制以 N3E 开头的整段文字。": [
+      "The equipment code is incomplete or has changed. Copy the whole code starting with N3E again.",
+      "装備コードが不完全か変更されています。N3E で始まるコード全体をもう一度コピーしてください。"
+    ],
+    "这不是配装码。配装码以 N3E 开头，请检查复制的内容。": [
+      "Check what you copied. An equipment code starts with N3E.",
+      "コピーした内容を確認してください。装備コードは N3E で始まります。"
+    ],
+    "按住 Shift 复制旧版可读的分享码。": [
+      "Hold Shift while copying for older versions.",
+      "Shift キーを押しながらコピーすると旧版でも読み込めます。"
+    ],
+    "这是装备收藏码。请到“装备与道具 → 添加新装备 → 收藏”导入。": [
+      "Import this equipment code in Equipment & items → Add new equipment → Saved.",
+      "この装備コードは「装備と道具 → 新しい装備を追加 → お気に入り」で読み込めます。"
+    ],
+    "请到“装备与道具 → 配装”导入这段分享码。": [
+      "Import this share code in Equipment & items → Loadouts.",
+      "この共有コードは「装備と道具 → 装備構成」で読み込めます。"
     ]
   },
   "game": {
