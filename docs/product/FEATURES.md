@@ -1,6 +1,6 @@
 # Product feature catalog
 
-## [v0.8.31](releases/v0.8.31.md) (candidate)
+## [v0.8.31](releases/v0.8.31.md) (published stable)
 
 - **[Scroll forecasts](../../spec/scroll_forecast/README.md).** Preview a path of ordinary clears, compare the next effects for each option, backtrack and extend from five to ten rounds. Only simulate extra attempts on request.
 - **[Loadout import](../engineering/LOADOUT_AND_PRESETS.md).** Separate inventory coverage from conflicts in the requested identities. Supply missing items in reviewed batches without duplicating unrevealed scrolls.

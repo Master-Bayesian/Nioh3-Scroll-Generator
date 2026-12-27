@@ -1,6 +1,34 @@
 # Current release checkpoint — 2026-12-27
 
-[0.8.30](../product/releases/v0.8.30.md) is the **published** stable release, superseding [0.8.29](../product/releases/v0.8.29.md). Keep the published tag fixed.
+[0.8.31](../product/releases/v0.8.31.md) is the **published** stable release, superseding [0.8.30](../product/releases/v0.8.30.md). Keep the published tag fixed.
+
+## Published release evidence (`v0.8.31`)
+
+- [GitHub Release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/tag/v0.8.31) · [Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.31/Nioh3Studio-0.8.31-win-x64.exe) · [Stable feed](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest/download/tauri-update.json)
+- Published at `2026-12-27T10:49:06Z` with release ID `499444040`. The annotated tag `v0.8.31` and the clean payload identify `7abc7e16bbb53386297ebdbea70cfd43c44d4465`.
+- [Signed build 52094822225](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/52094822225) passed the `extended` profile with 37 successful steps, 1 skipped and 13 packaged reports. The search found seed `226061463` at cursor `158614759`.
+- [Full Tests 52095066783](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/52095066783) passed on the same commit with 25 successful jobs and 0 skipped. The `normal-full` aggregate matched all 139 reference tasks and 74 shadow tasks. [The push run](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/52094819388) hit an API rate limit while fetching the model checker. The fresh full run included all three model jobs.
+- The read-only plan passed 39 checks. All 55 public checks passed, including the production Ed25519 update signature, ZIP CRC and byte comparison for all six assets. GitHub digests and the stable feed agree.
+
+| Asset | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `Nioh3Studio-0.8.31-win-x64.exe` | `16873226` | `06917955463e5400e33301013e562614448bce4d19032ea3571faaf3f6615891` |
+| `Nioh3Studio-0.8.31-win-x64.exe.sha256` | `98` | `5ce6c4c17a971991d407e43cd4cf1238d4f866f8c378b5c48801c8e5230d6737` |
+| `Nioh3Studio-0.8.31-win-x64.sha256` | `98` | `18dd3f2c7028cc89903d536ffac31a37b90744828de43436acf3d1e3e5eec7de` |
+| `Nioh3Studio-0.8.31-win-x64.zip` | `16228050` | `8fdd2a39b937f94efa54df96a89d7dbe21b55631111fa8a9b8c3ae39e18e883c` |
+| `tauri-update.json` | `1865` | `012b205fb8a785436d8e2e425c3f0ec08a0d2501238e39e89c78c71ce555328c` |
+| `test-inventory.json` | `2938` | `62f17d163fcf1e3359f1de5018efa679fa65be8ca48c0afb9ee6258cac891faa` |
+
+## Acceptance boundaries (`v0.8.31`)
+
+- The official EXE passed 84 checks in five isolated WebView2 sessions with installed PC 3.1.1.0 resources. All 52 forecast states agreed with offline replay. Coverage includes changing a choice, undo, the longer forecast, native maximize and restore, and nine emulated language and scale combinations.
+- Unrelated duplicate serials no longer exclude all 30 requested rows in the encrypted recipient fixture. Studio supplied 16 items, 12 more and two initial scrolls. Reopening offered no duplicates. A second fixture verified shrine preset application, equipment and optional Soul Cores. All six encrypted pre-write copies matched their backups.
+- The equipment marker has offline instruction and guarded-writer coverage. Actual in-game New Items visibility, repeated live failures without a sample, the original recipient save and multiplayer outcomes remain unverified. No live writes or player saves were used.
+- [Issue #82](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/issues/82) still needs recipient evidence. Advise sharing the original green R4 before upgrading. Escalate a new live write sample with its receipt. Never repeat an uncertain operation.
+
+## Historical release checkpoint (`v0.8.30`)
+
+[0.8.30](../product/releases/v0.8.30.md) preceded v0.8.31.
 
 ## Published release evidence (`v0.8.30`)
 
