@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Isolated startup.** An explicit `--user-data-dir` or `--profile` works even if Windows cannot resolve the default roaming directory. Invalid overrides still fail without redirecting data to another profile. Standard launches keep their existing storage and migration rules.
 - **[Scroll preview stages](../../spec/scroll_preview/README.md).** Fresh predictions include the first eligible automatic star replacement. Green R4 upgrade targets use the six effects after Finishing Touches for matching and sorting. Switch between first clear, Finishing Touches and Revision on the same card. Adding the result keeps the original scroll. Co-op recipients can have different outcomes.
 
 ## [v0.8.29](releases/v0.8.29.md) (published stable)

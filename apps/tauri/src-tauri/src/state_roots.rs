@@ -37,7 +37,7 @@ impl StateRoots {
 }
 
 pub(crate) fn resolve(
-    default: PathBuf,
+    default_profile: impl FnOnce() -> io::Result<PathBuf>,
     legacy_settings: Option<&Path>,
     profile: Option<PathBuf>,
     test_root: Option<PathBuf>,
@@ -51,6 +51,8 @@ pub(crate) fn resolve(
         });
     }
 
+    // A portable profile must not depend on Windows resolving the roaming folder.
+    let default = default_profile()?;
     fs::create_dir_all(&default)?;
     let configured = read_data_root(&default).or_else(|error| match legacy_settings {
         Some(legacy) if error.kind() == io::ErrorKind::NotFound => read_data_root(legacy),
@@ -98,7 +100,7 @@ mod tests {
         fs::write(legacy.join("favorites.json"), "legacy favorites").unwrap();
         fs::write(legacy.join("v2-preferences.json"), "legacy preferences").unwrap();
 
-        let roots = resolve(profile.clone(), Some(&legacy), None, None).unwrap();
+        let roots = resolve(|| Ok(profile.clone()), Some(&legacy), None, None).unwrap();
         roots.migrate_legacy_broker_files(&legacy).unwrap();
         let favorites = relocated.join("favorites.json");
         assert_eq!(fs::read_to_string(&favorites).unwrap(), "legacy favorites");
@@ -119,6 +121,33 @@ mod tests {
     }
 
     #[test]
+    fn explicit_profiles_do_not_query_a_missing_system_folder() {
+        let profile = std::env::temp_dir().join(format!("nioh3-explicit-{}", uuid::Uuid::new_v4()));
+        let unavailable = || Err(io::Error::from(io::ErrorKind::NotFound));
+        for (cli, test_root) in [(Some(profile.clone()), None), (None, Some(profile.clone()))] {
+            let roots = resolve(unavailable, None, cli, test_root).unwrap();
+            assert_eq!(roots.profile, profile);
+            assert_eq!(roots.data, profile);
+            assert!(profile.is_dir());
+        }
+        fs::remove_dir(&profile).unwrap();
+
+        // Invalid overrides must never redirect writes to a different profile.
+        assert!(resolve(
+            || panic!("attempted fallback"),
+            None,
+            Some(PathBuf::from("relative")),
+            Some(profile.clone()),
+        )
+        .is_err());
+        assert!(!profile.exists());
+        assert_eq!(
+            resolve(unavailable, None, None, None).err().unwrap().kind(),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    #[test]
     fn startup_resolves_relocation_and_isolates_profile_overrides() {
         let fixture =
             std::env::temp_dir().join(format!("nioh3-state-roots-{}", uuid::Uuid::new_v4()));
@@ -127,7 +156,7 @@ mod tests {
         let second = fixture.join("c");
         let cli = fixture.join("cli");
         let environment = fixture.join("env");
-        let startup = || resolve(default.clone(), None, None, None).unwrap();
+        let startup = || resolve(|| Ok(default.clone()), None, None, None).unwrap();
         let settings = default.join(SETTINGS_FILENAME);
         assert_eq!(startup().data, default);
 
@@ -140,7 +169,7 @@ mod tests {
         }
         assert_eq!(
             resolve(
-                default.clone(),
+                || Ok(default.clone()),
                 None,
                 Some(cli.clone()),
                 Some(environment.clone())
@@ -150,9 +179,14 @@ mod tests {
             cli
         );
         assert_eq!(
-            resolve(default.clone(), None, None, Some(environment.clone()))
-                .unwrap()
-                .data,
+            resolve(
+                || Ok(default.clone()),
+                None,
+                None,
+                Some(environment.clone())
+            )
+            .unwrap()
+            .data,
             environment
         );
         for invalid in [
@@ -174,7 +208,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            resolve(default, Some(&legacy), None, None).unwrap().data,
+            resolve(|| Ok(default), Some(&legacy), None, None)
+                .unwrap()
+                .data,
             first
         );
         fs::remove_dir_all(fixture).unwrap();

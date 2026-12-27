@@ -759,7 +759,7 @@ fn main() {
                 .filter(|path| !path.is_empty())
                 .map(|path| std::path::PathBuf::from(path).join("Nioh3ScrollGenerator"));
             let roots = state_roots::resolve(
-                app.path().app_data_dir()?,
+                || app.path().app_data_dir().map_err(std::io::Error::other),
                 legacy_settings.as_deref(),
                 profile,
                 test_root,
