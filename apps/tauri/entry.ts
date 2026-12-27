@@ -20,7 +20,8 @@ if (pc30001) {
 await import('../workshop/main');
 const ready = () => {
   if (!document.querySelector('#root .shell')) return false;
-  requestAnimationFrame(() => requestAnimationFrame(() => void invoke('desktop_request', {channel:'support:ready',value:null})));
+  // The host keeps an explicit retryable startup state for the Updates panel.
+  requestAnimationFrame(() => requestAnimationFrame(() => void invoke('desktop_request', {channel:'support:ready',value:null}).catch(() => undefined)));
   return true;
 };
 if (!ready()) {

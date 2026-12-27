@@ -4,7 +4,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The path alone cannot tell whether to follow the relocation pointer on restart.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProfileMode {
+    System,
+    Isolated,
+}
+
 pub(crate) struct StateRoots {
+    pub(crate) mode: ProfileMode,
     /// Stable settings, game installation, telemetry and WebView profile.
     pub(crate) profile: PathBuf,
     /// Active broker/worker data, including backups and operation receipts.
@@ -46,6 +54,7 @@ pub(crate) fn resolve(
         validate_data_root(&profile)?;
         fs::create_dir_all(&profile)?;
         return Ok(StateRoots {
+            mode: ProfileMode::Isolated,
             data: profile.clone(),
             profile,
         });
@@ -73,6 +82,7 @@ pub(crate) fn resolve(
         }
     };
     Ok(StateRoots {
+        mode: ProfileMode::System,
         profile: default,
         data,
     })
@@ -145,6 +155,30 @@ mod tests {
             resolve(unavailable, None, None, None).err().unwrap().kind(),
             io::ErrorKind::NotFound
         );
+    }
+
+    #[test]
+    fn explicit_profile_never_needs_the_os_default_and_preserves_its_mode() {
+        let path = std::env::temp_dir().join(format!("nioh3-explicit-{}", uuid::Uuid::new_v4()));
+        let unavailable = || Err(io::Error::new(io::ErrorKind::NotFound, "unknown path"));
+        assert!(resolve(unavailable, None, None, None).is_err());
+        let explicit = resolve(unavailable, None, Some(path.clone()), None).unwrap();
+        assert_eq!(explicit.mode, ProfileMode::Isolated);
+        assert_eq!(explicit.data, path);
+        let moved = path.join("moved");
+        fs::write(
+            path.join(SETTINGS_FILENAME),
+            json!({"data_root":moved}).to_string(),
+        )
+        .unwrap();
+        let normal = resolve(|| Ok(path.clone()), None, None, None).unwrap();
+        assert_eq!(normal.mode, ProfileMode::System);
+        assert_eq!(normal.profile, explicit.profile);
+        assert_eq!(normal.data, moved);
+        let override_again = resolve(unavailable, None, None, Some(path.clone())).unwrap();
+        assert_eq!(override_again.data, path);
+        assert_eq!(override_again.mode, ProfileMode::Isolated);
+        fs::remove_dir_all(path).unwrap();
     }
 
     #[test]

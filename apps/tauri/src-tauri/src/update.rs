@@ -1,4 +1,4 @@
-use crate::{onefile, package, storage};
+use crate::{onefile, package, state_roots::ProfileMode, storage};
 use base64::Engine;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -132,116 +132,139 @@ fn version(value: &str) -> Option<(u32, u32, u32, u8, u32)> {
         n,
     ))
 }
-/// Where the updater stands. The manifest and the staged package live in the
-/// phase that owns them, so neither can outlast it.
-enum Phase {
-    Idle,
-    Checking,
-    Current,
-    Available(Manifest),
-    Downloading {
-        manifest: Manifest,
-        downloaded: u64,
-    },
-    Ready {
-        version: String,
-        stage: PathBuf,
-        manifest_hash: String,
-    },
-    Failed(String),
-}
+mod session;
+pub(crate) use session::{Action, Request};
+use session::{Channel, Effect, Owner, Phase, Session, Staged, Startup};
 
-impl Phase {
-    fn published(&self) -> Value {
-        match self {
-            Self::Idle => json!({"phase":"idle"}),
-            Self::Checking => json!({"phase":"checking"}),
-            Self::Current => json!({"phase":"current"}),
-            Self::Available(manifest) => {
-                json!({"phase":"available","version":manifest.version,"notes":manifest.notes})
-            }
-            Self::Downloading {
-                manifest,
-                downloaded,
-            } => json!({
-                "phase":"downloading",
-                "version":manifest.version,
-                "downloaded":downloaded,
-                "total":manifest.asset.size,
-            }),
-            Self::Ready { version, .. } => json!({"phase":"ready","version":version}),
-            Self::Failed(error) => json!({"phase":"failed","error":error}),
-        }
+/// Older helpers supplied the same explicit path for normal and isolated
+/// startup. There is no safe way to infer consent to merge or switch roots.
+/// Capture a hint before cleanup acknowledges the previous receipt.
+fn legacy_profile_hint(cache: &Path, mode: ProfileMode) -> bool {
+    if mode != ProfileMode::Isolated {
+        return false;
     }
-
-    const fn is_busy(&self) -> bool {
-        match self {
-            Self::Checking | Self::Downloading { .. } | Self::Ready { .. } => true,
-            Self::Idle | Self::Current | Self::Available(_) | Self::Failed(_) => false,
-        }
+    let Some(profile) = cache.parent() else {
+        return false;
+    };
+    let receipt = cache.join("last-update-result.json");
+    if !std::fs::symlink_metadata(&receipt).is_ok_and(|m| m.is_file() && m.len() <= 64 * 1024) {
+        return false;
     }
+    let Some(report) = std::fs::read(&receipt)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+    else {
+        return false;
+    };
+    report["status"] == "awaiting-startup"
+        && report.get("profileMode").is_none()
+        && nioh3_data::state_settings::read_data_root(profile).is_ok_and(|path| path != profile)
 }
 
 pub struct Updater {
     pub root: PathBuf,
-    phase: Mutex<Phase>,
+    profile_mode: ProfileMode,
+    legacy_profile_hint: bool,
+    session: Mutex<Session>,
+    acknowledgement: tokio::sync::OnceCell<()>,
 }
 impl Updater {
-    pub fn new(root: PathBuf) -> Arc<Self> {
+    pub fn new(root: PathBuf, profile_mode: ProfileMode, packaged: bool) -> Arc<Self> {
         Arc::new(Self {
+            legacy_profile_hint: packaged && legacy_profile_hint(&root, profile_mode),
             root,
-            phase: Mutex::new(Phase::Idle),
+            profile_mode,
+            session: Mutex::new(Session::new(packaged)),
+            acknowledgement: tokio::sync::OnceCell::new(),
         })
     }
-    pub async fn state(&self, can_apply: bool) -> Value {
-        let mut value = self.phase.lock().await.published();
-        value["canApply"] = json!(can_apply);
+
+    /// Only acknowledgement waits for game workers. Status and signed
+    /// discovery stay available while they are offline or negotiating.
+    pub async fn acknowledge(
+        &self,
+        handshake: impl std::future::Future<Output = Result<(), String>>,
+        cleanup: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.acknowledgement
+            .get_or_try_init(|| async {
+                if self.session.lock().await.startup == Startup::Development {
+                    return Ok(());
+                }
+                if let Err(error) = handshake.await {
+                    self.session.lock().await.startup = Startup::HandshakeFailed;
+                    return Err(error);
+                }
+                if let Err(error) = cleanup() {
+                    self.session.lock().await.startup = Startup::CleanupPending;
+                    return Err(error);
+                }
+                self.session.lock().await.startup = Startup::Acknowledged;
+                Ok(())
+            })
+            .await
+            .copied()
+    }
+
+    pub async fn state(&self, requested: Channel) -> Value {
+        let mut value = self.session.lock().await.published(requested);
+        value["legacyProfileHint"] = json!(self.legacy_profile_hint);
         value
     }
-    pub async fn is_ready(&self) -> bool {
-        matches!(&*self.phase.lock().await, Phase::Ready { .. })
+
+    pub async fn installing(&self) -> bool {
+        self.session.lock().await.applying().is_some()
     }
-    pub async fn action(self: &Arc<Self>, action: &str, channel: &str) -> Result<(), String> {
-        if !["stable", "beta"].contains(&channel) {
-            return Err("INVALID_UPDATE_CHANNEL".into());
-        }
-        let mut phase = self.phase.lock().await;
-        if phase.is_busy() {
-            return Ok(());
-        }
-        match (action, &*phase) {
-            ("check", _) => {
-                *phase = Phase::Checking;
-                let updater = self.clone();
-                let channel = channel.to_string();
-                tokio::spawn(async move {
-                    let settled = match updater.check(&channel).await {
-                        Ok(settled) => settled,
-                        Err(error) => Phase::Failed(error),
-                    };
-                    *updater.phase.lock().await = settled;
-                });
-                Ok(())
-            }
-            ("download", Phase::Available(manifest)) => {
-                let manifest = manifest.clone();
-                *phase = Phase::Downloading {
-                    manifest: manifest.clone(),
-                    downloaded: 0,
-                };
-                let updater = self.clone();
-                tokio::spawn(async move {
-                    let settled = match updater.download(manifest).await {
-                        Ok(settled) => settled,
-                        Err(error) => Phase::Failed(error),
-                    };
-                    *updater.phase.lock().await = settled;
-                });
-                Ok(())
-            }
-            _ => Err("INVALID_UPDATE_ACTION".into()),
+
+    pub async fn release_install(&self) {
+        self.session.lock().await.release_install();
+    }
+
+    fn retire(&self, stage: &Path) {
+        // Only the UUID folder for the superseded download is disposable.
+        // A cleanup refusal cannot make that package eligible again.
+        if let Some(folder) = stage.parent().filter(|folder| {
+            folder.parent() == Some(&self.root)
+                && folder
+                    .file_name()
+                    .is_some_and(|name| uuid::Uuid::parse_str(&name.to_string_lossy()).is_ok())
+        }) {
+            let _ = package::remove_child(&self.root, folder, false);
         }
     }
+
+    async fn settle(&self, owner: Owner, result: Result<Phase, String>) {
+        let unused = self.session.lock().await.settle(owner, result);
+        if let Some(stage) = unused {
+            self.retire(&stage);
+        }
+    }
+
+    /// True requests a close for the install just reserved under the mutex.
+    pub async fn action(self: &Arc<Self>, request: &Request) -> Result<bool, String> {
+        let effect = self.session.lock().await.dispatch(request)?;
+        match effect {
+            Effect::Observe => {}
+            Effect::Retire(stage) => self.retire(&stage),
+            Effect::Close => return Ok(true),
+            Effect::Check(owner) => {
+                let updater = self.clone();
+                tokio::spawn(async move {
+                    let result = updater.check(owner.channel.name()).await;
+                    updater.settle(owner, result).await;
+                });
+            }
+            Effect::Download(owner, manifest) => {
+                let updater = self.clone();
+                tokio::spawn(async move {
+                    let result = updater.download(owner, manifest).await;
+                    updater.settle(owner, result).await;
+                });
+            }
+        }
+        Ok(false)
+    }
+
     fn client() -> Result<reqwest::Client, String> {
         reqwest::Client::builder()
             .user_agent("Nioh3Studio")
@@ -307,7 +330,7 @@ impl Updater {
             },
         )
     }
-    async fn download(&self, manifest: Manifest) -> Result<Phase, String> {
+    async fn download(&self, owner: Owner, manifest: Manifest) -> Result<Phase, String> {
         validate(&manifest)?;
         let folder = self.root.join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
@@ -336,10 +359,7 @@ impl Updater {
                 }
                 hash.update(&chunk);
                 file.write_all(&chunk).map_err(|e| e.to_string())?;
-                *self.phase.lock().await = Phase::Downloading {
-                    manifest: manifest.clone(),
-                    downloaded: size,
-                };
+                self.session.lock().await.progress(owner, size)?;
             }
             file.sync_all().map_err(|e| e.to_string())?;
             drop(file);
@@ -361,11 +381,11 @@ impl Updater {
                 std::fs::remove_file(archive).map_err(|e| e.to_string())?;
             }
             let manifest_hash = package::hash_file(&stage.join("build-manifest.json"))?;
-            Ok(Phase::Ready {
-                version: manifest.version.clone(),
+            Ok(Phase::Ready(Staged {
+                manifest,
                 stage,
                 manifest_hash,
-            })
+            }))
         }
         .await;
         if result.is_err() {
@@ -453,7 +473,7 @@ impl Updater {
                     storage::write_json(&report, &receipt)?;
                 }
             } else if receipt["status"] != "completed" && receipt["status"] != "failed" {
-                return Ok(());
+                return Err("UPDATE_RECEIPT_INVALID".into());
             }
         }
         for entry in std::fs::read_dir(&self.root).map_err(|e| e.to_string())? {
@@ -464,23 +484,39 @@ impl Updater {
         }
         Ok(())
     }
+    fn relaunch_arguments(&self, command: &mut std::process::Command) -> Result<(), String> {
+        command
+            .arg("-Profile")
+            .arg(self.root.parent().ok_or("UPDATE_PROFILE_INVALID")?);
+        match self.profile_mode {
+            ProfileMode::System => {
+                command.arg("-UseDefaultProfile");
+            }
+            ProfileMode::Isolated => {}
+        }
+        Ok(())
+    }
+
     pub async fn launch(&self, target: &Path) -> Result<(), String> {
-        let (stage, hash) = match &*self.phase.lock().await {
-            Phase::Ready {
-                stage,
-                manifest_hash,
-                ..
-            } => (stage.clone(), manifest_hash.clone()),
-            Phase::Idle
-            | Phase::Checking
-            | Phase::Current
-            | Phase::Available(_)
-            | Phase::Downloading { .. }
-            | Phase::Failed(_) => return Err("UPDATE_NOT_READY".into()),
-        };
-        package::verify(&stage)?;
+        let Staged {
+            stage,
+            manifest_hash: hash,
+            manifest,
+        } = self
+            .session
+            .lock()
+            .await
+            .applying()
+            .cloned()
+            .ok_or("UPDATE_NOT_READY")?;
+        validate(&manifest)?;
+        if package::verify(&stage)?.version != manifest.version
+            || package::hash_file(&stage.join("build-manifest.json"))? != hash
+        {
+            return Err("UPDATE_STAGE_CHANGED".into());
+        }
         if let Some(context) = onefile::context()? {
-            return self.launch_onefile(&stage, &hash, &context);
+            return self.launch_onefile(&stage, &hash, &context, &manifest);
         }
         let helper = self.root.join("apply-update.ps1");
         std::fs::write(&helper, include_str!("../apply-update.ps1")).map_err(|e| e.to_string())?;
@@ -499,9 +535,9 @@ impl Updater {
             .arg("-Staged")
             .arg(stage)
             .arg("-ManifestHash")
-            .arg(hash)
-            .arg("-Profile")
-            .arg(self.root.parent().ok_or("UPDATE_PROFILE_INVALID")?)
+            .arg(hash);
+        self.relaunch_arguments(&mut command)?;
+        command
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
@@ -518,16 +554,15 @@ impl Updater {
         stage: &Path,
         hash: &str,
         context: &onefile::Context,
+        manifest: &Manifest,
     ) -> Result<(), String> {
         let folder = stage.parent().ok_or("UPDATE_STAGE_INVALID")?;
-        let manifest: Manifest = serde_json::from_slice(
+        let persisted: Manifest = serde_json::from_slice(
             &std::fs::read(folder.join("verified-update.json")).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
-        validate(&manifest)?;
-        if package::verify(stage)?.version != manifest.version
-            || package::hash_file(&stage.join("build-manifest.json"))? != hash
-        {
+        validate(&persisted)?;
+        if persisted.signature != manifest.signature {
             return Err("UPDATE_STAGE_CHANGED".into());
         }
         let replacement = folder.join(format!("replacement-{}.exe", uuid::Uuid::new_v4()));
@@ -563,9 +598,9 @@ impl Updater {
             .arg("-PreviousHash")
             .arg(package::hash_file(&context.executable)?)
             .arg("-ManifestHash")
-            .arg(hash)
-            .arg("-Profile")
-            .arg(self.root.parent().ok_or("UPDATE_PROFILE_INVALID")?)
+            .arg(hash);
+        self.relaunch_arguments(&mut command)?;
+        command
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
@@ -581,7 +616,49 @@ impl Updater {
 
 #[cfg(test)]
 mod tests {
-    use super::{channel_accepts_manifest, version};
+    use super::{channel_accepts_manifest, version, ProfileMode, Updater};
+
+    #[test]
+    fn legacy_update_hint_requires_an_unqualified_receipt_and_a_different_configured_root() {
+        let profile =
+            std::env::temp_dir().join(format!("nioh3-update-hint-{}", uuid::Uuid::new_v4()));
+        let cache = profile.join("updates");
+        std::fs::create_dir_all(&cache).unwrap();
+        let report = cache.join("last-update-result.json");
+        let moved = profile.join("other");
+        let isolated = || super::legacy_profile_hint(&cache, ProfileMode::Isolated);
+        let write = |value: serde_json::Value| std::fs::write(&report, value.to_string()).unwrap();
+        write(serde_json::json!({"status":"awaiting-startup"}));
+        assert!(!isolated());
+        std::fs::write(
+            profile.join("settings.json"),
+            serde_json::json!({"data_root":moved}).to_string(),
+        )
+        .unwrap();
+        assert!(isolated());
+        assert!(!super::legacy_profile_hint(&cache, ProfileMode::System));
+        write(serde_json::json!({"status":"awaiting-startup","profileMode":"isolated"}));
+        assert!(!isolated());
+        write(serde_json::json!({"status":"completed"}));
+        assert!(!isolated());
+        assert!(!moved.exists());
+        std::fs::remove_dir_all(profile).unwrap();
+    }
+
+    #[test]
+    fn relaunch_uses_launch_intent_even_when_the_two_paths_coincide() {
+        let dir = std::path::PathBuf::from("same profile");
+        for mode in [ProfileMode::Isolated, ProfileMode::System] {
+            let updater = Updater::new(dir.join("updates"), mode, true);
+            let mut command = std::process::Command::new("powershell");
+            updater.relaunch_arguments(&mut command).unwrap();
+            let mut expected = vec!["-Profile", "same profile"];
+            if mode == ProfileMode::System {
+                expected.push("-UseDefaultProfile");
+            }
+            assert!(command.get_args().eq(expected));
+        }
+    }
 
     #[test]
     fn channel_eligibility_allows_beta_to_upgrade_to_stable() {

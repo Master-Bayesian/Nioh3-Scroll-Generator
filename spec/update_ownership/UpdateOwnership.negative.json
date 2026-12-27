@@ -1,0 +1,12 @@
+[
+  {"name":"game-gates-check","overrides":{"IndependentDiscovery":false},"expected":"Invariant DiscoveryAvailable is violated"},
+  {"name":"stage-before-ack","overrides":{"GateDownload":false},"expected":"Invariant StartupRequired is violated"},
+  {"name":"retain-ready-after-switch","overrides":{"InvalidateCandidate":false},"expected":"Invariant CurrentOwner is violated"},
+  {"name":"accept-stale-progress","overrides":{"RejectLate":false},"expected":"Invariant CurrentOwner is violated"},
+  {"name":"offer-beta-to-stable","overrides":{"CheckEligibility":false},"expected":"Invariant EligibleRelease is violated"},
+  {"name":"select-on-status","overrides":{"ReadOnlyStatus":false},"expected":"Invariant NoImplicitSelection is violated"},
+  {"name":"accept-obsolete-consent","overrides":{"ExactConsent":false},"expected":"Invariant ReviewedOnly is violated"},
+  {"name":"switch-after-consent","overrides":{"ReserveStage":false},"expected":"Invariant InstallReserved is violated"},
+  {"name":"launch-with-busy-or-changed-stage","overrides":{"CleanAndVerified":false},"expected":"Invariant VerifiedClose is violated"},
+  {"name":"force-isolation","overrides":{"KeepProfile":false},"expected":"Invariant Continuity is violated"}
+]

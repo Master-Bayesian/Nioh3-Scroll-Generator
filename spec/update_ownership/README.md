@@ -1,0 +1,45 @@
+# Update ownership and recovery
+
+## Player workflow
+
+Settings → Check for updates remains available after game data fails to load.
+Retry startup checks after restoring the required files. The stable release page
+is also available from this panel. Checking alone cannot replace files.
+A failed previous-update acknowledgement keeps the rollback data and blocks staging.
+
+Switching channels discards the previous candidate. Select a channel, check, download,
+then explicitly close and install the displayed version. Stable accepts stable
+manifests. Beta accepts both eligible stable and beta releases. The source build
+keeps installer actions unavailable.
+
+Ordinary startup follows the configured data folder. An explicitly supplied
+profile isolates both settings and data. Helpers preserve that choice even if
+the two profile paths happen to have the same spelling. The 0.8.28 helper
+always passed an explicit profile. On the first restart by that older helper,
+Studio warns if a configured data directory was bypassed. Exit and reopen
+Studio the usual way before making changes if you depend on that directory.
+No root is merged or selected on the player's behalf.
+
+## Implementation map
+
+| Model action | Implementation | Required property |
+|---|---|---|
+| Acknowledge | State::acknowledge_startup and Updater::acknowledge | All required handshakes and previous receipt cleanup must succeed before a packaged host can stage. Concurrent readiness signals share one successful acknowledgement. |
+| Check, Observe | StartupUpdateCheck.poll and Session::published | Discovery is independent of worker readiness. Status never selects a channel. |
+| Offer, Download | Updater::check, Session::dispatch and Updater::download | Signed eligible release, explicit download of the observed generation and version. |
+| Select, LateReply, Complete | Session::advance, progress and settle | A new channel retires its predecessor. Only active generations publish outcomes. A user can leave a channel after an intervening automatic check, but cannot reuse consent from an earlier selection. |
+| Reserve, CloseFailed | Session::dispatch, applying and release_install | Only the reviewed version enters Applying. No changes of selection while reserved. Refused launches require fresh consent. |
+| Launch | CloseRequested, Updater::launch, both apply scripts and state_roots::resolve | Only clean shutdown and a reverified stage may launch. Use the startup mode captured before relocation. |
+
+## Verification
+
+Run `tools/check_models.ps1 -Model UpdateOwnership`, including the ten negative
+overrides. The finite model covers a bounded history of generations. A different
+version, channel, generation, manifest mismatch and unclean close are distinct
+inputs. A failed attempt to replace a file is additionally exercised by
+`apps/tauri/verify-onefile-rollback.mjs` and the portable helper integration test.
+See the native tests in `apps/tauri/src-tauri/src/update/session.rs`, the root tests
+in `state_roots.rs`, and `apps/desktop/tests/startup-update-check.test.ts`.
+
+The model does not prove filesystem durability, external feed availability,
+WebView startup or multiplayer behavior. Exercise those boundaries separately.

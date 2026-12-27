@@ -782,6 +782,7 @@ function App() {
   function stepResult(delta: number) {
     setIndex((i) => Math.max(0, Math.min(results.length - 1, i + delta)));
   }
+  const [legacyProfileHint, setLegacyProfileHint] = useState(false);
   const [page, setPage] = useState(pc30001Problem ? "editor" : "search"),
     [sortMode, setSortMode] = useState("primary"),
     [popup, setPopup] = useState("");
@@ -1660,7 +1661,7 @@ function App() {
         </h1>
         {navigation}
         <div className="toplinks">
-          {desktop && <UpdateNotice onOpen={openUpdatePrompt} />}
+          {desktop && <UpdateNotice onOpen={openUpdatePrompt} onProfileHint={setLegacyProfileHint} />}
           <button
             className="icon-button language-button"
             aria-label="切换语言"
@@ -1741,6 +1742,7 @@ function App() {
         )}
       </header>
       <div className="shell-banners">
+        {legacyProfileHint && <Notice tone="warning" text={localize("本次更新以独立配置启动，未加载设置中的数据目录。若要使用原来的数据，请退出后按平时的方式打开工作室。")} />}
         {startup.resource && <Notice tone="error" text={startup.resource} />}
         {startup.unsupported && (
           <aside className="version-mismatch-banner" role="status" data-version-mismatch={installInfo?.file_version || "mismatch"}>

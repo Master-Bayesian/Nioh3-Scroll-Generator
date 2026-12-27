@@ -185,11 +185,33 @@ struct State {
     telemetry: Arc<telemetry::Telemetry>,
     last_exported_loadout: std::sync::Mutex<Option<std::path::PathBuf>>,
     packaged: bool,
-    update_ready: AtomicBool,
-    apply_update: AtomicBool,
     quitting: AtomicBool,
     closing: AtomicBool,
 }
+impl State {
+    async fn acknowledge_startup(&self) -> Result<(), String> {
+        let broker = &self.broker;
+        self.updater
+            .acknowledge(
+                async {
+                    broker.dispatch("core:handshake", Value::Null).await?;
+                    if self.pc30001.is_some() {
+                        broker
+                            .negotiate("save", tokio::time::Instant::now() + worker::REQUEST_LIMIT)
+                            .await?;
+                    }
+                    Ok(())
+                },
+                || {
+                    self.updater.cleanup(&broker.root).inspect_err(|error| {
+                        storage::log(&broker.data, "update-cleanup-deferred", error);
+                    })
+                },
+            )
+            .await
+    }
+}
+
 fn trusted(url: &tauri::Url) -> bool {
     url.port().is_none()
         && url.username().is_empty()
@@ -275,20 +297,7 @@ async fn desktop_request(
     }
     match channel.as_str() {
         "support:ready" => {
-            if state.packaged && !state.update_ready.load(Ordering::SeqCst) {
-                if state.pc30001.is_some() {
-                    broker.dispatch("core:handshake", Value::Null).await?;
-                    broker
-                        .negotiate("save", tokio::time::Instant::now() + worker::REQUEST_LIMIT)
-                        .await?;
-                } else {
-                    broker.dispatch("core:handshake", Value::Null).await?;
-                }
-                if let Err(error) = state.updater.cleanup(&broker.root) {
-                    storage::log(&broker.data, "update-cleanup-deferred", &error);
-                }
-                state.update_ready.store(true, Ordering::SeqCst);
-            }
+            state.acknowledge_startup().await?;
             Ok(Value::Null)
         }
         "review:window" => {
@@ -656,32 +665,18 @@ async fn desktop_request(
             Ok(json!({ "queued": queued }))
         }
         "review:update" => {
-            let action = value["action"].as_str().ok_or("INVALID_UPDATE_ACTION")?;
-            let channel = value["channel"]
-                .as_str()
-                .filter(|c| ["stable", "beta"].contains(c))
-                .ok_or("INVALID_UPDATE_CHANNEL")?;
-            match action {
-                "status" => {}
-                "check" | "download" => {
-                    if !state.update_ready.load(Ordering::SeqCst) {
-                        return Err("UPDATE_STARTUP_PENDING".into());
-                    }
-                    state.updater.action(action, channel).await?;
-                }
-                "apply" => {
-                    if !state.packaged || !state.updater.is_ready().await {
-                        return Err("UPDATE_NOT_READY".into());
-                    }
-                    state.apply_update.store(true, Ordering::SeqCst);
-                    window.close().map_err(|e| e.to_string())?;
-                }
-                _ => return Err("INVALID_UPDATE_ACTION".into()),
+            let request: update::Request =
+                serde_json::from_value(value).map_err(|_| "INVALID_UPDATE_ACTION")?;
+            if request.action == update::Action::RetryStartup {
+                state.acknowledge_startup().await?;
             }
-            Ok(state
-                .updater
-                .state(state.packaged && state.update_ready.load(Ordering::SeqCst))
-                .await)
+            if state.updater.action(&request).await? {
+                if let Err(error) = window.close() {
+                    state.updater.release_install().await;
+                    return Err(error.to_string());
+                }
+            }
+            Ok(state.updater.state(request.channel).await)
         }
         _ => broker.dispatch(&channel, value).await,
     }
@@ -753,7 +748,6 @@ fn main() {
                 .then(|| std::env::var_os("NIOH3_TAURI_TEST_ROOT"))
                 .flatten()
                 .map(std::path::PathBuf::from);
-            let isolated = profile.is_some() || test_root.is_some();
             // Older save workers wrote the pointer under LocalAppData.
             let legacy_settings = std::env::var_os("LOCALAPPDATA")
                 .filter(|path| !path.is_empty())
@@ -765,7 +759,7 @@ fn main() {
                 test_root,
             )?;
             // Copy only small broker-owned files, never the Chromium profile.
-            if !isolated {
+            if roots.mode == state_roots::ProfileMode::System {
                 if let Some(roaming) = std::env::var_os("APPDATA") {
                     let previous = std::path::PathBuf::from(roaming).join("nioh3-scroll-editor-v2");
                     roots.migrate_legacy_broker_files(&previous)?;
@@ -791,7 +785,7 @@ fn main() {
             if std::env::var_os("NIOH3_ONEFILE_EXE").is_some() {
                 storage::log(&data, "onefile-runtime", "status=ok");
             }
-            let updater = update::Updater::new(profile_root.join("updates"));
+            let updater = update::Updater::new(profile_root.join("updates"), roots.mode, packaged);
             let telemetry = telemetry::Telemetry::new(profile_root.clone());
             let webview_data = profile_root.join("webview");
             app.manage(State {
@@ -801,8 +795,6 @@ fn main() {
                 telemetry,
                 last_exported_loadout: std::sync::Mutex::new(None),
                 packaged,
-                update_ready: AtomicBool::new(!packaged),
-                apply_update: AtomicBool::new(false),
                 quitting: AtomicBool::new(false),
                 closing: AtomicBool::new(false),
             });
@@ -860,7 +852,7 @@ fn main() {
                             );
                         }
                     }
-                    if clean && state.apply_update.load(Ordering::SeqCst) {
+                    if clean && state.updater.installing().await {
                         let target = std::env::current_exe()
                             .ok()
                             .and_then(|p| p.parent().map(std::path::Path::to_path_buf));
@@ -869,7 +861,7 @@ fn main() {
                             None => Err("UPDATE_TARGET_INVALID".into()),
                         };
                         if let Err(error) = result {
-                            state.apply_update.store(false, Ordering::SeqCst);
+                            state.updater.release_install().await;
                             state.closing.store(false, Ordering::SeqCst);
                             visual_addon::reopen();
                             let _ = window.show();

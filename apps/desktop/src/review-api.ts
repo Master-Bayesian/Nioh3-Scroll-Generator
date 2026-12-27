@@ -45,7 +45,7 @@ export interface GameInstallationInspection {
 }
 export interface ReviewApi {
  favorites(params:{action:'list'|'add'|'remove';sample?:import('../../workshop/model').Sample;reference_id?:string;key?:string}):Promise<import('../../workshop/model').Sample[]>;
- update(params:{action:'status'|'check'|'download'|'apply';channel:'stable'|'beta'}):Promise<import('./update-state').UpdateState & {canApply:boolean}>;
+ update(params:import('./update-state').UpdateCommand):Promise<import('./update-state').UpdateState>;
  auxiliary(params:{seed:number;playthrough:number}):Promise<NonNullable<CandidateView['auxiliary']>&{initial_challenge_capacity:number}>;
  dataDirectory(action:'inspect'|'set'|'reset'|'open'):Promise<{data_directory:string;restart_required:boolean}|null>;
  gameInstallation(action:'inspect'|'select'|'reset'):Promise<GameInstallationInspection|null>;

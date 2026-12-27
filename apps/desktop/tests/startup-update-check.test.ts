@@ -52,3 +52,53 @@ test("a failed startup request remains retryable", async () => {
   await startup.poll("stable");
   assert.equal(checks, 2);
 });
+
+test("packaged checks remain available when the game cannot start", async () => {
+  const calls: unknown[] = [];
+  const startup = new StartupUpdateCheck(async (request) => {
+    calls.push(request);
+    return {
+      phase: request.action === "check" ? "checking" : "idle",
+      channel: "stable", generation: 4, startup: "handshakeFailed",
+      canCheck: true, canDownload: false, canApply: false,
+    };
+  }, () => assert.fail("no candidate yet"));
+  await startup.poll("stable");
+  await startup.poll("stable");
+  assert.deepEqual(calls, [
+    { action: "status", channel: "stable" },
+    { action: "check", channel: "stable", generation: 4 },
+    { action: "status", channel: "stable" },
+  ]);
+});
+
+test("late channel replies cannot prompt or replace a newer pending check", async () => {
+  let finish!: (value: UpdateResult) => void;
+  let prompts = 0;
+  let requestCount = 0;
+  const startup = new StartupUpdateCheck(async ({ channel }) => {
+    requestCount++;
+    if (requestCount === 1) return new Promise<UpdateResult>((resolve) => { finish = resolve; });
+    return { channel, phase: "current", canApply: true };
+  }, () => { prompts++; });
+  const late = startup.poll("beta");
+  await startup.poll("stable");
+  await startup.poll("beta");
+  finish({ channel: "beta", phase: "ready", version: "1.2.3-beta.1", canApply: true });
+  await late;
+  assert.equal(requestCount, 3);
+  assert.equal(prompts, 0);
+});
+
+test("a different observed selection and a development build never start a background check", async () => {
+  let calls = 0;
+  const startup = new StartupUpdateCheck(async ({action}) => {
+    assert.equal(action, "status");
+    return ++calls === 1
+      ? { phase: "idle", channel: "beta", canApply: true }
+      : { phase: "idle", startup: "development", canCheck: true, canApply: false };
+  }, () => assert.fail("no prompt expected"));
+  await startup.poll("stable");
+  await startup.poll("stable");
+  assert.equal(calls, 2);
+});

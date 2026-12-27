@@ -202,7 +202,11 @@ fn real_update_helper_preserves_rollback_until_acknowledgement() {
         !n.contains(".failed-") && !n.contains(".update-")
     }));
     crate::storage::write_json(&report, &receipt).unwrap();
-    let updater = crate::update::Updater::new(cache.clone());
+    let updater = crate::update::Updater::new(
+        cache.clone(),
+        crate::state_roots::ProfileMode::Isolated,
+        true,
+    );
     std::fs::write(previous.join("user-save.bin"), "User file").unwrap();
     assert!(updater.cleanup(&target).unwrap_err().contains("USER_FILES"));
     assert!(previous.join("user-save.bin").exists());

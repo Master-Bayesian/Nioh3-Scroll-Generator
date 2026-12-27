@@ -1,5 +1,9 @@
 # Product feature catalog
 
+## Unreleased
+
+- **[Updates and restart](../../spec/update_ownership/README.md) (`APP-UPDATE`).** Settings can check for a signed update when the game cannot initialize. Only the selected channel and reviewed package can install after startup checks and a clean close. Both helpers preserve profile selection. A legacy update that bypassed a relocated folder shows a recovery hint.
+
 ## [v0.8.31](releases/v0.8.31.md) (published stable)
 
 - **[Scroll forecasts](../../spec/scroll_forecast/README.md).** Preview a path of ordinary clears, compare the next effects for each option, backtrack and extend from five to ten rounds. Only simulate extra attempts on request.

@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)][string]$FileHash,
     [Parameter(Mandatory)][string]$PreviousHash,
     [Parameter(Mandatory)][string]$ManifestHash,
-    [Parameter(Mandatory)][string]$Profile
+    [Parameter(Mandatory)][string]$Profile,
+    [switch]$UseDefaultProfile
 )
 $ErrorActionPreference = 'Stop'
 function Get-FileDigest([string]$Path) {
@@ -82,7 +83,8 @@ try {
     [IO.File]::Move($targetPath, $previous)
     $moved = $true
     [IO.File]::Move($prepared, $targetPath)
-    Write-Receipt @{ status='awaiting-startup'; mode='onefile'; target=$targetPath; previous=$previous;
+    $profileMode = if ($UseDefaultProfile) { 'system' } else { 'isolated' }
+    Write-Receipt @{ status='awaiting-startup'; profileMode=$profileMode; mode='onefile'; target=$targetPath; previous=$previous;
         fileHash=$FileHash.ToLowerInvariant(); previousHash=$PreviousHash.ToLowerInvariant();
         manifestHash=$ManifestHash.ToLowerInvariant(); time=[DateTime]::UtcNow.ToString('o') }
     # The replacement launcher supplies fresh context to its child.
@@ -94,9 +96,11 @@ try {
     # The launcher establishes its own runtime directory. Do not inherit a
     # potentially long outer-download directory as the Windows process CWD.
     $start.WorkingDirectory = $PSScriptRoot
-    # Double terminal backslashes before the closing Windows argv quote.
-    $quotedProfile = '"' + ([IO.Path]::GetFullPath($Profile) -replace '(\\+)$', '$1$1') + '"'
-    $start.Arguments = '--user-data-dir ' + $quotedProfile
+    if (-not $UseDefaultProfile) {
+        # Double terminal backslashes before the closing Windows argv quote.
+        $quotedProfile = '"' + ([IO.Path]::GetFullPath($Profile) -replace '(\\+)$', '$1$1') + '"'
+        $start.Arguments = '--user-data-dir ' + $quotedProfile
+    }
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden

@@ -13631,6 +13631,50 @@
     "普通通关 · 默认不替换，每轮消耗 1 次": [
       "Ordinary clears · Keep by default, one attempt per round",
       "通常クリア · 既定は入れ替えなし、毎回1回分消費"
+    ],
+    "检查更新不受影响。游戏数据初始化失败，暂时无法下载或安装。": [
+      "You can still check for updates. Game data failed to load, so download and installation are unavailable.",
+      "更新の確認は可能です。ゲームデータの読み込みに失敗したため、ダウンロードとインストールはできません。"
+    ],
+    "上次更新尚未确认，已保留回滚文件。": [
+      "The previous update is unconfirmed. Rollback files have been kept.",
+      "前回の更新は未確認です。復元用ファイルを保持しています。"
+    ],
+    "重新检查启动状态": [
+      "Retry startup checks",
+      "起動状態を再確認"
+    ],
+    "切换通道会取消本次安装准备。": [
+      "Changing channels discards this staged update.",
+      "チャンネルを変更すると、準備済みの更新が取り消されます。"
+    ],
+    "正在安全退出并安装更新…": [
+      "Closing Studio to install the update…",
+      "更新をインストールするために終了しています…"
+    ],
+    "更新通道仅对本次启动生效。": [
+      "The channel choice applies only to this session.",
+      "更新チャンネルの選択は今回の起動中のみ有効です。"
+    ],
+    "更新候选已变更，请重新检查。": [
+      "The selected update changed. Check again.",
+      "更新候補が変わりました。もう一度確認してください。"
+    ],
+    "正在检查启动状态…": [
+      "Checking startup status…",
+      "起動状態を確認しています…"
+    ],
+    "本次更新以独立配置启动，未加载设置中的数据目录。若要使用原来的数据，请退出后按平时的方式打开工作室。": [
+      "The updater started Studio in an isolated profile. Your configured data folder is not loaded. To use your usual data, quit and reopen Studio as you normally do.",
+      "更新後に独立したプロファイルで起動したため、設定したデータフォルダーは読み込まれていません。元のデータを使うには、一度終了して通常の方法で起動してください。"
+    ],
+    "打开正式版下载页": [
+      "Open the stable release page",
+      "正式版のダウンロードページを開く"
+    ],
+    "更新已验证，等待确认安装。": [
+      "Update verified. Confirm installation when ready.",
+      "更新を検証しました。確認してからインストールしてください。"
     ]
   },
   "game": {

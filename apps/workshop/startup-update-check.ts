@@ -1,45 +1,55 @@
-import type { UpdateState } from "../desktop/src/update-state";
+import type { UpdateChannel, UpdateState } from "../desktop/src/update-state";
 
-export type UpdateResult = UpdateState & { canApply: boolean };
+export type UpdateResult = UpdateState;
 export type UpdateRequest = (params: {
   action: "status" | "check";
-  channel: "stable" | "beta";
+  channel: UpdateChannel;
+  generation?: number;
 }) => Promise<UpdateResult>;
 
-/**
- * One instance represents one application launch. It waits until packaged
- * startup cleanup is complete, requests exactly one fresh update check, and
- * asks the UI to open once for each available version it observes.
- */
+/** Polling does not select a channel or acknowledge game readiness. */
 export class StartupUpdateCheck {
   private checkRequested = false;
   private promptedVersion = "";
   private pending: Promise<UpdateResult> | null = null;
+  private selection: UpdateChannel | null = null;
+  private revision = 0;
 
   constructor(
     private readonly request: UpdateRequest,
     private readonly onAvailable: () => void,
   ) {}
 
-  poll(channel: "stable" | "beta"): Promise<UpdateResult> {
-    if (this.pending) return this.pending;
-    this.pending = this.pollOnce(channel).finally(() => {
+  poll(channel: UpdateChannel): Promise<UpdateResult> {
+    if (channel !== this.selection) {
+      this.selection = channel;
+      this.revision++;
+      this.checkRequested = false;
+      this.promptedVersion = "";
       this.pending = null;
+    }
+    if (this.pending) return this.pending;
+    const revision = this.revision;
+    this.pending = this.pollOnce(channel, revision).finally(() => {
+      if (revision === this.revision) this.pending = null;
     });
     return this.pending;
   }
 
-  private async pollOnce(channel: "stable" | "beta") {
+  private async pollOnce(channel: UpdateChannel, revision: number) {
     let state = await this.request({ action: "status", channel });
+    const current = () => revision === this.revision && (!state.channel || state.channel === channel);
     if (
+      current() &&
       !this.checkRequested &&
-      state.canApply &&
+      state.startup !== "development" &&
+      (state.canCheck ?? state.canApply) &&
       state.phase === "idle"
     ) {
-      state = await this.request({ action: "check", channel });
-      this.checkRequested = true;
+      state = await this.request({ action: "check", channel, generation: state.generation });
+      if (current()) this.checkRequested = true;
     }
-    if (["available", "ready"].includes(state.phase)) {
+    if (current() && ["available", "ready"].includes(state.phase)) {
       const version = state.version || state.phase;
       if (this.promptedVersion !== version) {
         this.promptedVersion = version;
