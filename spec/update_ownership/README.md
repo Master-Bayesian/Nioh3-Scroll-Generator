@@ -41,5 +41,11 @@ inputs. A failed attempt to replace a file is additionally exercised by
 See the native tests in `apps/tauri/src-tauri/src/update/session.rs`, the root tests
 in `state_roots.rs`, and `apps/desktop/tests/startup-update-check.test.ts`.
 
+The portable helper test deliberately inherits the installed directory as
+the process working directory. Before renaming that directory, the helper
+moves both its PowerShell location and its Win32 working directory to the
+update cache. It starts the verified executable directly with the original
+profile intent. The test also exercises failed launch and exact rollback.
+
 The model does not prove filesystem durability, external feed availability,
 WebView startup or multiplayer behavior. Exercise those boundaries separately.

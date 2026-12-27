@@ -166,7 +166,10 @@ fn real_update_helper_preserves_rollback_until_acknowledgement() {
         .arg("-ManifestHash")
         .arg(hash_file(&source.join("build-manifest.json")).unwrap())
         .arg("-Profile")
-        .arg(&profile);
+        .arg(&profile)
+        // Explorer and shortcuts may give Studio its own folder as the CWD.
+        // The inherited handle must be released by the helper before rename.
+        .current_dir(&target);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

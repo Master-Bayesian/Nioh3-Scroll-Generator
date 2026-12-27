@@ -74,6 +74,11 @@ if(Test-Path -LiteralPath $installedUninstaller){
     Copy-Item -LiteralPath $installedUninstaller -Destination $preparedUninstaller
     if((Get-Item -LiteralPath $preparedUninstaller).Length -ne $uninstaller.Length -or (Get-PackageHash $preparedUninstaller) -ne (Get-PackageHash $installedUninstaller)){throw 'Installed uninstaller copy failed'}
 }
+# Shortcuts and the previous launch can leave the installation itself as
+# the inherited working directory. Release the Win32 directory handle as
+# well as PowerShell's location before moving the package.
+Set-Location -LiteralPath $PSScriptRoot
+[Environment]::CurrentDirectory = $PSScriptRoot
 Wait-ForApplicationExit $ProcessId
 $moved=$false
 try {
@@ -83,13 +88,21 @@ try {
     # Persist before launch: the new app may finish startup before this helper exits.
     $profileMode = if ($UseDefaultProfile) { 'system' } else { 'isolated' }
     [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'last-update-result.json'),(@{status='awaiting-startup';profileMode=$profileMode;target=$targetPath;previous=$previous;manifestHash=$ManifestHash;time=[DateTime]::UtcNow.ToString('o')}|ConvertTo-Json))
-    $start = @{FilePath=(Join-Path $targetPath 'Nioh3Studio.exe');WorkingDirectory=$targetPath;WindowStyle='Hidden'}
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = Join-Path $targetPath 'Nioh3Studio.exe'
+    $start.WorkingDirectory = $targetPath
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
     if (-not $UseDefaultProfile) {
         # Double terminal backslashes before the closing Windows argv quote.
         $quotedProfile = '"' + ([IO.Path]::GetFullPath($Profile) -replace '(\\+)$', '$1$1') + '"'
-        $start.ArgumentList = @('--user-data-dir',$quotedProfile)
+        $start.Arguments = '--user-data-dir ' + $quotedProfile
     }
-    Start-Process @start
+    # Start the verified executable directly, as in the one-file helper.
+    # Shell activation cannot stand in for successful process creation.
+    $started = [Diagnostics.Process]::Start($start)
+    $started.Dispose()
 } catch {
     if($moved){
         if(Test-Path -LiteralPath $targetPath){
