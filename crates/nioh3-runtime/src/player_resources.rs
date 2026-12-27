@@ -2030,6 +2030,9 @@ pub fn snapshot_modules(
 /// its existing limited rights and never needs to read or change page protection.
 pub trait ResourceWriteView: InventoryMemory {
     fn check_private_data(&self, address: u64, size: usize) -> Result<(), RuntimeError>;
+    fn check_account_image_data(&self, address: u64, size: usize) -> Result<(), RuntimeError> {
+        Err(RuntimeError::RegionNotReadable { address, size })
+    }
 }
 
 #[cfg(windows)]
@@ -2050,6 +2053,9 @@ impl InventoryMemory for crate::ReadOnlyProcess {
 
 #[cfg(windows)]
 impl ResourceWriteView for crate::ReadOnlyProcess {
+    fn check_account_image_data(&self, address: u64, size: usize) -> Result<(), RuntimeError> {
+        self.require_main_image_data(address, size)
+    }
     fn check_private_data(&self, address: u64, size: usize) -> Result<(), RuntimeError> {
         self.require_private_writable_data(address, size)
     }
@@ -2089,6 +2095,28 @@ fn writer_identity(
     Ok(())
 }
 
+// PC 3.1.1.0 stores the account in the main image's writable data.
+// Keep the player mirror and all other resources on the private-page policy.
+fn account_image_slot(
+    build: PlayerBuild,
+    module: ResourceModule,
+    base: u64,
+    account: u64,
+    address: u64,
+    size: usize,
+) -> bool {
+    if build != PlayerBuild::Pc30101 || account.checked_sub(base) != Some(0x4ef1a50) {
+        return false;
+    }
+    match (module, size, address.checked_sub(account)) {
+        (ResourceModule::Glory, 4, Some(0x21274)) => true,
+        (ResourceModule::Clans, 8, Some(offset)) => offset
+            .checked_sub(0x21390)
+            .is_some_and(|delta| delta < 60 * 32 && delta.is_multiple_of(32)),
+        _ => false,
+    }
+}
+
 fn guard_patch(
     m: &dyn ResourceWriteView,
     before: &ModuleSnapshot,
@@ -2102,8 +2130,19 @@ fn guard_patch(
     let offsets = PlayerOffsets::for_build(build);
     let unavailable = |reason: PlayerResourceModuleReason| reason.into_error(module);
     let writable = |address, size| {
-        m.check_private_data(address, size)
-            .map_err(|_| unavailable(PlayerResourceModuleReason::MemoryReadFailed))
+        let account = match before {
+            ModuleSnapshot::Glory(s) => Some(s.account),
+            ModuleSnapshot::Clans(s) => Some(s.account),
+            _ => None,
+        };
+        if account
+            .is_some_and(|a| account_image_slot(build, module, m.module_base(), a, address, size))
+        {
+            m.check_account_image_data(address, size)
+        } else {
+            m.check_private_data(address, size)
+        }
+        .map_err(|_| unavailable(PlayerResourceModuleReason::MemoryReadFailed))
     };
     writable(patch.address, patch.before.len())?;
     // Refuse a known bad second target before starting the pair, and recheck

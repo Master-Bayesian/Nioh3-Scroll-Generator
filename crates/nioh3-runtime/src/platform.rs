@@ -859,6 +859,33 @@ mod imp {
             Ok(String::from_utf16_lossy(&buffer[..length]))
         }
 
+        /// Only for the version-pinned account fields selected by player_resources.
+        pub(crate) fn require_main_image_data(
+            &self,
+            address: u64,
+            size: usize,
+        ) -> Result<(), RuntimeError> {
+            use windows_sys::Win32::System::Memory::{MEM_IMAGE, PAGE_READWRITE};
+            let failure = RuntimeError::RegionNotReadable { address, size };
+            let region =
+                query_memory_region(self.handle.raw(), address).ok_or_else(|| failure.clone())?;
+            if region.State != MEM_COMMIT
+                || region.Type != MEM_IMAGE
+                || region.AllocationBase as u64 != self.module.base
+                || region.Protect != PAGE_READWRITE
+                || !address
+                    .checked_sub(self.module.base)
+                    .is_some_and(|rva| self.module.contains_offset(rva, size as u64))
+                || !address
+                    .checked_sub(region.BaseAddress as u64)
+                    .and_then(|offset| offset.checked_add(size as u64))
+                    .is_some_and(|end| end <= region.RegionSize as u64)
+            {
+                return Err(failure);
+            }
+            Ok(())
+        }
+
         /// Refuse image, mapped, guarded and executable pages for data-slot writes.
         pub(crate) fn require_private_writable_data(
             &self,
