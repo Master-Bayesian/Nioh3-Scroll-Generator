@@ -51,7 +51,13 @@ fn star_sources(
             }
         }
     }
-    if ctx.grade.get() == 4 {
+    if ctx.grade.get() != 4 {
+        for column in [60, 62] {
+            if contains_star(ctx, column, None)? {
+                return Ok(true);
+            }
+        }
+    } else {
         for grade in [4, 5] {
             let replacement = ScrollContext::new(ctx.item, grade)?;
             for column in 59..=62 {
@@ -71,7 +77,7 @@ fn star_sources(
     Ok(false)
 }
 
-/// An upper bound across stage lotteries and R4/R5 replacement branches.
+/// An upper bound across stage, first clear, R4 fill and R5 Revision.
 /// Fresh caps and empty prior groups admit every seed-specific subset.
 pub(crate) fn installed_star_supply_with_revision(
     resources: &Resources,
@@ -113,22 +119,27 @@ mod star_tests {
         for item in [0x1e82, 0x516d] {
             for grade in [3, 5] {
                 let ctx = ScrollContext::new(item, grade).unwrap();
-                assert!(
-                    !star_sources(ctx, (1, 100), false, |_, _, _| panic!("early stage")).unwrap()
-                );
+                assert!(!star_sources(ctx, (1, 100), false, |_, column, slot| {
+                    assert!(slot.is_none() && matches!(column, 60 | 62));
+                    Ok(false)
+                })
+                .unwrap());
             }
         }
         let ordinary = ScrollContext::new(0xdd82, 5).unwrap();
         for promotion in [(0, 100), (1, 0)] {
-            assert!(!star_sources(ordinary, promotion, false, |_, _, _| panic!(
-                "disabled promotion"
-            ))
+            assert!(star_sources(ordinary, promotion, false, |_, column, slot| {
+                assert!(slot.is_none());
+                Ok(column == 62)
+            })
             .unwrap());
         }
         let calamity = ScrollContext::new(CALAMITY, 5).unwrap();
         let only_special = |_: ScrollContext, column, stage: Option<SlotRequest>| {
+            let Some(stage) = stage else {
+                return Ok(false);
+            };
             assert_eq!(column, 59);
-            let stage = stage.unwrap();
             assert!(stage.bonus);
             Ok(stage.special)
         };
@@ -623,6 +634,30 @@ impl Pc30001Pools {
         }
 
         let mut secondary_non_special = primary.clone();
+        // The locked primary never changes. Only a starred result is accepted
+        // during the reveal, so non-star replacement-only IDs remain excluded.
+        let reveal_stars = |special: bool, pool: &mut BTreeSet<u16>| -> Result<(), String> {
+            let mut replacements = BTreeSet::new();
+            for column in [60, 62] {
+                collect_pool_ids(
+                    resources,
+                    ctx,
+                    column,
+                    CandidateSlot::Replacement { special },
+                    &caps_base,
+                    &mut replacements,
+                )?;
+            }
+            for id in replacements {
+                if pc30001_effect_is_star(resources, id)? {
+                    pool.insert(id);
+                }
+            }
+            Ok(())
+        };
+        if !is_r4 {
+            reveal_stars(false, &mut secondary_non_special)?;
+        }
         let mut r4_fill_only = BTreeSet::new();
         let caps_fill = if r4_fill_possible {
             let ctx5 = ScrollContext::new(ctx.item, 5)?;
@@ -707,6 +742,8 @@ impl Pc30001Pools {
                         &mut secondary_special,
                     )?;
                 }
+            } else {
+                reveal_stars(true, &mut secondary_special)?;
             }
         }
 
@@ -722,20 +759,13 @@ impl Pc30001Pools {
         } else {
             max_ordinary.saturating_sub(1)
         };
-        // On R3 and R5 (first clear) there is no replacement pass, so only promoted
-        // stage slots can draw star effects (at most `promotion.0` trials). With R5
-        // Revision prediction enabled, the single painted slot can contribute one more
-        // star effect even without stage promotion. On R4, replacement and fill passes
-        // ignore the star flag so multiple stars can coexist.
-        let max_non_r4_stars = if is_r4 {
-            None
-        } else if r5_revision_possible {
-            Some(usize::from(can_promote) * (promotion.0 as usize) + 1)
-        } else if can_promote {
-            Some(promotion.0 as usize)
-        } else {
-            Some(0)
-        };
+        // One automatic star can coexist with every promoted slot and
+        // the optional painted star. The R4 fill remains independently bounded.
+        let max_non_r4_stars = (!is_r4).then_some(
+            usize::from(can_promote) * (promotion.0 as usize)
+                + 1
+                + usize::from(r5_revision_possible),
+        );
 
         Ok(Self {
             primary,
@@ -909,20 +939,8 @@ fn validate_pc30001_effect_set(
     }
     if let Some(max_stars) = pools.max_non_r4_stars {
         if promoted.len() > max_stars {
-            if grade == 5 && max_stars == 1 {
-                return Some(format!(
-                    "rarity 5 has a single deep slot, so only one of the promoted effects {} can appear",
-                    format_hex_list(&promoted)
-                ));
-            }
-            if max_stars == 0 {
-                return Some(format!(
-                    "this scroll type and rarity never carry the promoted effect {}",
-                    format_hex_list(&promoted)
-                ));
-            }
             return Some(format!(
-                "this scroll has only {max_stars} promoted slot(s), so at most {max_stars} of {} can appear",
+                "rarity {grade} supports at most {max_stars} starred effects on this route, but more were selected in {}",
                 format_hex_list(&promoted)
             ));
         }

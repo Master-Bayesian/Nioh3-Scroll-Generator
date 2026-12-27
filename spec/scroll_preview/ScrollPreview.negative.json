@@ -1,0 +1,30 @@
+[
+  {
+    "name": "filter-before-finish",
+    "overrides": {
+      "FilterBeforeFinish": true
+    },
+    "expected": "Invariant FilterUsesRequestedStage is violated"
+  },
+  {
+    "name": "paint-original",
+    "overrides": {
+      "PaintOriginal": true
+    },
+    "expected": "Invariant RevisionUsesPriorStage is violated"
+  },
+  {
+    "name": "install-view",
+    "overrides": {
+      "InstallView": true
+    },
+    "expected": "Invariant InstallOriginal is violated"
+  },
+  {
+    "name": "reroll-revealed",
+    "overrides": {
+      "RerollRevealed": true
+    },
+    "expected": "Invariant OrdinaryUsesPhysicalInput is violated"
+  }
+]

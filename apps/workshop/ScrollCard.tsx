@@ -1,6 +1,6 @@
 import {installedTitle,pc30001} from "../tauri/pc30001-data";
 import React from "react";
-import { data, ruleValueLabel, type Sample } from "./model";
+import { data, initialScrollStage, previewEffects, ruleValueLabel, type Sample, type ScrollPreviewStage } from "./model";
 import { copyText } from "./desktop-bridge";
 import { enemyDisplayState, type EnemyDisplayState } from "./enemy-preview";
 import { scrollTypeLabel } from "./installed-catalog";
@@ -68,21 +68,32 @@ export function ScrollCard({
       ? "百境百怪绘卷 · 顿悟"
       : `${sample.playthrough} 周目战绘卷`);
   const type = scrollTypeLabel(sample);
-  const [showUpgrade, setShowUpgrade] = React.useState(false);
-  const [showRevision, setShowRevision] = React.useState(true);
+  const initial = initialScrollStage(sample);
+  const viewKey = [sample.seed, sample.level, sample.record_type, sample.rarity, sample.revision, initial].join("/");
+  const [choice, setChoice] = React.useState<{ key: string; stage: ScrollPreviewStage }>();
   const upgrade = sample.masterpieceUpgrade;
   const target = (sample.rarity === 3 || sample.rarity === 4) && pc30001
     ? sample.masterpiece_grace_id : undefined;
   const revision = !upgrade ? sample.revisionPrediction : undefined;
-  const projected = showUpgrade && upgrade;
-  const revised = showRevision && revision;
-  const effects = projected ? projected.effects : revised ? revised.effects : sample.effects;
-  const slotCount = upgrade ? effects.length : revision ? effects.length : sample.record_type ? Math.max(6, effects.length) : 6;
+  const stage = choice?.key === viewKey ? choice.stage : initial;
+  const effects = previewEffects(sample, stage);
+  const slotCount = upgrade || revision ? effects.length : sample.record_type ? Math.max(6, effects.length) : 6;
+  const revised = stage === "revision";
+  const change = sample.firstClearReplacement;
+  const paintingSlot = revised ? (upgrade ?? revision)?.paintingSlot : undefined;
+  const select = (event: React.MouseEvent, next: ScrollPreviewStage) => {
+    event.stopPropagation();
+    setChoice({key: viewKey, stage: next});
+  };
+  const predictionHelp = upgrade && localizeFormat("从零开始且不换词条，预计第 {finish} 次画龙点睛、第 {paint} 次添画成功。", {
+    finish: upgrade.finishingAttempts, paint: upgrade.paintingAttempts,
+  });
   const enemyDisplay = enemyDisplayState(sample);
   const effectMetadata = metadata ?? scrollEffectMetadata(effects);
   return (
     <article
       className={"scroll rarity-" + sample.rarity + (slotCount > 6 ? " scroll-extra-slots" : "")}
+      data-scroll-stage={stage}
       aria-label={"绘卷 " + sample.seed}
     >
       <header>
@@ -107,31 +118,37 @@ export function ScrollCard({
       </div>
       <section>
         {upgrade ? (
-          <h3 className="masterpiece-heading">
-            <span>{projected ? "R5 预测 · 不洗词条" : "R4 首通"}</span>
-            <button type="button" aria-pressed={!!projected}
-              title={localizeFormat("从零开始且不换词条，预计第 {finish} 次画龙点睛、第 {paint} 次添画成功。", {
-                finish: upgrade.finishingAttempts, paint: upgrade.paintingAttempts,
-              })}
-              onClick={(event) => { event.stopPropagation(); setShowUpgrade(!showUpgrade); }}>
-              {projected ? "查看首通" : "预测画龙点睛与添画"}
+          <h3 className="masterpiece-heading masterpiece-stages">
+            <button type="button" data-stage="first_clear" aria-pressed={stage === "first_clear"}
+              title={predictionHelp} onClick={(event) => select(event, "first_clear")}>
+              R4 首通
+            </button>
+            {upgrade.finishingEffects && (
+              <button type="button" data-stage="finishing_touches" aria-pressed={stage === "finishing_touches"}
+                title={predictionHelp} onClick={(event) => select(event, "finishing_touches")}>
+                {localizeFormat("R5 点睛 · {n}", {n: upgrade.finishingAttempts})}
+              </button>
+            )}
+            <button type="button" data-stage="revision" aria-pressed={revised}
+              title={predictionHelp} onClick={(event) => select(event, "revision")}>
+              {localizeFormat("R5 添画 · {n}", {n: upgrade.paintingAttempts})}
             </button>
           </h3>
         ) : revision ? (
           <h3 className="masterpiece-heading">
             <span>{revised
               ? `${localize("R5 添画预测 · 第 %n% 次 · 不洗词条").replace("%n%", String(revision.paintingAttempts))}`
-              : "R5 初版"}</span>
-            <button type="button" aria-pressed={!!revised}
+              : "R5 首通"}</span>
+            <button type="button" aria-pressed={revised}
               title={localizeFormat("添画第 {paint} 次成功，不洗词条预测第 {slot} 槽。", {
                 paint: revision.paintingAttempts,
                 slot: revision.paintingSlot,
               })}
-              onClick={(event) => { event.stopPropagation(); setShowRevision(!showRevision); }}>
-              {revised ? "查看初版" : "查看添画"}
+              onClick={(event) => select(event, revised ? "first_clear" : "revision")}>
+              {revised ? "查看首通" : "查看添画"}
             </button>
           </h3>
-        ) : <h3>特殊效果</h3>}
+        ) : <h3>{change ? "首通预测" : "特殊效果"}</h3>}
         {Array.from({ length: slotCount }, (_, i) => effects[i]).map((e, i) =>
           e ? (
             <div
@@ -139,6 +156,7 @@ export function ScrollCard({
                 "effect-line " + (e.role === "恩宠" ? "grace-line" : "")
               }
               key={i}
+              data-effect-id={e.id}
             >
               <span className="slot-mark">{i === 0 ? "◆" : "◇"}</span>
               <div>
@@ -149,8 +167,13 @@ export function ScrollCard({
                     {" "}{scrollEffectName({id: target, name: e.name})}
                   </span>
                 ) : <ScrollEffectLabel effect={e} metadata={effectMetadata.get(Number(e.id))}>
-                  {((projected && i + 1 === (projected.paintingSlot ?? effects.length - 1)) ||
-                    (revised && i + 1 === revised.paintingSlot)) &&
+                  {change && i + 1 === change.slot && (
+                    <span className="masterpiece-revision" data-first-clear-slot={change.slot}
+                      title={localizeFormat("首通按自动换星预测。原词条为“{name}”，未触发时保留。", {
+                        name: scrollEffectName(change.original),
+                      })}>首通</span>
+                  )}
+                  {i + 1 === paintingSlot &&
                     <span className="masterpiece-revision">添画</span>}
                   {e.star === true && (e.role === "主词条" || e.role === "副词条") &&
                     <span className="scroll-effect-star" role="img" aria-label="星号词条"><span aria-hidden="true">★</span></span>}

@@ -29,7 +29,7 @@ fn load_source() -> Option<(PathBuf, Arc<engine::Materializer>)> {
     let source = Arc::new(engine::Materializer::with_resource_version(
         &root.join("data"),
         "r5 revision tests",
-        Some(nioh3_data::PC30002_VERSION),
+        Some(nioh3_data::PC30101_VERSION),
     ));
     Some((root, source))
 }
@@ -104,8 +104,7 @@ fn r5_revision_prediction_mapped_and_unmapped_invariants() {
     let err = SearchQuery::for_version(&bad, true).unwrap_err();
     assert_eq!(err.code, "REVISION_PREDICTION_UNSUPPORTED");
 
-    // 4. Preflight star supply allows replacement stars on R5 when include_revision_prediction=true
-    //    even if stage promotion is disabled (NG1).
+    // 4. Even without stage promotion, a reveal can supply a star before Revision.
     let mut ng1_star_off = base_r5_query(1, false);
     ng1_star_off["require_star_effect"] = json!(true);
     ng1_star_off["include_revision_prediction"] = json!(false);
@@ -122,7 +121,7 @@ fn r5_revision_prediction_mapped_and_unmapped_invariants() {
         promo_ng1,
         &q_off
     )
-    .is_err());
+    .is_ok());
     let mut ng1_star_on = ng1_star_off.clone();
     ng1_star_on["include_revision_prediction"] = json!(true);
     let mut q_on = SearchQuery::for_version(&ng1_star_on, true).unwrap();
@@ -175,11 +174,15 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
         let painted_id = pred_effects[5]["effect_id"].as_u64().unwrap() as u32;
         let painted_roll = pred_effects[5]["roll_percent"].as_u64().unwrap_or(0) as u32;
         let painted_star = pred_effects[5]["metadata"].as_u64().unwrap() & 0x40000 != 0;
-        let base_has_id = cand.effects.iter().any(|e| e.effect_id == painted_id);
-        let base_has_star = cand.effects.iter().any(|e| {
-            !matches!(e.effect_id, 1 | u32::MAX)
-                && e.metadata & 0x20000 == 0
-                && e.metadata & 0x40000 != 0
+        let revealed = payload["first_clear"]
+            .get("effects")
+            .unwrap_or(&payload["effects"])
+            .as_array()
+            .unwrap();
+        let base_has_id = revealed.iter().any(|e| e["effect_id"] == painted_id);
+        let base_has_star = revealed.iter().any(|e| {
+            let metadata = e["metadata"].as_u64().unwrap();
+            metadata & 0x60000 == 0x40000
         });
         if painted_only.is_none() && !base_has_id && painted_roll > 0 {
             painted_only = Some((
@@ -204,11 +207,7 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
         let mut q = SearchQuery::for_version(&json_q, true).unwrap();
         pc.resolve(&mut q).unwrap();
         let pivot = compile(&pc.r, p, &q, pc.map(p), true).unwrap();
-        let relaxed = if q.include_revision_prediction && has_paint_sensitive_constraint(&q) {
-            Some(relaxed_revision_query(&q))
-        } else {
-            None
-        };
+        let relaxed = fused_superset(&q);
         let plan_query = relaxed.as_ref().unwrap_or(&q);
         let plan = plan::Plan::compile(&pc.r, p, plan_query, &pivot, pc.map(p)).unwrap();
         let cpu_scan = Scan {
@@ -431,6 +430,231 @@ fn r5_revision_assembly_uses_stored_level_before_painting() {
         assert_eq!(tx["effects"], data["effects"]);
         if grade == 4 {
             assert_ne!(tx["effects"], tx["stage_one_effects"]);
+        }
+    }
+}
+
+// Fresh installation, first clear, Finishing Touches and Revision have
+// different effect blocks. These witnesses pin the public search contract.
+#[test]
+fn fresh_clear_search_and_green_upgrade_use_the_displayed_stage() {
+    let Some((_, source)) = load_source() else {
+        return;
+    };
+    let pc = source.pc().unwrap();
+    let mut raw = base_r5_query(5, true);
+    raw["level"] = json!(190);
+    let make = |raw: &Value| {
+        let mut q = SearchQuery::for_version(raw, true).unwrap();
+        pc.resolve(&mut q).unwrap();
+        q
+    };
+    let check = |q: &SearchQuery, seed, expected| {
+        let m = pc.materialize(q, seed, 1).unwrap();
+        assert_eq!(crate::jobs::accepts(q, &m), expected, "seed {seed}, {q:?}");
+        if expected {
+            let p = Profile::parse(&query_params(q, seed)).unwrap();
+            let promo = generation::promotion(&pc.r, p.ctx).unwrap();
+            crate::feasibility::validate_pc30001_query_feasibility(
+                &pc.r,
+                p.ctx,
+                p.revision,
+                pc.map(p).is_some(),
+                p.mask,
+                promo,
+                q,
+            )
+            .unwrap();
+        }
+        m
+    };
+    let ids = |items: &Value| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["effect_id"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let seed = 981_716_930;
+    let (candidate, data, transfer, _) =
+        pc.compose(&query_params(&make(&raw), seed), None).unwrap();
+    assert_eq!(candidate.effects[2].effect_id, 4949);
+    assert_eq!(
+        ids(&transfer["effects"]),
+        [26518, 58081, 4949, 44092, 43928, 20120]
+    );
+    assert_eq!(transfer["stage_one_effects"], transfer["effects"]);
+    assert_eq!(data["effects"], transfer["effects"]);
+    assert_eq!(data["candidate_id"], transfer["candidate_id"]);
+    for key in ["first_clear", "search_stage", "revision_prediction"] {
+        assert!(transfer.get(key).is_none());
+    }
+    assert_eq!(data["first_clear"]["replacement_slot"], 3);
+    let after = &data["first_clear"]["effects"];
+    assert_eq!(ids(after), [26518, 58081, 44634, 44092, 43928, 20120]);
+    assert_eq!(after[2]["roll_percent"], 93);
+    assert_ne!(after[2]["metadata"].as_u64().unwrap() & 0x40000, 0);
+    assert_eq!(after[3]["value"], 49);
+    for i in [0, 1, 3, 4, 5] {
+        assert_eq!(after[i], transfer["effects"][i]);
+    }
+    let revision = &data["revision_prediction"];
+    assert_eq!(revision["painting_attempts"], 1);
+    assert_eq!(
+        ids(&revision["effects"]),
+        [26518, 58081, 44634, 44092, 43928, 15994, 20120]
+    );
+    // Ordinary completion on the original six slots is a separate input.
+    assert_eq!(data["completion"]["effects"][2]["effect_id"], 4949);
+    assert_eq!(data["completion"]["effects"][5]["effect_id"], 41286);
+    raw["primary_effect_ids"] = json!([26518]);
+    raw["required_secondary_ids"] = json!([44634, 43928]);
+    raw["minimum_roll_percent_by_effect_id"] = json!([[44634, 93]]);
+    raw["require_star_effect"] = json!(true);
+    let q = make(&raw);
+    let hit = check(&q, seed, true);
+    assert!(fused_superset(&q)
+        .unwrap()
+        .required_secondary_ids
+        .is_empty());
+    assert_eq!(hit.payload["first_clear"]["effects"], *after);
+    assert_eq!(hit.payload["search_stage"], "first_clear");
+    assert_eq!(hit.candidate.effects, candidate.effects);
+    raw["minimum_roll_percent_by_effect_id"] = json!([[44634, 94]]);
+    check(&make(&raw), seed, false);
+    raw["minimum_roll_percent_by_effect_id"] = json!([]);
+    raw["required_secondary_ids"] = json!([4949]);
+    check(&make(&raw), seed, false);
+    raw["required_secondary_ids"] = json!([15994, 44634, 43928]);
+    check(&make(&raw), seed, false);
+    raw["include_revision_prediction"] = json!(true);
+    assert_eq!(
+        check(&make(&raw), seed, true).payload["search_stage"],
+        "revision"
+    );
+    raw["required_secondary_ids"] = json!([41286]);
+    check(&make(&raw), seed, false);
+
+    let mut green = base_r5_query(5, true);
+    green["rarity"] = json!(4);
+    green["level"] = json!(190);
+    green["masterpiece_grace_ids"] = json!([52840]);
+    for seed in [897_778_371, 897_778_563, 897_778_777] {
+        let q = make(&green);
+        let hit = check(&q, seed, true);
+        let (_, preview, transfer, _) = pc.compose(&query_params(&q, seed), None).unwrap();
+        assert_eq!(hit.payload["search_stage"], "finishing_touches");
+        assert_eq!(transfer["rarity"], 4);
+        assert_eq!(transfer["stage_one_effects"][4]["effect_id"], 1);
+        assert_eq!(transfer["stage_one_effects"].as_array().unwrap().len(), 5);
+        assert!(transfer.get("masterpiece_upgrade").is_none());
+        let upgrade = &preview["masterpiece_upgrade"];
+        assert_eq!(*upgrade, hit.payload["masterpiece_upgrade"]);
+        let six = &upgrade["finishing_effects"];
+        assert_eq!(six.as_array().unwrap().len(), 6);
+        assert_eq!(six[5]["effect_id"], 52840);
+        assert_eq!(six[5]["slot"], 6);
+        assert_eq!(upgrade["finishing_attempts"], 1);
+        assert_eq!(upgrade["painting_attempts"], 2);
+        let seven = &upgrade["effects"];
+        assert_eq!(seven[6]["effect_id"], 52840);
+        assert_eq!(seven[6]["slot"], 7);
+        assert_eq!(upgrade["painting_slot"], 6);
+        for i in 0..5 {
+            assert_eq!(six[i], seven[i]);
+        }
+        assert_eq!(hit.projected_effects.as_ref().unwrap().len(), 6);
+    }
+    let seed = 897_778_371;
+    green["primary_effect_ids"] = json!([28203]);
+    green["minimum_roll_percent_by_effect_id"] = json!([[28203, 90]]);
+    let hit = check(&make(&green), seed, true);
+    assert_eq!(hit.candidate.effects[0].roll_percent, Some(83));
+    assert_eq!(
+        hit.projected_effects.as_ref().unwrap()[0].roll_percent,
+        Some(93)
+    );
+    green["required_secondary_ids"] = json!([60725]);
+    check(&make(&green), seed, false);
+    green["required_secondary_ids"] = json!([]);
+    green["minimum_roll_percent_by_effect_id"] = json!([[28203, 94]]);
+    check(&make(&green), seed, false);
+    green["minimum_roll_percent_by_effect_id"] = json!([[28203, 90]]);
+    green["masterpiece_grace_ids"] = json!([]);
+    check(&make(&green), seed, false);
+    green["minimum_roll_percent_by_effect_id"] = json!([]);
+    green["primary_effect_ids"] = json!([]);
+    green["grace_effect_ids"] = json!([52840]);
+    green["masterpiece_grace_ids"] = json!([52840]);
+    assert_eq!(
+        check(&make(&green), 897_778_359, true).payload["search_stage"],
+        "first_clear"
+    );
+    assert_eq!(
+        check(&make(&green), seed, true).payload["search_stage"],
+        "finishing_touches"
+    );
+}
+
+#[test]
+fn fresh_clear_stars_are_reachable_without_stage_promotion() {
+    let Some((_, source)) = load_source() else {
+        return;
+    };
+    let pc = source.pc().unwrap();
+    for ng in [1, 2] {
+        for rarity in [3, 5] {
+            let mut raw = base_r5_query(ng, false);
+            raw["rarity"] = json!(rarity);
+            raw["require_star_effect"] = json!(true);
+            let mut q = SearchQuery::for_version(&raw, true).unwrap();
+            pc.resolve(&mut q).unwrap();
+            let p = Profile::parse(&query_params(&q, 0)).unwrap();
+            let promotion = generation::promotion(&pc.r, p.ctx).unwrap();
+            let possible = crate::feasibility::validate_pc30001_query_feasibility(
+                &pc.r,
+                p.ctx,
+                p.revision,
+                pc.map(p).is_some(),
+                p.mask,
+                promotion,
+                &q,
+            );
+            let mut found = None;
+            for seed in 1..=128 {
+                let m = pc.materialize(&q, seed, 1).unwrap();
+                assert!(
+                    m.candidate
+                        .effects
+                        .iter()
+                        .all(|e| e.effect_id == 1 || e.metadata & 0x60000 != 0x40000),
+                    "NG{ng} R{rarity} {seed} {:?}",
+                    m.candidate.effects
+                );
+                if crate::jobs::accepts(&q, &m) {
+                    let i = m.payload["first_clear"]["replacement_slot"]
+                        .as_u64()
+                        .unwrap() as usize
+                        - 1;
+                    let entry = m.projected_effects.as_ref().unwrap()[i];
+                    assert!(i > 0 && entry.metadata & 0x40000 != 0);
+                    found = Some((seed, i + 1, entry.effect_id));
+                    break;
+                }
+            }
+            eprintln!(
+                "NG{ng} R{rarity} first-clear star, witness {found:?}, preflight {possible:?}"
+            );
+            assert_eq!(
+                found,
+                Some(if rarity == 3 {
+                    (2, 2, 20781)
+                } else {
+                    (1, 4, 20781)
+                })
+            );
+            possible.unwrap();
         }
     }
 }

@@ -9,6 +9,24 @@ enum ReplacementPass {
     TemporaryFill,
 }
 
+pub(super) struct MasterpiecePrediction {
+    pub finishing_attempts: u16,
+    pub finishing_effects: Vec<Effect>,
+    pub painted: R5RevisionPrediction,
+}
+
+impl MasterpiecePrediction {
+    pub fn payload(&self) -> Value {
+        json!({
+            "finishing_attempts": self.finishing_attempts,
+            "finishing_effects": self.finishing_effects.iter().map(payload::effect_json).collect::<Vec<_>>(),
+            "painting_attempts": self.painted.painting_attempts,
+            "painting_slot": self.painted.painting_slot,
+            "effects": self.painted.effects.iter().map(payload::effect_json).collect::<Vec<_>>(),
+        })
+    }
+}
+
 pub(super) struct R5RevisionPrediction {
     pub painting_attempts: u16,
     pub painting_slot: u32,
@@ -210,13 +228,15 @@ impl Generation<'_> {
     }
     pub fn finalize(&self, stage: &[Effect]) -> Result<Vec<Effect>> {
         let mut out = stage.to_vec();
+        // On a fresh enabled clear the first starred replacement runs before
+        // the grade check (PC 3.1.1.0, 0x2372967). Only the fill is R4-specific.
+        if let Some(e) = self
+            .alternatives(stage, 0, ReplacementPass::FirstClear)?
+            .first()
+        {
+            out[e.slot as usize - 1] = *e;
+        }
         if self.p.ctx.grade.get() == 4 {
-            if let Some(e) = self
-                .alternatives(stage, 0, ReplacementPass::FirstClear)?
-                .first()
-            {
-                out[e.slot as usize - 1] = *e;
-            }
             if let sc::FirstClear::Fill {
                 temporary_grade,
                 target,
@@ -246,7 +266,7 @@ impl Generation<'_> {
         source: &[Effect],
         grace: u16,
         finishing_attempts: u16,
-    ) -> Result<Value> {
+    ) -> Result<MasterpiecePrediction> {
         let mut p = self.p;
         p.ctx = ScrollContext::new(p.ctx.item, 5)?;
         let upgraded = Generation {
@@ -288,14 +308,18 @@ impl Generation<'_> {
             if self.r.painting_ticket(p.seed, pity)?.accepted() {
                 // 0x24FF0AD calls 0x24FF688 directly, with an empty prior list.
                 let painting_attempts = u16::from(pity) + 1;
+                let finishing_effects = effects.clone();
                 let painted =
                     upgraded.add_painting(&mut effects, finishing_attempts + painting_attempts)?;
-                return Ok(json!({
-                    "finishing_attempts":finishing_attempts,
-                    "painting_attempts":painting_attempts,
-                    "painting_slot":painted.slot,
-                    "effects":effects.iter().map(payload::effect_json).collect::<Vec<_>>()
-                }));
+                return Ok(MasterpiecePrediction {
+                    finishing_attempts,
+                    finishing_effects,
+                    painted: R5RevisionPrediction {
+                        painting_attempts,
+                        painting_slot: painted.slot,
+                        effects,
+                    },
+                });
             }
         }
         Err("no successful Revision ticket".into())

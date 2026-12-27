@@ -1,5 +1,9 @@
 # Product feature catalog
 
+## Unreleased
+
+- **[Scroll preview stages](../../spec/scroll_preview/README.md).** Fresh predictions include the first eligible automatic star replacement. Green R4 upgrade targets use the six effects after Finishing Touches for matching and sorting. Switch between first clear, Finishing Touches and Revision on the same card. Adding the result keeps the original scroll. Co-op recipients can have different outcomes.
+
 ## [v0.8.29](releases/v0.8.29.md) (published stable)
 
 - **[Custom scroll challenges](../knowledge/versions/pc-v3.01.01/custom-encounters.md).** Select enemies and arrange temporary waves on PC 3.1.1.0. Standard remains the default.

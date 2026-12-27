@@ -3342,3 +3342,13 @@ ReShade 已禁用插件。请检查 DisabledAddons，启用 RenoDX 后重新检�
 联机接收 R5 可能变为 R4	Co-op may reduce R5 to R4	共有時に R5 が R4 になる可能性
 混选恩宠时，匹配任一项即可	Either Grace group can match	混在時はいずれかの恩寵で一致
 词条和评分按首通筛选	Effects use first-clear rolls	特殊効果は初回クリア時で判定
+R5 点睛 · {n}	R5 Finish · {n}	R5 点睛 · {n}
+R5 添画 · {n}	R5 Revision · {n}	R5 補筆 · {n}
+R5 首通	R5 First clear	R5 初回クリア
+首通	Reveal	初回
+首通预测	First clear prediction	初回クリア予測
+首通按自动换星预测。原词条为“{name}”，未触发时保留。	Assumes an automatic star on first clear. If it does not trigger, “{name}” stays.	初回クリア時の星付き効果への自動変更を想定しています。発動しなければ「{name}」のままです。
+添加的是尚未揭开的原卷。首通按自动换星预测，若未触发，词条和后续添画可能不同。	The original unopened scroll will be added. Predictions assume an automatic star on first clear. If it does not trigger, effects and Revision may differ.	未開封の絵巻を追加します。初回クリア時の星付き効果への自動変更を想定しています。発動しない場合、特殊効果や補筆結果が異なることがあります。
+升级目标按点睛结果筛选	Upgrade targets use Finishing Touches	強化目標は画竜点睛後の内容で判定
+选择升级目标时，词条、星号和评分按画龙点睛后、添画前的结果筛选。普通恩宠仍按首通筛选。	For an upgrade target, effects, stars and rolls use the result after Finishing Touches and before Revision. Ordinary Graces use the first clear.	強化目標の特殊効果・星・評価は画竜点睛後、補筆前の内容で判定します。通常の恩寵は初回クリア時の内容で判定します。
+按首通结果筛选。开启后还会匹配首次添画预计新增的词条，不手动换词条。	Match first-clear effects. Enable this to include the first predicted Revision effect with no manual swaps.	初回クリア時の効果で絞り込みます。有効にすると手動で効果を変更せず、最初の補筆で追加される効果も対象になります。

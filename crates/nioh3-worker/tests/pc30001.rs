@@ -209,15 +209,31 @@ fn installed_worker_protocol() {
             let preflight = request("search.feasibility", json!({"query":query}));
             assert_eq!(
                 preflight["result"],
-                json!({"checked":true,"feasible":false,"reason":"STAR_EFFECT_UNAVAILABLE"})
+                json!({"checked":true,"feasible":true,"reason":null})
             );
-            let start = request(
-                "search.start",
-                json!({"query":query,"context_digest":hs["context"]["context_digest"],
-                "result_count":1,"page_trials":65536,"job_trials":65536,"allow_cpu_fallback":true,"resume_token":null}),
+            // NG1/NG2 suppress stage promotion but an enabled fresh reveal still
+            // supplies a star. Exercise the exact witness via the wire protocol.
+            let (seed, slot) = if rarity == 3 {
+                (2, 2usize)
+            } else {
+                (1, 4usize)
+            };
+            let result = request(
+                "candidate.preview",
+                json!({
+                    "playthrough":ng,"rarity":rarity,"seed":seed,"revision":2,"level":200
+                }),
             );
-            assert_eq!(start["error"]["code"], "STAR_EFFECT_UNAVAILABLE");
-            assert_eq!(start["error"]["message"], "STAR_EFFECT_UNAVAILABLE");
+            let transfer = &result["result"]["transfer"];
+            let first = &result["result"]["candidate"]["first_clear"];
+            assert_eq!(first["replacement_slot"], slot);
+            assert_eq!(first["effects"][slot - 1]["effect_id"], 20781);
+            assert_ne!(
+                first["effects"][slot - 1]["metadata"].as_u64().unwrap() & 0x40000,
+                0
+            );
+            assert_eq!(transfer["stage_one_effects"], transfer["effects"]);
+            assert_ne!(first["effects"], transfer["effects"]);
         }
     }
     // Valid R4 rev 2 envelope with a Finishing Touches Grace outside the R5 pool
@@ -436,7 +452,11 @@ fn installed_worker_protocol() {
                         row_bit
                     };
                     let stage = sampled["stage_one_effects"].as_array().unwrap();
-                    let final_effects = sampled["effects"].as_array().unwrap();
+                    let final_effects = sampled["first_clear"]
+                        .get("effects")
+                        .unwrap_or(&sampled["effects"])
+                        .as_array()
+                        .unwrap();
                     let rerolls = sampled["completion"]["rerolls"].as_array().unwrap();
                     let starred_stage = stage.iter().filter(|effect| has_star(effect)).count();
                     let starred_final = final_effects
@@ -444,7 +464,8 @@ fn installed_worker_protocol() {
                         .filter(|effect| has_star(effect))
                         .count();
                     if category < 3 && rarity != 4 {
-                        assert_eq!(starred_final, 0, "early NG stage cannot promote");
+                        assert_eq!(starred_stage, 0, "early NG stage cannot promote");
+                        assert!(starred_final <= 1, "a reveal changes at most one slot");
                     }
                     if category >= 3 && starred_stage == 0 && fallback_witness.is_none() {
                         let row = r.rarity(rarity).unwrap();
@@ -470,7 +491,8 @@ fn installed_worker_protocol() {
                     }
                     for replacement in rerolls {
                         let slot = replacement["slot"].as_u64().unwrap();
-                        let old = &final_effects[slot as usize - 1];
+                        // Ordinary rerolls take the original physical input.
+                        let old = &sampled["effects"][slot as usize - 1];
                         if has_star(old) != has_star(replacement) {
                             reroll_witness.get_or_insert((
                                 sampled["seed"].clone(),

@@ -285,7 +285,7 @@ fn query_references_effect(q: &SearchQuery, id: u32) -> bool {
             .any(|occ| occ.alternatives.iter().any(|alt| alt.effect_id == id))
 }
 
-fn has_paint_sensitive_constraint(q: &SearchQuery) -> bool {
+fn has_reveal_sensitive_constraint(q: &SearchQuery) -> bool {
     !q.required_secondary_ids.is_empty()
         || !q.required_secondary_id_groups.is_empty()
         || q.require_star_effect
@@ -301,8 +301,10 @@ fn has_paint_sensitive_constraint(q: &SearchQuery) -> bool {
 /// The device has no winner-dependent coarse predicate. Replay the same
 /// superset on CPU before discarding hits rejected by the original query.
 fn fused_superset(q: &SearchQuery) -> Option<SearchQuery> {
-    if q.include_revision_prediction && has_paint_sensitive_constraint(q) {
-        return Some(relaxed_revision_query(q));
+    // The fused R3/R5 shaders see the original slots. A reveal may add a
+    // star or remove any unlocked secondary before optional painting.
+    if matches!(q.rarity, 3 | 5) && has_reveal_sensitive_constraint(q) {
+        return Some(relaxed_reveal_query(q));
     }
     if !q
         .required_secondary_ids
@@ -318,7 +320,7 @@ fn fused_superset(q: &SearchQuery) -> Option<SearchQuery> {
     Some(superset)
 }
 
-fn relaxed_revision_query(q: &SearchQuery) -> SearchQuery {
+fn relaxed_reveal_query(q: &SearchQuery) -> SearchQuery {
     let mut relaxed = q.clone();
     relaxed.include_revision_prediction = false;
     relaxed.require_star_effect = false;
@@ -351,8 +353,9 @@ fn continuation_identity_for_query(
         .required_secondary_ids
         .iter()
         .any(|&id| crate::feasibility::is_conditional_secondary(q, id));
+    let uses_projection = matches!(q.rarity, 3 | 5) || !q.masterpiece_grace_ids.is_empty();
     if !needs_masterpiece_replay
-        && q.masterpiece_grace_ids.is_empty()
+        && !uses_projection
         && !q.include_revision_prediction
         && !has_conditional
     {
@@ -361,6 +364,9 @@ fn continuation_identity_for_query(
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     hash.update(base.as_bytes());
+    if uses_projection {
+        hash.update(b"fresh-clear-and-finishing-v1");
+    }
     hash.update([
         0xFF,
         p.revision_number(),
@@ -842,10 +848,18 @@ mod tests {
                             continue;
                         }
                     }
-                    let c = pc.compose(&query_params(&q, seed), Some(trial)).unwrap().0;
+                    let profile = Profile::parse(&query_params(&q, seed)).unwrap();
+                    let composition = roster::compose(&pc.r, profile).unwrap();
+                    let generation = generation::Generation {
+                        r: &pc.r,
+                        p: profile,
+                        mode: composition.auxiliary.mode,
+                    };
+                    let stage = generation.stage(pc.map(profile)).unwrap();
+                    let effects = generation.finalize(&stage).unwrap();
                     // A matching R4 primary can carry a masterpiece instead of the selected Grace.
                     if !q.grace_effect_ids.is_empty()
-                        && !c.effects.iter().any(|e| {
+                        && !effects.iter().any(|e| {
                             e.metadata & 0x0002_0000 != 0
                                 && q.grace_effect_ids.contains(&e.effect_id)
                         })
@@ -853,18 +867,18 @@ mod tests {
                         continue;
                     }
                     if if rarity == 3 {
-                        c.effects
+                        effects
                             .iter()
                             .any(|e| e.effect_id == q.required_secondary_ids[0])
                     } else {
-                        c.effects[0].effect_id == q.primary_effect_ids[0]
+                        effects[0].effect_id == q.primary_effect_ids[0]
                     } {
                         let hit = PivotMatch { seed, trial };
                         expected.push(hit);
                         let has_star = |e: &CandidateEffect| raw_star(&pc.r, e);
-                        if c.effects.iter().any(has_star) {
+                        if effects.iter().any(has_star) {
                             expected_starred.push(hit);
-                            if !has_star(&c.effects[0]) {
+                            if !has_star(&effects[0]) {
                                 secondary_star.get_or_insert(seed);
                             }
                         }
@@ -1213,7 +1227,8 @@ mod tests {
             let cleared_no_tail = gen_1070.finalize(&stage_no_tail).unwrap();
             let upgraded_no_tail = gen_1070
                 .upgraded_effects(&cleared_no_tail, 20120, 2)
-                .unwrap();
+                .unwrap()
+                .payload();
             let pr75_expected = [
                 (46611, 95, 150),
                 (20781, 97, 0),
@@ -1410,8 +1425,9 @@ mod tests {
                         }));
                         let m = pc.materialize(&q, seed, 1).unwrap();
                         let ordinary: Vec<u32> = m
-                            .candidate
-                            .effects
+                            .projected_effects
+                            .as_deref()
+                            .unwrap_or(&m.candidate.effects)
                             .iter()
                             .filter(|e| e.metadata & 0x20000 == 0 && e.effect_id != 1)
                             .map(|e| e.effect_id)
@@ -2195,16 +2211,27 @@ mod tests {
         strict.minimum_roll_percent_by_effect_id = vec![(100, 80), (200, 50), (300, 25)];
         strict.auxiliary.required_special_rule_keys = vec![12];
         strict.effect_occurrences = with_occ.effect_occurrences.clone();
-        let mut expected = strict.clone();
-        expected.required_secondary_ids = vec![300];
-        assert_eq!(fused_superset(&strict), Some(expected));
-        strict.include_revision_prediction = true;
+        let relaxed = fused_superset(&strict).expect("reveal-sensitive secondary");
+        assert!(relaxed.required_secondary_ids.is_empty());
+        assert!(relaxed.required_secondary_id_groups.is_empty());
+        assert!(!relaxed.require_star_effect);
+        assert_eq!(relaxed.primary_effect_ids, strict.primary_effect_ids);
         assert_eq!(
-            fused_superset(&strict),
-            Some(relaxed_revision_query(&strict))
+            relaxed.minimum_roll_percent_by_effect_id,
+            [(100, 80), (200, 50)]
         );
-        assert!(fused_superset(&dup_pinned).is_none());
-
+        assert_eq!(
+            relaxed.initial_challenge_counts,
+            strict.initial_challenge_counts
+        );
+        assert_eq!(relaxed.auxiliary, strict.auxiliary);
+        assert_eq!(relaxed.effect_occurrences, strict.effect_occurrences);
+        strict.include_revision_prediction = true;
+        assert_eq!(fused_superset(&strict), Some(relaxed));
+        assert!(fused_superset(&dup_pinned).is_some());
+        let mut r4 = multi.clone();
+        r4.rarity = 4;
+        assert_eq!(fused_superset(&r4).unwrap().required_secondary_ids, [300]);
         let profile = Profile::parse(&query_params(&multi, 0)).unwrap();
         let id_multi = continuation_identity_for_query("base".into(), profile, &multi, false);
         let id_pinned = continuation_identity_for_query("base".into(), profile, &pinned, false);
@@ -2212,7 +2239,7 @@ mod tests {
             id_multi, id_pinned,
             "conditional query must invalidate pre-fix continuation identity"
         );
-        assert_eq!(id_pinned, "base");
+        assert_ne!(id_pinned, "base", "pre-reveal cursors cannot be resumed");
     }
 
     #[test]

@@ -1355,6 +1355,16 @@ html .search-page .search-fields label.installed-journey { grid-column:span 2; }
   font:inherit; font-size:0.6875rem; line-height:1.4; padding:1px 6px; cursor:pointer;
 }
 .scroll .masterpiece-heading button:hover { text-decoration:underline; }
+.scroll h3.masterpiece-stages { flex-wrap:wrap; height:auto; gap:3px; }
+.scroll .masterpiece-stages button {
+  flex:1 1 auto; min-width:0; min-height:24px; padding:2px 4px;
+  border-color:var(--a-line2); color:var(--a-text2); white-space:nowrap;
+}
+.scroll .masterpiece-stages button[aria-pressed="true"] {
+  font-weight:700; background:var(--a-pri); color:var(--a-prifg); border-color:var(--a-pri);
+}
+.scroll .masterpiece-stages button:focus-visible { outline:2px solid currentColor; outline-offset:1px; }
+.scroll .masterpiece-revision[data-first-clear-slot] { cursor:help; }
 .scroll .masterpiece-revision {
   display:inline-block; margin-right:5px; padding:0 3px; font-size:0.625rem; line-height:1.35;
   border:1px solid currentColor; border-radius:3px; vertical-align:1px;

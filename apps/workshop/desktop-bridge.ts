@@ -194,8 +194,14 @@ export function workerQuery(q: Query): StartParams["query"] {
 }
 export function candidateSample(
   candidate: JobSnapshot["candidates"][number] & InstalledFields & {
+    search_stage?: Sample["searchStage"];
+    first_clear?: {
+      replacement_slot: number;
+      effects: JobSnapshot["candidates"][number]["effects"];
+    };
     masterpiece_upgrade?: {
       effects: JobSnapshot["candidates"][number]["effects"];
+      finishing_effects?: JobSnapshot["candidates"][number]["effects"];
       finishing_attempts: number;
       painting_attempts: number;
       painting_slot: number;
@@ -289,6 +295,38 @@ export function candidateSample(
         role: grace ? "恩宠" : growth ? "成长词条" : e.slot === 1 ? "主词条" : "副词条",
       };
     });
+  // A matched stage must be present. Older previews with no stage tag
+  // keep their original view and only offer predictions they actually carry.
+  const finishing = upgrade?.finishing_effects;
+  if ((candidate.search_stage === "finishing_touches" && !finishing) ||
+      (candidate.search_stage === "revision" && !revisionPrediction))
+    throw Error("PC30001_CONTEXT_MISMATCH");
+  const sameEffect = (a: typeof candidate.effects[number], b?: typeof a) =>
+    !!b && a.effect_id === b.effect_id && a.metadata === b.metadata &&
+    a.value === b.value && a.roll_percent === b.roll_percent &&
+    a.prefix === b.prefix && a.tail_0 === b.tail_0 && a.tail_1 === b.tail_1;
+  if (finishing && upgrade) {
+    const beforePaint = upgrade.effects.filter(e => e.slot !== upgrade.painting_slot);
+    if (candidate.rarity !== 4 || candidate.revision !== 2 || !target ||
+        !candidate.effects.some(e => e.effect_id === 1) || finishing.length !== 6 ||
+        finishing[5].effect_id !== target || !(finishing[5].metadata & 0x20000) ||
+        beforePaint.length !== finishing.length ||
+        finishing.some((effect, i) => effect.slot !== i + 1 || !sameEffect(effect, beforePaint[i])))
+      throw Error("PC30001_CONTEXT_MISMATCH");
+  }
+  const original = displayEffects(candidate.effects);
+  const first = candidate.first_clear;
+  const revealed = first ? displayEffects(first.effects) : original;
+  if (first) {
+    const i = first.replacement_slot - 1;
+    if ((candidate.rarity !== 3 && candidate.rarity !== 5) ||
+        !Number.isInteger(i) || i < 1 || original.length !== revealed.length ||
+        original[i]?.role !== "副词条" || original[i].star || !revealed[i]?.star ||
+        revealed[i].id === original[i].id || candidate.effects[i].metadata & 0x4000 ||
+        candidate.effects.some((effect, j) => first.effects[j]?.slot !== effect.slot ||
+          (j !== i && !sameEffect(effect, first.effects[j]))))
+      throw Error("PC30001_CONTEXT_MISMATCH");
+  }
   return {
     seed: String(candidate.seed),
     ...(target === undefined ? {} : { masterpiece_grace_id: target }),
@@ -309,9 +347,15 @@ export function candidateSample(
       referenceId,
       installable: pc30001 ? candidate.installable : candidate.installation_available,
     },
-    effects: displayEffects(candidate.effects),
+    effects: revealed,
+    ...(candidate.search_stage ? {searchStage: candidate.search_stage} : {}),
+    ...(first ? {firstClearReplacement: {
+      slot: first.replacement_slot,
+      original: original[first.replacement_slot - 1],
+    }} : {}),
     ...(upgrade ? { masterpieceUpgrade: {
       effects: displayEffects(upgrade.effects),
+      ...(upgrade.finishing_effects ? {finishingEffects: displayEffects(upgrade.finishing_effects)} : {}),
       finishingAttempts: upgrade.finishing_attempts,
       paintingAttempts: upgrade.painting_attempts,
       paintingSlot: upgrade.painting_slot,

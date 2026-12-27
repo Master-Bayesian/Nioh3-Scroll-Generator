@@ -333,7 +333,8 @@ impl Installed {
             "level":entry.record().level(), "seed":seed, "playthrough":playthrough,
             "calamity_extra": playthrough == 5 && seed & 0x2000_0000 != 0,
         });
-        let transfer = self.preview(&params).map_err(|e| e.message)?;
+        let preview = self.preview_result(&params).map_err(|e| e.message)?;
+        let transfer = &preview["transfer"];
         // A normalized seed, level or revision is not evidence for the saved input.
         for key in [
             "record_type",
@@ -360,10 +361,21 @@ impl Installed {
         if entry.rarity() == 4 {
             phases.push(phase("stage_one", &transfer["stage_one_effects"])?);
         }
-        phases.push(phase(
-            if entry.rarity() == 3 { "R3" } else { "final" },
-            &transfer["effects"],
-        )?);
+        // Do not accept projected effects on a fresh original. For records
+        // with the completed reveal bit, compare both the unchanged and the
+        // reveal-enabled paths. This remains advisory evidence only.
+        let first = preview["candidate"]["first_clear"]
+            .get("effects")
+            .filter(|_| record[0x1b] & 8 != 0 && matches!(entry.rarity(), 3 | 5));
+        if let Some(revealed) = first {
+            phases.push(phase("stage_one", &transfer["effects"])?);
+            phases.push(phase("final", revealed)?);
+        } else {
+            phases.push(phase(
+                if entry.rarity() == 3 { "R3" } else { "final" },
+                &transfer["effects"],
+            )?);
+        }
         Ok(phases)
     }
 

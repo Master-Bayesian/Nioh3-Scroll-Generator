@@ -151,8 +151,8 @@ pub struct MaterializedCandidate {
     /// unverified candidate through. It is `Some(true)` when the query has no
     /// groups to evaluate.
     pub enemy_occurrence_match: Option<bool>,
-    /// Projected 7-effect view for R5 Revision search when
-    /// `include_revision_prediction` is enabled. Never replaces `candidate.effects`.
+    /// Exact query view if different from the transfer. This can be a first clear,
+    /// R4 Finishing Touches or R5 Revision. Never replaces `candidate.effects`.
     pub projected_effects: Option<Vec<CandidateEffect>>,
 }
 

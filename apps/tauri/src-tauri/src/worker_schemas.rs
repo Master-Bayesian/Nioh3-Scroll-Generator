@@ -1380,6 +1380,41 @@ fn installed_star_search_schema_preserves_raw_digest() -> Result<(), String> {
     assert!(!legacy.response.is_valid(&preview));
     assert!(installed.response.is_valid(&job_snapshot), "{job_snapshot}");
     assert!(!legacy.response.is_valid(&job_snapshot));
+    let mut projected = job_snapshot.clone();
+    let selected = &mut projected["result"]["candidates"][0];
+    selected["search_stage"] = json!("finishing_touches");
+    selected["masterpiece_upgrade"]["finishing_effects"] = json!(upgrade_effects[..6]);
+    assert!(installed.response.is_valid(&projected));
+    assert!(!legacy.response.is_valid(&projected));
+    projected["result"]["candidates"][0]["masterpiece_upgrade"]["finishing_effects"] =
+        json!(upgrade_effects);
+    assert!(!installed.response.is_valid(&projected));
+    let mut fresh = preview.clone();
+    let direct = &mut fresh["result"]["candidate"];
+    direct
+        .as_object_mut()
+        .unwrap()
+        .remove("masterpiece_upgrade");
+    direct
+        .as_object_mut()
+        .unwrap()
+        .remove("masterpiece_grace_id");
+    direct["rarity"] = json!(5);
+    direct["first_clear"] = json!({"replacement_slot":3,"effects":upgrade_effects[..6]});
+    direct["search_stage"] = json!("first_clear");
+    assert!(installed.response.is_valid(&fresh));
+    assert!(!legacy.response.is_valid(&fresh));
+    for slot in [0, 1, 7] {
+        let mut invalid = fresh.clone();
+        invalid["result"]["candidate"]["first_clear"]["replacement_slot"] = json!(slot);
+        assert!(!installed.response.is_valid(&invalid));
+    }
+    let mut unknown = fresh.clone();
+    unknown["result"]["candidate"]["search_stage"] = json!("other");
+    assert!(!installed.response.is_valid(&unknown));
+    fresh["result"]["transfer"]["first_clear"] =
+        json!({"replacement_slot":3,"effects":upgrade_effects[..6]});
+    assert!(!installed.response.is_valid(&fresh));
     let mut bad_count = job_snapshot.clone();
     bad_count["result"]["candidates"][0]["masterpiece_upgrade"]["effects"] =
         json!(upgrade_effects[..6]);
@@ -1409,13 +1444,15 @@ fn installed_search_worker_catalog_and_masterpiece_preview_match_schema() -> Res
     let requests = include_bytes!("../../../../packages/contracts/request.schema.json");
     let responses = include_bytes!("../../../../packages/contracts/response.schema.json");
     let schemas = compile_schemas("offline_search", requests, responses, true)?;
+    use crate::game_version::{FileVersionReader, WindowsFileVersionReader};
+    let version = WindowsFileVersionReader.read(&game).unwrap().dotted();
     let mut child = Command::new(worker)
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
         .env("NIOH3_PC30001_EXECUTABLE", &game)
         .args([
             "--dev-preview-only",
             "--game-file-version",
-            "3.0.2.0",
+            &version,
             "--data-root",
             "data",
             "--contract-dir",
@@ -1528,7 +1565,31 @@ fn installed_search_worker_catalog_and_masterpiece_preview_match_schema() -> Res
     let transfer = json!({"protocol": 1, "id": "schema-smoke", "ok": true, "result": preview["result"]["transfer"]});
     assert!(schemas.response.is_valid(&transfer));
 
-    // Fresh R5 Revision prediction schema validation on real PC 3.0.2.0 worker.
+    let finishing = &candidate["masterpiece_upgrade"]["finishing_effects"];
+    assert_eq!(finishing.as_array().map(Vec::len), Some(6));
+    assert_eq!(finishing[5]["effect_id"], 20120);
+
+    // The current PC worker returns separate original and revealed effects.
+    let witness = send(
+        "candidate.preview",
+        json!({
+            "playthrough":5, "record_type":0xd523,"calamity_extra":true,
+            "rarity":5,"revision":2,"level":190,"seed":981_716_930
+        }),
+    )?;
+    let result = &witness["result"];
+    assert_eq!(result["candidate"]["first_clear"]["replacement_slot"], 3);
+    assert_eq!(
+        result["candidate"]["first_clear"]["effects"][2]["effect_id"],
+        44634
+    );
+    assert_eq!(
+        result["candidate"]["revision_prediction"]["effects"][2]["effect_id"],
+        44634
+    );
+    assert_eq!(result["transfer"]["effects"][2]["effect_id"], 4949);
+    assert!(result["transfer"].get("first_clear").is_none());
+
     let r5_preview = send(
         "candidate.preview",
         json!({
@@ -1604,33 +1665,34 @@ fn installed_search_worker_catalog_and_masterpiece_preview_match_schema() -> Res
             "required_enemy_lookup_keys": [], "required_enemy_lookup_key_groups": []
         }
     });
-    let r5_start = send(
-        "search.start",
-        json!({
-            "query": r5_search_query,
-            "context_digest": context_digest,
-            "result_count": 1,
-            "page_trials": 65536,
-            "job_trials": 65536,
-            "allow_cpu_fallback": true,
-            "resume_token": null
-        }),
-    )?;
-    assert_eq!(r5_start["ok"], true, "{r5_start}");
-    let r5_job_id = r5_start["result"]["job_id"].as_str().unwrap().to_owned();
-    let r5_poll = loop {
-        let frame = send("job.snapshot", json!({"job_id": r5_job_id}))?;
-        assert_eq!(frame["ok"], true, "{frame}");
-        if matches!(
-            frame["result"]["state"].as_str(),
-            Some("completed" | "failed" | "cancelled")
-        ) {
-            break frame;
+    let mut first_hit = |query: &Value| -> Result<Value, String> {
+        let start = send(
+            "search.start",
+            json!({
+                "query":query,"context_digest":context_digest,"result_count":1,
+                "page_trials":65536,"job_trials":65536,"allow_cpu_fallback":true,"resume_token":null
+            }),
+        )?;
+        assert_eq!(start["ok"], true, "{start}");
+        let job = &start["result"]["job_id"];
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            let reply = send("job.snapshot", json!({"job_id":job}))?;
+            assert_eq!(reply["ok"], true, "{reply}");
+            let state = &reply["result"]["state"];
+            if state == "completed" {
+                return Ok(reply["result"]["candidates"][0].clone());
+            }
+            assert!(
+                matches!(state.as_str(), Some("queued" | "running"))
+                    && std::time::Instant::now() < deadline,
+                "{reply}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(25));
         }
-        std::thread::sleep(std::time::Duration::from_millis(25));
     };
-    assert_eq!(r5_poll["result"]["state"], "completed", "{r5_poll}");
-    let r5_hit = &r5_poll["result"]["candidates"][0];
+    let r5_hit = first_hit(&r5_search_query)?;
+    assert_eq!(r5_hit["search_stage"], "revision");
     assert_eq!(
         r5_hit["effects"].as_array().map(Vec::len),
         Some(6),
@@ -1643,6 +1705,19 @@ fn installed_search_worker_catalog_and_masterpiece_preview_match_schema() -> Res
         Some(7),
         "{r5_hit}"
     );
+
+    let mut green = r5_search_query;
+    green["rarity"] = json!(4);
+    green["level"] = json!(190);
+    green["include_revision_prediction"] = json!(false);
+    green["masterpiece_grace_ids"] = json!([52840]);
+    let hit = first_hit(&green)?;
+    assert_eq!(hit["search_stage"], "finishing_touches", "{hit}");
+    assert_eq!(
+        hit["masterpiece_upgrade"]["finishing_effects"][5]["effect_id"],
+        52840
+    );
+    assert_eq!(hit["stage_one_effects"][4]["effect_id"], 1);
 
     let bad_query = json!({
         "playthrough": 4, "rarity": 5, "level": 200,
@@ -1776,6 +1851,17 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
         aux[key] = json!({"type":"integer","minimum":0});
     }
     let effect = p["effects"]["items"].clone();
+    // Predictions are output-only. The transfer definition must never
+    // accept a future view as an installable effect sequence.
+    p["search_stage"] = json!({"enum":["first_clear","finishing_touches","revision"]});
+    p["first_clear"] = json!({
+        "type":"object","additionalProperties":false,
+        "required":["replacement_slot","effects"],
+        "properties":{
+            "replacement_slot":{"type":"integer","minimum":2,"maximum":6},
+            "effects":{"type":"array","items":effect,"minItems":4,"maxItems":6}
+        }
+    });
     p["masterpiece_upgrade"] = json!({
         "type":"object","additionalProperties":false,
         "required":["finishing_attempts","painting_attempts","painting_slot","effects"],
@@ -1783,6 +1869,7 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
             "finishing_attempts":{"type":"integer","minimum":1,"maximum":101},
             "painting_attempts":{"type":"integer","minimum":1,"maximum":256},
             "painting_slot":{"type":"integer","minimum":1,"maximum":7},
+            "finishing_effects":{"type":"array","items":effect,"minItems":6,"maxItems":6},
             "effects":{"type":"array","items":effect,"minItems":7,"maxItems":7}
         }
     });

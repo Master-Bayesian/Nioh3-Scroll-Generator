@@ -121,20 +121,33 @@ function mockDesktop({ current, progress, locale, installed, capability, restore
   const digest = 'a'.repeat(64);
   const record = [0, 0x1e82, 0x516d, 0xe604, 0xdd82, 0xd523];
   const mask = (ng, extra) => ng === 5 ? (extra ? 4 : 2) : 1;
-  const candidate = ({ playthrough = 3, rarity, level, revision, calamity_extra }, seed = 42) => {
+  const candidate = ({ playthrough = 3, rarity, level, revision, calamity_extra, masterpiece_grace_ids, include_revision_prediction }, seed = 42) => {
     const mode = mask(playthrough, calamity_extra);
     const canonical = (seed | (mode === 4 ? 0x30000000 : mode === 2 ? 0x10000000 : 0)) >>> 0;
     const effects = [
       [11, 0], [12, 0], [13, 0], [15, 0], [1, 0x840000], [16, 0x60000], [14, 0x40000],
     ].map(([effect_id, metadata], i) => ({ slot: i + 1, effect_id, metadata, value: 10, roll_percent: 80 }));
+    const slots = (ids, roll = 80) => ids.map((effect_id,i) => ({
+      slot:i+1,effect_id,value:10,roll_percent:effect_id===16?0:roll,
+      metadata:({1:0x840000,14:0x40000,16:0x20000})[effect_id] ?? (i===0?0x4000:0)
+    }));
     return {
       candidate_id: String(canonical), context_digest: digest, seed: canonical,
       playthrough, rarity, level, revision, mode_mask: mode, record_type: record[playthrough],
       initial_challenge_capacity: 5, installable: true, effects,
       ...(current && rarity===4 && revision===2 && playthrough===5 ? {
-        masterpiece_grace_id:16, effects:effects.filter(e=>e.effect_id!==16),
+        masterpiece_grace_id:16, effects:slots([11,12,13,15,1,14],83),
+        search_stage:masterpiece_grace_ids?.includes(16)?'finishing_touches':'first_clear',
         masterpiece_upgrade:{finishing_attempts:1,painting_attempts:2,painting_slot:6,
-          effects:effects.map(e=>e.effect_id===1?{...e,effect_id:11,metadata:0}:e)},
+          finishing_effects:slots([11,12,13,15,14,16],93),
+          effects:slots([11,12,13,15,14,17,16],93)},
+      }:{}),
+      ...(current && rarity===5 && playthrough===5 ? {
+        effects:slots([11,12,13,15,17,16]),
+        search_stage:include_revision_prediction===false?'first_clear':'revision',
+        first_clear:{replacement_slot:3,effects:slots([11,12,14,15,17,16])},
+        revision_prediction:{painting_attempts:1,painting_slot:6,
+          effects:slots([11,12,14,15,17,18,16])},
       }:{}),
     };
   };
@@ -170,7 +183,7 @@ function mockDesktop({ current, progress, locale, installed, capability, restore
           .map(effect_id => ({ effect_id, name: 'Effect ' + effect_id,
             allowed_positions: effect_id === 0x5a80 ? [2] : playthrough === 5 ? [1,3,4] : [1,2,3,4] })),
         grace_effects: [{ effect_id: 16, name: 'Grace' }],
-        ...(current && rarity===4 && revision===2 && playthrough===5 ? {
+        ...(current && (rarity===3 || (rarity===4 && revision===2)) && playthrough===5 ? {
           masterpiece_graces:[{effect_id:16,name:'Grace'},{effect_id:25,name:'Restricted Grace'}],
         }:{}),
         grace_roster: [
@@ -610,7 +623,7 @@ try {
     await hint.click();
     check(locale+' expanded hint fits',await fits(coop.locator('[data-grace-union]')));
     check(locale+' explains mixed Grace logic',await coop.locator('[data-grace-union]').isVisible());
-    check(locale+' stages localized', (await coop.locator('[data-upgrade-match]').innerText()).includes(t('升级目标只筛恩宠。词条、星号和评分按首通结果筛选。')));
+    check(locale+' stages localized', (await coop.locator('[data-upgrade-match]').innerText()).includes(t('选择升级目标时，词条、星号和评分按画龙点睛后、添画前的结果筛选。普通恩宠仍按首通筛选。')));
     check(locale+' scope never starts search',await coop.evaluate(after=>window.scrollFilters.requests.slice(after).every(r=>r.method!=='search.start'),requestsBeforeScope));
     await hint.click();
     await choice('masterpiece:16').focus();
@@ -619,6 +632,20 @@ try {
     await submit.click();
     const mixed = await lastRequest(coop,'search.start',mixedBefore);
     checkPayload(locale+' ordinary and upgraded IDs coexist',[mixed.query.grace_effect_ids,mixed.query.masterpiece_grace_ids],[[16],[16]]);
+    const article = coop.locator('.result-scroll article').first();
+    const stageButton = stage => article.locator('button[data-stage="'+stage+'"]');
+    const effectIds = () => article.locator('[data-effect-id]').evaluateAll(rows=>rows.map(row=>Number(row.dataset.effectId)));
+    await stageButton('finishing_touches').waitFor();
+    check(locale+' targeted R4 opens on Finishing Touches',await article.getAttribute('data-scroll-stage'),'finishing_touches');
+    checkPayload(locale+' only six effects before Revision',await effectIds(),[11,12,13,15,14,16]);
+    check(locale+' upgraded roll used',(await article.locator('.effect-line strong').first().innerText()).includes('93'));
+    check(locale+' stages fit the scroll',await article.locator('.masterpiece-stages').evaluate(h=>{
+      const box=h.getBoundingClientRect();
+      return [...h.querySelectorAll('button')].every(b=>b.scrollWidth<=b.clientWidth+1 && b.getBoundingClientRect().right<=box.right+1);
+    }));
+    await screenshot(coop,locale+'-masterpiece-finished');
+    await stageButton('first_clear').click();
+    checkPayload(locale+' original green scroll after reveal',await effectIds(),[11,12,13,15,1,14]);
     const goal = coop.locator('.result-scroll [data-masterpiece-goal="16"]').first();
     await goal.waitFor();
     check(locale+' rendered from candidate target', (await goal.innerText()).includes(locale+' effect 16'));
@@ -649,8 +676,12 @@ try {
     const manual = await lastRequest(coop,'candidate.preview',restart);
     check(locale+' ID entry omits target',Object.hasOwn(manual,'masterpiece_grace_ids'),false);
     await coop.locator('.direct-seed[data-preview-state=current]').waitFor();
-    const switchStage = coop.locator('.result-scroll .masterpiece-heading button').first();
+    check(locale+' ID uses first clear',await article.getAttribute('data-scroll-stage'),'first_clear');
+    await stageButton('finishing_touches').click();
+    checkPayload(locale+' ID can inspect Finishing Touches',await effectIds(),[11,12,13,15,14,16]);
+    const switchStage = stageButton('revision');
     await switchStage.click();
+    checkPayload(locale+' Revision adds only one effect before Grace',await effectIds(),[11,12,13,15,14,17,16]);
     check(locale+' projection toggles without changing R4',await switchStage.getAttribute('aria-pressed'),'true');
     check(locale+' clear and painting counts shown', (await switchStage.getAttribute('title')).includes('2'));
     await screenshot(coop, locale+'-masterpiece-prediction');
@@ -666,6 +697,10 @@ try {
     check(locale+' no targets in older R4 revision',await scope.count(),0);
     await revision.selectOption('2');
     check(locale+' changing pools resets directory',await scope.isChecked(),false);
+    await rarity.selectOption('3');
+    await scope.check();
+    await hint.click();
+    check(locale+' R3 only predicts the Grace', (await coop.locator('[data-upgrade-match]').innerText()).includes(t('升级目标只筛恩宠。词条、星号和评分按首通结果筛选。')));
     await rarity.selectOption('5');
     const r5Guide = coop.locator('.grace-list [data-coop-sharing="r5"] summary');
     await r5Guide.waitFor();
@@ -681,10 +716,19 @@ try {
     check(locale+' local R5 search remains available',ordinary.query.rarity,5);
     check(locale+' R5 never inherits target filter',Object.hasOwn(ordinary.query,'masterpiece_grace_ids'),false);
     await coop.locator('.result-scroll article.rarity-5').first().waitFor();
+    checkPayload(locale+' R5 painted view uses reveal',await effectIds(),[11,12,14,15,17,18,16]);
+    const revealMark = article.locator('[data-first-clear-slot="3"]');
+    check(locale+' replacement explains the initial effect',(await revealMark.getAttribute('title')).includes(locale+' effect 13'));
+    await article.locator('.masterpiece-heading button').click();
+    checkPayload(locale+' R5 six revealed slots',await effectIds(),[11,12,14,15,17,16]);
+    check(locale+' revealed slot labelled',await revealMark.innerText(),t('首通'));
+    await screenshot(coop,locale+'-r5-reveal');
+    await article.locator('.masterpiece-heading button').click();
     await screenshot(coop,locale+'-masterpiece-r5-guide');
     await coop.locator('.result-cart-actions .cart-toggle').click();
     await coop.locator('.result-cart-actions .compare-button').click();
     await coop.locator('.cart-review [data-coop-sharing="r5"]').waitFor();
+    await coop.locator('.cart-review [data-first-clear-advice]').waitFor();
     await close(coop,locale+'-masterpiece');
 
     const partial = await open(locale, viewports[0], {

@@ -122,6 +122,107 @@ fn duplicate_scroll_low_words_still_block_append_before_staging() {
     ));
 }
 
+fn check_prediction_install_boundary(pc: &mut Installed, source: &SaveInventory, save: &Path) {
+    use nioh3_save::transform::{InstallRequest, SaveTransformHost};
+    for (seed, grade) in [
+        (981_716_930, 5),
+        (897_778_371, 4),
+        (897_778_563, 4),
+        (897_778_777, 4),
+    ] {
+        let result = pc
+            .preview_result(&json!({"seed":seed,"playthrough":5,"revision":2,
+            "rarity":grade,"level":190,"calamity_extra":true}))
+            .unwrap();
+        let tx = &result["transfer"];
+        let data = &result["candidate"];
+        let (record, _) = pc.install(source, tx, 450, u32::MAX).unwrap();
+        let live = pc.materialize_for_live(source, tx, 450, u32::MAX).unwrap();
+        assert_eq!(
+            unhex(live["installation_record_hex"].as_str().unwrap()).unwrap(),
+            record
+        );
+        assert_eq!(record[0x30], grade);
+        assert_eq!(&record[0xc..0xe], &[0, 0]);
+        assert_eq!(record[0x1b] & 9, 0);
+        assert_eq!(crate::pc30001::long(&record, 0x20), seed);
+        let mut stage = record;
+        Installed::write_effects(&mut stage, &tx["stage_one_effects"]).unwrap();
+        assert_eq!(stage, record);
+        let mut forged = tx.clone();
+        if grade == 5 {
+            let first = &data["first_clear"]["effects"];
+            assert_eq!(crate::pc30001::long(&record, 0x38 + 2 * 24), 4949);
+            assert_eq!(first[2]["effect_id"], 44634);
+            assert_eq!(
+                data["revision_prediction"]["effects"][5]["effect_id"],
+                15994
+            );
+            assert_eq!(crate::pc30001::long(&record, 0x38 + 6 * 24), u32::MAX);
+            forged["effects"] = first.clone();
+        } else {
+            assert_eq!(crate::pc30001::long(&record, 0x38 + 4 * 24), 1);
+            assert_eq!(crate::pc30001::long(&record, 0x38 + 5 * 24), u32::MAX);
+            let finished = &data["masterpiece_upgrade"]["finishing_effects"];
+            assert_eq!(finished[5]["effect_id"], 52840);
+            forged["effects"] = finished.clone();
+        }
+        assert!(pc.install(source, &forged, 450, u32::MAX).is_err());
+        assert!(pc
+            .materialize_for_live(source, &forged, 450, u32::MAX)
+            .is_err());
+        let plan = SaveTransformHost::register(save)
+            .unwrap()
+            .install_many(&[InstallRequest {
+                candidate_record: record,
+                transfer_count: u32::MAX,
+            }])
+            .unwrap();
+        let mut updated = plan.plaintext;
+        let index = plan.slot_indices[0];
+        let reload = |plain: &[u8]| {
+            let bytes = nioh3_save::encrypt_container(plain).unwrap();
+            SaveInventory::load(save, DecryptedSave::from_container(&bytes).unwrap(), false)
+                .unwrap()
+        };
+        let added = reload(&updated);
+        let entry = added.entry(index).unwrap();
+        assert_eq!(entry.record_bytes()[0x34..0xdc], record[0x34..0xdc]);
+        let row = audit_entry(&entry, &mut AuditReplay::Installed(pc)).unwrap();
+        assert_eq!(row["status"], "insufficient_data");
+        assert_eq!(row["replay_evidence"]["matched"], true, "{row}");
+        if grade == 5 {
+            let start = 0x176f6e + index * RECORD_BYTES;
+            let slot: &mut [u8; RECORD_BYTES] = (&mut updated[start..start + RECORD_BYTES])
+                .try_into()
+                .unwrap();
+            Installed::write_effects(slot, &data["first_clear"]["effects"]).unwrap();
+            // Without the completed reveal bit the changed slot is not proof of a first clear.
+            nioh3_save::patch_user_checksum(&mut updated).unwrap();
+            let fresh = reload(&updated);
+            let before = audit_entry(
+                &fresh.entry(index).unwrap(),
+                &mut AuditReplay::Installed(pc),
+            )
+            .unwrap();
+            assert_eq!(before["replay_evidence"]["matched"], false);
+            updated[start + 0x1b] |= 9;
+            nioh3_save::patch_user_checksum(&mut updated).unwrap();
+            let opened = reload(&updated);
+            let after = audit_entry(
+                &opened.entry(index).unwrap(),
+                &mut AuditReplay::Installed(pc),
+            )
+            .unwrap();
+            assert_eq!(
+                after["replay_evidence"]["matched_phase"], "final",
+                "{after}"
+            );
+            assert_eq!(after["status"], "insufficient_data");
+        }
+    }
+}
+
 #[test]
 fn installed_fresh_r5_review_materialization_and_stale_guard() {
     use nioh3_save::transform::{InstallRequest, SaveTransformHost};
@@ -160,6 +261,7 @@ fn installed_fresh_r5_review_materialization_and_stale_guard() {
     let SaveSource::Pc30001(pc) = &mut app.source else {
         unreachable!()
     };
+    check_prediction_install_boundary(pc, &source, &save);
     let result=pc.preview_result(&json!({"seed":0x1912b0f0,"playthrough":5,"revision":2,"rarity":5,"level":200,"calamity_extra":false})).unwrap();
     let tx = &result["transfer"];
     assert_eq!(tx["effects"], tx["stage_one_effects"]);

@@ -7,7 +7,7 @@ import { installPC30001, installedEffects, installedSkillNames, scrollTitle, typ
 import { candidateSample, formQuery, loadDesktopCatalog, previewSeed, workerQuery } from "../../workshop/desktop-bridge";
 import { remembered } from "../../workshop/RuntimeCompatibility";
 import { graceRestriction, hydrateCatalog, installedPool, scrollTypeLabel, terrainGroups, selectedTerrainGroups, standardBattleScroll, calamityScroll, normalShura, deepShura } from "../../workshop/installed-catalog";
-import { initialQuery, matches, primaryAllowed, queryProblem, ruleValueLabel } from "../../workshop/model";
+import { initialQuery, initialScrollStage, matches, previewEffects, primaryAllowed, queryProblem, ruleValueLabel } from "../../workshop/model";
 import { scrollEffectMetadata, scrollEffectRarity } from "../../workshop/scroll-effect-labels";
 import { knownIdPreviewState } from "../../workshop/known-id-preview";
 import { searchStartParams } from "../../workshop/search-policy";
@@ -222,10 +222,44 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
     const future = [11,12,13,14,45955,56096,2].map((effect_id,i)=>({
       slot:i+1,effect_id,metadata:effect_id===2?0x820000:0,roll_percent:i===4?93:96,
     }));
-    const predicted = candidateSample({...candidate,...expanded,rarity:4,effects:stageEffects,
+    const projected = {...candidate,...expanded,rarity:4,effects:stageEffects,
       masterpiece_grace_id:2,
-      masterpiece_upgrade:{finishing_attempts:2,painting_attempts:1,painting_slot:6,effects:future},
-    } as unknown as Parameters<typeof candidateSample>[0],200);
+      search_stage:"finishing_touches",
+      masterpiece_upgrade:{finishing_attempts:2,painting_attempts:1,painting_slot:6,effects:future,
+        finishing_effects:future.filter(e=>e.effect_id!==56096).map((e,i)=>({...e,slot:i+1}))},
+    };
+    const show = (input:unknown)=>candidateSample(input as Parameters<typeof candidateSample>[0],200);
+    const predicted = show(projected);
+    const stale = {...projected,masterpiece_upgrade:{...projected.masterpiece_upgrade,finishing_effects:undefined}};
+    assert.throws(()=>show(stale),/PC30001_CONTEXT_MISMATCH/);
+    const legacy = show({...stale,search_stage:undefined});
+    assert.equal(initialScrollStage(legacy),"first_clear");
+    assert.equal(previewEffects(legacy,"revision").length,7);
+    assert.throws(()=>show({...projected,masterpiece_grace_id:3}),/PC30001_CONTEXT_MISMATCH/);
+    const drift=structuredClone(projected);
+    drift.masterpiece_upgrade.finishing_effects[0].roll_percent++;
+    assert.throws(()=>show(drift),/PC30001_CONTEXT_MISMATCH/);
+    const clean = [11,12,13,15,17,2].map((effect_id,i)=>({slot:i+1,effect_id,
+      metadata:i===0?0x4000:i===5?0x20000:0,roll_percent:80}));
+    const first = {replacement_slot:3,effects:clean.map(e=>e.slot===3?
+      {...e,effect_id:14,metadata:0x40000}:e)};
+    const fresh = {...candidate,effects:clean,first_clear:first};
+    assert.equal(show(fresh).firstClearReplacement?.original.id,"13");
+    assert.equal(show(fresh).effects[2].id,"14");
+    assert.throws(()=>show({...fresh,search_stage:"revision"}),/PC30001_CONTEXT_MISMATCH/);
+    assert.throws(()=>show({...fresh,first_clear:{...first,replacement_slot:1}}),/PC30001_CONTEXT_MISMATCH/);
+    const wrong = structuredClone(first);
+    wrong.effects[3].roll_percent++;
+    assert.throws(()=>show({...fresh,first_clear:wrong}),/PC30001_CONTEXT_MISMATCH/);
+    assert.equal(initialScrollStage(predicted),"finishing_touches");
+    assert.deepEqual(previewEffects(predicted).map(e=>e.id),["11","12","13","14","45955","2"]);
+    assert.equal(previewEffects(predicted, "revision").length,7);
+    const targetQuery={...q,rarity:4,revision:2 as const,unrestricted:false,primaryCount:1,graces:["masterpiece:2"],
+      effects:[{...effects[0],id:"11",roll:90,cross:false}]};
+    assert.equal(matches(predicted,targetQuery),true);
+    assert.equal(matches(predicted,{...targetQuery,graces:[]}),false);
+    assert.equal(matches(predicted,{...targetQuery,effects:[{...targetQuery.effects[0],roll:97}]}),false);
+    assert.equal(matches(predicted,{...targetQuery,effects:[...targetQuery.effects,{...effects[1],id:"56096",roll:0}]}),false);
     assert.equal(predicted.effects.length,6);
     assert.equal(predicted.effects[5].id,"45955");
     assert.equal(predicted.masterpieceUpgrade?.paintingSlot,6);

@@ -22,6 +22,52 @@ mod search;
 pub(crate) use search::{bench::run as run_fused_bench, Factory};
 type Result<T> = std::result::Result<T, String>;
 type Output = (Candidate, Value, Value, ComposedPreview);
+
+/// A fresh, reveal-enabled clear followed by the no-swap route. None of
+/// these projections is an installation record or part of its identity.
+#[derive(Default)]
+struct Projections {
+    first_clear: Option<Vec<CandidateEffect>>,
+    finished: Option<Vec<CandidateEffect>>,
+    revision: Option<generation::R5RevisionPrediction>,
+}
+
+impl Projections {
+    fn for_search(
+        self,
+        q: &SearchQuery,
+        payload: &mut Value,
+    ) -> Result<Option<Vec<CandidateEffect>>> {
+        if q.include_revision_prediction {
+            if q.rarity != 5 {
+                return Err(
+                    "REVISION_PREDICTION_UNSUPPORTED: R5 Revision prediction requires rarity 5"
+                        .into(),
+                );
+            }
+            let projected = self
+                .revision
+                .ok_or("R5 Revision prediction unavailable for candidate")?;
+            payload["search_stage"] = json!("revision");
+            return Ok(Some(projected.effects));
+        }
+        if q.rarity == 4
+            && !q.masterpiece_grace_ids.is_empty()
+            && payload["masterpiece_grace_id"]
+                .as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+                .is_some_and(|id| q.masterpiece_grace_ids.contains(&id))
+        {
+            let effects = self
+                .finished
+                .ok_or("Finishing Touches prediction unavailable for candidate")?;
+            payload["search_stage"] = json!("finishing_touches");
+            return Ok(Some(effects));
+        }
+        payload["search_stage"] = json!("first_clear");
+        Ok(self.first_clear)
+    }
+}
 pub(crate) fn invalid(e: String) -> EngineError {
     EngineError::new("INVALID_REQUEST", e)
 }
@@ -268,21 +314,9 @@ impl Installed {
         seed: u32,
         trial: u64,
     ) -> Result<MaterializedCandidate> {
-        let ((candidate, payload, _, composition), revision_prediction) =
+        let ((candidate, mut payload, _, composition), projections) =
             self.compose_inner(&query_params(q, seed), Some(trial))?;
-        let projected_effects = if q.include_revision_prediction {
-            if q.rarity != 5 {
-                return Err(
-                    "REVISION_PREDICTION_UNSUPPORTED: R5 Revision prediction requires rarity 5"
-                        .into(),
-                );
-            }
-            let prediction =
-                revision_prediction.ok_or("R5 Revision prediction unavailable for candidate")?;
-            Some(prediction.effects)
-        } else {
-            None
-        };
+        let projected_effects = projections.for_search(q, &mut payload)?;
         let evaluated = projected_effects.as_deref().unwrap_or(&candidate.effects);
         let ordinary: Vec<_> = evaluated
             .iter()
@@ -330,11 +364,7 @@ impl Installed {
     pub fn compose(&self, v: &Value, trial: Option<u64>) -> Result<Output> {
         self.compose_inner(v, trial).map(|(output, _)| output)
     }
-    fn compose_inner(
-        &self,
-        v: &Value,
-        trial: Option<u64>,
-    ) -> Result<(Output, Option<generation::R5RevisionPrediction>)> {
+    fn compose_inner(&self, v: &Value, trial: Option<u64>) -> Result<(Output, Projections)> {
         let p = Profile::parse(v)?;
         let composition = roster::compose(&self.r, p)?;
         let generation = generation::Generation {
@@ -343,9 +373,16 @@ impl Installed {
             mode: composition.auxiliary.mode,
         };
         let stage = generation.stage(self.map(p))?;
-        // The temporary R5 fill is already visible and searchable on first clear.
-        // Only the original stage is used for installation.
-        let effects = generation.finalize(&stage)?;
+        // Keep the shipped transfer contract. R4 pairs the finalized preview
+        // with stage one. R3 and R5 transfer their unchanged original slots.
+        let cleared = generation.finalize(&stage)?;
+        let mut projections = Projections::default();
+        let effects = if p.ctx.grade.get() != 4 && cleared != stage {
+            projections.first_clear = Some(cleared);
+            stage.clone()
+        } else {
+            cleared
+        };
         let candidate = Candidate {
             seed: p.seed,
             rarity: p.ctx.grade.get(),
@@ -369,12 +406,24 @@ impl Installed {
             obj["stage_one_effects"] =
                 json!(stage.iter().map(payload::effect_json).collect::<Vec<_>>());
         }
-        let revision_prediction = if p.ctx.grade.get() == 5 {
-            generation.predict_r5_revision(&candidate.effects)?
-        } else {
-            None
-        };
-        if let Some(prediction) = &revision_prediction {
+        let first_clear = projections
+            .first_clear
+            .as_deref()
+            .unwrap_or(&candidate.effects);
+        if let Some(revealed) = &projections.first_clear {
+            let changed = revealed
+                .iter()
+                .zip(&stage)
+                .find(|(new, old)| new != old)
+                .ok_or("missing first-clear change")?
+                .0;
+            data["first_clear"] = json!({
+                "replacement_slot": changed.slot,
+                "effects": revealed.iter().map(payload::effect_json).collect::<Vec<_>>(),
+            });
+        }
+        projections.revision = generation.predict_r5_revision(first_clear)?;
+        if let Some(prediction) = &projections.revision {
             data["revision_prediction"] = json!({
                 "painting_attempts": prediction.painting_attempts,
                 "painting_slot": prediction.painting_slot,
@@ -394,8 +443,10 @@ impl Installed {
                     // This is a prediction only. The transferred item still has ID 1.
                     data["masterpiece_grace_id"] = json!(id);
                     if p.ctx.grade.get() == 4 && candidate.effects.len() > stage.len() {
-                        data["masterpiece_upgrade"] =
+                        let upgrade =
                             generation.upgraded_effects(&candidate.effects, id as u16, attempts)?;
+                        data["masterpiece_upgrade"] = upgrade.payload();
+                        projections.finished = Some(upgrade.finishing_effects);
                     }
                 }
             }
@@ -405,16 +456,16 @@ impl Installed {
         data["auxiliary"]["selector"] = json!(composition.auxiliary.descriptor_selector);
         data["auxiliary"]["descriptor_flags"] = json!(composition.auxiliary.descriptor_flags);
         if trial.is_none() {
+            // The ordinary completion API takes the current physical effects.
+            // Fresh reveal predictions have their own field and must never
+            // change a hypothetical reroll on the original inventory record.
             data["completion"] = generation.predict(
                 &candidate.effects,
                 v,
                 composition.initial_challenge_capacity,
             )?;
         }
-        Ok((
-            (candidate, data, transfer, composition),
-            revision_prediction,
-        ))
+        Ok(((candidate, data, transfer, composition), projections))
     }
     pub fn catalog(
         &self,

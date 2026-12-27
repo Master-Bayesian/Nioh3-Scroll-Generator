@@ -64,13 +64,17 @@ export function toRecordTransferCount(value: number): number {
 }
 type CatalogSample = (typeof catalog.samples)[number];
 type SampleEffect = CatalogSample["effects"][number] & { star?: boolean; raw_rarity_tier?:number; journey_start?:number|null };
+export type ScrollPreviewStage = "first_clear" | "finishing_touches" | "revision";
 export type Sample = InstalledFields & Omit<CatalogSample, "effects"> & {
   enemyWaves?: number[][];
   previewMatches?: boolean;
   encounterReady?: boolean;
   effects: SampleEffect[];
+  searchStage?: ScrollPreviewStage;
+  firstClearReplacement?: { slot: number; original: SampleEffect };
   masterpieceUpgrade?: {
     effects: SampleEffect[];
+    finishingEffects?: SampleEffect[];
     finishingAttempts: number;
     paintingAttempts: number;
     paintingSlot: number;
@@ -145,11 +149,33 @@ export function effectRequirements(q: Query) {
   }
   return result;
 }
+/** Only an R4 candidate with an explicit future Grace target uses upgraded rolls. */
+function queryEffects(sample: Sample, q: Query) {
+  if (q.rarity === 4 && sample.masterpieceUpgrade?.finishingEffects &&
+      sample.masterpiece_grace_id !== undefined && q.graces.includes(masterpieceKey(sample.masterpiece_grace_id)))
+    return sample.masterpieceUpgrade.finishingEffects;
+  return revisionPredictionEnabled(q) && sample.revisionPrediction
+    ? sample.revisionPrediction.effects : sample.effects;
+}
+
+export function initialScrollStage(sample: Sample): ScrollPreviewStage {
+  if (sample.searchStage === "finishing_touches" && sample.masterpieceUpgrade?.finishingEffects)
+    return "finishing_touches";
+  if (sample.revisionPrediction && sample.searchStage !== "first_clear")
+    return "revision";
+  return "first_clear";
+}
+
+export function previewEffects(sample: Sample, stage = initialScrollStage(sample)): SampleEffect[] {
+  switch (stage) {
+    case "first_clear": return sample.effects;
+    case "finishing_touches": return sample.masterpieceUpgrade?.finishingEffects ?? sample.effects;
+    case "revision": return sample.masterpieceUpgrade?.effects ?? sample.revisionPrediction?.effects ?? sample.effects;
+  }
+}
+
 export function matchesEffectOccurrences(sample: Sample, q: Query) {
-  const sourceEffects =
-    revisionPredictionEnabled(q) && sample.revisionPrediction
-      ? sample.revisionPrediction.effects
-      : sample.effects;
+  const sourceEffects = queryEffects(sample, q);
   const effects = sourceEffects.filter(
     (e) => e.role === "主词条" || e.role === "副词条",
   );
@@ -293,10 +319,7 @@ export function matches(sample: Sample, q: Query): boolean {
     return false;
   if (!matchesEffectOccurrences(sample, q)) return false;
   const primary = q.unrestricted ? [] : q.effects.slice(0, q.primaryCount);
-  const sourceEffects =
-    revisionPredictionEnabled(q) && sample.revisionPrediction
-      ? sample.revisionPrediction.effects
-      : sample.effects;
+  const sourceEffects = queryEffects(sample, q);
   const ordinary = sourceEffects.filter(
     (e) => e.role === "主词条" || e.role === "副词条",
   );

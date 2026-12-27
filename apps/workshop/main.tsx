@@ -33,6 +33,7 @@ import {
   initialQuery,
   initialSample,
   matches,
+  previewEffects,
   masterpieceTarget,
   queryProblem,
   enemyCanBePossessed,
@@ -92,7 +93,7 @@ import { ScrollEffectLabel, scrollEffectJourney, scrollEffectMetadata, scrollEff
 const hex = (id: string) =>
   "0x" + Number(id).toString(16).toUpperCase().padStart(4, "0");
 function score(sample: Sample, mode: string) {
-  const effects = sample.effects.filter(
+  const effects = previewEffects(sample).filter(
     (e) => e.role === "主词条" || e.role === "副词条",
   );
   const selected =
@@ -121,7 +122,8 @@ function collectionSearchText(sample: Sample): string {
     installedTitle(sample.record_type) || ((sample.playthrough || 3) === 3
       ? "百境百怪绘卷 · 顿悟"
       : `${sample.playthrough} 周目战绘卷`),
-    ...sample.effects.flatMap((effect) => [effect.name, effect.role]),
+    ...[sample.effects, sample.masterpieceUpgrade?.finishingEffects, sample.masterpieceUpgrade?.effects,
+      sample.revisionPrediction?.effects].flatMap((view) => view?.flatMap((effect) => [effect.name, effect.role]) ?? []),
     ...(sample.enemyOccurrences?.map((enemy) => enemy.name) || sample.enemies),
     ...sample.rules.flatMap((rule) => [rule.name, rule.value]),
     terrain || "",
@@ -271,6 +273,11 @@ function Panel({
 }
 function SharingAdvice({samples}: {samples: Sample[]}) {
   return <>
+      {samples.some(s => s.firstClearReplacement) && (
+        <p className="cart-hint" data-first-clear-advice>
+          添加的是尚未揭开的原卷。首通按自动换星预测，若未触发，词条和后续添画可能不同。
+        </p>
+      )}
       {samples.some(s => s.rarity === 5) && (
         <p className="temporary-warning" data-coop-sharing="r5">
           有玩家反馈，联机接收 R5 时可能变为 R4，恩宠和词条也可能变化。
@@ -287,7 +294,8 @@ function SharingAdvice({samples}: {samples: Sample[]}) {
 type GraceRow = {id: string; name: string; disabledReason?: string};
 type GraceDirectoryScope = "all" | "targets";
 
-function GraceDirectory({rows, selected, find, showIds, onToggle, sharing}: {
+function GraceDirectory({rows, selected, find, showIds, onToggle, sharing, rarity}: {
+  rarity: number;
   rows: GraceRow[];
   selected: string[];
   find: string;
@@ -318,8 +326,11 @@ function GraceDirectory({rows, selected, find, showIds, onToggle, sharing}: {
         {sharing === "r5-with-route" && <p data-coop-route>想分享给队友，可在修订 2 的 R4 恩宠中勾选“只看升级目标”。</p>}
       </details>}
       {explain && <details className="grace-hint" data-upgrade-match>
-        <summary>{selected.some(id => !target(id)) ? "混选恩宠时，匹配任一项即可" : "词条和评分按首通筛选"}</summary>
-        <p>升级目标只筛恩宠。词条、星号和评分按首通结果筛选。</p>
+        <summary>{selected.some(id => !target(id)) ? "混选恩宠时，匹配任一项即可"
+          : rarity === 4 ? "升级目标按点睛结果筛选" : "词条和评分按首通筛选"}</summary>
+        {rarity === 4
+          ? <p>选择升级目标时，词条、星号和评分按画龙点睛后、添画前的结果筛选。普通恩宠仍按首通筛选。</p>
+          : <p>升级目标只筛恩宠。词条、星号和评分按首通结果筛选。</p>}
         {selected.some(id => !target(id)) && <p data-grace-union>普通恩宠仍已选中。普通恩宠与升级目标满足任一项即可。</p>}
       </details>}
       {visible.map(row => {
@@ -1861,6 +1872,7 @@ function App() {
                     set={setGraceFind}
                   />
                   <GraceDirectory
+                    rarity={q.rarity}
                     rows={chosenFirst(pool ? pool.graceRoster : context.graces, row => q.graces.includes(row.id))}
                     selected={q.graces} find={graceFind} showIds={showIds}
                     sharing={showSharingAdvice && q.rarity === 5 ? (r4Targets ? "r5-with-route" : "r5") : "local"}
@@ -2274,7 +2286,7 @@ function App() {
                     onChange={(e) => change("includeRevisionPrediction", e.target.checked)} />
                   包含添画预测词条
                 </label>
-                <small id="revision-filter-help">搜索主副词条与星号时同时匹配 R5 首次添画（不洗词条）预测的第 7 条词条</small>
+                <small id="revision-filter-help">按首通结果筛选。开启后还会匹配首次添画预计新增的词条，不手动换词条。</small>
               </div>
             )}
             <div className="selected-body">

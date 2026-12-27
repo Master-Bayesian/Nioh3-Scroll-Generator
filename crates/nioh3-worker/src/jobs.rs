@@ -853,14 +853,15 @@ pub(crate) fn accepts(query: &SearchQuery, materialized: &MaterializedCandidate)
         return false;
     }
     let candidate = &materialized.candidate;
-    let view_effects: &[crate::model::CandidateEffect] = if query.include_revision_prediction {
-        let Some(projected) = materialized.projected_effects.as_deref() else {
-            return false;
-        };
-        projected
-    } else {
-        &candidate.effects
-    };
+    // The materializer selected the search phase once. Star, occurrence,
+    // roll and group checks must all inspect that same view.
+    if query.include_revision_prediction && materialized.projected_effects.is_none() {
+        return false;
+    }
+    let view_effects = materialized
+        .projected_effects
+        .as_deref()
+        .unwrap_or(&candidate.effects);
     if query.require_star_effect
         && !view_effects.iter().any(|effect| {
             !matches!(effect.effect_id, 1 | u32::MAX)
