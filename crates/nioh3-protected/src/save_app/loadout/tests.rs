@@ -1,3 +1,4 @@
+mod inventory_coverage;
 use super::*;
 use crate::loadout::project;
 use crate::Contract;

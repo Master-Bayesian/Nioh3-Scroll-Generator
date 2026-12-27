@@ -86,7 +86,7 @@ or an equipment table shared by the sender and recipient.
 | Version and range | Evidence | Interpretation and unknowns |
 | --- | --- | --- |
 | PC 3.0.2.0 full preset (`0x7D6AB068`, `20 × 0x80D0`) vs small martial-arts preset (`0xFB0387E4`, `20 × 0x2FB8`) | `01-loadout-write-static-re-proof.md` (PC `3.0.2.0` static RE proof), `save_app::loadout::tests::loadout_golden_preset5_exact_32948_of_32976_parity`, [E4](../knowledge/versions/pc-v3.00.02/runtime-and-live-evidence.md) | `0x240B958` writes strictly `0x7D6AB068` and never touches `0xFB0387E4`. Offline golden synthesis matches `32,948 / 32,976` bytes against live `preset5-full-80D0.bin` (remaining `28` bytes fully accounted for: `16` uninitialized empty-slot stack pad bytes, `8` scroll Steam32 account-ID bytes, `4` live clan-benefit delta bytes). **In-game Shrine activation / live load acceptance of a synthesized preset remains pending.** |
-| Public index, detail, review, item creation, Module A presets, Module B Scope 1 and Scope 2 direct equip | [Protocol model](../../spec/loadout/README.md) (one positive configuration and 36 named negative controls), `explicit-contracts-gate.test.ts`, `loadout.test.ts`, `invoke-with-diagnostics.test.ts` | Closed wire schema and metadata-only logging (`<= 190` UTF-8 bytes/line, zero `part=` chunks, zero `preset_name`/account/path leakage). Incomplete inventory (`Coverage::Partial`) cannot establish absence and blocks preset writes (`LOADOUT_COVERAGE_INCOMPLETE`). |
+| Public index, detail, review, item creation, Module A presets, Module B Scope 1 and Scope 2 direct equip | [Protocol model](../../spec/loadout/README.md) (two positive configurations and 42 named negative controls), `explicit-contracts-gate.test.ts`, `loadout.test.ts`, `invoke-with-diagnostics.test.ts` | Closed wire schema and metadata-only logging (`<= 190` UTF-8 bytes/line, zero `part=` chunks, zero `preset_name`/account/path leakage). Incomplete inventory (`Coverage::Partial`) cannot establish absence and blocks preset writes (`LOADOUT_COVERAGE_INCOMPLETE`). |
 | Module B Scope 1 & Scope 2 (Direct Active Equip: 22-slot default, 30-slot opt-in) | `03-boundary-elimination-re-spec.md` §2.1–2.3, `01-soul-core-direct-equip-spec.md`, `nioh3-save` + `nioh3-protected` unit & real-save tests, `verify-loadout.mjs`, PC `3.1.1.0` `SAVEDATA02` live reload | Ships with 22-slot default (`soul_cores_untouched: true`) and explicit checkbox opt-in for 30-slot Soul Core + Prepared Onmyo sync (`soul_cores_untouched: false`, `0xAB0E9943` + `0xBBFB81A6` + `0xB4801375`). Storehouse items fail closed (`items_in_storage` / `LOADOUT_ITEM_IN_STORAGE`) and guide the player to Held or Shrine Preset. |
 
 | Community scenario | Visible result | Verification |
@@ -112,7 +112,29 @@ imports foreign progress or overwrites an occupied preset.
 
 ## Matching and diagnostics
 
-Portable equivalence requires both an exact recipe and the same PC 3.0.2.0
+### Recipient inventory and local conflicts
+
+A scan reads all 2,500 Held, 400 ScrollMain and 4,000 Storehouse slots on the
+supported layout. A valid scan can contain inconsistent *records*. Keep
+the three operations independent.
+
+| Observation | Add a missing recipe | Write a preset | Change active positions |
+| --- | --- | --- | --- |
+| Complete banks and consistent records | Check construction, space and allocator | Require unique references | Require unique references and valid active links |
+| Unrelated repeated or sentinel serial | Same as complete. Allocate outside all occupied identities | Check the exact references across all banks | Check the exact references across all banks |
+| Stale reverse link or invalid active metadata | Same as complete | Require unique references | Preserve the inconsistent active state |
+| Unread Storehouse | Do not infer absence | Cannot prove unique ownership | Cannot prove unique ownership |
+
+The local serial and index of an existing record never change during
+supply. Existing pending scrolls are reserved and reported separately in
+the item view. A source package's `partial_inventory` is historical
+metadata. The recipient is scanned independently on every review.
+The family batch control retains checked entries and fills up to 16
+distinct eligible references. Including manual builds requires an explicit
+click. Switching scope and refreshing never reselect a manual entry.
+Review, preparation, confirmation and backup still apply to each batch.
+
+Portable equivalence requires both an exact recipe and the same supported PC 3.x
 preset eligibility check (`preset_eligible`) across all roles. For equipment and
 Soul Cores whose exported source carried dirty/corrupted table-derived internal
 slot markers (`group`, `category`, or `role`, such as an unmarked Grace `role=0`,

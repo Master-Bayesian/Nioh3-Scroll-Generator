@@ -101,7 +101,34 @@ pub enum Binding {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Coverage {
     Complete,
+    /// Every record was scanned, but some existing serials are invalid or reused.
+    IdentityConflicts,
+    /// All banks were scanned. Active links are inconsistent, possibly in
+    /// addition to a serial conflict. Recipe comparison is still exact.
+    ActiveConflicts,
+    /// A bank could not be enumerated. Unmatched does not prove missing.
     Partial,
+}
+impl Coverage {
+    pub const fn all_banks_read(self) -> bool {
+        match self {
+            Self::Complete | Self::IdentityConflicts | Self::ActiveConflicts => true,
+            Self::Partial => false,
+        }
+    }
+
+    pub const fn active_links_verified(self) -> bool {
+        match self {
+            Self::Complete | Self::IdentityConflicts => true,
+            Self::ActiveConflicts | Self::Partial => false,
+        }
+    }
+
+    fn invalidate_active_links(&mut self) {
+        if self.all_banks_read() {
+            *self = Self::ActiveConflicts;
+        }
+    }
 }
 #[derive(Clone, PartialEq, Eq)]
 pub struct Payload(pub [u8; 0xe8]);
@@ -699,8 +726,10 @@ impl ReadOnlySnapshot {
         let mut ids = BTreeSet::new();
         for row in &self.inventory {
             let id = row.payload.identity();
-            if id.0 == 0 || !ids.insert(id) {
-                self.coverage = Coverage::Partial;
+            if (matches!(id.0, 0 | u64::MAX) || !ids.insert(id))
+                && self.coverage == Coverage::Complete
+            {
+                self.coverage = Coverage::IdentityConflicts;
             }
             if let Some(w) = row.worn {
                 for (s, c) in w.into_iter().enumerate() {
@@ -709,7 +738,7 @@ impl ReadOnlySnapshot {
                         && (!CODES[..10].iter().any(|&code| code as u32 == c)
                             || self.equipment[s].get(c as usize) != Some(&(row.index as u32)))
                     {
-                        self.coverage = Coverage::Partial;
+                        self.coverage.invalidate_active_links();
                     }
                 }
             }
@@ -722,7 +751,7 @@ impl ReadOnlySnapshot {
                     .any(|(i, v)| *v != EMPTY && !CODES.iter().any(|c| *c as usize == i))
             })
         {
-            self.coverage = Coverage::Partial;
+            self.coverage.invalidate_active_links();
         }
         for i in 0..30 {
             let role = Role::at(i);
@@ -748,12 +777,26 @@ impl ReadOnlySnapshot {
             if !row.payload.eligible(role)
                 || role == Role::Equipment && row.worn.map(|w| w[i / 11]) != Some(code as u32)
             {
-                self.coverage = Coverage::Partial;
+                self.coverage.invalidate_active_links();
             }
             self.active.positions[i] = Some(row.payload.clone());
         }
         Ok(())
     }
+    /// A recipe can be counted by physical position. Binding a preset or
+    /// active position additionally requires a single local serial owner.
+    pub fn owns_unique_identity(&self, serial: u64) -> bool {
+        self.coverage.all_banks_read()
+            && !matches!(serial, 0 | u64::MAX)
+            && self
+                .inventory
+                .iter()
+                .filter(|row| row.payload.identity().0 == serial)
+                .take(2)
+                .count()
+                == 1
+    }
+
     pub fn bind(&self, item: &Payload, role: Role) -> Binding {
         let mut matches = self.inventory.iter().filter(|r| {
             r.payload.identity() == item.identity()
@@ -779,7 +822,7 @@ impl ReadOnlySnapshot {
         }
     }
     pub fn absence(&self) -> Binding {
-        if self.coverage == Coverage::Complete {
+        if self.coverage.all_banks_read() {
             Binding::Missing
         } else {
             Binding::UnverifiedCoverage
@@ -898,7 +941,9 @@ mod tests {
             worn[style] = Scroll as u32;
             view.inventory[0].worn = Some(worn);
             view.resolve_active()?;
-            assert_eq!(view.coverage, Coverage::Partial);
+            assert_eq!(view.coverage, Coverage::ActiveConflicts);
+            assert_eq!(view.absence(), Binding::Missing);
+            assert!(!view.coverage.active_links_verified());
         }
         Ok(())
     }

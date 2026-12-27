@@ -17,7 +17,7 @@ import {
   directEquipCounts, equipBlockerText, equipBlockers, equipPrepareParams, equipReviewBlockers, exclusionReasonText,
   exclusions, exportName, markerRepairedText, parseLoadoutPackage, portableText, presetBlockerText, presetBlockers, readCachedDrafts,
   presetNameIssueText, presetNameLimit, presetNameUtf16Length, presetPrepareParams, reduceLoadout,
-  reviewParams, reviewTotals, suggestedExportName, validatePresetName, type State,
+  inventoryNotes, itemBatch, reviewParams, reviewTotals, suggestedExportName, validatePresetName, type State,
 } from "../../workshop/loadout-model";
 import { loadoutError, publicError } from "../../workshop/public-errors";
 import { localize, setUiLocale } from "../../workshop/presentation";
@@ -49,6 +49,51 @@ test("a new choice invalidates the token and retains intent until the matching g
   assert.equal(reduceLoadout(next,{type:"review",generation:1,result:review,now:1}),next);
   assert.equal(reduceLoadout(next,{type:"failed",generation:1,message:"late"}),next);
   assert.ok(canPrepare(reduceLoadout(next,{type:"review",generation:2,result:review,now:1}),2));
+});
+
+test("batch choice preserves the player's picks, limits one family and requires a click for manual builds", () => {
+  const rows: LoadoutReview["rows"] = Array.from({ length: 24 }, (_, i) => ({
+    ...review.rows[0], ref: ("r" + String(i + 1).padStart(2, "0")) as LocalId, audit: "modded",
+  }));
+  const many: LoadoutReview = {
+    ...review, rows: [...rows, rows[0], { ...review.rows[1], ref: "r25" }],
+    counts: { ...review.counts, missing: 25, eligible: 24 },
+  };
+  const initial = reduceLoadout({ phase: "checking", generation: 1 }, { type: "review", generation: 1, result: many, now: 0 });
+  assert.ok(initial.phase === "reviewed");
+  assert.deepEqual(initial.refs, []);
+  const batch = itemBatch(many, { family: "equipment", refs: ["r24", "r03", "r25"] });
+  assert.ok(batch.manual);
+  assert.equal(batch.refs.length, 16);
+  assert.equal(new Set(batch.refs).size, 16);
+  assert.equal(batch.refs[0], "r24");
+  assert.ok(!batch.refs.includes("r03") && !batch.refs.includes("r25"));
+  const selected = reduceLoadout(initial, { type: "select", family: "equipment", refs: batch.refs });
+  assert.ok(canPrepare(selected, 1));
+  assert.deepEqual(itemBatch(many, { family: "scroll", refs: batch.refs }), { refs: ["r25"], manual: false });
+  assert.deepEqual(initial.refs, []);
+});
+
+test("unread banks, existing unrevealed scrolls and reserved records stay distinct", () => {
+  const rows: LoadoutReview["rows"] = [
+    { ...review.rows[0], status: "unsupported", exclusion: "ineligible", eligible: null },
+    { ...review.rows[1], status: "unsupported", exclusion: "reserved", eligible: null },
+    { ...review.rows[2], status: "unverified_coverage", exclusion: "unverified_coverage" },
+    { ...review.rows[2], ref: "r04", status: "same_source_identity" },
+    { ...review.rows[2], ref: "r05", status: "unsupported", exclusion: "ineligible" },
+  ];
+  const current = { ...review, rows };
+  const notes = inventoryNotes(current, [
+    { ref: "r01", kind: "scroll" }, { ref: "r02", kind: "scroll" }, { ref: "r05", kind: "equipment" },
+  ]);
+  assert.deepEqual([...notes.pending], ["r01"]);
+  assert.deepEqual([...notes.unread], ["r03"]);
+  for (const row of [rows[0], rows[2]]) {
+    assert.equal(defaultWriteMode({
+      ...current, rows: [row], counts: { ...review.counts, eligible: 0, missing: 0 },
+    }, true, true), "items");
+  }
+  assert.equal(reviewTotals(current, { family: "equipment", refs: [] }).matched, 1);
 });
 
 test("single-family selections exclude duplicates, unsupported and unrelated items",()=>{

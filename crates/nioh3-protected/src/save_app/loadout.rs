@@ -143,8 +143,10 @@ struct Target<'a> {
 
 fn initial_equip_blockers(plain: &[u8], coverage: Coverage) -> BTreeSet<EquipBlocker> {
     let mut blockers = BTreeSet::new();
-    if coverage != Coverage::Complete || validate_equip_layout(plain).is_err() {
+    if !coverage.all_banks_read() || validate_equip_layout(plain).is_err() {
         blockers.insert(EquipBlocker::CoverageIncomplete);
+    } else if !coverage.active_links_verified() {
+        blockers.insert(EquipBlocker::EquipIncompatible);
     }
     blockers
 }
@@ -1143,7 +1145,7 @@ impl Target<'_> {
     fn can_add(&self, family: Family, count: usize) -> bool {
         let plain = self.inventory.decrypted().as_bytes();
         let offset = self.inventory.decrypted().layout().generation_serial();
-        self.view.coverage == Coverage::Complete
+        self.view.coverage.all_banks_read()
             && plain[offset + 4..offset + 8] == [0; 4]
             && match family {
                 Family::Equipment => {
@@ -1307,7 +1309,7 @@ impl Target<'_> {
                     "ineligible"
                 });
                 Binding::Unsupported
-            } else if self.view.coverage != Coverage::Complete {
+            } else if !self.view.coverage.all_banks_read() {
                 exclusion = Some("unverified_coverage");
                 Binding::UnverifiedCoverage
             } else {
@@ -1436,7 +1438,7 @@ impl Target<'_> {
         let mut blockers: BTreeSet<PresetBlocker> = BTreeSet::new();
         let mut equip_blockers = initial_equip_blockers(plain, self.view.coverage);
         let mut equip_all_blockers = BTreeSet::new();
-        if self.view.coverage != Coverage::Complete {
+        if !self.view.coverage.all_banks_read() {
             blockers.insert(PresetBlocker::CoverageIncomplete);
         }
         if empty_slots.is_empty() {
@@ -1447,7 +1449,6 @@ impl Target<'_> {
         let mut equip_occupied_count = 0usize;
         let mut distinct_resolved: BTreeMap<(LocalBank, usize), bool> = BTreeMap::new();
         let mut seen_core_ids: BTreeSet<u64> = BTreeSet::new();
-        let mut seen_id_owners: BTreeMap<u64, (LocalBank, usize)> = BTreeMap::new();
         let mut equip_style_held: [BTreeSet<usize>; 2] = [BTreeSet::new(), BTreeSet::new()];
         let mut resolved_positions: [Option<ResolvedLocalRef>; MAX_RECORDS] = Default::default();
         let magic = self.view.active.attributes[6];
@@ -1496,7 +1497,7 @@ impl Target<'_> {
                     if ineligible[rec_idx] {
                         blockers.insert(PresetBlocker::IneligibleItems);
                         unresolved(EquipBlocker::IneligibleItems);
-                    } else if self.view.coverage == Coverage::Complete {
+                    } else if self.view.coverage.all_banks_read() {
                         blockers.insert(PresetBlocker::MissingItems);
                         unresolved(EquipBlocker::MissingItems);
                     } else {
@@ -1532,14 +1533,7 @@ impl Target<'_> {
                     } else {
                         true
                     };
-                    let id_owner_ok = if id64 == 0 || key == 0 {
-                        false
-                    } else if let Some(&prev) = seen_id_owners.get(&id64) {
-                        prev == bank_slot
-                    } else {
-                        seen_id_owners.insert(id64, bank_slot);
-                        true
-                    };
+                    let id_owner_ok = key != 0 && self.view.owns_unique_identity(id64);
 
                     if is_equip_pos {
                         if local.bank == Bank::Storage {

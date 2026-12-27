@@ -74,7 +74,7 @@ export const audits: Record<LoadoutReview["rows"][number]["audit"],string> = {
   natural: "自然掉落", unnatural: "非自然掉落", unknown: "未知", modded: "魔改", replayed: "已复现", unverified: "未核实",
 };
 export const coverageText: Record<Coverage,string> = {
-  partial_inventory: "库存不完整，无法判断是否缺少物品。", opaque_configuration: "部分设置无法解析。",
+  partial_inventory: "来源存档的部分库存没有读取。", opaque_configuration: "部分设置无法解析。",
   unavailable_shortcuts: "此来源不提供快捷栏数据。", shortcut_counts_unavailable: "此来源不提供快捷栏物品数量。",
   unverified_history: "无法核实物品历史。", reserved_data: "保留数据不参与导入。",
 };
@@ -288,7 +288,10 @@ export function defaultWriteMode(
     if (allowPreset && review.write_readiness.preset_ready) return "preset";
     if (allowEquip && review.write_readiness.equip_ready) return "equip";
   }
-  if (review.counts.eligible > 0 || review.counts.missing > 0) return "items";
+  // Keep a resolved batch on its item summary when the next action is in game.
+  if (review.counts.eligible > 0 || review.counts.missing > 0 ||
+      review.rows.some(row => row.status === "unverified_coverage" ||
+        (row.status === "unsupported" && row.exclusion === "ineligible"))) return "items";
   if (allowPreset) return "preset";
   if (allowEquip) return "equip";
   return "items";
@@ -567,12 +570,38 @@ export function eligible(review: LoadoutReview, family: Family) {
   return [...new Set(review.rows.filter(row => row.status === "missing" && row.eligible === family
     && !review.unsupported.includes(row.ref)).map(row => row.ref))];
 }
+// A click opts in to the displayed set. Never use this to initialize the
+// checked boxes or to carry manual items over a new review.
+export function itemBatch(review: LoadoutReview, selection: SelectionState) {
+  const available = eligible(review, selection.family);
+  const retained = selection.refs.filter(ref => available.includes(ref));
+  const refs = [...new Set([...retained, ...available])].slice(0, selectionLimit);
+  const manual = review.rows.some(row => refs.includes(row.ref) && row.audit === "modded");
+  return { refs, manual };
+}
+
+export function inventoryNotes(review: LoadoutReview, records: readonly { ref: LocalId; kind: string }[]) {
+  const scrolls = new Set(records.filter(record => record.kind === "scroll").map(record => record.ref));
+  const pending = new Set<LocalId>();
+  const unread = new Set<LocalId>();
+  for (const row of review.rows) {
+    // The worker reserves an exact, unrevealed ScrollMain match with this
+    // pair. "reserved", a different blocker, must not be reclassified.
+    if (row.status === "unsupported" && row.exclusion === "ineligible" && scrolls.has(row.ref)) {
+      pending.add(row.ref);
+    } else if (row.status === "unverified_coverage") {
+      unread.add(row.ref);
+    }
+  }
+  return { pending, unread };
+}
+
 export function reviewTotals(review: LoadoutReview, selection: SelectionState) {
   const rows = new Map(review.rows.map(row=>[row.ref,row]));
   const count = (status:Binding) => [...rows.values()].filter(row=>row.status===status).length;
   const available = eligible(review,selection.family);
   const selected = new Set(selection.refs.filter(ref=>available.includes(ref))).size;
-  return {matched:count("equivalent_local_recipe"),storage:count("storage_only"),ambiguous:count("ambiguous"),
+  return {matched:count("equivalent_local_recipe") + count("same_source_identity"),storage:count("storage_only"),ambiguous:count("ambiguous"),
     eligible:available.length,selected,unchanged:rows.size-selected,
     excluded:new Set(review.unsupported.filter(ref=>rows.get(ref)?.exclusion!=="other_family")).size};
 }

@@ -175,7 +175,7 @@ fn removal_refuses_an_active_core_but_allows_an_unrelated_partial_inventory() ->
         inspect(&plain, SourceSelection::Active)
             .map_err(WriteError::from)?
             .coverage,
-        Coverage::Partial
+        Coverage::IdentityConflicts
     );
     assert!(apply_character_edits(&plain, &[remove(&plain, 1)?]).is_err());
     let (edited, _) = apply_character_edits(&plain, &[remove(&plain, 0)?])?;

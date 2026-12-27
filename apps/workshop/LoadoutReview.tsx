@@ -13,7 +13,7 @@ import {
   legalityLabels, legalityReasons, coreBlockers, equipScope,
   audits, bindings, byteLimit, canPrepare, canPrepareEquip, canPreparePreset, coreLabel,
   coverageText, directEquipCounts, eligible, equipBlockerText, equipPrepareParams, equipReviewBlockers,
-  exclusionReasonText, markerRepairedText, parseLoadoutPackage, presetBlockerText, presetNameIssueText,
+  exclusionReasonText, inventoryNotes, itemBatch, markerRepairedText, parseLoadoutPackage, presetBlockerText, presetNameIssueText,
   presetNameLimit, presetPrepareParams, reduceLoadout, reviewParams, reviewTotals,
   selectionLimit, slotLabels, validatePresetName, type State, type WriteMode,
 } from "./loadout-model";
@@ -503,6 +503,9 @@ export function LoadoutReview({
     const record = pkg.records.find(r => r.ref === ref);
     const id = "lo-" + style + "-" + index;
     const labels = "lo-style-" + style + " " + id + "-slot " + id + "-item";
+    const pending = !!row && !!notes?.pending.has(row.ref);
+    const unread = !!row && !!notes?.unread.has(row.ref);
+    const assessed = row && !pending && !unread;
     const manual = row?.audit === "modded" && row.status === "missing";
     const other = row?.exclusion === "other_family" || (row?.eligible && row.eligible !== family);
     const canChooseAmbiguous = state.phase === "reviewed" && !expired;
@@ -519,11 +522,12 @@ export function LoadoutReview({
         </details>}
       </span>
       <span>
-        {row && bindings[row.status]} {row && <small className="lo-badge">{manual ? "手动构造" : audits[row.audit]}</small>}
-        {row && <small className="lo-badge" data-legality={row.legality} style={{
+        {pending ? localize("已在背包") : unread ? localize("仓库未读取") : row && bindings[row.status]}{" "}
+        {assessed && <small className="lo-badge">{manual ? "手动构造" : audits[row.audit]}</small>}
+        {assessed && <small className="lo-badge" data-legality={row.legality} style={{
           color: { verified_native: "green", verified_rules: "teal", unknown_legality: "darkgoldenrod", illegal_modded: "crimson" }[row.legality],
         }}>{localize(legalityLabels[row.legality])}</small>}
-        {row?.legality_reasons.map(reason => <small key={reason} style={{ display: "block" }}>{localize(legalityReasons[reason])}</small>)}
+        {assessed && row.legality_reasons.map(reason => <small key={reason} style={{ display: "block" }}>{localize(legalityReasons[reason])}</small>)}
         {row?.markers_repaired && (
           <small className="lo-marker-warn" data-markers-repaired="true">
             {markerRepairedText(row.status)}
@@ -537,6 +541,9 @@ export function LoadoutReview({
           </button>
         )}
         {row && !first ? "其他栏位已列出此物品" :
+          pending ? <small className="lo-exclusion-reason" data-exclusion="ineligible" data-awaiting-reveal>
+            {localize("在游戏中揭秘后即可使用，无需再次添加。")}
+          </small> : unread ? <small data-exclusion="unverified_coverage" /> :
           row?.status === "ambiguous" ? <select aria-labelledby={labels} value=""
             disabled={!canChooseAmbiguous} onChange={e => choose(row.ref, e.target.value)}>
             <option value="">请选择</option>
@@ -572,6 +579,12 @@ export function LoadoutReview({
   const equipIssues = readiness && equipCounts ? equipReviewBlockers(readiness.equip_blockers, equipCounts) : [];
   const clearAll = equipCounts?.positions === 0 && equipCounts.cleared > 0;
   const totals = reviewed && reviewTotals(reviewed.result, reviewed);
+  const notes = reviewed && pkg && inventoryNotes(reviewed.result, pkg.records);
+  const batch = reviewed && itemBatch(reviewed.result, reviewed);
+  const pendingOnly = notes && notes.pending.size > 0 && result?.rows.every(row =>
+    notes.pending.has(row.ref) || row.status === "same_source_identity" ||
+    row.status === "equivalent_local_recipe" || row.status === "storage_only");
+  const revealHelp = localize("绘卷已在背包中。请在游戏中揭秘并保存，再重新读取存档。");
   const nameCheck = reviewed ? validatePresetName(reviewed.preset.presetName) : null;
   const isPresetView = reviewed?.mode === "preset" && reviewed.allowPreset;
   const isEquipView = reviewed?.mode === "equip" && reviewed.allowEquip;
@@ -613,7 +626,7 @@ export function LoadoutReview({
       {"message" in state && <p role={state.phase === "failed" ? "alert" : "status"}>{state.message}</p>}
       {problem && <p role="alert">{problem}</p>}
       {!allowAnyPrepare && <p role="alert">当前版本或来源不支持此配装操作。</p>}
-      {pkg && reviewed && result && readiness && totals && <>
+      {pkg && reviewed && result && readiness && totals && notes && batch && <>
         {hasModeTabs && (
           <div className="lo-mode-tabs" role="tablist" aria-label="配装写入方式" onKeyDown={onModeTabKeyDown}>
             <button
@@ -669,7 +682,7 @@ export function LoadoutReview({
                 <strong>当前尚无法写入神社战斗准备预设：</strong>
                 <ul>
                   {readiness.preset_blockers.map(blocker => (
-                    <li key={blocker} data-blocker={blocker}>{localize(presetBlockerText(blocker))}</li>
+                    <li key={blocker} data-blocker={blocker}>{pendingOnly && blocker === "ineligible_items" ? revealHelp : localize(presetBlockerText(blocker))}</li>
                   ))}
                 </ul>
                 {readiness.preset_blockers.includes("missing_items") && result.counts.eligible > 0 && canPrepareItems && (
@@ -798,7 +811,8 @@ export function LoadoutReview({
                 onChange={event => changeEquipScope(event.currentTarget.checked)} />
               同时穿戴魂核并重建备战阴阳术
             </label>}
-            {!readiness.equip_all_ready && coreCap && readiness.equip_all_blockers.length > 0 && <div className="lo-preset-blockers" data-core-blockers>
+            {!readiness.equip_all_ready && coreCap && readiness.equip_all_blockers.some(code =>
+              !readiness.equip_blockers.some(gear => gear === code)) && <div className="lo-preset-blockers" data-core-blockers>
               <strong>{localize("仅应用装备和绘卷，魂核未应用的原因")}</strong>
               <ul>{readiness.equip_all_blockers.map(code => <li key={code}>{localize(
                 code in coreBlockers ? coreBlockers[code as keyof typeof coreBlockers] : equipBlockerText(code as Parameters<typeof equipBlockerText>[0]),
@@ -809,7 +823,7 @@ export function LoadoutReview({
                 <strong>当前尚无法直接应用到当前穿戴：</strong>
                 <ul>
                   {equipIssues.map(blocker => (
-                    <li key={blocker} data-blocker={blocker}>{localize(equipBlockerText(blocker))}</li>
+                    <li key={blocker} data-blocker={blocker}>{pendingOnly && blocker === "ineligible_items" ? revealHelp : localize(equipBlockerText(blocker))}</li>
                   ))}
                 </ul>
                 <div className="lo-actions">
@@ -903,18 +917,39 @@ export function LoadoutReview({
           <div id="lo-panel-items" role={hasModeTabs ? "tabpanel" : undefined} aria-labelledby={hasModeTabs ? "lo-tab-items" : undefined}>
             <div className="lo-stats">
               <span>匹配 <b>{totals.matched}</b></span><span>仓库中 <b>{totals.storage}</b></span>
-              <span>可创建物品 <b>{totals.eligible}</b></span><span>已选择 <b className="lo-selected">{totals.selected}</b></span>
-              <span>有歧义 <b>{totals.ambiguous}</b></span><span>不可用 <b>{totals.excluded}</b></span>
+              <span>{result.eligible_families.length > 1 ? localize("本类可补齐") : localize("可创建物品")} <b>{totals.eligible}</b></span><span>已选择 <b className="lo-selected">{totals.selected}</b></span>
+              <span>有歧义 <b>{totals.ambiguous}</b></span>
+              {notes.pending.size > 0 && <span data-pending-total>{localize("待揭秘")} <b>{notes.pending.size}</b></span>}
+              {notes.unread.size > 0 && <span data-unread-total>{localize("仓库未读取")} <b>{notes.unread.size}</b></span>}
+              <span>不可用 <b>{Math.max(0, totals.excluded - notes.pending.size - notes.unread.size)}</b></span>
               <span>不变 <b>{totals.unchanged}</b></span>
             </div>
             {singleItemImport && <p data-single-item>{localize("单件码只向库存添加这一件物品，其他 29 个栏位保持不变。")}</p>}
             <p>装备状态、角色进度与其他设置不变。仓库物品不会移出。</p>
-            {pkg.coverage.map(code => <small key={code}>{coverageText[code]} </small>)}
+            {notes.pending.size > 0 && <p role="status" data-reveal-help>{revealHelp}</p>}
+            {notes.unread.size > 0 && <p role="alert" data-unread-help>
+              {localize("未读到目标存档的仓库。请在游戏中保存后重新读取，避免重复添加仓库已有的物品。")}
+            </p>}
+            {pkg.coverage.length > 0 && <details className="lo-source-notes">
+              <summary>{localize("查看来源说明")}</summary>
+              {pkg.coverage.map(code => <small key={code}>{coverageText[code]} </small>)}
+            </details>}
             {!singleItemImport && !!result.eligible_families.length && <div className="lo-actions">
               <select aria-label="创建类别" value={reviewed.family} disabled={!editable} onChange={e => {
                 const family = e.target.value === "scroll" ? "scroll" : "equipment";
                 recheck(family);
               }}>{result.eligible_families.map(f => <option key={f} value={f}>{f === "equipment" ? "装备与魂核" : "绘卷"}</option>)}</select>
+              {canPrepareItems && totals.eligible > 1 && <>
+                {batch.refs.length > totals.selected && <button type="button" data-select-batch disabled={!editable}
+                  onClick={() => dispatch({ type: "select", family: reviewed.family, refs: batch.refs })}>
+                  {batch.manual ? localizeFormat("选择本批 {n} 件（含手动构造）", { n: batch.refs.length })
+                    : localizeFormat("选择本批 {n} 件", { n: batch.refs.length })}
+                </button>}
+                {totals.selected > 0 && <button type="button" data-clear-batch disabled={!editable}
+                  onClick={() => dispatch({ type: "select", family: reviewed.family, refs: [] })}>
+                  {localize("清空本批选择")}
+                </button>}
+              </>}
               <small>最多选择 16 件同类物品。</small>
             </div>}
             {!singleItemImport && <b>当前 → 请求</b>}
@@ -977,7 +1012,10 @@ export function LoadoutReview({
             检查直接应用计划
           </button>
         </> : canPrepareItems && state.phase === "reviewed" && state.result.counts.eligible > 0 ? <>
-          <span>{state.result.counts.ambiguous ? "先选择匹配的物品，再准备添加。" : localizeFormat("已选择 {n} 件", { n: state.refs.length })}</span>
+          <span>{state.result.counts.ambiguous ? "先选择匹配的物品，再准备添加。" :
+                state.refs.length > 0 && (state.result.counts.eligible > state.refs.length || state.result.eligible_families.length > 1)
+                  ? localizeFormat("已选 {n} 件，写入后可继续补齐其余物品。", { n: state.refs.length })
+                  : localizeFormat("已选择 {n} 件", { n: state.refs.length })}</span>
           <button className="primary" disabled={!canPrepare(state, now)} onClick={() => void prepareItems()}>检查添加计划</button>
         </> : state.phase === "uncertain" ? <button onClick={() => void submit()}>核对上次写入结果</button>
           : state.phase === "done" && (state.canChainPreset || state.canChainEquip) ? (

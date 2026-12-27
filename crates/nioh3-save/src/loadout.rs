@@ -675,7 +675,7 @@ pub fn apply_loadout_preset(
     let normalized_name = validate_preset_name_units(&plan.preset_name_utf16)?;
 
     let before = inspect(plain, SourceSelection::Active)?;
-    if before.coverage != Coverage::Complete {
+    if !before.coverage.all_banks_read() {
         return Err(WriteError::CoverageIncomplete);
     }
 
@@ -715,7 +715,6 @@ pub fn apply_loadout_preset(
     let mut style1_pos: BTreeMap<(LocalBank, usize), usize> = BTreeMap::new();
     let mut core_records: BTreeSet<(LocalBank, usize)> = BTreeSet::new();
     let mut core_ids: BTreeSet<u64> = BTreeSet::new();
-    let mut id_owners: BTreeMap<u64, (LocalBank, usize)> = BTreeMap::new();
     let mut pos_keys: [Option<(LocalBank, usize)>; MAX_RECORDS] = [None; MAX_RECORDS];
 
     for (pos, entry) in plan.positions.iter().enumerate() {
@@ -787,15 +786,11 @@ pub fn apply_loadout_preset(
         {
             return Err(WriteError::Stale);
         }
+        if !before.owns_unique_identity(r.identity64) {
+            return Err(WriteError::Reference);
+        }
         if !payload.preset_eligible(role) {
             return Err(WriteError::MissingItems);
-        }
-        if let Some(&existing) = id_owners.get(&r.identity64) {
-            if existing != bank_slot {
-                return Err(WriteError::MissingItems);
-            }
-        } else {
-            id_owners.insert(r.identity64, bank_slot);
         }
         distinct_records.insert(bank_slot, rec_range);
         pos_keys[pos] = Some(bank_slot);
@@ -909,7 +904,7 @@ pub fn apply_loadout_preset(
 
     // Round-trip re-parse verification via inspect().
     let after = inspect(&edited, SourceSelection::Preset(preset_idx))?;
-    if after.coverage != Coverage::Complete {
+    if after.coverage != before.coverage {
         return Err(WriteError::Layout);
     }
     let header = &after.headers[preset_idx.get()];
@@ -1304,8 +1299,18 @@ fn build_equip_output(
     }
 
     let before = inspect(plain, SourceSelection::Active)?;
-    if before.coverage != Coverage::Complete {
+    if !before.coverage.all_banks_read() {
         return Err(WriteError::CoverageIncomplete);
+    }
+    if !before.coverage.active_links_verified() {
+        return Err(WriteError::EquipIncompatible);
+    }
+    if let CoreDirective::Replace(target) = &plan.cores {
+        for reference in target.positions.iter().flatten() {
+            if !before.owns_unique_identity(reference.identity64) {
+                return Err(WriteError::Reference);
+            }
+        }
     }
 
     let ranges = tag_ranges(plain)?;
@@ -1390,6 +1395,9 @@ fn build_equip_output(
             || payload.identity().0 != r.identity64
         {
             return Err(WriteError::Stale);
+        }
+        if !before.owns_unique_identity(r.identity64) {
+            return Err(WriteError::Reference);
         }
         if !payload.preset_eligible(role) {
             return Err(WriteError::MissingItems);
@@ -1598,7 +1606,7 @@ fn build_equip_output(
 
     // 6. Post-write inspect() round-trip verification.
     let after = inspect(&edited, SourceSelection::Active)?;
-    if after.coverage != Coverage::Complete || after.equipment != new_equipment {
+    if after.coverage != before.coverage || after.equipment != new_equipment {
         return Err(WriteError::Layout);
     }
     match (&plan.cores, &projection) {
@@ -2223,6 +2231,15 @@ mod tests {
             Err(WriteError::MissingItems)
         );
 
+        // Even a second owner outside the plan invalidates this identity.
+        let mut collision = base.clone();
+        u32_at(&mut collision, 0x18d9fa + 5 * 232 + 0x28, 1001);
+        patch_user_checksum(&mut collision)?;
+        assert_eq!(
+            prepare_loadout_preset(&collision, mk_plan(&collision, 0, positions.clone(), true)),
+            Err(WriteError::Reference)
+        );
+
         // Storehouse scroll refused.
         let mut bad_scroll_bank: [Option<ResolvedLocalRef>; MAX_RECORDS] = Default::default();
         bad_scroll_bank[10] = Some(make_ref(&base, LocalBank::Storage, 5)?);
@@ -2587,6 +2604,17 @@ mod tests {
                 expected_output_plaintext_sha256: String::new(),
             }
         };
+
+        // A valid plan cannot bind a serial also owned by a storage item.
+        let mut collision = base.clone();
+        u32_at(&mut collision, 0x18d9fa + 5 * 232 + 0x28, 1001);
+        patch_user_checksum(&mut collision)?;
+        let mut aliased: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
+        aliased[0] = Some(make_ref(&base, LocalBank::Held, 0)?);
+        assert_eq!(
+            prepare_fixture_equip(&collision, mk_plan(&collision, aliased)),
+            Err(WriteError::Reference)
+        );
 
         // 1. Storehouse item refused with ItemsInStorage.
         let mut st_pos: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();

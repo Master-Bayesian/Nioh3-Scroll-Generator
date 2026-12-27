@@ -13439,6 +13439,58 @@
     "按首通结果筛选。开启后还会匹配首次添画预计新增的词条，不手动换词条。": [
       "Match first-clear effects. Enable this to include the first predicted Revision effect with no manual swaps.",
       "初回クリア時の効果で絞り込みます。有効にすると手動で効果を変更せず、最初の補筆で追加される効果も対象になります。"
+    ],
+    "来源存档的部分库存没有读取。": [
+      "Some inventory data was unavailable in the source save.",
+      "元のセーブデータの所持品を一部読み取れませんでした。"
+    ],
+    "已在背包": [
+      "In inventory",
+      "所持済み"
+    ],
+    "待揭秘": [
+      "Awaiting reveal",
+      "未解明"
+    ],
+    "在游戏中揭秘后即可使用，无需再次添加。": [
+      "Reveal this scroll in game. No need to add it again.",
+      "ゲーム内で絵巻を解明してください。再度追加する必要はありません。"
+    ],
+    "绘卷已在背包中。请在游戏中揭秘并保存，再重新读取存档。": [
+      "The scrolls are in your inventory. Reveal them in game, save, then reload your save here.",
+      "絵巻は所持済みです。ゲーム内で解明してセーブし、再度読み込んでください。"
+    ],
+    "仓库未读取": [
+      "Storehouse unread",
+      "蔵を読み取れません"
+    ],
+    "未读到目标存档的仓库。请在游戏中保存后重新读取，避免重复添加仓库已有的物品。": [
+      "The target storehouse could not be read. Save in game and reload here to avoid duplicating stored items.",
+      "書き込み先の蔵を読み取れません。重複を避けるため、ゲーム内でセーブしてから再度読み込んでください。"
+    ],
+    "选择本批 {n} 件（含手动构造）": [
+      "Select {n} items including manual builds",
+      "手動作成を含む{n}個を選択"
+    ],
+    "选择本批 {n} 件": [
+      "Select {n} items",
+      "今回の{n}個を選択"
+    ],
+    "清空本批选择": [
+      "Clear batch",
+      "今回の選択を解除"
+    ],
+    "本类可补齐": [
+      "Available in category",
+      "この種別で追加可能"
+    ],
+    "查看来源说明": [
+      "Source details",
+      "取り込み元の詳細"
+    ],
+    "已选 {n} 件，写入后可继续补齐其余物品。": [
+      "{n} selected. Continue with the next batch after saving.",
+      "{n}個選択中。書き込み後に残りを追加できます。"
     ]
   },
   "game": {

@@ -1,0 +1,8 @@
+[
+  {"name":"block-unrelated","overrides":{"Overblock":true},"expected":"Invariant SafeMissingOffered is violated"},
+  {"name":"assume-missing","overrides":{"AssumeMissing":true},"expected":"Invariant NoAssumedAbsence is violated"},
+  {"name":"use-pending","overrides":{"DuplicatePending":true},"expected":"Invariant PendingReserved is violated"},
+  {"name":"bind-conflict","overrides":{"BindConflict":true},"expected":"Invariant UniqueReferences is violated"},
+  {"name":"rewrite-links","overrides":{"RewriteBrokenLinks":true},"expected":"Invariant OnlyVerifiedLinks is violated"},
+  {"name":"repeat-supply","overrides":{"RepeatSupply":true},"expected":"Invariant AtMostOnce is violated"}
+]

@@ -220,7 +220,12 @@ impl ActiveBank {
         let after = inspect(edited, SourceSelection::Active).map(|snapshot| snapshot.coverage);
         let no_regression = match after {
             Ok(Coverage::Complete) => true,
-            Ok(Coverage::Partial) => delta.coverage != Ok(Coverage::Complete),
+            Ok(Coverage::IdentityConflicts) => delta.coverage != Ok(Coverage::Complete),
+            Ok(Coverage::ActiveConflicts) => matches!(
+                delta.coverage,
+                Ok(Coverage::ActiveConflicts | Coverage::Partial) | Err(_)
+            ),
+            Ok(Coverage::Partial) => matches!(delta.coverage, Ok(Coverage::Partial) | Err(_)),
             Err(error) => delta.coverage == Err(error),
         };
         if observed != delta.expected || !no_regression {

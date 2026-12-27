@@ -110,6 +110,32 @@ to reach the second, independent capability check.
 | `EquipRestoreExact` | `equip-restore-drift` | Transaction `recover_install`, `target_matches_checkpoint` | Session `acceptReceipt` observes settlement. Rust verifies the bytes. |
 | `EquipReceiptMatches` | `equip-false-recovery` | Host `operation`, `settle`, `project_core_authority` | Session `acceptReceipt`, `saveReceiptFacts`, Dialog `submit` |
 
+## Inventory classification
+
+[LoadoutInventory.tla](LoadoutInventory.tla) refines the scan guard for one
+requested recipe with adequate headroom. Run both models with
+`tools/check_models.ps1 -Model @("Loadout","LoadoutInventory")` in PowerShell.
+The second model has six independent negative controls in
+[LoadoutInventory.negative.json](LoadoutInventory.negative.json).
+
+| Action or invariant | Code | Fault |
+| --- | --- | --- |
+| Init, CompleteScan, ValidLinks | Save `inspect`, domain `resolve_active`, `Coverage` | The input covers unrelated identity conflicts, invalid active links and missing banks independently |
+| Review, SafeMissingOffered | Worker `review` and `can_add` | block-unrelated |
+| NoAssumedAbsence | `Coverage::all_banks_read` plus recipe absence | assume-missing |
+| PendingReserved | Worker unrevealed scroll reservation, UI `inventoryNotes` | use-pending |
+| UniqueReferences, NoCollateralBlock | `owns_unique_identity` at review and in both writers | bind-conflict |
+| OnlyVerifiedLinks | `initial_equip_blockers`, save `build_equip_output` | rewrite-links |
+| Supply, AtMostOnce | Receipt, fresh scan, exact matching and pending reservation | repeat-supply |
+
+The [installed-catalog test](../../crates/nioh3-protected/src/save_app/loadout/tests/inventory_coverage.rs)
+uses the current game file only for read-only table lookup. Set
+`NIOH3_PC30001_EXECUTABLE` to exercise it, and optionally set
+`NIOH3_LOADOUT_COVERAGE_ARTIFACTS` to a new evidence directory. It reopens
+the encrypted recipient after every backed-up commit. A separate synthetic
+recipient with revealed scrolls exercises the preset and both equip scopes.
+A skipped catalog test does not count as a replay.
+
 ## Reproduction
 
 Run `pwsh -NoProfile -File tools/check_models.ps1 -Model Loadout -Evidence <directory>`
