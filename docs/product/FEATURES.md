@@ -1,6 +1,6 @@
 # Product feature catalog
 
-## [v0.8.30](releases/v0.8.30.md) (release candidate)
+## [v0.8.30](releases/v0.8.30.md) (published stable)
 
 - **[Scroll favorites](../../spec/scroll_preview/FavoritePreview.tla).** Resolve older PC 3.x projections against the active worker on open. Keep saved entries intact. If identity verification fails, allow retry, copying the ID and removal without offering a stale addition.
 - **[Live equipment](../../spec/live_add/README.md).** A proven refusal before submission settles the operation. Missing or contradictory evidence still requires recovery. Diagnostics record bounded cause codes.
