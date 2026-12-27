@@ -1,0 +1,18 @@
+dialog.review-departure {
+  width: min(27rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 1.25rem;
+  color: var(--a-text);
+  background: var(--a-card);
+  border: 1px solid var(--a-line2);
+  border-radius: 14px;
+  box-shadow: var(--a-pop);
+}
+.review-departure h2 { margin: 0; font-size: 1.05rem; line-height: 1.4; }
+.review-departure p { margin: .65rem 0 1.25rem; line-height: 1.6; color: var(--a-text2); }
+.review-departure footer { display: flex; flex-wrap: wrap; gap: .65rem; justify-content: flex-end; }
+.review-departure button { padding: .5rem .8rem; white-space: normal; }
+.review-departure button:focus-visible { outline: 2px solid var(--a-pri); outline-offset: 2px; }
+.review-departure button[data-action="keep-editing"] { background: var(--a-pri); color: var(--a-prifg); }

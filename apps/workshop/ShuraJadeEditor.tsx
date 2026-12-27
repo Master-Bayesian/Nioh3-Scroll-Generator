@@ -4,6 +4,7 @@ import type {
   LiveShuraJade, SaveShuraJade, ShuraJadeChange, ShuraJadeEdit, ShuraJadeField, ShuraJadeValues,
 } from "../../packages/contracts/player-editor";
 import { SavePicker } from "./CartActions";
+import { requestReplacement, useReviewDraft } from "./review-departure";
 import { Notice } from "./Notice";
 import { localize, localizeFormat } from "./presentation";
 import { jadeAbsoluteLimits, jadeGainAvailability, jadeGainMessages, jadeProgress, previewJadeGain } from "./shura-jade-model";
@@ -212,15 +213,20 @@ export function ShuraJadeEditor({ onBusy, titleBlocked = false, initialMode = "s
   function apply() {
     void run(async isCurrent => {
       if (displayedReview?.phase !== "confirmed" || (mode === "live" && titleBlocked)) return;
-      setReview(null);
-      setLoaded(null);
       if (displayedReview.mode === "save") {
-        const result = await session.commit(displayedReview.planId);
+        const result = await session.commit(displayedReview.planId).finally(() => {
+          if (session.getReview()?.planId !== displayedReview.planId) {
+            setReview(null);
+            setLoaded(null);
+          }
+        });
         if (!isCurrent()) return;
         if (result.commit_status.startsWith("committed")) setMessage(commitWarning(result) || "修罗血玉修改已写入存档。");
         else setMessage(result.warning || "请查看存档操作记录。");
         return;
       }
+      setReview(null);
+      setLoaded(null);
       const operationId = crypto.randomUUID();
       localStorage.setItem(pendingKey, operationId);
       setPending(operationId);
@@ -251,8 +257,11 @@ export function ShuraJadeEditor({ onBusy, titleBlocked = false, initialMode = "s
     });
   }
 
+  const dirtyField = !!current && draft !== String(current.shura_jade[field] ?? "");
+  const dirty = !!current && (!!delta || dirtyField || !!displayedReview);
+  useReviewDraft("jade", dirty, React.useMemo(() => [draft, delta, displayedReview], [draft, delta, displayedReview]));
   const disabled = busy || save.busy || Boolean(displayedReview);
-  const writeFenced = mode === "live" ? !!pending || titleBlocked : !!save.uncertainOperationId;
+  const writeFenced = mode === "live" ? !!pending || titleBlocked : !!(save.uncertainOperationId || save.pendingDiscard);
   const gainAvailability = current && jadeGainAvailability(current.shura_jade);
   const gain = current && delta ? previewJadeGain(current.shura_jade, delta) : null;
   const gainIssue = gainAvailability?.kind === "blocked" ? gainAvailability : gain?.kind === "blocked" ? gain : null;
@@ -261,16 +270,19 @@ export function ShuraJadeEditor({ onBusy, titleBlocked = false, initialMode = "s
       <h2>修罗血玉与累计恩惠</h2>
       <label>编辑模式
         <select value={mode} disabled={disabled} onChange={event => {
-          setMode(event.target.value === "live" ? "live" : "save");
-          setLoaded(null);
-          setDelta("");
-          setMessage("");
+          const next = event.target.value === "live" ? "live" : "save";
+          requestReplacement(dirty, () => {
+            setMode(next);
+            setLoaded(null);
+            setDelta("");
+            setMessage("");
+          });
         }}>
           <option value="save">存档模式</option>
           <option value="live">实时模式（PC 3.0.2.0 / 3.1.1.0）</option>
         </select>
       </label>
-      <button disabled={disabled || (mode === "save" && !save.selected)} onClick={() => void run(read)}>
+      <button disabled={disabled || (mode === "save" && !save.selected)} onClick={() => requestReplacement(dirty, () => void run(read))}>
         读取修罗血玉
       </button>
     </header>
@@ -332,8 +344,10 @@ export function ShuraJadeEditor({ onBusy, titleBlocked = false, initialMode = "s
             <label>修改项目
               <select value={field} disabled={disabled} onChange={event => {
                 const selected = event.target.value as ShuraJadeField;
-                setField(selected);
-                setDraft(String(current.shura_jade[selected] ?? ""));
+                requestReplacement(dirtyField, () => {
+                  setField(selected);
+                  setDraft(String(current.shura_jade[selected] ?? ""));
+                });
               }}>
                 {fields.map(key => <option key={key} value={key} disabled={!editable(current.shura_jade, key)}>
                   {localize(labels[key])}
@@ -366,8 +380,11 @@ export function ShuraJadeEditor({ onBusy, titleBlocked = false, initialMode = "s
           {displayedReview.mode === "save" ? "写入存档" : "写入游戏"}
         </button>
         <button disabled={busy} onClick={() => void run(async () => {
+          if (displayedReview.mode === "save") {
+            setReview({...displayedReview, phase: "reviewing"});
+            if (!await session.discardReviewed("jade", displayedReview.planId)) return;
+          }
           setReview(null);
-          if (displayedReview.mode === "save") await session.discard();
         })}>取消</button>
       </div>
     </section>}

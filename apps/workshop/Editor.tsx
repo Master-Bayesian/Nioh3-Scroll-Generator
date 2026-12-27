@@ -8,6 +8,7 @@ import { installedEffects, pc30001, scrollTitle } from "../tauri/pc30001-data";
 import { sameSnapshot } from "../desktop/src/save-session";
 import { deletionSelection, type DeleteSelection, type ScrollReview } from "./scroll-review";
 import { Notice } from "./Notice";
+import { useReviewDraft } from "./review-departure";
 import {CountEditor} from "./CountEditor";
 import {ScrollCompletion} from "./ScrollCompletion";
 import { scrollValueClassification } from "./scroll-value-classification";
@@ -485,6 +486,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
   const changed = JSON.stringify(draft) !== JSON.stringify(saved);
   const keepDraft = changed || custom || (canCustomize && JSON.stringify(temporary.challenge) !==
     JSON.stringify(initialChallenge(current.enemyWaves, encounterEnemies)));
+  useReviewDraft("scroll", keepDraft, React.useMemo(() => [draft, custom, temporary.challenge], [draft, custom, temporary.challenge]));
   const currentEntry = (s: Sample) => current.saveEntry
     ? current.saveEntry.slot_index === s.saveEntry?.slot_index
     : current.seed === s.seed;

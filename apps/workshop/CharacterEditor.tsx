@@ -5,6 +5,7 @@ import {sessionOwner, sessionRead} from "../desktop/src/session-reads";
 import { selectEquipment as readSelection, readValues, type SelectionView } from "./equipment-reads";
 import { resourceEpoch } from "../tauri/pc30001-data";
 import { commitWarning } from "./operation-feedback";
+import { equipmentOwners, requestDeparture, requestReplacement, useReviewDraft } from "./review-departure";
 import {DropMode, type DropMask} from "./DropMode";
 import { installedItemValues, installedEffects, installedSkillNames, pc30001 } from "../tauri/pc30001-data";
 import { affixQueryVersion } from "./desktop-bridge";
@@ -584,7 +585,15 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     manualEditedRef.current.clear();
   };
   type StagedGear = { patch: Record<string, unknown>; draft: Draft; modded: boolean };
-  const [plan, setPlan] = useState<{ plan_id: string; preview: Record<string, unknown>; gear: Map<number, StagedGear> } | null>(null);
+  type SubmittedFields = {
+    currency?: { key: Currency; text: string };
+    item?: { id: number; quantities: Record<Container, string> };
+    queue?: number[];
+  };
+  const [plan, setPlan] = useState<{
+    plan_id: string; preview: Record<string, unknown>; gear: Map<number, StagedGear>;
+    fields?: SubmittedFields;
+  } | null>(null);
   const staged = (slot: number) => plan?.gear.get(slot);
   // A new plan is shown where the player is looking, not above a scrolled side panel (UI-026).
   const planRef = useRef<HTMLElement | null>(null);
@@ -817,9 +826,12 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     storage: entry?.storage?.quantity == null ? "" : String(entry.storage.quantity),
   });
   function selectItem(entry: ItemRow) {
-    if (authority.reviewRequired) return;
-    setSelectedItem(entry.item_id);
-    setItemDraft(itemDraftOf(entry));
+    if (authority.reviewRequired || entry.item_id === selectedItem) return;
+    requestReplacement(itemDirty, () => {
+      if (authority.reviewRequired) return;
+      setSelectedItem(entry.item_id);
+      setItemDraft(itemDraftOf(entry));
+    });
   }
 
   // Follow the item under the in-game inventory cursor (live mode, read-only).
@@ -852,11 +864,36 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   const changedFields = draft && baselineDraft
     ? (Object.keys(draft) as (keyof Draft)[]).filter(key => JSON.stringify(draft[key]) !== JSON.stringify(baselineDraft[key])).length
     : 0;
-  const dirty =
-    changedFields > 0 ||
-    !!(itemRow && JSON.stringify(itemDraft) !== JSON.stringify(itemDraftOf(itemRow)));
+  // The queued request already owns this form. Only later edits would be
+  // lost when leaving the form. The queue itself has a separate leave guard.
+  const [queuedDraft, setQueuedDraft] = useState<Draft | null>(null);
+  const equipmentDirty = changedFields > 0 && (!adding || draft !== queuedDraft);
+  const itemDirty = !!itemRow && JSON.stringify(itemDraft) !== JSON.stringify(itemDraftOf(itemRow));
+  const dirty = equipmentDirty || itemDirty;
   const dirtyCurrencies = !!character && (["amrita", "gold"] as const).some(key =>
     currencyDraft[key] !== String(character.currencies[key] ?? ""));
+  const currencyReview = plan?.fields?.currency;
+  const itemReview = plan?.fields?.item;
+  const planChanged = !!(
+    (currencyReview && currencyDraft[currencyReview.key] !== currencyReview.text) ||
+    (itemReview && (itemReview.id !== selectedItem ||
+      itemReview.quantities.held !== itemDraft.held || itemReview.quantities.storage !== itemDraft.storage)) ||
+    (plan?.fields?.queue && JSON.stringify(plan.fields.queue) !== JSON.stringify(queue.map(entry => entry.key))) ||
+    (plan?.gear.size && equipmentDirty)
+  );
+  useEffect(() => {
+    if (planChanged || save?.pendingDiscard) setTitleConfirmed(false);
+  }, [planChanged, save?.pendingDiscard]);
+  useEffect(() => {
+    // A retry from SavePicker or a local expiry also retires the page review.
+    if (plan && !save?.busy && save?.plan?.plan_id !== plan.plan_id) {
+      setTitleConfirmed(false);
+      setPlan(null);
+    }
+  }, [plan, save?.busy, save?.plan?.plan_id]);
+  const draftRevision = useMemo(() => [draft, itemDraft, currencyDraft, queue, liveAddDraft, reviewLiveDraft],
+    [draft, itemDraft, currencyDraft, queue, liveAddDraft, reviewLiveDraft]);
+  useReviewDraft("character", !!(dirty || dirtyCurrencies || queue.length || liveAddDraft || reviewLiveDraft), draftRevision);
   const latest = useRef({ selected, selectedItem, dirty, dirtyCurrencies, character, busy, filtered, filteredItems, itemRows });
   latest.current = { selected, selectedItem, dirty, dirtyCurrencies, character, busy, filtered, filteredItems, itemRows };
   const invalidateLiveSnapshot = useCallback(() => {
@@ -2150,6 +2187,8 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   function load(target: Mode = mode, automatic = false) {
     if (target === "live" && authority.reviewRequired) return;
     return run(async () => {
+      if (target === "save" && saveSession?.getReview()?.owner === "character")
+        throw new Error("请先写入或放弃当前修改计划。");
       setPlan(null);
       if (target === "live") {
         const revision = authority.revision;
@@ -2221,6 +2260,13 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     // empty page with no reload.
     if (next === mode) return;
     loadoutCheckEpoch.current += 1;
+    requestDeparture(equipmentOwners, () => changeMode(next), setMessage);
+  }
+
+  function changeMode(next: Mode) {
+    if (authority.reviewRequired) return;
+    setQueue([]);
+    setTitleConfirmed(false);
     setMode(next);
     pausedFollow.current = null;
     automaticCharacterLoad.current = "";
@@ -2315,12 +2361,14 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
           gear.delete(change.slot_index);
         }
         rest.equipment = Array.from(gear, ([slot_index, entry]) => ({slot_index, patch: entry.patch}));
-      } else if (gear.size) {
-        throw new Error("请先写入或放弃当前修改计划。");
+      } else if (plan) {
+        const sameCurrency = currencyReview && edit.currencies?.[currencyReview.key] !== undefined;
+        const sameItem = itemReview && edit.items && itemReview.id === selectedItem;
+        if (!sameCurrency && !sameItem) throw new Error("请先写入或放弃当前修改计划。");
       }
       setTitleConfirmed(false);
       if (edit.equipment && !gear.size) {
-        await saveSession!.discard();
+        if (plan && !await saveSession!.discardReviewed("character", plan.plan_id)) return;
         setPlan(null);
         showDockNotice({ tone: "info", text: "已移出修改计划。" });
         return;
@@ -2331,9 +2379,17 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         ...(remove?.length ? { remove: remove.map(slot_index => ({ slot_index })) } : {}),
         // At most seven effects each, which the request contract spells as tuples.
         ...(add?.length ? { add: add as unknown as NonNullable<SaveEdit["add"]> } : {}),
-      });
+      }, plan?.plan_id);
       if (!("plan_id" in result)) throw new Error("UNEXPECTED_CHARACTER_PLAN");
-      setPlan({ gear, plan_id: result.plan_id, preview: result.preview as Record<string, unknown> });
+      const currency = Object.keys(edit.currencies ?? {})[0] as Currency | undefined;
+      setPlan({
+        gear, plan_id: result.plan_id, preview: result.preview as Record<string, unknown>,
+        fields: {
+          currency: currency ? { key: currency, text: currencyDraft[currency] } : undefined,
+          item: edit.items && selectedItem !== null ? { id: selectedItem, quantities: itemDraft } : undefined,
+          queue: edit.add ? queue.map(entry => entry.key) : undefined,
+        },
+      });
       if (edit.equipment && gear.size) {
         showDockNotice({ tone: "success", text: "已加入修改计划。可继续选择其他装备，最后统一写入存档。" });
       } else {
@@ -2416,8 +2472,9 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
           ...(canEnhanced && draft.enhanced_skill > 0 ? { enhanced_skill: draft.enhanced_skill } : {}),
           effects,
         };
+        if (plan) throw Error("请先写入或放弃当前修改计划。");
+        setQueuedDraft(draft);
         setQueue([...queue, { key: ++queueKey.current, request, modded: modded || draftNotes.length > 0 }]);
-        setPlan(null);
         showDockNotice({ tone: "success", text: "已加入待添加清单。可以继续挑选其他装备，全部选好后点“生成修改计划”。" });
         return;
       }
@@ -2502,8 +2559,9 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       };
       if (fromUniversal && !ownsAffix(fromUniversal, saveSession?.getSnapshot().inventory, affixQueryVersion()))
         throw Error("SOURCE_STALE");
+      if (plan) throw Error("请先写入或放弃当前修改计划。");
+      setQueuedDraft(draft);
       setQueue([...queue, { key: ++queueKey.current, owner: fromUniversal || undefined, request, modded: false, candidate: structuredClone(selectedOutcome) }]);
-      setPlan(null);
       setMessage("已加入待添加清单。可以继续挑选其他装备，全部选好后点“生成修改计划”。");
     });
   }
@@ -2574,7 +2632,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
 
   function commitPlan() {
     return run(async () => {
-      if (!plan) return;
+      if (!plan || planChanged || save?.pendingDiscard || saveSession!.getReview()?.planId !== plan.plan_id) return;
       if (!titleConfirmed) throw new Error("请先让游戏回到标题界面，再勾选“游戏已回到标题界面”。");
       const added = (plan.preview.added ?? []) as { slot_index: number }[];
       let committed = false;
@@ -2586,6 +2644,10 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         committed = receipt.commit_status === "committed" || !!warning;
         if (!committed) failure = "写入结果不确定，请在存档管理中核对操作结果。";
       } catch (error) {
+        if (saveSession!.getReview()?.planId === plan.plan_id) {
+          setTitleConfirmed(false);
+          throw error;
+        }
         failure = await settleFailedCommit(error, text => { warning = text; });
         committed = !failure;
       }
@@ -2698,7 +2760,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     return slot + (FINDING_LABEL[finding.code] ?? finding.code);
   }
   function verdictCell(entry: CharacterEquipment, showDraft = false, compact = false) {
-    if (showDraft && dirty && (rules?.category_limits || rules?.affix_context)) {
+    if (showDraft && equipmentDirty && (rules?.category_limits || rules?.affix_context)) {
       if (!draftNotes.length) return null;
       const verdict = draftStaticNotes.length ? "unnatural" : "unverified";
       return <span className={"character-verdict " + verdict} title={draftNotes.join("\n")}>{VERDICT_LABEL[verdict]}</span>;
@@ -2736,8 +2798,12 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   });
   if (!desktop) return <main className="equipment-page"><Notice text="请在桌面版中使用此功能。" /></main>;
   const selectEquipment = (entry: CharacterEquipment) => {
+    if (authority.reviewRequired || entry.slot_index === selected) return;
+    requestReplacement(equipmentDirty, () => showEquipment(entry));
+  };
+  const showEquipment = (entry: CharacterEquipment) => {
     if (authority.reviewRequired) return;
-    if (entry.slot_index !== selected) clearDockNotice();
+    clearDockNotice();
     resetSlotEditGuards();
     setSelected(entry.slot_index);
     const pending = staged(entry.slot_index);
@@ -2818,8 +2884,13 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         return;
       }
     }
-    loadoutCheckEpoch.current += 1;
-    enterSection(next);
+    const change = () => {
+      loadoutCheckEpoch.current += 1;
+      enterSection(next);
+    };
+    if (section === "loadout") requestDeparture(["loadout"], change, setMessage);
+    else if (plan) setMessage("请先写入或放弃当前修改计划。");
+    else requestReplacement(equipmentDirty || liveAddDraft, change);
   };
   const refreshLiveAddSources = () => {
     const currentSave = saveSession?.getSnapshot();
@@ -2957,8 +3028,8 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         };
         return { key: ++queueKey.current, request, modded: true };
       });
+      if (plan) throw Error("请先写入或放弃当前修改计划。");
       setQueue([...queue, ...entries]);
-      setPlan(null);
       const omittedSkill = !pc30001 && favorites.some(favorite => (favorite.enhanced_skill ?? 0) > 0);
       setMessage("已把 " + entries.length + " 件装备加入待添加清单（魔改）。确认无误后点“生成修改计划”。" +
         (omittedSkill ? " 当前游戏版本不支持强化武技，加入清单时已省略收藏中的强化武技。" : ""));
@@ -2978,7 +3049,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   rowActions.current = {
     select: selectEquipment,
     favorite: entry => {
-      if (dirty && entry.slot_index !== selected) { showDockNotice({ tone: "info", text: "右侧有未应用的修改，请先应用或放弃。" }); return; }
+      if (equipmentDirty && entry.slot_index !== selected) { showDockNotice({ tone: "info", text: "右侧有未应用的修改，请先应用或放弃。" }); return; }
       const pending = staged(entry.slot_index);
       const base = entry.slot_index === selected && draft ? draft : pending?.draft ?? draftOf(entry);
       const nextModded = !!pending?.modded || base.set_bonus_plus_intent === "explicit_clear" || preferredModdedRef.current;
@@ -3069,7 +3140,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         </thead>
         <tbody>
           {filtered.map(entry => <InventoryRow key={entry.slot_index} entry={entry} selected={entry.slot_index === selected}
-            dirty={entry.slot_index === selected && dirty} staged={!!staged(entry.slot_index)} locale={locale} showIds={showIds} render={() => {
+            dirty={entry.slot_index === selected && equipmentDirty} staged={!!staged(entry.slot_index)} locale={locale} showIds={showIds} render={() => {
             const facets = facetsOf(entry.item_id, entry.type_class);
             const effects = entry.effects.filter(effect => effect.effect_id !== EMPTY_EFFECT).map(effect => effectText(effect.effect_id)).join("、");
             return (
@@ -3081,7 +3152,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
                     {entry.hell ? <span className="character-hell">地狱</span> : null}
                     {entry.worn ? <span className="character-worn" title="正在装备中，不能移除">装备中</span> : null}
                     {staged(entry.slot_index) && <span className="character-dirty">已加入计划</span>}
-                    {entry.slot_index === selected && dirty ? <span className="character-dirty" title="右侧有未应用的修改">未应用</span> : null}
+                    {entry.slot_index === selected && equipmentDirty ? <span className="character-dirty" title="右侧有未应用的修改">未应用</span> : null}
                     {showIds ? <small> #{entry.slot_index}</small> : null}
                   </span>
                   <span className="character-item-effects" title={effects}>{renderColoredEffectList(entry.effects)}</span>
@@ -3256,13 +3327,13 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
             {!entry.request.hell && (entry.request.enhanced_skill ?? 0) > 0 ? <span> 强化武技：{skillText(entry.request.enhanced_skill ?? 0)}</span> : null}
             {entry.modded ? <span className="character-unnatural">魔改</span> : <span className="character-muted">合法</span>}
             <button type="button" className="character-queue-remove" aria-label="从清单移除"
-              onClick={() => { setQueue(queue.filter(other => other.key !== entry.key)); setPlan(null); }} disabled={busy}>×</button>
+              onClick={() => setQueue(queue.filter(other => other.key !== entry.key))} disabled={busy || !!plan}>×</button>
           </li>
         ))}
       </ul>
       {staleQueue(save) && <p role="alert">清单中有其他存档或旧快照的装备，请移除并重新核对。</p>}
-      <button className="primary" onClick={planQueue} disabled={busy || !!save?.busy || staleQueue(save)}>生成修改计划</button>
-      <button onClick={() => { setQueue([]); setPlan(null); }} disabled={busy}>清空</button>
+      <button className="primary" onClick={planQueue} disabled={busy || !!plan || !!save?.busy || staleQueue(save)}>生成修改计划</button>
+      <button onClick={() => setQueue([])} disabled={busy || !!plan}>清空</button>
     </section>
   ) : null;
 
@@ -3410,8 +3481,8 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
               onClick={event => void copyLoadout([row], "这件装备", event.shiftKey)}>复制配装码</button>
           )}
         </h3>
-        {adding ? null : <span className={"character-draft-state" + (dirty ? " changed" : "")}
-          data-draft-state={dirty ? "changed" : "unchanged"}>{dirty ? "有未应用的修改" : "尚未修改"}</span>}
+        {adding ? null : <span className={"character-draft-state" + (equipmentDirty ? " changed" : "")}
+          data-draft-state={equipmentDirty ? "changed" : "unchanged"}>{equipmentDirty ? "有未应用的修改" : "尚未修改"}</span>}
         {adding ? null : verdictCell(row, true)}
         <div className="character-edit-modes" role="tablist">
           <button className={!modded ? "active" : ""} onClick={() => changeEquipmentMode(false)}>{adding ? "合法" : "合法修改"}</button>
@@ -3916,8 +3987,8 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     <div className="character-detail">
       <div className="character-detail-head">
         <h3>{itemLabel(itemRow.item_id)}</h3>
-        <span className={"character-draft-state" + (dirty ? " changed" : "")}
-          data-draft-state={dirty ? "changed" : "unchanged"}>{dirty ? "有未应用的修改" : "尚未修改"}</span>
+        <span className={"character-draft-state" + (itemDirty ? " changed" : "")}
+          data-draft-state={itemDirty ? "changed" : "unchanged"}>{itemDirty ? "有未应用的修改" : "尚未修改"}</span>
         <span className="character-muted">{itemGroups(itemRow.item_id, null).slice(0, SINGLE_KIND_MAJORS.has(itemGroups(itemRow.item_id, null)[0]) ? 1 : 2).filter(Boolean).join(" · ")}</span>
       </div>
       {itemRow.item_id === SHURA_BLOOD_JADE_ITEM_ID && (
@@ -3955,7 +4026,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       </p>
       <div className="character-actions">
         <button className="primary" onClick={applyItems} disabled={busy}>{mode === "save" ? "生成修改计划" : "写入游戏"}</button>
-        {dirty ? <button onClick={() => setItemDraft(itemDraftOf(itemRow))} disabled={busy}>还原</button> : null}
+        {itemDirty ? <button onClick={() => setItemDraft(itemDraftOf(itemRow))} disabled={busy}>还原</button> : null}
       </div>
     </div>
   ) : (
@@ -3969,15 +4040,17 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         <ul className="character-plan-lines">{planLines(plan.preview).map((line, index) => <li key={index}>{line}</li>)}</ul>
       </div>
       <div className="character-plan-footer">
+        {planChanged && <p role="status">修改内容已变化，请重新核对。</p>}
         <label className="character-toggle character-title-confirm">
-          <input data-action="confirm-character-plan" type="checkbox" checked={titleConfirmed} disabled={busy || !!save?.busy} onChange={event => setTitleConfirmed(event.target.checked)} />
+          <input data-action="confirm-character-plan" type="checkbox" checked={titleConfirmed} disabled={busy || !!save?.busy || planChanged || !!save?.pendingDiscard} onChange={event => setTitleConfirmed(event.target.checked)} />
           {"游戏已回到标题界面"}
         </label>
         <p className="equipment-notes">游戏在读档状态下会自己保存，写入的内容会被覆盖或被拒绝。写入后进游戏重新读取这个存档即可看到。</p>
         <div className="character-plan-actions">
-          <button data-action="commit-character-plan" className="primary" onClick={commitPlan} disabled={busy || !!save?.busy || !titleConfirmed || save?.plan?.plan_id !== plan.plan_id || (plan.gear.size > 0 && dirty)}>写入存档</button>
+          <button data-action="commit-character-plan" className="primary" onClick={commitPlan} disabled={busy || !!save?.busy || !!save?.pendingDiscard || !titleConfirmed || save?.plan?.plan_id !== plan.plan_id || planChanged}>写入存档</button>
           <button data-action="discard-character-plan" onClick={() => void run(async () => {
-            await saveSession!.discard();
+            setTitleConfirmed(false);
+            if (!await saveSession!.discardReviewed("character", plan.plan_id)) return;
             resetSlotEditGuards();
             if (row && plan.gear.size) setDraft(draftOf(row));
             setPlan(null);
@@ -4008,7 +4081,12 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
           <button className={mode === "live" ? "active" : ""} onClick={() => switchMode("live")} disabled={busy}>游戏内实时修改</button>
           <button className={mode === "save" ? "active" : ""} onClick={() => switchMode("save")} disabled={busy}>修改存档文件</button>
         </div>
-        <button onClick={() => section === "add" && mode === "live" ? void refreshLiveAddSources() : section !== "loadout" ? void load() : mode === "live" ? reloadLoadout() : void saveSession!.refresh().catch(e => setMessage(errorText(e)))} disabled={busy || (section === "add" && mode === "live" && !!save?.busy) || (mode === "save" && (!save?.selected || !!save.uncertainOperationId))}>
+        <button onClick={() => requestDeparture(equipmentOwners, () => {
+          if (section === "add" && mode === "live") void refreshLiveAddSources();
+          else if (section !== "loadout") void load();
+          else if (mode === "live") reloadLoadout();
+          else void saveSession!.refresh().catch(e => setMessage(errorText(e)));
+        }, setMessage)} disabled={busy || (section === "add" && mode === "live" && !!save?.busy) || (mode === "save" && (!save?.selected || !!save.uncertainOperationId))}>
           重新读取
         </button>
         {section !== "loadout" && mode === "live" && character && (

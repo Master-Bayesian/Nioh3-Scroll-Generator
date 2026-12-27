@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod broker;
+mod close_review;
 mod game_install;
 mod game_version;
 mod onefile;
@@ -187,6 +188,7 @@ struct State {
     packaged: bool,
     quitting: AtomicBool,
     closing: AtomicBool,
+    close_review: close_review::CloseReview,
 }
 impl State {
     async fn acknowledge_startup(&self) -> Result<(), String> {
@@ -301,6 +303,11 @@ async fn desktop_request(
             Ok(Value::Null)
         }
         "review:window" => {
+            if value.is_object() {
+                let draft = serde_json::from_value(value).map_err(|_| "INVALID_WINDOW_ACTION")?;
+                state.close_review.publish(draft);
+                return Ok(Value::Null);
+            }
             match value.as_str() {
                 Some("minimize") => window.minimize(),
                 Some("maximize") => {
@@ -311,7 +318,7 @@ async fn desktop_request(
                     }
                 }
                 Some("drag") => window.start_dragging(),
-                Some("close") => window.close(),
+                Some("close") => return state.close_review.request(&window).map(|()| Value::Null),
                 _ => return Err("INVALID_WINDOW_ACTION".into()),
             }
             .map_err(|e| e.to_string())?;
@@ -671,9 +678,9 @@ async fn desktop_request(
                 state.acknowledge_startup().await?;
             }
             if state.updater.action(&request).await? {
-                if let Err(error) = window.close() {
+                if let Err(error) = state.close_review.request(&window) {
                     state.updater.release_install().await;
-                    return Err(error.to_string());
+                    return Err(error);
                 }
             }
             Ok(state.updater.state(request.channel).await)
@@ -682,9 +689,8 @@ async fn desktop_request(
     }
 }
 
-/// How long closing waits for workers to finish what they are doing. Closing
-/// is never refused: durable records stay recoverable after a restart, and
-/// this only gives an in-flight operation the chance to finish cleanly.
+/// Once the player accepts closing, give in-flight work a bounded chance
+/// to finish. Durable records remain recoverable after a restart.
 const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[cfg(windows)]
@@ -797,6 +803,7 @@ fn main() {
                 packaged,
                 quitting: AtomicBool::new(false),
                 closing: AtomicBool::new(false),
+                close_review: close_review::CloseReview::default(),
             });
             let mut window =
                 tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
@@ -815,13 +822,25 @@ fn main() {
                     return;
                 }
                 api.prevent_close();
-                if state.closing.swap(true, Ordering::SeqCst) {
-                    return;
+                if state.closing.load(Ordering::SeqCst) { return; }
+                let decision = state.close_review.decide();
+                match decision {
+                    close_review::Decision::Pending => return,
+                    close_review::Decision::Proceed if state.closing.swap(true, Ordering::SeqCst) => return,
+                    _ => {}
                 }
                 let app = window.app_handle().clone();
                 let window = window.clone();
                 tauri::async_runtime::spawn(async move {
                     let state = app.state::<State>();
+                    if let close_review::Decision::Ask(question) = decision {
+                        // Keep the broker operational while the user decides.
+                        let dialog_window = window.clone();
+                        let accepted = tauri::async_runtime::spawn_blocking(move || question.confirm(&dialog_window)).await.unwrap_or(false);
+                        let proceed = accepted && !state.closing.swap(true, Ordering::SeqCst);
+                        state.close_review.finish();
+                        if !proceed { return; }
+                    }
                     let deadline = tokio::time::Instant::now() + CLOSE_GRACE;
                     let shutdown = || async {
                         let (workers, visual) =

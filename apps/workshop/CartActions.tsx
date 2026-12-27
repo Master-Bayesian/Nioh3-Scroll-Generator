@@ -1,5 +1,6 @@
 import { currentLocale, localizeFormat } from "./presentation";
 import { commitWarning } from "./operation-feedback";
+import { requestDeparture } from "./review-departure";
 import {pc30001} from "../tauri/pc30001-data";
 import {collectionKey} from "./collections";
 import { Notice } from "./Notice";
@@ -76,6 +77,11 @@ export function SavePicker({ compact = false, refresh = true, redact = false }: 
   const [error, setError] = useState(""),
     [saves, setSaves] = useState<SaveReference[]>([]),
     [loading, setLoading] = useState(true);
+  const selectionLocked = state.busy || loading || !!state.plan || !!state.pendingDiscard;
+  const beforeChange = (change: () => void) => {
+    if (selectionLocked) return;
+    requestDeparture(["character", "loadout", "scroll", "jade"], change, setError);
+  };
   async function scan(refresh = false) {
     setLoading(true);
     try {
@@ -119,14 +125,12 @@ export function SavePicker({ compact = false, refresh = true, redact = false }: 
         <select
           aria-label="自动检测的存档"
           title={redact ? undefined : state.selected?.summary_unavailable}
-          disabled={state.busy || loading}
+          disabled={selectionLocked || !!state.uncertainOperationId}
           value={state.selected?.save_id || ""}
           onChange={(e) => {
             const chosen = saves.find((s) => s.save_id === e.target.value);
-            if (chosen)
-              void saveSession!
-                .select(chosen)
-                .catch((e) => setError(String(e)));
+            if (chosen && (chosen.save_id !== state.selected?.save_id || !state.inventory))
+              beforeChange(() => void saveSession!.select(chosen).catch((e) => setError(String(e))));
           }}
         >
           <option value="">
@@ -148,17 +152,17 @@ export function SavePicker({ compact = false, refresh = true, redact = false }: 
         重新检测
       </button>
       <button
-        disabled={state.busy || loading}
-        onClick={() => void selectSave().catch((e) => setError(String(e)))}
+        disabled={selectionLocked || !!state.uncertainOperationId}
+        onClick={() => beforeChange(() => void selectSave().catch((e) => setError(String(e))))}
       >
         手动定位
       </button>
       {refresh && state.selected && (
         <button
-          disabled={state.busy}
-          onClick={() =>
+          disabled={selectionLocked}
+          onClick={() => beforeChange(() =>
             void saveSession!.refresh().then(() => setError(""), (e) => setError(String(e)))
-          }
+          )}
         >
           重新读取
         </button>
@@ -256,6 +260,8 @@ export function DesktopCartActions({
   const [uncertain, setUncertain] = useState(
     () => !!localStorage.getItem("nioh3-review-live-batch"),
   );
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  useEffect(() => { if (state.inventory) setRefreshFailed(false); }, [state.inventory]);
   const [inspectFailed, setInspectFailed] = useState(false);
   const [blockedOperationId, setBlockedOperationId] = useState<string | null>(null);
   const preparedOwner = useRef<PreparedLiveBatchOwner | null>(null);
@@ -278,6 +284,9 @@ export function DesktopCartActions({
     });
   }
   useEffect(() => () => {
+    void withdrawCart().catch(error => {
+      void window.review.log(`Prepared cart cleanup: ${String(error)}`).catch(() => {});
+    });
     void preparedOwner.current!.close().catch(error => {
       // Keep the matching recovery marker when cancellation cannot be confirmed.
       void window.review.log(`Prepared live batch cleanup: ${String(error)}`).catch(() => {});
@@ -302,19 +311,46 @@ export function DesktopCartActions({
       snapshotId,
     ]);
   const signature = signatureFor(state.inventory?.snapshot_id);
+  const saveOwner = useRef<{ id: string; snapshot: string } | null>(null);
+  const requestKey = signatureFor(undefined);
+  const currentRequest = useRef(requestKey);
+  React.useLayoutEffect(() => { currentRequest.current = requestKey; }, [requestKey]);
+  async function withdrawCart() {
+    const owned = saveOwner.current;
+    if (!owned) return;
+    // Capture the specific lease before awaiting. This is a no-op after
+    // submission or if a different view now owns a plan.
+    await saveSession!.discardIfOwned(owned.id, owned.snapshot);
+    if (saveOwner.current === owned) saveOwner.current = null;
+  }
+  useEffect(() => {
+    if (!plan?.savePlan || busy || state.busy) return;
+    if (state.plan?.plan_id !== plan.savePlan || state.planOwner !== "cart") {
+      setPlan(null);
+      setTitleConfirmed(false);
+    } else if (plan.signature !== signature && !state.pendingDiscard) {
+      setTitleConfirmed(false);
+      void withdrawCart().catch(error => setMessage(errorText(error)));
+    }
+  }, [signature, plan, busy, state.busy, state.plan, state.planOwner, state.pendingDiscard]);
   const initialPreparation = useRef(false);
   useEffect(() => {
-    if (!autoPrepare || initialPreparation.current || !state.inventory || state.busy || busy || uncertain)
+    if (!autoPrepare || initialPreparation.current || !state.inventory || state.busy || busy || uncertain || state.plan)
       return;
     // Only prepare once on entry. Writing always requires the confirmation button.
     initialPreparation.current = true;
     void prepare();
-  }, [autoPrepare, state.inventory, state.busy, busy, uncertain]);
+  }, [autoPrepare, state.inventory, state.busy, busy, uncertain, state.plan]);
   async function prepare() {
     setBusy(true);
     setMessage("");
     try {
       if (uncertain) throw Error("请先核对上次添加结果。");
+      if (state.plan && (state.planOwner !== "cart" || saveOwner.current?.id !== state.plan.plan_id))
+        throw Error("REVIEWED_PLAN_REQUIRED");
+      setTitleConfirmed(false);
+      await withdrawCart();
+      setPlan(null);
       if (!pc30001 && mode === "live" && samples.some((s) => (s.playthrough || 3) > 3))
         throw Error("四、五周目的研究候选不能添加。");
       let inventory = state.inventory;
@@ -339,7 +375,7 @@ export function DesktopCartActions({
         recommended_level: level,
         transfer_count: toRecordTransferCount(query.transfers),
       });
-      if (preparedOwner.current!.closed) return;
+      if (preparedOwner.current!.closed || currentRequest.current !== requestKey) return;
       // An in-game save or a restarted save worker retires the snapshot this
       // view read; while the game runs its autosave does so within minutes.
       // That is not a failure the player can act on: read the save again and
@@ -347,24 +383,32 @@ export function DesktopCartActions({
       const prepareFor = (params: ReturnType<typeof paramsFor>) =>
         mode === "save"
           ? saveSession!.prepareCart(
-              async () =>
-                (await saveObserver!.run(() =>
+              async snapshot => {
+                if (snapshot.save_id !== params.save_id || snapshot.snapshot_id !== params.snapshot_id)
+                  throw Error("SAVE_VIEW_STALE");
+                return (await saveObserver!.run(() =>
                   window.review.prepareCart(params),
-                )) as NonNullable<ProtectedJob["result"]>,
+                )) as NonNullable<ProtectedJob["result"]>;
+              },
             )
           : runtimeObserver!.run(() => window.review.prepareCart(params));
       let prepared;
       try {
         prepared = await prepareFor(paramsFor(inventory));
       } catch (error) {
-        if (!isStaleSnapshotError(String(error))) throw error;
+        if (!isStaleSnapshotError(String(error)) || currentRequest.current !== requestKey || preparedOwner.current!.closed) throw error;
         inventory = await saveSession!.refresh();
-        if (!inventory || preparedOwner.current!.closed) return;
+        if (!inventory || preparedOwner.current!.closed || currentRequest.current !== requestKey) return;
         prepared = await prepareFor(paramsFor(inventory));
       }
       const preparedSignature = signatureFor(inventory.snapshot_id);
       if (mode === "save") {
         if (!prepared || !("plan_id" in prepared)) throw Error("未收到添加计划。");
+        saveOwner.current = { id: prepared.plan_id, snapshot: inventory.snapshot_id };
+        if (preparedOwner.current!.closed || currentRequest.current !== requestKey) {
+          await withdrawCart();
+          return;
+        }
         setPlan({
           signature: preparedSignature,
           savePlan: prepared.plan_id,
@@ -378,6 +422,7 @@ export function DesktopCartActions({
         // it as unresolved, so no recovery marker is written until execution
         // starts; an abandoned preview must not block later additions.
         if (!await preparedOwner.current!.adopt(result.live_batch)) return;
+        if (currentRequest.current !== requestKey) { await preparedOwner.current!.discard(); return; }
         setPlan({ signature: preparedSignature, batch: result.live_batch, count: samples.length });
       }
       setBlockedOperationId(null);
@@ -444,12 +489,16 @@ export function DesktopCartActions({
     try {
       if (plan.savePlan) {
         if (!titleConfirmed) throw Error("请确认游戏已回到标题界面。");
+        if (saveOwner.current?.id !== plan.savePlan || state.pendingDiscard || state.planOwner !== "cart")
+          throw Error("REVIEWED_PLAN_REQUIRED");
         const receipt = await saveSession!.commit(plan.savePlan);
+        saveOwner.current = null;
         setPlan(null);
         setMessage(saveInstallMessage(receipt));
         if (receipt.commit_status.startsWith("committed")) {
           onAdded?.(samples.map(collectionKey));
-          await saveSession!.refresh();
+          try { await saveSession!.refresh(); }
+          catch { setRefreshFailed(true); }
         }
       } else if (plan.batch) {
         preparedOwner.current!.beginExecution(plan.batch.batch_id);
@@ -632,7 +681,8 @@ export function DesktopCartActions({
         </p>
       )}
       <button
-        disabled={busy || !samples.length || !state.inventory || uncertain}
+        disabled={busy || !samples.length || !state.inventory || uncertain || state.busy ||
+          !!state.pendingDiscard || (!!state.plan && state.plan.plan_id !== plan?.savePlan)}
         onClick={() => void prepare()}
       >
         核对添加
@@ -688,16 +738,22 @@ export function DesktopCartActions({
               busy ||
               uncertain ||
               plan.signature !== signature ||
-              (!!plan.savePlan && !titleConfirmed) ||
+              (!!plan.savePlan && (!titleConfirmed || !!state.pendingDiscard || state.busy ||
+                state.planOwner !== "cart" || plan.savePlan !== state.plan?.plan_id)) ||
               (!!plan.batch && plan.batch.state !== "prepared")
             }
             onClick={() => void execute()}
           >
             确认添加所选 {plan.count} 张
           </button>
+          {plan.savePlan && <button disabled={busy || state.busy} onClick={() => {
+            setTitleConfirmed(false);
+            void withdrawCart().catch(error => setMessage(errorText(error)));
+          }}>取消</button>}
         </div>
       )}
       <Notice text={message} />
+      {refreshFailed && <p role="alert">写入已完成，重新读取失败。请重新读取存档，不要重复写入。</p>}
     </section>
   );
 }

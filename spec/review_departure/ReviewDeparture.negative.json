@@ -1,0 +1,13 @@
+[
+  {"name":"stale-consent","overrides":{"ResetConsent":false},"expected":"Invariant ConsentCurrent is violated"},
+  {"name":"accept-mismatched-preview","overrides":{"ValidatePreview":false},"expected":"Invariant CheckedPreview is violated"},
+  {"name":"replace-across-views","overrides":{"SameOwner":false},"expected":"Invariant SingleOwner is violated"},
+  {"name":"discard-successor","overrides":{"ExactRelease":false},"expected":"Invariant ExactWithdrawal is violated"},
+  {"name":"rearm-discarded-plan","overrides":{"WithdrawConsent":false},"expected":"Invariant NoWithdrawnCommit is violated"},
+  {"name":"lose-withdrawal-handle","overrides":{"RetainRetry":false},"expected":"Invariant KeepRetry is violated"},
+  {"name":"orphan-preparation","overrides":{"WaitForPreparation":false},"expected":"Invariant PrepReachable is violated"},
+  {"name":"orphan-review","overrides":{"ReviewAccessible":false},"expected":"Invariant ReviewReachable is violated"},
+  {"name":"skip-draft-decision","overrides":{"RespectChoice":false},"expected":"Invariant DraftProtected is violated"},
+  {"name":"forget-receipt","overrides":{"FenceUnknown":false},"expected":"Invariant UnresolvedFence is violated"},
+  {"name":"replay-consumed","overrides":{"ConsumeOnce":false},"expected":"Invariant ConsumptionFinal is violated"}
+]

@@ -65,7 +65,10 @@ export function UpdateNotice({ onOpen, onProfileHint }: { onOpen: () => void; on
 }
 
 const idle: UpdateState = { phase: "idle", canApply: false };
-export function Updates({ onClose }: { onClose?: () => void }) {
+export function Updates({ onClose, beforeApply }: {
+  onClose?: () => void;
+  beforeApply?: (apply: () => void) => void;
+}) {
   const channel = useChannel();
   const [state, setState] = useState<UpdateState>(idle);
   const [pending, setPending] = useState(false);
@@ -190,7 +193,11 @@ export function Updates({ onClose }: { onClose?: () => void }) {
           </>
         )}
         {state.phase === "ready" && (
-          <button disabled={locked || !owned || !state.canApply} onClick={() => void action("apply")}>
+          <button disabled={locked || !owned || !state.canApply} onClick={() => {
+            const apply = () => void action("apply");
+            if (beforeApply) beforeApply(apply);
+            else apply();
+          }}>
             安全退出并安装更新
           </button>
         )}

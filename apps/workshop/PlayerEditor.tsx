@@ -5,6 +5,7 @@ import { ShuraJadeEditor } from "./ShuraJadeEditor";
 import {PlayerResourcesEditor,type ResourceSection} from "./PlayerResourcesEditor";
 import { localize, useUiLocale } from "./presentation";
 import "./player-editor.css";
+import { requestDeparture } from "./review-departure";
 
 /** Player resources have a separate entry point from equipment and item records. */
 export function PlayerEditor({ onBusy, initialSection = "prestige", jadeMode = "save" }: {
@@ -14,6 +15,13 @@ export function PlayerEditor({ onBusy, initialSection = "prestige", jadeMode = "
 }) {
   useUiLocale();
   const [section,setSection]=useState<"prestige"|"shura_jade"|ResourceSection>(initialSection),[busy,setBusy]=useState(false);
+  const [departureError, setDepartureError] = useState("");
+  function choose(next: typeof section) {
+    if (next === section || busy) return;
+    const leave = () => { setDepartureError(""); setSection(next); };
+    if (section === "shura_jade") requestDeparture(["jade"], leave, setDepartureError);
+    else leave();
+  }
   const [retry, setRetry] = useState(0);
   const generation = useRef(0);
   const [validation, setValidation] = useState<{
@@ -47,28 +55,29 @@ export function PlayerEditor({ onBusy, initialSection = "prestige", jadeMode = "
   }, [section, retry]);
   const activity=(active:boolean)=>{setBusy(active);onBusy?.(active);};
   return <main className="player-editor" aria-label="人物编辑">
+    {departureError && <p role="alert">{departureError}</p>}
     <header className="player-editor-heading">
       <h2>人物编辑</h2>
     </header>
     <div className="player-editor-sections" role="tablist" aria-label="人物编辑功能">
       <button id="player-prestige-tab" role="tab" aria-selected={section==="prestige"} disabled={busy}
-        onClick={()=>setSection("prestige")} aria-controls="player-prestige-panel" className={section==="prestige"?"active":""}>
+        onClick={()=>choose("prestige")} aria-controls="player-prestige-panel" className={section==="prestige"?"active":""}>
         称号与恩惠点数<small>九类称号进度与恩惠点数</small>
       </button>
       <button id="player-ingot-tab" role="tab" aria-selected={section==="ingot"} disabled={busy}
-        onClick={()=>setSection("ingot")} aria-controls="player-ingot-panel" className={section==="ingot"?"active":""}>
+        onClick={()=>choose("ingot")} aria-controls="player-ingot-panel" className={section==="ingot"?"active":""}>
         灵银地金<small>储存的精华</small>
       </button>
       <button id="player-glory-tab" role="tab" aria-selected={section==="glory"} disabled={busy}
-        onClick={()=>setSection("glory")} aria-controls="player-glory-panel" className={section==="glory"?"active":""}>
+        onClick={()=>choose("glory")} aria-controls="player-glory-panel" className={section==="glory"?"active":""}>
         武功与武家<small>武功余额与武家阶级</small>
       </button>
       <button id="player-fragments-tab" role="tab" aria-selected={section==="fragments"} disabled={busy}
-        onClick={()=>setSection("fragments")} aria-controls="player-fragments-panel" className={section==="fragments"?"active":""}>
+        onClick={()=>choose("fragments")} aria-controls="player-fragments-panel" className={section==="fragments"?"active":""}>
         常世的残思<small>魂核与守护灵觉醒资源</small>
       </button>
       <button id="player-shura-jade-tab" role="tab" aria-selected={section==="shura_jade"} disabled={busy}
-        onClick={()=>setSection("shura_jade")} aria-controls="player-shura-jade-panel" className={section==="shura_jade"?"active":""}>
+        onClick={()=>choose("shura_jade")} aria-controls="player-shura-jade-panel" className={section==="shura_jade"?"active":""}>
         修罗血玉<small>持有数量与累计恩惠</small>
       </button>
     </div>

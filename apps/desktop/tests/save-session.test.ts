@@ -77,6 +77,59 @@ test('delete review verifies the exact returned set and only discards its own un
   assert.equal(f.calls.filter(m=>m==='save.discard').length,7);
 });
 
+test('only the named character review may be replaced, and a failed prepare retains it', async () => {
+  const f = fixture();
+  const withdrawn: string[] = [];
+  const session = new SaveSession({...f.gateway, execute: async (command,id) => {
+    if (command.method === 'save.discard') withdrawn.push(command.params.plan_id);
+    return f.gateway.execute(command,id);
+  }});
+  await session.select(reference);
+  const first = {...plan,kind:'edit' as const};
+  f.setPlan(first);
+  await session.prepareCharacterEdit({currencies:{amrita:801}});
+  assert.equal(session.getReview()?.owner,'character');
+  await assert.rejects(session.prepareCharacterEdit({currencies:{gold:1}}),/REVIEWED_PLAN_REQUIRED/);
+  await assert.rejects(session.prepareCharacterEdit({},'wrong'),/REVIEWED_PLAN_REQUIRED/);
+  f.setPlan({...first,source_sha256:"wrong",plan_id:"untrusted"});
+  await assert.rejects(session.prepareCharacterEdit({},first.plan_id),/SAVE_PLAN_IDENTITY_MISMATCH/);
+  assert.deepEqual(withdrawn,[]);
+  assert.equal(session.getReview()?.planId,first.plan_id);
+  f.setPlan(first);
+  await assert.rejects(session.prepareCharacterEdit({}, first.plan_id), /SAVE_PLAN_IDENTITY_MISMATCH/);
+  assert.equal(session.getReview()?.planId, first.plan_id);
+  f.setPlan({...first,plan_id:"new"});
+  await session.prepareCharacterEdit({},first.plan_id);
+  assert.deepEqual(withdrawn,[first.plan_id]);
+  assert.equal(await session.discardIfOwned(first.plan_id,inventory.snapshot_id),false);
+  assert.equal(session.getReview()?.planId,"new");
+  await session.discardReviewed("character","new");
+  assert.deepEqual(withdrawn,[first.plan_id,"new"]);
+});
+
+test('a different backup or a different loadout reference is never exposed for commit', async () => {
+  const f = fixture();
+  const session = new SaveSession(f.gateway);
+  await session.select(reference);
+  const exposed: string[] = [];
+  const stop = session.subscribe(() => {
+    const current = session.getReview();
+    if (current) exposed.push(current.planId);
+  });
+  f.setPlan({...plan, kind: 'restore', preview: {backup_id: 'other'}});
+  await assert.rejects(session.prepareRestore('wanted'), /SAVE_PLAN_IDENTITY_MISMATCH/);
+  f.setPlan({...plan, kind: 'edit', preview: {loadout: {count:1, family:'equipment', selected_refs:['r02']}}});
+  await assert.rejects(session.prepareLoadoutItems(inventory, {
+    family: 'equipment', review_ref: 'a'.repeat(64), selected_refs: ['r01'],
+  }), /SAVE_PLAN_IDENTITY_MISMATCH/);
+  stop();
+  assert.deepEqual(exposed, []);
+  assert.equal(f.calls.filter(method => method === 'save.discard').length, 2);
+  f.setPlan({...plan, kind: 'restore', preview: {backup_id: 'wanted'}});
+  await session.prepareRestore('wanted');
+  assert.equal(session.getReview()?.owner, 'backups');
+});
+
 test('failed discard keeps one retryable owner and cannot restore consent', async () => {
   const f = fixture();
   let fail = true;
@@ -96,7 +149,7 @@ test('failed discard keeps one retryable owner and cannot restore consent', asyn
   assert.equal(session.getSnapshot().plan,null);
 });
 
-test('closing the native re-sign picker releases the plan without showing a save failure', async () => {
+test('a pending review blocks the re-sign picker and cancelling a free picker has no save failure', async () => {
   const f = fixture();
   const session = new SaveSession({...f.gateway, resign: async identity => {
     assert.deepEqual(identity, {save_id: reference.save_id, snapshot_id: inventory.snapshot_id});
@@ -104,6 +157,10 @@ test('closing the native re-sign picker releases the plan without showing a save
   }});
   await session.select(reference);
   await session.prepareDelete([0]);
+  await assert.rejects(session.prepareResign(), /REVIEWED_PLAN_REQUIRED/);
+  assert.equal(session.getReview()?.owner, 'scroll');
+  assert.equal(f.calls.includes('save.discard'), false);
+  await session.discardReviewed('scroll', plan.plan_id);
   await assert.rejects(session.prepareResign(), /RESIGN_CANCELLED/);
   assert.equal(session.getSnapshot().error, null);
   assert.equal(session.getSnapshot().busy, false);
@@ -143,15 +200,25 @@ test('save changes require the exact reviewed plan, and commit invalidates its s
   assert.equal(f.calls.filter(method => method === 'save.commit').length, 1);
 });
 
-test('refresh discards a previous review and mismatched or expired plans cannot be committed', async () => {
+test('refresh protects a previous review and mismatched or expired plans cannot be committed', async () => {
   const f = fixture(); let now = 100;
   const session = new SaveSession(f.gateway, () => now);
-  await session.select(reference); await session.prepareDelete([0]); await session.refresh();
+  await session.select(reference); await session.prepareDelete([0]);
+  await assert.rejects(session.refresh(),/REVIEWED_PLAN_REQUIRED/);
+  await assert.rejects(session.select({...reference,save_id:"other"}),/REVIEWED_PLAN_REQUIRED/);
+  await assert.rejects(session.prepareRestore("backup"),/REVIEWED_PLAN_REQUIRED/);
+  await assert.rejects(session.discardReviewed("character",plan.plan_id),/REVIEWED_PLAN_REQUIRED/);
+  assert.equal(session.getSnapshot().plan?.plan_id,plan.plan_id);
+  assert.equal(session.getSnapshot().selected?.save_id,reference.save_id);
+  assert.equal(f.calls.includes("save.discard"),false);
+  await session.discardReviewed("scroll",plan.plan_id);
+  await session.refresh();
   assert.equal(session.getSnapshot().plan, null); assert.ok(f.calls.includes('save.discard'));
   f.setPlan({ ...plan, source_sha256: 'f'.repeat(64) });
   await assert.rejects(session.prepareDelete([0]), /SAVE_PLAN_IDENTITY_MISMATCH/);
   f.setPlan(plan); await session.prepareDelete([0]); now += 600000;
   await assert.rejects(session.commit(plan.plan_id), /SAVE_PLAN_EXPIRED/);
+  assert.equal(session.getReview(),null);
   assert.equal(f.calls.includes('save.commit'), false);
 });
 

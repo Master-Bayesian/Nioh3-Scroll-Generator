@@ -52,6 +52,8 @@ import {
 import "./theme-tokens.css";
 import "./style.css";
 import "./arc.css";
+import "./review-departure.css";
+import { equipmentOwners, requestDeparture, useCloseReview } from "./review-departure";
 import { BackupManager } from "./BackupManager";
 import { Editor } from "./Editor";
 import { CharacterEditor } from "./CharacterEditor";
@@ -497,7 +499,17 @@ function FollowSave({apply,locked}:{apply:(force:boolean)=>void;locked:boolean})
   },[apply,locked,state,observer]);
   return null;
 }
+function RetainedReview({onReturn}: {onReturn: () => void}) {
+  const state = React.useSyncExternalStore(saveSession?.subscribe ?? noStore, saveSession?.getSnapshot ?? emptyStore, emptyStore);
+  if (state?.planOwner !== "scroll") return null;
+  return <aside className="version-mismatch-banner" role="status">
+    <span className="version-mismatch-text">请先完成或取消正在核对的修改。</span>
+    <button type="button" onClick={onReturn}>返回绘卷编辑核对修改</button>
+  </aside>;
+}
+
 function App() {
+  useCloseReview();
   const owner=useRef<DefaultOwner>({kind:"waiting"});
   const explicitDestination=useRef(false);
   const [offerFollow,setOfferFollow]=useState(false);
@@ -783,7 +795,7 @@ function App() {
     setIndex((i) => Math.max(0, Math.min(results.length - 1, i + delta)));
   }
   const [legacyProfileHint, setLegacyProfileHint] = useState(false);
-  const [page, setPage] = useState(pc30001Problem ? "editor" : "search"),
+  const [page, showPage] = useState(pc30001Problem ? "editor" : "search"),
     [sortMode, setSortMode] = useState("primary"),
     [popup, setPopup] = useState("");
   const searching = page === "search";
@@ -890,6 +902,15 @@ function App() {
   const qqUrl =
     "https://qm.qq.com/cgi-bin/qm/qr?k=0qS7eJtELBBcN8_ne4B7qG-c63Ze6pIo&jump_from=webapi&authKey=OMNXRYe8Ns3exbv9xiDr6HOQca3C/F+f5dVguJS7d2NFCf5URf308buzPfPXaf2G";
   const [toast, setToast] = useState("");
+  function setPage(next: string) {
+    if (next === page) return;
+    // The scroll editor stays mounted. Its review can be resumed in place.
+    const leave = () => showPage(next);
+    if (page === "equipment") requestDeparture(equipmentOwners, leave, setToast);
+    else if (page === "backups") requestDeparture(["backups"], leave, setToast);
+    else if (page === "player") requestDeparture(["jade"], leave, setToast);
+    else leave();
+  }
   // One shared highlight glides between the navigation buttons: it follows
   // the pointer and settles back on the current page.
   const navRef = useRef<HTMLElement>(null);
@@ -1734,7 +1755,7 @@ function App() {
             <button
               className="window-close"
               aria-label="关闭应用"
-              onClick={() => void window.review.windowAction("close")}
+              onClick={() => requestDeparture("exit", () => void window.review.windowAction("close").catch(error => setToast(errorText(error))), setToast)}
             >
               ×
             </button>
@@ -1742,6 +1763,7 @@ function App() {
         )}
       </header>
       <div className="shell-banners">
+        {desktop && page !== "editor" && !pc30001Problem && <RetainedReview onReturn={() => setPage("editor")} />}
         {legacyProfileHint && <Notice tone="warning" text={localize("本次更新以独立配置启动，未加载设置中的数据目录。若要使用原来的数据，请退出后按平时的方式打开工作室。")} />}
         {startup.resource && <Notice tone="error" text={startup.resource} />}
         {startup.unsupported && (
@@ -3362,7 +3384,8 @@ function App() {
             </button>
           </section>
         ) : modal === "检查更新" ? (
-          <Updates onClose={() => dialog.current?.close()} />
+          <Updates onClose={() => dialog.current?.close()}
+            beforeApply={apply => requestDeparture("exit", apply, setToast)} />
         ) : modal === "最近三批" ? (
           <div className="history-pages">
             {history.map((page) => (

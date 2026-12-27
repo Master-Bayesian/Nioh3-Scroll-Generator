@@ -13675,6 +13675,50 @@
     "更新已验证，等待确认安装。": [
       "Update verified. Confirm installation when ready.",
       "更新を検証しました。確認してからインストールしてください。"
+    ],
+    "写入已完成，重新读取失败。请重新读取存档，不要重复写入。": [
+      "Saved, but the reload failed. Reload the save without repeating the write.",
+      "書き込みは完了しましたが、再読み込みできませんでした。書き込みを繰り返さず、セーブデータを再読み込みしてください。"
+    ],
+    "请先完成或取消正在核对的修改。": [
+      "Finish or cancel the current review first.",
+      "先に確認中の変更を完了するか、取り消してください。"
+    ],
+    "放弃未提交的修改并退出？": [
+      "Discard unsubmitted changes and exit?",
+      "未送信の変更を破棄して終了しますか？"
+    ],
+    "放弃未提交的修改？": [
+      "Discard unsubmitted changes?",
+      "未送信の変更を破棄しますか？"
+    ],
+    "继续会丢失当前编辑的内容。": [
+      "Continuing will discard your edits to this item.",
+      "続けると、現在の編集内容は失われます。"
+    ],
+    "继续会丢失未提交的修改。已经提交的操作仍可核对。": [
+      "You will lose unsubmitted changes. You can still check operations you already submitted.",
+      "未送信の変更は失われます。送信済みの操作は後から確認できます。"
+    ],
+    "放弃并退出": [
+      "Discard and exit",
+      "破棄して終了"
+    ],
+    "放弃并继续": [
+      "Discard and continue",
+      "破棄して続ける"
+    ],
+    "正在准备修改，请稍后再试。": [
+      "Studio is preparing a review. Try again shortly.",
+      "変更の確認を準備中です。しばらくしてからもう一度お試しください。"
+    ],
+    "修改内容已变化，请重新核对。": [
+      "The changes have been updated. Review them again.",
+      "変更内容が更新されました。もう一度確認してください。"
+    ],
+    "返回绘卷编辑核对修改": [
+      "Return to the scroll review",
+      "絵巻編集に戻って変更を確認"
     ]
   },
   "game": {

@@ -64,7 +64,12 @@ export function saveGateway(api: Pick<OperationsApi, 'execute' | 'prepareInstall
     resign: async params => await observer.run(() => api.resignSave!(params)) as Result | null,
   };
 }
+export type ReviewOwner = 'scroll' | 'backups' | 'character' | 'loadout' | 'cart' | 'jade';
+export interface ReviewIdentity { owner: ReviewOwner; planId: string; snapshotId: string }
+
 export interface SaveSessionState {
+  planOwner?: ReviewOwner | null;
+  preparing?: ReviewOwner | null;
   selectionEpoch?: number;
   failedSelectionEpoch?: number;
   summaryStale?: boolean;
@@ -151,7 +156,7 @@ export class SaveSession {
       }
       throw error;
     }
-    finally { this.update({ busy: false }); }
+    finally { this.update({ busy: false, preparing: null }); }
   }
   private snapshot() {
     if (!this.state.selected || !this.state.inventory || this.state.selected.save_id !== this.state.inventory.save_id) {
@@ -162,9 +167,25 @@ export class SaveSession {
   private requireReviewedOutcome() {
     if (this.state.uncertainOperationId) throw new Error('UNCERTAIN_OPERATION: inspect receipt and refresh inventory before further changes');
   }
+  getReview(): ReviewIdentity | null {
+    const { plan, planOwner, inventory } = this.state;
+    return plan && planOwner && inventory
+      ? { owner: planOwner, planId: plan.plan_id, snapshotId: inventory.snapshot_id } : null;
+  }
+  private requireFreeReview() {
+    if (this.state.plan || this.state.pendingDiscard) throw new Error('REVIEWED_PLAN_REQUIRED');
+  }
+  private async withdraw(planId: string) {
+    const result = await this.gateway.execute({ method: 'save.discard', params: { plan_id: planId } });
+    if (!('discarded' in result) || !result.discarded) throw new Error('SAVE_DISCARD_UNCONFIRMED');
+  }
   private async discardPlan() {
-    if (this.state.plan) await this.gateway.execute({ method: 'save.discard', params: { plan_id: this.state.plan.plan_id } });
-    this.update({ plan: null, planExpiresAt: null, pendingDiscard: null });
+    const review = this.getReview();
+    if (!review) { this.requireFreeReview(); return; }
+    const {planId,snapshotId} = review;
+    this.update({pendingDiscard:{planId,snapshotId}});
+    await this.withdraw(planId);
+    this.update({ plan: null, planOwner: null, planExpiresAt: null, pendingDiscard: null });
   }
   private async loadInventory() {
     if (!this.state.selected) throw new Error('SAVE_SELECTION_REQUIRED');
@@ -186,7 +207,7 @@ export class SaveSession {
   }
   select(reference: SaveReference) {
     return this.perform(async () => {
-      this.requireReviewedOutcome(); await this.discardPlan();
+      this.requireReviewedOutcome(); this.requireFreeReview();
       const changed = this.state.selected?.save_id !== reference.save_id;
       this.update({ selected: structuredClone(reference), inventory: null, receipt: null,
         selectionEpoch:(this.state.selectionEpoch ?? 0) + Number(changed) });
@@ -198,38 +219,59 @@ export class SaveSession {
     });
   }
   refresh() {
-    return this.perform(async () => { await this.discardPlan(); this.update({ inventory: null }); return this.loadInventory(); });
+    return this.perform(async () => { this.requireFreeReview(); this.update({ inventory: null }); return this.loadInventory(); });
   }
-  private async prepare(expectedKind: SavePlan['kind'], action: (snapshot: SaveInventory) => Promise<Result>, view?: ViewSnapshot,
-    matchesReview?: (plan: SavePlan) => boolean) {
+  private async prepare(owner: ReviewOwner, expectedKind: SavePlan['kind'],
+    action: (snapshot: SaveInventory) => Promise<Result>, view?: ViewSnapshot,
+    matchesReview?: (plan: SavePlan) => boolean, replaceId?: string,
+    mismatch = 'SAVE_PLAN_IDENTITY_MISMATCH') {
     return this.perform(async () => {
       this.requireReviewedOutcome();
       const snapshot = this.snapshot();
       if (view && !sameSnapshot(view, snapshot)) throw new Error('SAVE_VIEW_STALE');
-      await this.discardPlan();
+      const previous = this.state.plan;
+      if (replaceId !== undefined) {
+        if (owner !== 'character' || this.state.planOwner !== owner || !previous ||
+          previous.plan_id !== replaceId || this.state.pendingDiscard) throw new Error('REVIEWED_PLAN_REQUIRED');
+      } else this.requireFreeReview();
+      this.update({ preparing: owner });
       const result = await action(snapshot);
-      if (!('plan_id' in result) || result.save_id !== snapshot.save_id || result.source_sha256 !== snapshot.source_sha256) {
+      if (!('plan_id' in result) || !result.plan_id || result.save_id !== snapshot.save_id ||
+          result.source_sha256 !== snapshot.source_sha256) {
         throw new Error('SAVE_PLAN_IDENTITY_MISMATCH');
       }
-      // Never expose a contradictory plan as committable, even during discard.
+      // Check the entire returned preview before publishing a committable plan.
       if (result.kind !== expectedKind || (matchesReview && !matchesReview(result))) {
-        await this.gateway.execute({ method: 'save.discard', params: { plan_id: result.plan_id } });
-        throw new Error('SAVE_PLAN_IDENTITY_MISMATCH');
+        if (result.plan_id !== previous?.plan_id) await this.withdraw(result.plan_id);
+        throw new Error(result.kind === expectedKind ? mismatch : 'SAVE_PLAN_IDENTITY_MISMATCH');
       }
-      this.update({ plan: structuredClone(result), planExpiresAt: this.clock() + result.expires_in_seconds * 1000, receipt: null });
+      // A retiring plan and a replacement must be distinguishable even in
+      // the presence of late view cleanup or a queued confirmation.
+      if (previous?.plan_id === result.plan_id) throw new Error('SAVE_PLAN_IDENTITY_MISMATCH');
+      if (previous) {
+        // The native host holds plans by ID. Keep the prior review intact if
+        // preparation fails. If withdrawal fails, retain its retry handle.
+        try { await this.discardPlan(); }
+        catch (error) {
+          await this.withdraw(result.plan_id).catch(() => { /* Unpublished new plans expire on the host. */ });
+          throw error;
+        }
+      }
+      this.update({ plan: structuredClone(result), planOwner: owner, pendingDiscard: null,
+        planExpiresAt: this.clock() + result.expires_in_seconds * 1000, receipt: null });
       return result;
     });
   }
   prepareEdit(edits: ProtectedParams<'save.prepare_edit'>['edits'], view?: ViewSnapshot) {
     const draft = structuredClone(edits);
-    return this.prepare('edit', snapshot => this.gateway.execute({ method: 'save.prepare_edit', params: {
+    return this.prepare('scroll', 'edit', snapshot => this.gateway.execute({ method: 'save.prepare_edit', params: {
       save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id, edits: draft } }), view);
   }
   prepareDelete(slots: ProtectedParams<'save.prepare_delete'>['slots'], view?: ViewSnapshot) {
     const selected = structuredClone(slots);
-    return this.prepare('delete', snapshot => this.gateway.execute({ method: 'save.prepare_delete', params: {
+    return this.prepare('scroll', 'delete', snapshot => this.gateway.execute({ method: 'save.prepare_delete', params: {
       save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id, slots: selected } }), view, plan => {
-      const slots = plan.preview.slots;
+      const slots = plan.preview?.slots;
       const expected = new Set(selected);
       return Array.isArray(slots) && slots.length === selected.length && expected.size === selected.length &&
         slots.every(slot => expected.delete(slot));
@@ -238,33 +280,40 @@ export class SaveSession {
   /** Pick another save and plan replacing the selected one with it, re-signed to this account. */
   /** Throws RESIGN_CANCELLED when the player closes the picker. */
   prepareResign() {
-    return this.prepare('resign', async snapshot => {
+    return this.prepare('backups', 'resign', async snapshot => {
       const result = await this.gateway.resign?.({ save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id });
       if (!result) throw new Error('RESIGN_CANCELLED');
       return result;
     });
   }
   prepareRestore(backupId: string) {
-    return this.prepare('restore', snapshot => this.gateway.execute({ method: 'save.prepare_restore', params: {
-      save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id, backup_id: backupId } }));
+    return this.prepare('backups', 'restore', snapshot => this.gateway.execute({ method: 'save.prepare_restore', params: {
+      save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id, backup_id: backupId } }),
+      undefined, plan => plan.preview?.backup_id === backupId);
   }
   prepareInstall(candidate: Omit<Parameters<OperationsApi['prepareInstall']>[0], 'save_id' | 'snapshot_id'>) {
     const selected = structuredClone(candidate);
-    return this.prepare('install', snapshot => this.gateway.prepareInstall({ ...selected, save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id }));
+    return this.prepare('cart', 'install', snapshot => this.gateway.prepareInstall({ ...selected, save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id }));
   }
-  prepareCart(action: (snapshot: SaveInventory) => Promise<Result>) { return this.prepare('install_many', action); }
+  prepareCart(action: (snapshot: SaveInventory) => Promise<Result>) { return this.prepare('cart', 'install_many', action); }
   /** Currency and modded equipment edits, bound to the inventory snapshot's source digest. */
-  prepareCharacterEdit(edit: Omit<ProtectedParams<'save.prepare_character_edit'>, 'save_id' | 'source_sha256'>) {
+  prepareCharacterEdit(edit: Omit<ProtectedParams<'save.prepare_character_edit'>, 'save_id' | 'source_sha256'>, replaceId?: string) {
     const draft = structuredClone(edit);
-    return this.prepare('edit', snapshot => this.gateway.execute({ method: 'save.prepare_character_edit', params: {
-      ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256 } }));
+    return this.prepare('character', 'edit', snapshot => this.gateway.execute({ method: 'save.prepare_character_edit', params: {
+      ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256 } }), undefined, undefined, replaceId);
   }
   prepareLoadoutItems(view: ViewSnapshot, request: Omit<import('../../../packages/contracts/loadout').LoadoutParams['save.prepare_loadout_items'], 'save_id' | 'source_sha256'>) {
     if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');
     const draft = structuredClone(request);
-    return this.prepare(draft.family === 'scroll' ? 'install_many' : 'edit', snapshot => this.gateway.execute({ method: 'save.prepare_loadout_items', params: {
+    return this.prepare('loadout', draft.family === 'scroll' ? 'install_many' : 'edit', snapshot => this.gateway.execute({ method: 'save.prepare_loadout_items', params: {
       ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256,
-    } }), view);
+    } }), view, plan => {
+      const preview = plan.preview?.loadout as
+        import('../../../packages/contracts/loadout').LoadoutResults['save.prepare_loadout_items']['preview']['loadout'] | undefined;
+      return !!preview && preview.family === draft.family && preview.count === draft.selected_refs.length &&
+        Array.isArray(preview.selected_refs) && preview.selected_refs.length === draft.selected_refs.length &&
+        preview.selected_refs.every((ref, i) => ref === draft.selected_refs[i]);
+    });
   }
   async prepareLoadoutPreset(
     view: ViewSnapshot,
@@ -272,21 +321,14 @@ export class SaveSession {
   ) {
     if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');
     const draft = structuredClone(request);
-    const plan = await this.prepare('edit', snapshot => this.gateway.execute({
+    const plan = await this.prepare('loadout', 'edit', snapshot => this.gateway.execute({
       method: 'save.prepare_loadout_preset',
       params: { ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256 },
-    }), view);
-    const preview = (plan.preview as { loadout_preset?: import('../../../packages/contracts/loadout').LoadoutPresetPreview }).loadout_preset;
-    const expectedName = draft.preset_name.replace(/^ +| +$/g, '');
-    if (
-      !preview ||
-      preview.preset_index !== draft.preset_index ||
-      preview.preset_name !== expectedName ||
-      preview.profile_source !== 'target_save'
-    ) {
-      await this.discard();
-      throw new Error('SAVE_PLAN_IDENTITY_MISMATCH');
-    }
+    }), view, candidate => {
+      const preview = candidate.preview?.loadout_preset as import('../../../packages/contracts/loadout').LoadoutPresetPreview | undefined;
+      return !!preview && preview.preset_index === draft.preset_index &&
+        preview.preset_name === draft.preset_name.replace(/^ +| +$/g, '') && preview.profile_source === 'target_save';
+    });
     return plan as import('../../../packages/contracts/loadout').LoadoutPresetPlan;
   }
   async prepareLoadoutEquip(
@@ -297,7 +339,7 @@ export class SaveSession {
     if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');
     const draft = structuredClone(request);
     const expected = structuredClone(reviewed);
-    const plan = await this.prepare('edit', snapshot => this.gateway.execute({
+    const plan = await this.prepare('loadout', 'edit', snapshot => this.gateway.execute({
       method: 'save.prepare_loadout_equip',
       params: { ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256 },
     }), view, candidate => {
@@ -326,7 +368,7 @@ export class SaveSession {
     const snapshot = this.snapshot();
     if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');
     if (saveId !== snapshot.save_id || source !== snapshot.source_sha256) throw new Error('SAVE_VIEW_STALE');
-    return this.prepare('edit', view => this.gateway.execute({ method: 'save.prepare_equipment_batch', params: {
+    return this.prepare('character', 'edit', view => this.gateway.execute({ method: 'save.prepare_equipment_batch', params: {
       save_id: view.save_id, source_sha256: view.source_sha256, ...selection,
     } }), snapshot);
   }
@@ -334,23 +376,23 @@ export class SaveSession {
     const snapshot = this.snapshot();
     if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');
     if (saveId !== snapshot.save_id || source !== snapshot.source_sha256) throw new Error('SAVE_VIEW_STALE');
-    return this.prepare('edit', view => this.gateway.execute({ method: 'save.prepare_equipment_unlock_all', params: {
+    return this.prepare('character', 'edit', view => this.gateway.execute({ method: 'save.prepare_equipment_unlock_all', params: {
       save_id: view.save_id, source_sha256: view.source_sha256, options,
     } }), snapshot);
   }
   async prepareShuraJade(edit: ShuraJadeChange, reviewed: SaveShuraJade) {
-    const plan = await this.prepare('edit', snapshot => {
+    const plan = await this.prepare('jade', 'edit', snapshot => {
       if (snapshot.save_id !== reviewed.save_id || snapshot.source_sha256 !== reviewed.source_sha256) {
         throw new Error('STALE_SHURA_JADE_REVIEW');
       }
       return this.gateway.execute({ method: 'save.shura_jade_prepare', params: {
         ...edit, save_id: reviewed.save_id, source_sha256: reviewed.source_sha256,
       } });
-    });
-    const review = plan.preview.shura_jade as ShuraJadeReview | undefined;
-    if (!review?.before || !review.after) {
-      throw new Error('SHURA_JADE_REVIEW_EXPECTED');
-    }
+    }, undefined, candidate => {
+      const review = candidate.preview?.shura_jade as ShuraJadeReview | undefined;
+      return !!review?.before && !!review.after;
+    }, undefined, 'SHURA_JADE_REVIEW_EXPECTED');
+    const review = plan.preview.shura_jade as ShuraJadeReview;
     return { ...plan, review: { shura_jade: review } };
   }
   commit(reviewedPlanId: string) {
@@ -359,9 +401,12 @@ export class SaveSession {
       if (this.state.pendingDiscard || !plan || plan.plan_id !== reviewedPlanId || plan.save_id !== snapshot.save_id || plan.source_sha256 !== snapshot.source_sha256) {
         throw new Error('REVIEWED_PLAN_REQUIRED');
       }
-      if (!this.state.planExpiresAt || this.clock() >= this.state.planExpiresAt) throw new Error('SAVE_PLAN_EXPIRED');
+      if (!this.state.planExpiresAt || this.clock() >= this.state.planExpiresAt) {
+        await this.discardPlan();
+        throw new Error('SAVE_PLAN_EXPIRED');
+      }
       // Once submitted, an interrupted transport must not make this plan reusable.
-      this.update({ plan: null, planExpiresAt: null, inventory: null, uncertainOperationId: plan.plan_id});
+      this.update({ plan: null, planOwner: null, planExpiresAt: null, inventory: null, uncertainOperationId: plan.plan_id});
       let result: Result;
       try {
         result = await this.gateway.execute({ method: 'save.commit', params: { plan_id: plan.plan_id } }, plan.plan_id);
@@ -418,10 +463,13 @@ export class SaveSession {
       if (!owns()) return false;
       // Withdrawing consent is immediate. A failed transport can only retry
       // disposal of this exact unsubmitted plan, never restore its submit action.
-      this.update({pendingDiscard:{planId,snapshotId}});
       await this.discardPlan();
       return true;
     });
   }
-  discard() { return this.perform(() => this.discardPlan()); }
+  discardReviewed(owner: ReviewOwner, planId: string) {
+    const review = this.getReview();
+    if (review?.owner !== owner || review.planId !== planId) return Promise.reject(new Error('REVIEWED_PLAN_REQUIRED'));
+    return this.discardIfOwned(review.planId, review.snapshotId);
+  }
 }

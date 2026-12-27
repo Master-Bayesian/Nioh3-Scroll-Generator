@@ -938,7 +938,30 @@ try {
     const lock = detail.getByRole('checkbox', { name: /^保护/ });
     const enabledSetPlus = setPlus.and(page.locator(':enabled'));
     const apply = detail.locator('.character-actions button.primary');
-    const select = slot => page.locator('[data-row="equipment-' + slot + '"]').click();
+    const select = async slot => {
+      const row = page.locator('[data-row="equipment-' + slot + '"]');
+      const current = page.locator('tr[data-row^="equipment-"].selected');
+      const previous = await current.count() ? await current.getAttribute('data-row') : null;
+      const leaveDirty = previous && previous !== 'equipment-' + slot &&
+        await detail.locator('[data-draft-state="changed"]').count() > 0;
+      await row.click();
+      const departure = page.locator('dialog.review-departure');
+      if (leaveDirty) {
+        // Several independent fixtures intentionally abandon an edited row.
+        // Prove Stay keeps it before consenting to a different selection.
+        await departure.waitFor();
+        await page.keyboard.press('Escape');
+        await departure.waitFor({state:'detached'});
+        assert.equal(await current.getAttribute('data-row'), previous);
+        assert.equal(await detail.locator('[data-draft-state="changed"]').count(), 1);
+        await current.click();
+        assert.equal(await detail.locator('[data-draft-state="changed"]').count(), 1);
+        await row.click();
+        await departure.locator('[data-action="discard-unsubmitted"]').click();
+        await departure.waitFor({state:'detached'});
+      } else assert.equal(await departure.count(), 0);
+      await page.locator('[data-row="equipment-' + slot + '"].selected').waitFor();
+    };
     const modded = detail.locator('.character-edit-modes button').nth(1);
     const checkSetPlus = async (name, checked, enabled) => {
       await setPlus.waitFor();

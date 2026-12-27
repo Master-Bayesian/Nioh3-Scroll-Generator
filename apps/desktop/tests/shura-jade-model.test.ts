@@ -171,6 +171,16 @@ test("returning to a previously selected save clears Jade drafts and the preview
     await page.getByText("高级：单项微调").click();
     await advanced.fill("299");
     await picker.selectOption("B");
+    const confirm = page.locator("dialog.review-departure");
+    await confirm.waitFor();
+    await page.keyboard.press("Escape");
+    await confirm.waitFor({state:"detached"});
+    assert.equal(await picker.inputValue(), "A");
+    assert.equal(await advanced.inputValue(), "299");
+    assert.equal(await gain.inputValue(), "7");
+    await picker.selectOption("B");
+    await confirm.locator('[data-action="discard-unsubmitted"]').click();
+    await page.waitForFunction(() => document.querySelector<HTMLSelectElement>('select[aria-label="自动检测的存档"]')?.value === "B");
     await picker.selectOption("A");
     assert.equal(await gain.count(), 0);
     assert.equal(await preview.count(), 0);

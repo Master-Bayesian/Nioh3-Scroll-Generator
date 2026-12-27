@@ -82,7 +82,7 @@ export function LoadoutReview({
       const planId = owner.current;
       discardingId.current = planId;
       try {
-        await session.discard();
+        await session.discardReviewed("loadout", planId);
         if (owner.current === planId) owner.current = null;
       } finally {
         if (discardingId.current === planId) discardingId.current = null;
@@ -98,7 +98,7 @@ export function LoadoutReview({
     discardingId.current = planId;
     const task = (async () => {
       if (session.getSnapshot().plan?.plan_id === planId) {
-        await session.discard();
+        await session.discardReviewed("loadout", planId);
       }
       if (owner.current === planId) owner.current = null;
     })();

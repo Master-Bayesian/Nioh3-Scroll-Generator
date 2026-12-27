@@ -465,7 +465,7 @@ test("SaveSession pins generation, discards without writing and recovers the ori
   const params = {review_ref:review.review_ref,family:"equipment" as const,selected_refs:["r01" as const]};
   await assert.rejects(session.prepareLoadoutItems({...target,snapshot_id:"old"},params),/STALE/);
   await session.prepareLoadoutItems(target,params);
-  await session.discard();
+  await session.discardReviewed("loadout", session.getReview()!.planId);
   await session.prepareLoadoutItems(target,params);
   assert.deepEqual(calls,["save.inventory","save.operations","save.prepare_loadout_items","save.discard","save.prepare_loadout_items"]);
   await assert.rejects(session.commit(plan.plan_id),/lost reply/);
@@ -506,7 +506,7 @@ test("SaveSession.prepareLoadoutPreset pins generation, enforces edit kind and v
   assert.equal(prepared.preview.loadout_preset.preset_index,4);
   assert.equal(prepared.preview.loadout_preset.preset_name,"Build 5");
   await assert.rejects(session.prepareLoadoutPreset(target,params),/REVIEWED_PLAN_REQUIRED/);
-  await session.discard();
+  await session.discardReviewed("loadout", session.getReview()!.planId);
   // L3 defense-in-depth: mismatched preset_name echo must be rejected and discarded.
   await assert.rejects(
     session.prepareLoadoutPreset(target,{...params,preset_name:"Different Name"}),
@@ -1133,14 +1133,14 @@ test("Module B Scope 1: canPrepareEquip, equipBlockerText (3 locales), reduceLoa
   const goodPlan = await session.prepareLoadoutEquip(target, request, counts);
   assert.equal(goodPlan.plan_id, "equip-plan-0");
   assert.equal(goodPlan.preview.loadout_equip.soul_cores_untouched, true);
-  await session.discard();
+  await session.discardReviewed("loadout", session.getReview()!.planId);
   const all = { ...request, equip_scope: "equipment_scrolls_and_cores" as const };
   const expected = { ...counts, cores: { min: 1, max: 2 } };
   const coreOnly = { ...equipPreviewFixture, equipment_changed: 0, scrolls_changed: 0, positions_written: 5,
     soul_cores_untouched: false, soul_cores_changed: 1, prepared_onmyo_written: 2, serials_consumed: 2, seen_items_updated: 1 };
   preview = coreOnly;
   assert.equal((await session.prepareLoadoutEquip(target, all, expected)).preview.loadout_equip.soul_cores_untouched, false);
-  await session.discard();
+  await session.discardReviewed("loadout", session.getReview()!.planId);
   await assert.rejects(session.prepareLoadoutEquip(target, request, expected));
   for (const change of [{ positions_written: 4 }, { prepared_onmyo_written: 9 }, { soul_cores_changed: 3 },
     { seen_items_updated: -1 }, { serials_consumed: 1.5 }, { soul_cores_untouched: true, equipment_changed: 1, positions_written: 3 }]) {
@@ -1155,7 +1155,7 @@ test("Module B Scope 1: canPrepareEquip, equipBlockerText (3 locales), reduceLoa
   preview = { ...equipPreviewFixture, positions_written: 0 };
   const clearPlan = await session.prepareLoadoutEquip(target, request, clear);
   assert.equal(clearPlan.preview.loadout_equip.equipment_changed + clearPlan.preview.loadout_equip.scrolls_changed, clear.cleared);
-  await session.discard();
+  await session.discardReviewed("loadout", session.getReview()!.planId);
 
   const exposed: string[] = [];
   const unsubscribe = session.subscribe(() => {

@@ -515,6 +515,8 @@ export function isInterfaceText(text: string): boolean {
 
 function typedMessage(failure: BackendFailure, subject: ErrorSubject, names?: ErrorNameContext): string | undefined {
   const { code, detail } = failure;
+  if (code === "REVIEWED_PLAN_REQUIRED") return "请先完成或取消正在核对的修改。";
+  if (code === "SAVE_DISCARD_UNCONFIRMED") return "未能取消核对计划。没有提交写入，请重试取消。";
   const startup = startupMessage(failure, formatMember);
   if (startup) return startup;
   if (code === "SAVE_PRE_INTENT_REFUSED") return preIntent;

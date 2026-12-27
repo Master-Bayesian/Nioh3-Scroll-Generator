@@ -59,6 +59,7 @@ function ConnectedBackups() {
     [confirmed, setConfirmed] = useState(false),
     [resign, setResign] = useState<{ id: string; preview: Record<string, unknown> } | null>(null),
     [resignConfirmed, setResignConfirmed] = useState(false);
+  const [staleAfterCommit, setStaleAfterCommit] = useState(false);
   const [history, setHistory] = useState<"idle" | "reading" | "ready" | "failed">("idle");
   const loadedSnapshot = useRef("");
   const locked = busy || state.busy || !saveObserver!.canStart();
@@ -69,6 +70,20 @@ function ConnectedBackups() {
     items.some(item => item.backup_id === id && item.recycle_status === "ready"));
   const canRestore = history === "ready" && !!state.inventory && !state.uncertainOperationId &&
     selected.length === 1 && items.some(item => item.backup_id === selected[0] && item.recycle_status === "ready");
+  const reviewId = plan?.id ?? resign?.id;
+  const reviewing = !!state.plan || !!state.pendingDiscard;
+  function isCurrent(id: string) {
+    const review = saveSession!.getReview();
+    return review?.owner === "backups" && review.planId === id &&
+      review.snapshotId === state.inventory?.snapshot_id && !saveSession!.getSnapshot().pendingDiscard;
+  }
+  useEffect(() => {
+    if (!reviewId || (state.planOwner === "backups" && state.plan?.plan_id === reviewId)) return;
+    setPlan(null); setConfirmed(false); setResign(null); setResignConfirmed(false);
+  }, [reviewId, state.planOwner, state.plan]);
+  useEffect(() => {
+    if (state.inventory) setStaleAfterCommit(false);
+  }, [state.inventory]);
   const request = useRef(0);
   async function load(refresh = true) {
     const snapshot = saveSession!.getSnapshot();
@@ -87,7 +102,11 @@ function ConnectedBackups() {
       if (generation !== request.current || key !== backupOwner(saveSession!.getSnapshot(),resourceEpoch)) return;
       setItems(rows);
       setHistory("ready");
-      setSelected([]);
+      // A list refresh is a read. Keep the original review and recheck its
+      // eligibility, even when the source disappeared from the new listing.
+      if (!plan || !isCurrent(plan.id)) setSelected([]);
+      else if (!rows.some(row => row.backup_id === plan.backup && row.recycle_status === "ready"))
+        setConfirmed(false);
     } catch {
       if (generation === request.current) setHistory("failed");
     } finally {
@@ -109,7 +128,7 @@ function ConnectedBackups() {
     }
   }, [owner, readBlocked]);
   async function prepare() {
-    if (!canRestore || locked) return;
+    if (!canRestore || locked || reviewing) return;
     setBusy(true);
     try {
       setResign(null);
@@ -124,8 +143,18 @@ function ConnectedBackups() {
       setBusy(false);
     }
   }
+  async function refreshAfterCommit() {
+    try {
+      await saveSession!.refresh();
+      loadedSnapshot.current = backupOwner(saveSession!.getSnapshot(),resourceEpoch);
+      await load();
+    } catch {
+      // A failed read must not replace the authoritative write result.
+      setStaleAfterCommit(true);
+    }
+  }
   async function restore() {
-    if (!plan || !confirmed) return;
+    if (!plan || !confirmed || locked || !canRestore || plan.backup !== selected[0] || !isCurrent(plan.id)) return;
     setBusy(true);
     try {
       const receipt = await saveSession!.commit(plan.id);
@@ -135,11 +164,7 @@ function ConnectedBackups() {
           ? "备份已恢复。"
           : "恢复结果尚未确认，请核对操作回执。"),
       );
-      if (receipt.commit_status.startsWith("committed")) {
-        await saveSession!.refresh();
-        loadedSnapshot.current = backupOwner(saveSession!.getSnapshot(),resourceEpoch);
-        await load();
-      }
+      if (receipt.commit_status.startsWith("committed")) await refreshAfterCommit();
     } catch (e) {
       setMessage(errorText(e));
     } finally {
@@ -147,6 +172,7 @@ function ConnectedBackups() {
     }
   }
   async function prepareResign() {
+    if (reviewing || locked || !state.inventory) return;
     setBusy(true);
     setResign(null);
     setResignConfirmed(false);
@@ -162,12 +188,17 @@ function ConnectedBackups() {
       setBusy(false);
     }
   }
-  async function cancelResign() {
+  async function cancelReview(nextSelection?: string[]) {
+    if (!reviewId || locked) return;
     setBusy(true);
+    setConfirmed(false);
+    setResignConfirmed(false);
     try {
-      await saveSession!.discard();
+      if (!await saveSession!.discardReviewed("backups", reviewId)) return;
+      setPlan(null);
       setResign(null);
-      setResignConfirmed(false);
+      setMessage("");
+      if (nextSelection) setSelected(nextSelection);
     } catch (error) {
       setMessage(errorText(error));
     } finally {
@@ -175,7 +206,7 @@ function ConnectedBackups() {
     }
   }
   async function commitResign() {
-    if (!resign || !resignConfirmed) return;
+    if (!resign || !resignConfirmed || locked || !isCurrent(resign.id)) return;
     setBusy(true);
     try {
       const receipt = await saveSession!.commit(resign.id);
@@ -185,11 +216,7 @@ function ConnectedBackups() {
           ? "改签完成。进游戏读取这个存档即可；原来的内容已备份，可以在上方列表恢复。"
           : "改签结果尚未确认，请核对操作回执。"),
       );
-      if (receipt.commit_status.startsWith("committed")) {
-        await saveSession!.refresh();
-        loadedSnapshot.current = backupOwner(saveSession!.getSnapshot(),resourceEpoch);
-        await load();
-      }
+      if (receipt.commit_status.startsWith("committed")) await refreshAfterCommit();
     } catch (e) {
       setMessage(errorText(e));
     } finally {
@@ -197,7 +224,7 @@ function ConnectedBackups() {
     }
   }
   async function recycle() {
-    if (!recyclable || locked) return;
+    if (!recyclable || locked || reviewing) return;
     listing.clear();
     setBusy(true);
     try {
@@ -314,14 +341,14 @@ function ConnectedBackups() {
         </button>
         <button
           className="backup-action primary"
-          disabled={locked || !canRestore}
+          disabled={locked || reviewing || !canRestore}
           onClick={() => void prepare()}
         >
           恢复选中备份
         </button>
         <button
           className="backup-action"
-          disabled={locked || !recyclable}
+          disabled={locked || reviewing || !recyclable}
           onClick={() => void recycle()}
         >
           移入回收站
@@ -350,12 +377,11 @@ function ConnectedBackups() {
                       aria-label={"选择备份" + item.backup_id}
                       checked={selected.includes(item.backup_id)}
                       onChange={(e) => {
-                        setPlan(null);
-                        setSelected(
-                          e.target.checked
-                            ? [...selected, item.backup_id]
-                            : selected.filter((id) => id !== item.backup_id),
-                        );
+                        const next = e.target.checked
+                          ? [...selected, item.backup_id]
+                          : selected.filter((id) => id !== item.backup_id);
+                        if (plan) void cancelReview(next);
+                        else setSelected(next);
                       }}
                     />
                   </td>
@@ -383,17 +409,19 @@ function ConnectedBackups() {
           <label>
             <input
               type="checkbox"
+              disabled={locked || !canRestore || !isCurrent(plan.id)}
               checked={confirmed}
               onChange={(e) => setConfirmed(e.target.checked)}
             />
             {"游戏已回到标题界面"}
           </label>
           <button
-            disabled={!confirmed || locked || !canRestore}
+            disabled={!confirmed || locked || !canRestore || plan.backup !== selected[0] || !isCurrent(plan.id)}
             onClick={() => void restore()}
           >
             确认恢复存档
           </button>
+          <button disabled={locked} onClick={() => void cancelReview()}>取消</button>
         </div>
       )}
       <section className="resign-panel">
@@ -404,7 +432,7 @@ function ConnectedBackups() {
             这个存档位原来的内容会先自动备份。别人分享给你的绘卷保持原主人不变。
           </p>
         )}
-        <button disabled={locked || !state.inventory} onClick={() => void prepareResign()}>
+        <button disabled={locked || reviewing || !state.inventory} onClick={() => void prepareResign()}>
           选择要导入的存档…
         </button>
         {resign && (
@@ -416,17 +444,18 @@ function ConnectedBackups() {
               <dt>改为当前账号的绘卷</dt><dd>{String(resign.preview.rebound_scrolls ?? 0)} 张</dd>
             </dl>
             <label>
-              <input type="checkbox" checked={resignConfirmed} onChange={(e) => setResignConfirmed(e.target.checked)} />
+              <input type="checkbox" disabled={locked || !isCurrent(resign.id)} checked={resignConfirmed} onChange={(e) => setResignConfirmed(e.target.checked)} />
               {"游戏已回到标题界面，确认用这个存档替换上方选中的存档位"}
             </label>
-            <button className="primary" disabled={!resignConfirmed || locked} onClick={() => void commitResign()}>
+            <button className="primary" disabled={!resignConfirmed || locked || !isCurrent(resign.id)} onClick={() => void commitResign()}>
               确认改签
             </button>
-            <button disabled={locked} onClick={() => void cancelResign()}>取消</button>
+            <button disabled={locked} onClick={() => void cancelReview()}>取消</button>
           </div>
         )}
       </section>
       <Notice text={message} />
+      {staleAfterCommit && <p role="alert">写入已完成，重新读取失败。请重新读取存档，不要重复写入。</p>}
     </section>
   );
 }

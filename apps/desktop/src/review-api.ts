@@ -56,6 +56,7 @@ export interface ReviewApi {
  /** Write one feedback file (diagnostics and recent log) and show it in Explorer. */
  exportFeedback():Promise<{path:string}>;
  windowAction(action:'minimize'|'maximize'|'close'):Promise<void>;
+ setCloseReview?(state:{dirty:boolean;locale:'zh-CN'|'en-US'|'ja-JP'}):Promise<void>;
  retain(params:{job_id:string;candidate_id:string;source?:'runtime'|'search'}):Promise<{reference_id:string}>;
  release(referenceId:string):Promise<void>;
  preview(params:CatalogOptions & {seed:number;rarity:3|4|5;level:number;retain?:boolean;counter?:number;pity?:number;preservation_threshold?:number;reroll_slot?:number}):Promise<{candidate:CandidateView;reference_id:string|null}>;
