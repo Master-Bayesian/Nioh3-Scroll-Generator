@@ -1,6 +1,6 @@
 # Product feature catalog
 
-## [v0.8.29](releases/v0.8.29.md) (release candidate)
+## [v0.8.29](releases/v0.8.29.md) (published stable)
 
 - **[Custom scroll challenges](../knowledge/versions/pc-v3.01.01/custom-encounters.md).** Select enemies and arrange temporary waves on PC 3.1.1.0. Standard remains the default.
 - **[Blood Jade](../../spec/shura_jade_intent/README.md).** Check the full plan again after recording each intent. Stop at the confirmed prefix if the reviewed targets drift.

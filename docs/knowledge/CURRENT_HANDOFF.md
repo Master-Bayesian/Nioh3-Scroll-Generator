@@ -1,6 +1,33 @@
-# Current release checkpoint — 2026-12-26
+# Current release checkpoint — 2026-12-27
 
-[0.8.28](../product/releases/v0.8.28.md) is the **published** stable release, superseding [0.8.27](../product/releases/v0.8.27.md). Tag immutability is project release policy verified at release time rather than a claim of server-side enforcement.
+[0.8.29](../product/releases/v0.8.29.md) is the **published** stable release, superseding [0.8.28](../product/releases/v0.8.28.md). Keep the published tag fixed.
+
+## Published release evidence (`v0.8.29`)
+
+- [GitHub Release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/tag/v0.8.29) · [Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.29/Nioh3Studio-0.8.29-win-x64.exe) · [Stable feed](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest/download/tauri-update.json)
+- Published at `2026-12-27T04:16:45Z` with release ID `499165733`. The annotated tag `v0.8.29` and the clean update payload identify `1ada7fbfb98b525c5dd8d5b06d3c20db6fe93582`.
+- [Signed build 52054146239](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/52054146239) passed the `release` profile with 37 successful steps and 1 skipped. Extended search was off.
+- [Full Tests 52054146252](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/52054146252) passed on the same commit with 21 successful jobs and 1 skipped. The `normal-full` aggregate verified 134 reference tasks.
+- The read-only plan passed all 39 checks. All 55 public checks passed, including Ed25519 verification, ZIP CRC and byte comparison for all six assets. The latest release and the stable update feed agree.
+
+| Asset | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `Nioh3Studio-0.8.29-win-x64.exe` | `16851004` | `f626ad5a7fae63d30fa0de48c7f47d5ef3ff031bd464168b6271b0d45c8bf6c0` |
+| `Nioh3Studio-0.8.29-win-x64.exe.sha256` | `98` | `a45d5af0a480a94366afd404c184daad9b51268a6c3830f738c72d0f07a3d2dd` |
+| `Nioh3Studio-0.8.29-win-x64.sha256` | `98` | `3864e65a3a92f6adcc2ac995ad8e061b0948018e066fc39f5305eefc3e5504ef` |
+| `Nioh3Studio-0.8.29-win-x64.zip` | `16205828` | `1c87057dcf0c9cfa7c8b27955a435d7ed93d089c083f078b53bd43cd8a901923` |
+| `tauri-update.json` | `1849` | `deaeab84510fac403c830590d2bd5ecbce6b87ebe1c48acac9578fc7cbad7c6b` |
+| `test-inventory.json` | `2937` | `67eec00a01f1f63323ecc11a5f7a2ee7256ddc576d95788f5a0285bf91d9f41c` |
+
+## Acceptance boundaries (`v0.8.29`)
+
+- [Temporary challenges](versions/pc-v3.01.01/custom-encounters.md) are opt-in on PC 3.1.1.0. Compact codes accept previous imports and provide a legacy copy action.
+- Save and Blood Jade protections have offline regression coverage. Packaged checks use a synthetic game identity. Live writes and multiplayer results remain outside this release verification.
+- Reports of repeated live equipment add failures after successful reads require separate diagnosis. The session check in this release covers process replacement during a batch refresh.
+
+## Historical release checkpoint (`v0.8.28`)
+
+[0.8.28](../product/releases/v0.8.28.md) preceded v0.8.29.
 
 ## Published release evidence (`v0.8.28`)
 
