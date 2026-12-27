@@ -9,7 +9,7 @@ import { remembered } from "../../workshop/RuntimeCompatibility";
 import { graceRestriction, hydrateCatalog, installedPool, scrollTypeLabel, terrainGroups, selectedTerrainGroups, standardBattleScroll, calamityScroll, normalShura, deepShura } from "../../workshop/installed-catalog";
 import { initialQuery, initialScrollStage, matches, previewEffects, primaryAllowed, queryProblem, ruleValueLabel } from "../../workshop/model";
 import { scrollEffectMetadata, scrollEffectRarity } from "../../workshop/scroll-effect-labels";
-import { knownIdPreviewState } from "../../workshop/known-id-preview";
+import { knownIdDeepShura, knownIdPreviewState } from "../../workshop/known-id-preview";
 import { searchStartParams } from "../../workshop/search-policy";
 import { sampleKey, FavoritesStore } from "../src/favorites-store";
 import labels from "../../workshop/ui-locales.json";
@@ -84,6 +84,14 @@ test("selected terrain chips preserve exact-effect groups and partial IDs", () =
     { name: "terrain:FF", ids: ["terrain:FF"], partial: false },
   ]);
   assert.deepEqual(selected, ["terrain:D4", "terrain:2D", "terrain:74", "terrain:A3", "terrain:FF"]);
+});
+
+test("known ID depth follows the full seed without changing ordinary search settings", () => {
+  assert.equal(knownIdDeepShura(5, false, 897778371), true);
+  assert.equal(knownIdDeepShura(5, false, 42), false);
+  assert.equal(knownIdDeepShura(5, true, 42), true);
+  assert.equal(knownIdDeepShura(5, false, null), false);
+  assert.equal(knownIdDeepShura(4, true, 897778371), false);
 });
 
 test("PC 3 pools, previews and favorites preserve installed identities",async()=>{
@@ -203,6 +211,10 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
     assert.equal(saved[0].sample.backend,undefined);
     const state={origin:"known_id" as const,input:"42",candidateSeed:sample.seed,displayed:q,current:q,pending:false};
     assert.equal(knownIdPreviewState(state).kind,"current");
+    const normal = { ...q, calamityExtra: false };
+    const encoded = { ...state, input: sample.seed, displayed: normal, current: normal };
+    assert.equal(knownIdPreviewState(encoded).kind, "current");
+    assert.equal(knownIdPreviewState({ ...encoded, input: "42" }).kind, "stale");
     const changedFilter = { ...q, requireStarEffect: true };
     assert.equal(knownIdPreviewState({ ...state, current: changedFilter }).kind, "current");
     assert.equal(knownIdPreviewState({...state,current:{...q,revision:2}}).kind,"stale");

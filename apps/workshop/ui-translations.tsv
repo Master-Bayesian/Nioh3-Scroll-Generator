@@ -1618,6 +1618,7 @@ NPC武器	NPC weapon	NPC武器
 
 已知 ID 使用的设置	Settings used for a known ID	既知 ID に使用する設定
 按 ID 查看沿用上方设置	Viewing an ID uses the settings above	ID の表示には上の設定を使用します
+层级由 ID 指定，其他设置沿用上方选择	This ID sets the depth. Other settings follow your selections above.	階層は ID で決まります。その他は上の設定を使用します。
 生成：	Generation:	生成：
 显示与添加：	Display and addition:	表示と追加：
 保留原值	Keep the original value	元の値を維持

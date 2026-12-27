@@ -21,6 +21,11 @@ export function parseKnownScrollId(input: string): number | null {
   return Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff ? seed : null;
 }
 
+/** A full Calamity ID can require Deep Shura even when a short seed would use Normal. */
+export function knownIdDeepShura(ng: number, deep: boolean | undefined, seed: number | null): boolean {
+  return ng === 5 && (!!deep || (seed !== null && (seed & 0x20000000) !== 0));
+}
+
 /** Search-only filters and the result count cannot invalidate a known-ID preview. */
 export function knownIdPreviewState({ origin, input, candidateSeed, displayed, current, pending }: {
   origin: ResultOrigin;
@@ -35,7 +40,7 @@ export function knownIdPreviewState({ origin, input, candidateSeed, displayed, c
   if (candidateSeed === undefined) return { kind: "empty" };
   const parsed = parseKnownScrollId(input);
   const seed = parsed !== null && displayed.ng === 5 && displayed.revision
-    ? (parsed | (displayed.calamityExtra ? 0x30000000 : 0x10000000)) >>> 0 : parsed;
+    ? (parsed | (knownIdDeepShura(displayed.ng, displayed.calamityExtra, parsed) ? 0x30000000 : 0x10000000)) >>> 0 : parsed;
   const sameSeed = seed === Number(candidateSeed);
   const sameSettings = displayed.ng === current.ng && displayed.rarity === current.rarity &&
     displayed.level === current.level && displayed.recommended === current.recommended &&

@@ -6476,6 +6476,10 @@
       "Viewing an ID uses the settings above",
       "ID の表示には上の設定を使用します"
     ],
+    "层级由 ID 指定，其他设置沿用上方选择": [
+      "This ID sets the depth. Other settings follow your selections above.",
+      "階層は ID で決まります。その他は上の設定を使用します。"
+    ],
     "生成：": [
       "Generation:",
       "生成："

@@ -1,4 +1,5 @@
 import {resourceEpoch,installedEffects, installedEnemies, installedRules, pc30001, possessedKeys} from "../tauri/pc30001-data";
+import { knownIdDeepShura } from "./known-id-preview";
 import {catalogKey, hydrateCatalog, installedPool, poolKey} from "./installed-catalog";
 import type { CatalogOptions, InstalledFields, StartParams } from "../desktop/src/worker-client";
 import type {
@@ -432,7 +433,7 @@ export async function previewSeed(
 ) {
   const options:CatalogOptions = pc30001 ? {
     playthrough:playthrough as CatalogOptions["playthrough"], revision:profile.revision || 2,
-    calamity_extra:playthrough===5 && (!!profile.calamity_extra || profile.mode_mask===4 || !!(seed & 0x20000000)),
+    calamity_extra:knownIdDeepShura(playthrough, profile.calamity_extra || profile.mode_mask === 4, seed),
     ...(profile.record_type ? {record_type:profile.record_type}:{}),
   } : {};
   await loadDesktopCatalog(rarity,options);

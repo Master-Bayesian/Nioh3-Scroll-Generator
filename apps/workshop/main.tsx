@@ -85,7 +85,7 @@ import { searchNativePage } from "./native-search";
 import { runtimeObserver, saveSession } from "./save-workspace";
 import { terminal } from "../desktop/src/search-controller";
 import { searchStartParams, searchStatusText } from "./search-policy";
-import { isKnownIdPreview, knownIdPreviewState, knownIdUseBlocked, parseKnownScrollId } from "./known-id-preview";
+import { isKnownIdPreview, knownIdDeepShura, knownIdPreviewState, knownIdUseBlocked, parseKnownScrollId } from "./known-id-preview";
 import { resultSourceLabel, type ResultOrigin } from "./result-source";
 import { useConditionDrag } from "./condition-drag";
 import "./theme";
@@ -755,9 +755,10 @@ function App() {
 
   const [matchedCount, setMatchedCount] = useState(0);
   const [popupPosition, setPopupPosition] = useState({ top: 64, right: 16 });
+  const resultScroll = useRef<HTMLDivElement>(null);
   const wheelTime = useRef(0);
   useEffect(() => {
-    const area = document.querySelector(".search-page .result-scroll");
+    const area = resultScroll.current;
     if (!area) return;
     const wheel = (e: Event) => {
       const event = e as WheelEvent;
@@ -917,8 +918,13 @@ function App() {
   }
   const [resultOrigin, setResultOrigin] = useState<ResultOrigin>(desktop ? "none" : "sample");
   const resultSource = resultSourceLabel(resultOrigin);
-  const draftType = pc30001 ? scrollTypeLabel(q) : undefined;
-  const submittedType = pc30001 ? scrollTypeLabel(submitted) : undefined;
+  const selected = results[index];
+  const draftDepth = knownIdDeepShura(q.ng, q.calamityExtra, parseKnownScrollId(direct));
+  const draftType = pc30001 ? scrollTypeLabel({ ng: q.ng, calamityExtra: draftDepth }) : undefined;
+  // Keep the editable search settings separate from the depth resolved by the worker.
+  const submittedDepth = isKnownIdPreview(resultOrigin)
+    ? selected?.calamity_extra ?? submitted.calamityExtra : submitted.calamityExtra;
+  const submittedType = pc30001 ? scrollTypeLabel({ ng: submitted.ng, calamityExtra: submittedDepth }) : undefined;
   const dialog = useRef<HTMLDialogElement>(null),
     pendingUpdatePrompt = useRef(false),
     cancel = useRef(false),
@@ -966,7 +972,7 @@ function App() {
     [context, catalog],
   );
   const effectMetadata = useMemo(() => searching ? scrollEffectMetadata(context.effects, showIds) : new Map<number,string>(), [searching,context.effects,showIds,locale]);
-  const submittedContext = (pc30001 && installedPool(submitted.ng,submitted.rarity,submitted.calamityExtra,submitted.revision)) ||
+  const submittedContext = (pc30001 && installedPool(submitted.ng,submitted.rarity,submittedDepth,submitted.revision)) ||
     data.contexts[`${submitted.ng}-${submitted.rarity}` as keyof typeof data.contexts];
   const resultMetadata = useMemo(() => searching && submittedContext && submittedContext !== context
     ? scrollEffectMetadata(submittedContext.effects,showIds) : effectMetadata,[searching,submittedContext,context,effectMetadata,showIds,locale]);
@@ -989,7 +995,6 @@ function App() {
     setQ(remaining);
   }
   const dirty = JSON.stringify(q) !== JSON.stringify(submitted);
-  const selected = results[index];
   const knownPreview = knownIdPreviewState({ origin: resultOrigin, input: direct,
     candidateSeed: selected?.seed, displayed: submitted, current: q, pending: busy });
   const knownPreviewBlocked = knownIdUseBlocked(knownPreview);
@@ -2705,7 +2710,8 @@ function App() {
               </>}
             </div>
             <div className="known-id-context" aria-label="已知 ID 使用的设置">
-              <strong>按 ID 查看沿用上方设置</strong>
+              <strong>{pc30001 && draftDepth && !q.calamityExtra
+                  ? "层级由 ID 指定，其他设置沿用上方选择" : "按 ID 查看沿用上方设置"}</strong>
               <div className="known-id-values">
                 <span>生成：</span>{draftType ? <span>{draftType.type}</span> : <span><b>周目</b> {q.ng}</span>}
                 {pc30001 && <span>{q.revision===1 ? "修订 1（旧版）" : "修订 2（当前）"}</span>}
@@ -2755,6 +2761,7 @@ function App() {
                       {revision:requested.revision,calamity_extra:requested.calamityExtra,record_type:requested.record_type},
                     )
                       .then((sample) => {
+                        resultScroll.current?.scrollTo({ top: 0 });
                         setResults([sample]);
                         setSubmitted(requested);
                         setResultOrigin("known_id");
@@ -2872,7 +2879,7 @@ function App() {
               </button>
             </div>
           )}
-          <div className="result-scroll">
+          <div className="result-scroll" ref={resultScroll}>
             {results.length > 0 && (
               <div
                 className="result-navigation"
