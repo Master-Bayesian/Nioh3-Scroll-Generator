@@ -130,7 +130,9 @@ test("M2: seed lookup shows the top status card without a premature terminal res
   assert.match(liveAdd, /seed_search:\s*"正在按词条查找匹配种子，查找完成前下方表单已锁定"/);
   assert.match(liveAdd, /const showStatusCard = !!\(pendingAction \|\| busy \|\| operation \|\| result \|\| message \|\| recoveryMessage\);/);
   assert.match(liveAdd, /onSearching=\{value=>setPendingAction\(prev=>value\?"seed_search":prev==="seed_search"\?null:prev\)\}/);
-  assert.match(liveAdd, /\{operation && \([\s\S]*?\{terminal && \([\s\S]*?data-action="new-equipment"/);
+  assert.match(liveAdd, /const settledOperation = !!operation && isSettledEquipmentAddResult\(result\);/);
+  assert.match(liveAdd, /\{operation && \([\s\S]*?\{settledOperation && \([\s\S]*?data-action="new-equipment"/);
+  assert.match(liveAdd, /if\(!settledOperation\|\|busy\|\|running\.current\)return;/);
   assert.match(seedSearch, /onSearching\?\.\(true\)/);
   assert.match(seedSearch, /callbacks\.current\.onSearching\?\.\(false\)/);
   const locales = JSON.parse(readSource("apps/workshop/ui-locales.json")) as {
