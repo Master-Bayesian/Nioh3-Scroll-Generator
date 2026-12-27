@@ -2133,7 +2133,7 @@ fn guard_patch(
         let account = match before {
             ModuleSnapshot::Glory(s) => Some(s.account),
             ModuleSnapshot::Clans(s) => Some(s.account),
-            _ => None,
+            ModuleSnapshot::Ingot(_) | ModuleSnapshot::Fragments(_) => None,
         };
         if account
             .is_some_and(|a| account_image_slot(build, module, m.module_base(), a, address, size))
