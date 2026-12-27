@@ -8,7 +8,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   assertNever, canSubmit, clearMatching, editorChoice, editRequest, matchesPreview, predictedAward,
-  retain, retainedId, shortcut, terminal, titleReducer, titleStorageKey, validTarget,
+  reconcileTitleHint, retain, retainedId, shortcut, terminal, titleReducer, titleStorageKey, validTarget,
   type ActiveRow, type Enhanced, type Projection, type Receipt, type TitleEvent, type TitleState,
 } from "../../workshop/title-progress-model";
 import { TitleProjection } from "../../workshop/TitleProgressEditor";
@@ -98,6 +98,34 @@ test("submit, loss, persistent recovery fence and exact settlement never replay"
   assert.equal(titleReducer(checking,{type:"settle",receipt}).kind,"Settled");
   assert.equal(titleReducer({kind:"ReadOnly"},open).kind,"ReadOnly");
   assert.throws(()=>assertNever("unknown" as never));
+});
+
+test("only a global status can replace a corrupt title reference, preserving a concurrent or pending ID", () => {
+  const data = new Map<string,string>();
+  const storage = {getItem:(key:string)=>data.get(key)??null,setItem:(key:string,value:string)=>data.set(key,value),
+    removeItem:(key:string)=>data.delete(key)} as unknown as Storage;
+  const none = {state:"none",operation_id:null} as const;
+  const pending = {...receipt, state:"attempted",outcome:null,error:null} as const;
+  for (const damaged of ["", "broken", "{}", "null"]) {
+    storage.setItem(titleStorageKey,damaged);
+    assert.throws(()=>reconcileTitleHint(storage,{state:"none",operation_id:id}));
+    assert.equal(storage.getItem(titleStorageKey),damaged);
+    assert.equal(reconcileTitleHint(storage,none),null);
+    assert.equal(storage.getItem(titleStorageKey+"-invalid"),damaged);
+    assert.equal(storage.getItem(titleStorageKey),null);
+    storage.setItem(titleStorageKey,damaged);
+    assert.equal(reconcileTitleHint(storage,pending),id);
+    assert.equal(reconcileTitleHint(storage,none),id);
+    assert.equal(retainedId(storage),id);
+  }
+  storage.setItem(titleStorageKey,"broken");
+  assert.throws(()=>reconcileTitleHint({...storage,setItem:()=>{throw Error("quota");}},none));
+  assert.equal(storage.getItem(titleStorageKey),"broken");
+  const changed = {...storage,setItem:(key:string,value:string)=>{
+    storage.setItem(key,value); storage.setItem(titleStorageKey,id);
+  }};
+  assert.throws(()=>reconcileTitleHint(changed,none));
+  assert.equal(retainedId(storage),id);
 });
 
 test("storage must round-trip before submission and only matching terminal receipts release ownership", () => {

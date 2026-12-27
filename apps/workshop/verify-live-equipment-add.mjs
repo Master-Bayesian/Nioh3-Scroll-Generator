@@ -414,6 +414,25 @@ try{
   await enhanced.waitForFunction(()=>!document.querySelector('[data-action=status-equipment]').disabled);
   check(locale+' status does not reinsert after the field failure',
     await enhanced.evaluate(()=>window.__calls.filter(call=>call.method==='runtime.equipment_add_execute').length===1));
+  const retained = await enhanced.evaluate(()=>JSON.parse(localStorage.getItem('nioh3-live-equipment-add')).operation_id);
+  check(locale+' unresolved addition cannot silently start another item',
+    !!retained && await enhanced.locator('[data-action=new-equipment]').count()===0);
+  await enhanced.locator('#mount').click();await enhanced.locator('#mount').click();
+  await partial.waitFor();
+  check(locale+' remount queries only the pending equipment ID',await enhanced.evaluate(id=>{
+    const last=window.__calls.filter(c=>c.method.startsWith('runtime.equipment_add_')).at(-1);
+    return last.method==='runtime.equipment_add_status' && last.params.operation_id===id &&
+      window.__calls.filter(c=>c.method==='runtime.equipment_add_execute').length===1;
+  },retained));
+  await enhanced.locator('[data-action=drop-equipment]').click();
+  await enhanced.locator('[data-action=keep-equipment]').click();
+  check(locale+' backing out of release preserves the exact operation',await enhanced.evaluate(id=>
+    JSON.parse(localStorage.getItem('nioh3-live-equipment-add')).operation_id===id,retained));
+  await enhanced.locator('[data-action=drop-equipment]').click();
+  await enhanced.locator('[data-action=confirm-drop-equipment]').click();
+  check(locale+' explicit release removes the hint without another dispatch',await enhanced.evaluate(()=>
+    !localStorage.getItem('nioh3-live-equipment-add') &&
+    window.__calls.filter(c=>c.method==='runtime.equipment_add_execute').length===1));
   await enhanced.close();
   for(const mark of ['present','absent','unconfirmed']){
     const receiptPage=await browser.newPage();

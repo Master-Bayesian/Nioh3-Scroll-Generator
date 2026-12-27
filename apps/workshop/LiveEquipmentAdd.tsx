@@ -26,6 +26,8 @@ import {matchesWanted,type WantedEffect} from "./equipment-seed-options";
 import {
   LIVE_EQUIPMENT_ADD_STORAGE,
   LIVE_EQUIPMENT_ADD_UNIVERSAL_STORAGE,
+  clearSettledEquipmentAddStorage,
+  inspectStoredEquipmentAdd,
   isSettledEquipmentAddResult,
   notifyEquipmentAddGuardChanged,
   observeEquipmentAddResult,
@@ -234,7 +236,8 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
   }
   const valid=(!expected||!!selectedInventory&&!save?.busy)&&intentValid&&item!==null&&Object.values(numbers).every(value=>value!==null);
   const locked=busy||operation!==null;
-  const terminal=result&&["verified","dispatched_unverified","cancelled","rejected_before_dispatch","rejected_before_insertion"].includes(result.state);
+  const unverified = result?.state === "dispatched_unverified" || !!result?.enhanced_skill_unverified;
+  const canDrop = unverified || result?.state === "uncertain";
   const previewMatches = wantedReview.kind === "known" && !!result?.preview && matchesWanted(result.preview.effects, wantedReview.groups) &&
     (!wantedReview.expected || (result.preview.hell!==true && result.preview.item_id===wantedReview.expected.item_id && result.preview.seed===wantedReview.expected.seed &&
       result.preview.rarity===wantedReview.expected.rarity && result.preview.level===wantedReview.expected.level && result.preview.plus===wantedReview.expected.plus &&
@@ -251,7 +254,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
   async function request(action:"prepare"|"execute"|"status"|"recover"|"cancel",id:string) {
     if(running.current)return;
     if(action==="execute"&&(!confirmed||result?.state!=="prepared"||!result.plan_digest||!previewMatches))return;
-    running.current=true;setBusy(true);setPendingAction(action);callbacks.current.onBusy?.(true);clearNotices();
+    running.current=true;setDropping(false);setBusy(true);setPendingAction(action);callbacks.current.onBusy?.(true);clearNotices();
     try {
       const submit=()=>action==="prepare" ? window.operations.execute({method:"runtime.equipment_add_prepare",params:{operation_id:id,item_id:item!,level:numbers.level!,plus:numbers.plus!,rarity:numbers.rarity!,seed:numbers.seed!,...(chosenSkill !== undefined ? {enhanced_skill: chosenSkill} : {}),...(backupPath.trim()?{save_path:backupPath.trim()}:{})}})
         : action==="execute" ? window.operations.execute({method:"runtime.equipment_add_execute",params:{operation_id:id,plan_digest:result!.plan_digest!,confirmed:true}})
@@ -312,6 +315,10 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
   },[]);
   function prepare(){
     if(!valid||locked)return;
+    if(inspectStoredEquipmentAdd().kind !== "none"){
+      setNotice("还有一条实时添加记录。请重新打开此页，先核对原记录。");
+      return;
+    }
     const id=crypto.randomUUID();
     const required=wanted.map(entry=>entry.ids);
     const ids = [...new Set([...adoptedRows.map(row => row.id), ...required.flat()])].sort((a, b) => a - b);
@@ -320,22 +327,37 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
     try {
       localStorage.setItem(STORAGE,JSON.stringify({operation_id:id,wanted:required,scopeIds,scopeDigest,...(expected?{version:2,expected}:{})}));
       if(expected) localStorage.setItem(UNIVERSAL_STORAGE,id);
+      const recorded=inspectStoredEquipmentAdd();
+      if(recorded.kind!=="candidate" || recorded.operationId!==id) throw Error("INVALID_EQUIPMENT_OPERATION");
       notifyEquipmentAddGuardChanged();
     }
-    catch(error){setNotice(error, "main");return;}
+    catch(error){
+      // Nothing was submitted. Retire only our own partial marker.
+      clearSettledEquipmentAddStorage(id);
+      notifyEquipmentAddGuardChanged();
+      setNotice(error, "main");return;
+    }
     current.current=id;setOperation(id);setWantedReview({kind: "known", groups: required,expected,scopeIds});setResult(null);setConfirmed(false);void request("prepare",id);
   }
   function clear(){
-    localStorage.removeItem(STORAGE);localStorage.removeItem(UNIVERSAL_STORAGE);notifyEquipmentAddGuardChanged();current.current=null;setOperation(null);setResult(null);setWantedReview(manualReview);setConfirmed(false);clearNotices();setDropping(false);
+    if(!operation || operation!==current.current || result?.operation_id!==operation)return;
+    clearSettledEquipmentAddStorage(operation);
+    notifyEquipmentAddGuardChanged();
+    if(inspectStoredEquipmentAdd().kind!=="none"){
+      setNotice("还有一条实时添加记录。请重新打开此页，先核对原记录。");
+      return;
+    }
+    current.current=null;setOperation(null);setResult(null);setWantedReview(manualReview);
+    setConfirmed(false);clearNotices();setDropping(false);
   }
   function newItem(){
-    if(!terminal||busy)return;
+    if(!settledOperation||busy||running.current)return;
     clear();
   }
   /** Leave an unconfirmed record without replaying it. The worker still
    * refuses a new addition while the record owns the same game process. */
   function dropRecord(){
-    if(busy||result?.state!=="uncertain")return;
+    if(busy||running.current||!dropping||!canDrop)return;
     clear();
   }
   const preview=result?.preview;
@@ -350,11 +372,13 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
   );
   const lockExplanation = !operation
     ? ""
-    : terminal
+    : settledOperation
       ? "当前操作已结束，下方表单已锁定。点击「准备另一件装备」即可继续选择新装备。"
       : result?.state === "prepared"
         ? "预览已生成，请在下方核对并确认加入背包，或取消本次添加。处理完成前下方表单已锁定。"
-        : result?.state === "uncertain"
+        : unverified
+          ? "这件装备尚未完全核实。请核对背包，确认后再放下此记录，不要重复添加。"
+          : result?.state === "uncertain"
           ? "上次操作结果尚未确认，下方表单已锁定。请先读取添加状态或恢复核对，不要重复添加。"
           : "当前有一条待处理的实时添加记录，处理完成前下方表单已锁定。";
 
@@ -375,7 +399,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
         {operation && (
           <div className="live-equipment-lock-banner" role="status">
             <span>{lockExplanation}</span>
-            {terminal && (
+            {settledOperation && (
               <button type="button" data-action="new-equipment" className="primary" disabled={busy} onClick={newItem}>准备另一件装备</button>
             )}
           </div>
@@ -401,7 +425,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
             </div>
           </>}
           {result.state==="uncertain"&&<p>结果尚未确认。请读取状态或恢复核对，程序不会再次执行添加。</p>}
-          {result.state==="verified"&&<Notice subject="equipment" tone="success" text={verifiedEquipmentText(result.new_item_mark)}/>}
+          {result.state==="verified"&&settledOperation&&<Notice subject="equipment" tone="success" text={verifiedEquipmentText(result.new_item_mark)}/>}
           {result.enhanced_skill_unverified && <p>{localize("装备已加入背包，但强化武技未能回读确认。请在游戏中核对栏位")} {result.slot_index == null ? "—" : result.slot_index + 1}。</p>}
           {result.state==="dispatched_unverified"&&!result.enhanced_skill_unverified&&<p>
             {result.new_item_mark==="unconfirmed"
@@ -415,10 +439,13 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
         {operation&&result?.state!=="prepared"&&<div className="live-equipment-actions">
           <button type="button" data-action="status-equipment" disabled={busy} onClick={()=>void request("status",operation)}>{pendingAction==="status"?"正在读取添加状态…":"读取添加状态"}</button>
           <button type="button" data-action="recover-equipment" disabled={busy} onClick={()=>void request("recover",operation)}>{pendingAction==="recover"?"正在恢复核对结果…":"恢复核对"}</button>
-          {result?.state==="uncertain"&&!dropping&&<button type="button" data-action="drop-equipment" disabled={busy} onClick={()=>setDropping(true)}>放下此记录</button>}
+          {canDrop&&!dropping&&<button type="button" data-action="drop-equipment" disabled={busy} onClick={()=>setDropping(true)}>放下此记录</button>}
         </div>}
-        {operation&&dropping&&result?.state==="uncertain"&&<div className="live-equipment-drop"><p>放下后不再核对这次添加。请先在游戏背包里确认这件装备是否已经加入（卖掉的也算加入过），不要为同一件装备重复添加。</p><div className="live-equipment-actions"><button type="button" data-action="confirm-drop-equipment" disabled={busy} onClick={dropRecord}>确认放下</button><button type="button" data-action="keep-equipment" disabled={busy} onClick={()=>setDropping(false)}>继续保留</button></div></div>}
-        {operation&&<details className="equipment-notes"><summary>操作记录</summary><code>{operation}</code><p>切换页面或重启工具后可继续核对此记录，无需重新添加。</p></details>}
+        {operation&&dropping&&canDrop&&<div className="live-equipment-drop"><p>放下后不再核对这次添加。请先在游戏背包里确认这件装备是否已经加入（卖掉的也算加入过），不要为同一件装备重复添加。</p><div className="live-equipment-actions"><button type="button" data-action="confirm-drop-equipment" disabled={busy} onClick={dropRecord}>确认放下</button><button type="button" data-action="keep-equipment" disabled={busy} onClick={()=>setDropping(false)}>继续保留</button></div></div>}
+        {operation&&<details className="equipment-notes"><summary>操作记录</summary><code>{operation}</code>
+          {!!result?.process_id && <p><span>游戏进程编号</span> {result.process_id}</p>}
+          {preview && <p><span>装备编号</span> {preview.item_id} · <span>种子</span> {preview.seed}</p>}
+          {!settledOperation && <p>切换页面或重启工具后可继续核对此记录，无需重新添加。</p>}</details>}
       </section>
     )}
     <UniversalEquipmentSearch target="live" locked={locked} hasPageRefresh={hasPageRefresh} refreshEpoch={refreshEpoch} onAdopt={adoptAffix}>

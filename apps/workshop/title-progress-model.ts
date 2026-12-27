@@ -171,10 +171,29 @@ export function editRequest(state: Extract<Editing, {kind:"Reviewing"}>, id: str
 }
 
 export const titleStorageKey = "nioh3-title-progress-operation-v1";
+const operationId = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
 export function retainedId(storage: Storage) {
   const id = storage.getItem(titleStorageKey);
-  if (id !== null && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) throw Error("TITLE_PROGRESS_RECEIPT_IO");
+  if (id !== null && !operationId(id)) throw Error("TITLE_PROGRESS_RECEIPT_IO");
   return id;
+}
+
+/** Only a global journal read may displace a malformed hint. A valid UUID
+ * still needs its own status and, if absent, the worker's no-write proof. */
+export function reconcileTitleHint(storage: Storage, global: Receipt): string | null {
+  if (global.state === "none" ? global.operation_id !== null : !operationId(global.operation_id))
+    throw Error("TITLE_PROGRESS_RECEIPT_IO");
+  const raw = storage.getItem(titleStorageKey);
+  if (raw === null || operationId(raw)) return raw;
+  const quarantine = titleStorageKey + "-invalid";
+  storage.setItem(quarantine, raw);
+  if (storage.getItem(quarantine) !== raw || storage.getItem(titleStorageKey) !== raw)
+    throw Error("TITLE_PROGRESS_ID_CONFLICT");
+  if (global.operation_id) storage.setItem(titleStorageKey, global.operation_id);
+  else storage.removeItem(titleStorageKey);
+  if (retainedId(storage) !== global.operation_id) throw Error("TITLE_PROGRESS_RECEIPT_IO");
+  return global.operation_id;
 }
 export function retain(storage: Storage, id: string) {
   const existing = retainedId(storage);

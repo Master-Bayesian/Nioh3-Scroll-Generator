@@ -1,0 +1,6 @@
+[
+  {"name":"ignore-pending","overrides":{"ConsultJournal":false},"expected":"Invariant NoHiddenPending is violated"},
+  {"name":"erase-valid-id","overrides":{"KeepUuid":false},"expected":"Invariant PreserveUuid is violated"},
+  {"name":"resume-on-mount","overrides":{"Passive":false},"expected":"Invariant PassiveStatus is violated"},
+  {"name":"silent-release","overrides":{"RequireChoice":false},"expected":"Invariant NoSilentRelease is violated"}
+]

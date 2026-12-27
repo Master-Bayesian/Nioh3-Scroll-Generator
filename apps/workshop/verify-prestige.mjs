@@ -738,11 +738,14 @@ try {
   const uuid = await page.evaluate(key=>localStorage.getItem(key),titleKey);
   assert.ok(uuid && uuid !== pendingUuid);
   assert.equal(await page.evaluate(()=>localStorage.getItem("nioh3-prestige-operation-v1")),null);
+  await page.evaluate(key=>localStorage.setItem(key,"broken-title-marker"),titleKey);
   await page.click("#player-ingot-tab");
   await page.locator(".player-resource-card input").first().waitFor();
   assert.ok(await page.locator(".player-resource-card input").first().isDisabled());
   await page.click("#player-prestige-tab");
   await recovery.waitFor();
+  assert.deepEqual(await page.evaluate(key=>[localStorage.getItem(key),localStorage.getItem(key+"-invalid")],titleKey),
+    [uuid,"broken-title-marker"]);
   await recovery.locator("button").click();
   await recovery.waitFor({state:"detached"});
   await page.locator('[data-title-id="24085"][data-title-acquisition="acquired"]').waitFor();
@@ -756,6 +759,14 @@ try {
   assert.deepEqual(records.slice(-2).map(c=>c.method),["runtime.prestige_snapshot","runtime.title_progress_snapshot"]);
   assert.ok(records.some(c=>c.method==="runtime.title_progress_status" && c.params.operation_id===uuid));
   checks.push("storage-failure-lost-reply-double-click-cross-tab-retained-recovery-reload");
+  await page.click("#player-ingot-tab");
+  await page.evaluate(key=>localStorage.setItem(key,"broken-no-pending"),titleKey);
+  await page.click("#player-prestige-tab");
+  await page.waitForFunction(key=>!localStorage.getItem(key) && localStorage.getItem(key+"-invalid")==="broken-no-pending",titleKey);
+  await page.locator("#player-ingot-tab:enabled").waitFor();
+  assert.equal(await recovery.count(),0);
+  assert.equal(await page.evaluate(()=>window.__calls.filter(c=>c.method.endsWith("title_progress_recover")).length),1);
+  checks.push("malformed-title-hint-global-pending-and-clear-without-replay");
   await page.click("#player-ingot-tab");
   await page.evaluate(key=>{window.sealRefusal=true;localStorage.setItem(key,crypto.randomUUID());},titleKey);
   await page.click("#player-prestige-tab");

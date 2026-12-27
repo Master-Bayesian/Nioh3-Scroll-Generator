@@ -3431,3 +3431,7 @@ R5 首通	R5 First clear	R5 初回クリア
 本次修改被拒绝，没有写入游戏。	This edit was rejected. Nothing was written.	変更が拒否されました。ゲームには書き込まれていません。
 本次写入结果不确定。请先核对游戏中的数值，不要重复写入。	The write is unconfirmed. Check the values in the game before making another change.	書き込み結果は未確認です。繰り返し書き込まず、先にゲーム内の値を確認してください。
 未能重新读取角色。旧数据已暂停编辑，重试只会读取，不会再次写入。	Could not reload the character. Editing is paused. Reloading will only read the data.	キャラクターを再読み込みできませんでした。編集を停止しました。再読み込みで書き込みは行われません。
+还有一条实时添加记录。请重新打开此页，先核对原记录。	A live addition is still on file. Reopen this page to check it before continuing.	リアルタイム追加の記録が残っています。このページを開き直して先に記録を確認してください。
+这件装备尚未完全核实。请核对背包，确认后再放下此记录，不要重复添加。	This equipment has not been fully verified. Check your inventory before dismissing the record. Do not add it again.	この装備の確認が完了していません。所持品を確認してから記録を閉じてください。重複して追加しないでください。
+装备编号	Equipment ID	装備 ID
+游戏进程编号	Game process ID	ゲームプロセス ID

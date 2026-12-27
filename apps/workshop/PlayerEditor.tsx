@@ -1,4 +1,4 @@
-import { legacyTitleStatus, retainedId, titleStatus, titleStorageKey } from "./title-progress-model";
+import { legacyTitleStatus, reconcileTitleHint, retainedId, titleStatus, titleStorageKey, type Receipt } from "./title-progress-model";
 import React, {useLayoutEffect, useRef, useState} from "react";
 import { PrestigeEditor } from "./PrestigeEditor";
 import { ShuraJadeEditor } from "./ShuraJadeEditor";
@@ -36,13 +36,16 @@ export function PlayerEditor({ onBusy, initialSection = "prestige", jadeMode = "
     const check = ++generation.current;
     setValidation({ section, generation: check, state: "checking" });
     if (section === "prestige") return;
-    const finish = (clear: boolean) => {
+    const finish = (clear: boolean, global?: Receipt) => {
       if (generation.current !== check) return;
       let allowed = false;
-      try { allowed = clear && !retainedId(localStorage); } catch { /* Storage is unavailable. */ }
+      try {
+        const hint = global ? reconcileTitleHint(localStorage, global) : retainedId(localStorage);
+        allowed = clear && !hint;
+      } catch { /* Unreadable or conflicting ownership remains blocked. */ }
       setValidation({ section, generation: check, state: allowed ? "clear" : "blocked" });
     };
-    void titleStatus().then(receipt => finish(receipt.state === "none" && !receipt.operation_id),
+    void titleStatus().then(receipt => finish(receipt.state === "none" && !receipt.operation_id, receipt),
       error => finish(legacyTitleStatus(error)));
     const changed = (event: StorageEvent) => {
       if (event.key === null || event.key === titleStorageKey) recheckTitle();

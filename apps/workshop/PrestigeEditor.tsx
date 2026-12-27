@@ -8,8 +8,8 @@ import type {
 } from "../../packages/contracts/player-editor";
 import { runtimeObserver } from "./save-workspace";
 import { Notice } from "./Notice";
-import { canSubmit, clearMatching, editorChoice, editRequest, legacyTitleStatus, retain, retainedId, terminal as titleTerminal,
-  titleReducer, titleStatus, type Receipt, type TitleView } from "./title-progress-model";
+import { canSubmit, clearMatching, editorChoice, editRequest, legacyTitleStatus, reconcileTitleHint, retain, terminal as titleTerminal,
+  titleReducer, titleStatus, titleStorageKey, type Receipt, type TitleView } from "./title-progress-model";
 import { errorText, publicError, titleMutationError } from "./public-errors";
 import { localize, localizeFormat, useUiLocale } from "./presentation";
 import { TITLE_CATEGORIES, TitleProgressPanel } from "./TitleProgressPanel";
@@ -223,10 +223,11 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
   async function reconcile(id: string | null, recover = false, reply?: Receipt) {
     let found = id;
     try {
-      found ??= retainedId(localStorage);
       const global = await titleStatus();
       legacyWorker.current = false;
       if (!mounted.current) return;
+      const hint = reconcileTitleHint(localStorage, global);
+      found ??= hint;
       if (!found && global.state === "none") {
         titleDispatch({type:"clearCheck"});
         return;
@@ -236,7 +237,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       titleDispatch({type:"check",id:found});
       let receipt = reply?.operation_id === found && titleTerminal(reply) ? reply : await titleStatus(found);
       if (!mounted.current || receipt.operation_id !== found) throw Error("TITLE_PROGRESS_ID_CONFLICT");
-      if (recover && !titleTerminal(receipt) && (receipt.state === "none" || global.operation_id === found)) {
+      if (recover && id === found && !titleTerminal(receipt) && (receipt.state === "none" || global.operation_id === found)) {
         const execute = () => window.operations.execute({method:"runtime.title_progress_recover",params:{operation_id:receipt.operation_id!}});
         const result = runtimeObserver ? await runtimeObserver.run(execute) : await execute();
         if (!result || !("title_progress_edit" in result)) throw Error("TITLE_PROGRESS_RECOVERY_REQUIRED");
@@ -274,9 +275,13 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     } catch (error) {
       if (!mounted.current) return;
       if (!found && !reply && legacyTitleStatus(error)) {
-        legacyWorker.current = true;
-        titleDispatch({type:"clearCheck"});
-        return;
+        try {
+          if (localStorage.getItem(titleStorageKey) === null) {
+            legacyWorker.current = true;
+            titleDispatch({type:"clearCheck"});
+            return;
+          }
+        } catch { /* Missing storage is not proof that no operation exists. */ }
       }
       titleDispatch({type:"pending",id:found});
       setMessage(titleMutationError(error));
