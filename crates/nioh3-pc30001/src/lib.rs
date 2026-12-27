@@ -8,7 +8,7 @@ pub use wire::compatibility_schema;
 mod math;
 pub mod resources;
 pub mod scroll_engine;
-pub use math::{Revision, ScrollMath, Selection};
+pub use math::{Revision, ScrollMath, Selection, Stream};
 pub use resources::Resources;
 
 pub use archive::{archive_digest, is_exact_pinned_executable, verify_executable, EXE_SHA256};

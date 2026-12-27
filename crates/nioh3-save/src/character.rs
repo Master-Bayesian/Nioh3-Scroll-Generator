@@ -660,6 +660,17 @@ pub struct EquipmentDropHistory {
     admitted_skills: Option<std::collections::BTreeSet<u16>>,
 }
 
+/// Shrine tempering only consults discovery permissions, not the full drop history.
+pub fn shrine_unlocked_groups(plain: &[u8]) -> Option<Vec<u16>> {
+    group_permissions::<28, 2>(
+        plain,
+        0x1798_DF25,
+        0xED43_7257,
+        [0x7B34_5BC8, 0x664B_1257],
+        1,
+    )
+}
+
 impl EquipmentDropHistory {
     pub fn from_plain(plain: &[u8]) -> Self {
         Self {
@@ -684,13 +695,7 @@ impl EquipmentDropHistory {
                 .filter(|value| *value <= 999_999_999),
             items: equipment_drop_unlocks(plain),
             grants: historical_content_grants(plain),
-            soul_groups: group_permissions::<28, 2>(
-                plain,
-                0x1798_DF25,
-                0xED43_7257,
-                [0x7B34_5BC8, 0x664B_1257],
-                1,
-            ),
+            soul_groups: shrine_unlocked_groups(plain),
             smith_manuals: group_permissions::<37, 3>(
                 plain,
                 0x341E_223E,

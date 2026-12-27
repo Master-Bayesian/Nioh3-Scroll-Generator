@@ -464,6 +464,9 @@ impl Equipment {
         }
         data
     }
+    pub(crate) fn soul_generator(&self) -> EquipmentGenerator<'_> {
+        self.generator(&self.bytes)
+    }
     pub fn generator<'a>(&'a self, data: &'a EffectResourceBytes) -> EquipmentGenerator<'a> {
         EquipmentGenerator::new(data, &self.index)
     }

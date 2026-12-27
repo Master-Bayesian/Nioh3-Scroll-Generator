@@ -58,7 +58,7 @@ export interface ReviewApi {
  windowAction(action:'minimize'|'maximize'|'close'):Promise<void>;
  retain(params:{job_id:string;candidate_id:string;source?:'runtime'|'search'}):Promise<{reference_id:string}>;
  release(referenceId:string):Promise<void>;
- preview(params:CatalogOptions & {seed:number;rarity:3|4|5;level:number;retain?:boolean;counter?:number;pity?:number;preservation_threshold?:number;reroll_slot?:number}):Promise<{candidate:CandidateView;reference_id:string|null}>;
+ preview(params:CatalogOptions & {seed:number;rarity:3|4|5;level:number;retain?:boolean;forecast?:boolean;counter?:number;pity?:number;preservation_threshold?:number;reroll_slot?:number}):Promise<{candidate:CandidateView;forecast_record?:string;reference_id:string|null}>;
  prepareCart(params:{mode:'save'|'live';save_id:string;snapshot_id:string;references:string[];recommended_level:number;transfer_count:number}):Promise<ProtectedResult>;
  openBackupFolder():Promise<void>;
  openLink(name:'github'|'qq'|'updates'|'reshade'|'renodx'|'lilium'|'ruaavictor'):Promise<void>;

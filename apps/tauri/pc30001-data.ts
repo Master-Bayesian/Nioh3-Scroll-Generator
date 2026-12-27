@@ -11,7 +11,7 @@ export let pc30001Problem=''
 export type GameLanguage='zh-CN'|'en-US'|'ja-JP'
 interface Entry {accessory?:boolean; familiarity_caps?:number[]; id:number; name:string; mode:number; category:number; subtype:number; school:number; set_id:number; core:boolean; placeholder:boolean}
 interface EffectValueParams {scale:number; base:number; lo:number; hi:number; fam_scale:number; fam_base:number; fam_hi:number; acc_scale:number; acc_base:number; acc_lo:number; acc_hi:number; upper20:boolean}
-interface Effect {id:number; name:string; argument:string|null; group:number; category:number;star:boolean; hell?:boolean; grace?:boolean; raw_rarity_tier:number; journey_start:number|null; scroll_special:boolean; scroll_weights:number[]; scope?:number; payload_group?:number|null; value_params?:EffectValueParams}
+interface Effect {id:number; name:string; argument:string|null; group:number; category:number; conflict_lo?:number; conflict_hi?:number; star:boolean; hell?:boolean; grace?:boolean; raw_rarity_tier:number; journey_start:number|null; scroll_special:boolean; scroll_weights:number[]; scope?:number; payload_group?:number|null; value_params?:EffectValueParams}
 type RulePresentation = {kind:'percent'|'seconds';value:number} | {kind:'grade';value:string} | {kind:'none'}
 interface Rule {id:number; name:string; qualifier:string; presentation:RulePresentation; suffix:string}
 interface Enemy {id:number; name:string}
@@ -46,7 +46,7 @@ function installEncounters(zh:GameData,en:GameData,ja:GameData) {
 export const installedRules = new Map<number,{name:string; category:string; label:string; suffix:Record<GameLanguage,string>; presentation:RulePresentation}>()
 export const installedEffects = new Map<number,{
   name:string; names:Record<GameLanguage,string>; raw_rarity_tier:number; journey_start:number|null; scroll_special:boolean;
-  star?:boolean; hell?:boolean; grace?:boolean; scope?:number; payload_group?:number|null; value_params?:EffectValueParams
+  star?:boolean; hell?:boolean; grace?:boolean; scope?:number; conflict_lo?:number; conflict_hi?:number; payload_group?:number|null; value_params?:EffectValueParams
 }>()
 export const installedItemValues = new Map<number, {accessory:boolean; caps:number[]}>()
 export const installedRollWindows: [number,number][]=[]
@@ -213,7 +213,7 @@ export function installPC30001(zh:GameData,en:GameData,ja:GameData){
     // The scroll UI resolves collisions by ID in the active pool and locale.
     installedEffects.set(e.id,{name,names:{'zh-CN':chinese,'en-US':english,'ja-JP':japanese},
       raw_rarity_tier:e.raw_rarity_tier,journey_start:e.journey_start,scroll_special:e.scroll_special,
-      star:e.star,hell:e.hell,grace:e.grace,scope:e.scope,payload_group:e.payload_group??null,value_params:e.value_params})
+      star:e.star,hell:e.hell,grace:e.grace,scope:e.scope,conflict_lo:e.conflict_lo??0,conflict_hi:e.conflict_hi??0,payload_group:e.payload_group??null,value_params:e.value_params})
     return {id,name}
   })
   installedRollWindows.splice(0,installedRollWindows.length,...(zh.grade_roll_windows ?? []))

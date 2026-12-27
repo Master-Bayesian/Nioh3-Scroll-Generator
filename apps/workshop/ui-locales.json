@@ -13631,6 +13631,134 @@
     "普通通关 · 默认不替换，每轮消耗 1 次": [
       "Ordinary clears · Keep by default, one attempt per round",
       "通常クリア · 既定は入れ替えなし、毎回1回分消費"
+    ],
+    "词条预测": [
+      "Affix Forecast",
+      "特殊効果予測"
+    ],
+    "绘卷洗练与添画": [
+      "Scroll Rerolls & Painting",
+      "絵巻の付け替えと加筆"
+    ],
+    "装备恩宠预测": [
+      "Equipment Grace Forecast",
+      "装備の恩寵予測"
+    ],
+    "魂核预测": [
+      "Soul Core Forecast",
+      "魂代予測"
+    ],
+    "魂核预测规则尚未开放。": [
+      "Soul Core forecasts are not available yet.",
+      "魂代予測はまだ利用できません。"
+    ],
+    "请在游戏背包中选中已保存的绘卷，然后重新读取。": [
+      "Select a saved scroll in the game inventory and reload.",
+      "ゲーム内で保存済みの絵巻を選択して再読み込みしてください。"
+    ],
+    "+ 按种子模拟新绘卷": [
+      "+ Simulate a scroll from a seed",
+      "+ シードから絵巻をシミュレート"
+    ],
+    "按种子模拟新绘卷": [
+      "Simulate a scroll from a seed",
+      "シードから絵巻をシミュレート"
+    ],
+    "五周目·战界深层 · Rev 2": [
+      "Journey 5 · Deep Shura · Rev 2",
+      "5周目・戦界深層 · Rev 2"
+    ],
+    "模拟": [
+      "Simulate",
+      "シミュレート"
+    ],
+    "请选择绘卷或按种子模拟新绘卷。": [
+      "Select a scroll or simulate one from a seed.",
+      "絵巻を選択するかシードからシミュレートしてください。"
+    ],
+    "读取装备": [
+      "Load equipment",
+      "装備を読み込む"
+    ],
+    "没有可预测的装备。": [
+      "No eligible equipment.",
+      "予測可能な装備がありません。"
+    ],
+    "剩余次数": [
+      "Attempts left",
+      "残り回数"
+    ],
+    "已添画": [
+      "Painted",
+      "加筆済み"
+    ],
+    "未添画": [
+      "Unpainted",
+      "未加筆"
+    ],
+    "展开修改条件 ▾": [
+      "Edit conditions ▾",
+      "条件を変更 ▾"
+    ],
+    "未添画策略": [
+      "Painting strategy",
+      "加筆方針"
+    ],
+    "允许动态添画": [
+      "Allow dynamic painting",
+      "加筆の変化を許可"
+    ],
+    "锁定默认添画": [
+      "Lock default painting",
+      "既定の加筆を固定"
+    ],
+    "最大步数": [
+      "Step limit",
+      "最大手数"
+    ],
+    "允许百夜香续次": [
+      "Allow Hundred Night Incense",
+      "百夜の香での回数回復を許可"
+    ],
+    "高级设置 ▾": [
+      "Advanced ▾",
+      "詳細設定 ▾"
+    ],
+    "次数保留阈值": [
+      "Attempt preservation threshold",
+      "回数維持のしきい値"
+    ],
+    "仅看下一轮候选": [
+      "Next offers only",
+      "次の候補のみ"
+    ],
+    "点睛": [
+      "Finishing Touches",
+      "画竜点睛"
+    ],
+    "百夜香": [
+      "Hundred Night Incense",
+      "百夜の香"
+    ],
+    "方案": [
+      "Plan",
+      "経路"
+    ],
+    "保留": [
+      "Keep",
+      "維持"
+    ],
+    "换": [
+      "Swap",
+      "変更"
+    ],
+    "✦ 强化": [
+      "✦ Boost",
+      "✦ 強化"
+    ],
+    "✦ 恩宠": [
+      "✦ Grace",
+      "✦ 恩寵"
     ]
   },
   "game": {

@@ -216,6 +216,7 @@ mod equipment_affix_search;
 mod grace_search;
 mod loadout;
 mod pc30001;
+mod soul_core_search;
 pub(crate) use pc30001::pc30001_edit_scroll;
 use pc30001::SaveSource;
 
@@ -223,6 +224,7 @@ use pc30001::SaveSource;
 pub struct SaveApplication {
     loadout_review: Option<loadout::Review>,
     affix_resume: equipment_affix_search::Cache,
+    shrine_snapshot: Option<soul_core_search::Snapshot>,
     batch_review: Option<(
         String,
         String,
@@ -309,6 +311,7 @@ impl SaveApplication {
     fn with_source(state_root: PathBuf, data_root: &Path, source: SaveSource) -> Self {
         Self {
             affix_resume: Default::default(),
+            shrine_snapshot: None,
             loadout_review: None,
             batch_review: None,
             fault_mode: SaveFaultMode::Disabled,
@@ -2704,7 +2707,10 @@ impl RoleApplication for SaveApplication {
         ctx: &JobContext,
     ) -> Result<Value, HostError> {
         let started = std::time::Instant::now();
-        let result = if operation == "grace_search" {
+        let result = if operation == "soul_core_search" {
+            self.source.authorize_operation(operation)?;
+            self.soul_core_search(&params, ctx)
+        } else if operation == "grace_search" {
             self.source.authorize_operation(operation)?;
             self.grace_search(&params, ctx.cancel_flag())
         } else if operation == "scroll_completion_plan" {

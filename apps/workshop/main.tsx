@@ -1,3 +1,4 @@
+import { AffixForecastHub } from "./AffixForecastHub";
 import {resolveDefaults,settled,shouldFollow,losesFilters,type DefaultOwner} from "./scroll-defaults";
 import {saveObserver} from "./save-workspace";
 import {useAffixRarityColors, useAppearance, useFontScaleControl} from "./Appearance";
@@ -1574,6 +1575,10 @@ function App() {
           >
             <span>存档管理</span>
           </button>
+          <button className={page === "forecast" ? "active" : ""}
+            onClick={() => setPage("forecast")} aria-label="词条预测" disabled={playerBusy || !!pc30001Problem}>
+            <span>词条预测</span>
+          </button>
           <button
             className={page === "favorites" ? "active" : ""}
             onClick={() => setPage("favorites")}
@@ -1645,6 +1650,7 @@ function App() {
         <h1 className="visually-hidden">
           {page === "search"
             ? "绘卷搜索"
+            : page === "forecast" ? "词条预测"
             : page === "favorites"
               ? "收藏夹"
               : page === "backups"
@@ -3231,6 +3237,7 @@ function App() {
           </section>
         </>
       )}
+      {page === "forecast" && !pc30001Problem && <AffixForecastHub />}
       {page === "favorites" && (
         <main className="favorites-page">
           <div className="favorites-review">

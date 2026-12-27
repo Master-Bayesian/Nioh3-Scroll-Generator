@@ -1,0 +1,785 @@
+.affix-hub {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 12px;
+  padding: 14px;
+  color: var(--a-text);
+  font-size: var(--ui-font-size, 0.8125rem);
+}
+.affix-hub .af-card {
+  min-width: 0;
+  padding: 14px;
+  color: var(--a-text);
+  background: var(--a-card);
+  border: 1px solid var(--a-line);
+  border-radius: 16px;
+  box-shadow: var(--a-shadow);
+}
+.affix-hub > nav.af-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.affix-hub > nav.af-bar button {
+  width: 100%;
+  justify-content: center;
+}
+
+.affix-hub .af-save {
+  flex: none;
+  min-width: 0;
+}
+.affix-hub .af-save .save-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+}
+.affix-hub .af-save .save-picker > label {
+  display: flex;
+  flex: 1 1 280px;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.affix-hub .af-save .save-select-face {
+  flex-direction: row;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 4px 14px;
+  flex-wrap: wrap;
+  min-height: 34px;
+  white-space: normal;
+}
+.affix-hub .af-save button {
+  min-height: 34px;
+  white-space: nowrap;
+}
+
+.af-body {
+  display: grid;
+  grid-template-columns: clamp(218px, 20vw, 290px) minmax(0, 1fr);
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+}
+.af-body .inventory-pane {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+}
+.af-body .inventory-list {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+.af-body .inventory-pane footer {
+  margin-top: auto;
+  flex-shrink: 0;
+  display: grid;
+  gap: 6px;
+}
+.af-body .inventory-pane .pinned-filter {
+  display: flex;
+  align-items: center;
+}
+.af-body .inventory-list small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.af-body .inventory-list svg.star-icon {
+  margin-left: auto;
+  width: 16px;
+  color: var(--a-warn);
+}
+.af-body dialog form {
+  display: grid;
+  gap: 12px;
+}
+.af-scroll {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.af-scroll > * {
+  flex-shrink: 0;
+}
+.af-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.af-bar label {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.af-bar input[type="number"] {
+  width: 86px;
+}
+.af-bar summary {
+  cursor: pointer;
+}
+.affix-hub button[aria-pressed="true"],
+.affix-hub .inventory-list button.selected {
+  background: color-mix(in srgb, var(--k-blue) 10%, var(--a-card));
+  border-color: var(--k-blue);
+}
+.affix-hub button.primary {
+  background: var(--a-pri);
+  color: var(--a-prifg);
+  margin-left: auto;
+}
+.af-card fieldset {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  margin: 12px 0 0;
+  min-width: 0;
+}
+.af-summary-bar {
+  justify-content: space-between;
+}
+.af-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.af-muted {
+  color: var(--a-sub, #6b7280);
+}
+.af-slot-num {
+  display: inline-block;
+  min-width: 22px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.72rem;
+  color: var(--a-sub, #6b7280);
+  flex-shrink: 0;
+}
+.af-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--a-line);
+  background: var(--a-fill);
+  color: var(--a-text);
+  white-space: nowrap;
+}
+.af-pill-gold {
+  border-color: var(--a-warn);
+  color: var(--a-warn);
+  background: color-mix(in srgb, var(--a-warn) 12%, var(--a-card));
+  font-weight: 600;
+}
+.af-pill-green {
+  border-color: var(--a-ok);
+  color: var(--a-ok);
+  background: color-mix(in srgb, var(--a-ok) 12%, var(--a-card));
+  font-weight: 600;
+}
+.af-pill-blue {
+  border-color: var(--k-blue);
+  color: var(--k-blue);
+  background: color-mix(in srgb, var(--k-blue) 10%, var(--a-card));
+  font-weight: 600;
+}
+.af-pill-red {
+  border-color: var(--a-danger);
+  color: var(--a-danger);
+  background: color-mix(in srgb, var(--a-danger) 11%, var(--a-card));
+  font-weight: 600;
+}
+.af-plan-grid {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.af-plan-card {
+  flex: 1 1 220px;
+  max-width: 380px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--a-line);
+  background: var(--a-card);
+  cursor: pointer;
+}
+.af-plan-card[aria-pressed="true"] {
+  border-color: var(--k-blue);
+  box-shadow: 0 0 0 1px var(--k-blue);
+  background: color-mix(in srgb, var(--k-blue) 6%, var(--a-card));
+}
+.af-plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.af-plan-tags {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.af-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.af-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.72rem;
+  color: var(--a-sub, #6b7280);
+  flex-wrap: wrap;
+}
+.af-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.af-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.af-dot-gold { background: var(--a-warn); }
+.af-dot-green { background: var(--a-ok); }
+.af-dot-blue { background: var(--k-blue); }
+.af-dot-line { background: var(--a-line); }
+
+.af-config-split {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1.35fr) minmax(290px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.af-config-left {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.af-config-right {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding-left: 14px;
+  border-left: 1px solid var(--a-line);
+}
+.af-slots-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.82rem;
+}
+.af-config-actions {
+  padding-top: 4px;
+}
+.af-matrix-vertical {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.af-matrix-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--a-line);
+  background: var(--a-fill);
+}
+.af-matrix-paint-preview {
+  border: 1.5px dashed var(--a-ok);
+  background: color-mix(in srgb, var(--a-ok) 8%, var(--a-card));
+  transition: box-shadow 0.15s, border-color 0.15s, background 0.15s;
+}
+.af-matrix-paint-preview[data-linked="true"] {
+  border-style: solid;
+  border-color: var(--a-ok);
+  background: color-mix(in srgb, var(--a-ok) 15%, var(--a-card));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--a-ok) 25%, transparent);
+}
+.af-mp-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.af-mp-grace {
+  font-weight: 600;
+}
+.af-paint-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--a-ok) 35%, var(--a-line));
+  background: color-mix(in srgb, var(--a-ok) 6%, var(--a-card));
+  transition: box-shadow 0.15s, border-color 0.15s, background 0.15s;
+}
+.af-paint-panel[data-linked="true"] {
+  border-color: var(--a-ok);
+  background: color-mix(in srgb, var(--a-ok) 11%, var(--a-card));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--a-ok) 20%, transparent);
+}
+.af-paint-hint {
+  font-size: 0.72rem;
+}
+@media (max-width: 1100px) {
+  .af-config-split {
+    grid-template-columns: 1fr;
+  }
+  .af-config-right {
+    padding-left: 0;
+    border-left: 0;
+    padding-top: 10px;
+    border-top: 1px solid var(--a-line);
+  }
+}
+
+/* The right-hand slots set the panel height. Only the selection and
+   painting details scroll when the settings need more room. */
+.af-config-left {
+  gap: 8px;
+}
+.af-config-left > :not(.af-config-details) {
+  flex: none;
+}
+.af-config-details {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 2px;
+}
+.af-config-details > * {
+  flex: none;
+}
+.af-target-section {
+  position: relative;
+  min-width: 0;
+}
+.af-plan-reason {
+  font-size: 0.78rem;
+  line-height: 1.4;
+  max-height: 3.25em;
+  overflow-y: auto;
+}
+.af-target-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.af-target-label {
+  font-size: 0.85rem;
+  flex: none;
+}
+.af-target-chips {
+  display: flex;
+  gap: 5px;
+  flex: none;
+  flex-wrap: wrap;
+}
+.af-target-chips > button {
+  flex: none;
+  white-space: nowrap;
+  min-height: 26px;
+  padding: 2px 8px;
+}
+.af-target-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--k-blue);
+  background: color-mix(in srgb, var(--k-blue) 9%, var(--a-card));
+  font-size: 0.78rem;
+}
+.af-target-head .af-target-input {
+  min-width: 0;
+  flex: 1;
+  padding: 6px 12px;
+}
+.af-target-list {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  border: 1px solid var(--a-line);
+  border-radius: 12px;
+  background: var(--a-card);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 175px), 1fr));
+  align-content: start;
+  gap: 5px;
+  max-height: min(235px, 38vh);
+  padding: 6px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  overscroll-behavior-y: contain;
+}
+.af-target-list .af-target-option {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  min-width: 0;
+  padding: 5px 9px;
+  min-height: 31px;
+  font-weight: 600;
+  font-size: 0.81rem;
+  text-align: left;
+}
+.af-target-option > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html .affix-hub .is-conflict {
+  border: 2px solid var(--a-danger) !important;
+  box-shadow: 0 0 0 1px rgb(196 43 28 / .18);
+  background: rgb(255 245 244) !important;
+}
+:root[data-theme=dark] .affix-hub .is-conflict {
+  box-shadow: 0 0 0 1px rgb(240 120 104 / .3);
+  background: rgb(68 30 28) !important;
+}
+@media (min-width: 1101px) {
+  .af-config-left {
+    align-self: stretch;
+    contain: size;
+  }
+}
+.af-target-empty {
+  grid-column: 1 / -1;
+  padding: 12px;
+  text-align: center;
+  color: var(--a-sub, #6b7280);
+}
+
+/* Horizontal Swimlane (rail lines + pill nodes) */
+.af-track {
+  overflow-x: auto;
+}
+.af-swimlane {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.af-swimlane th {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--a-sub, #6b7280);
+  padding: 6px 4px 8px;
+  text-align: center;
+  cursor: pointer;
+  border-bottom: 1px solid var(--a-line);
+  white-space: nowrap;
+}
+.af-swimlane th.af-col-start {
+  width: 175px;
+  text-align: left;
+  cursor: default;
+  padding-left: 4px;
+}
+.af-swimlane th.af-col-end {
+  width: 185px;
+  text-align: left;
+  cursor: default;
+  padding-left: 10px;
+}
+.af-swimlane th.is-selected {
+  color: var(--k-blue);
+  border-bottom: 2px solid var(--k-blue);
+}
+.af-swimlane td {
+  padding: 4px 2px;
+  vertical-align: middle;
+  position: relative;
+  height: 32px;
+}
+.af-cell-start {
+  font-size: 0.78rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 8px;
+}
+.af-cell-end {
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-left: 10px;
+}
+.af-rail-cell {
+  text-align: center;
+  cursor: pointer;
+  min-width: 72px;
+}
+.af-rail-cell.is-selected {
+  background: color-mix(in srgb, var(--k-blue) 7%, transparent);
+}
+.af-rail-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2px;
+  background: var(--a-line);
+  z-index: 0;
+}
+.af-rail-line.is-empty {
+  background: transparent;
+  border-top: 1px dashed var(--a-line);
+  height: 0;
+}
+.af-node {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+  max-width: 108px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.af-node-swap { background: var(--k-blue); }
+.af-node-paint { background: var(--a-ok); }
+.af-node-ft { background: var(--a-warn); }
+.af-node-boost {
+  background: var(--a-card);
+  color: var(--a-warn);
+  border: 1.5px solid var(--a-warn);
+  padding: 0 5px;
+  height: 19px;
+}
+
+/* Lower split: single-line checklist + 7-slot inspector */
+.af-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(260px, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.af-step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.af-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--a-line);
+  background: var(--a-card);
+  transition: border-color 0.12s, background 0.12s;
+}
+.af-step[data-active="true"] {
+  border-color: var(--k-blue);
+  background: color-mix(in srgb, var(--k-blue) 7%, var(--a-card));
+  box-shadow: inset 3px 0 0 var(--k-blue);
+}
+.af-step.is-done {
+  opacity: 0.6;
+}
+.af-step-btn {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--a-text);
+  font-size: 0.78rem;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  cursor: pointer;
+  text-align: left;
+}
+.af-step-btn > * {
+  flex-shrink: 0;
+}
+.af-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--a-fill);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.af-step[data-active="true"] .af-step-num {
+  background: var(--k-blue);
+  color: #fff;
+}
+.af-step-swap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.af-arrow {
+  color: var(--a-sub, #6b7280);
+}
+.af-gained {
+  font-weight: 700;
+}
+.af-step-badges {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* 7-slot inspector */
+.af-inspector-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.af-slot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--a-line);
+  background: var(--a-fill);
+}
+.af-slot[data-hl="swap"] {
+  border-color: var(--k-blue);
+  background: color-mix(in srgb, var(--k-blue) 10%, var(--a-card));
+}
+.af-slot[data-hl="paint"] {
+  border-color: var(--a-ok);
+  background: color-mix(in srgb, var(--a-ok) 11%, var(--a-card));
+}
+.af-slot[data-hl="ft"] {
+  border-color: var(--a-warn);
+  background: color-mix(in srgb, var(--a-warn) 12%, var(--a-card));
+}
+.af-slot-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.af-slot-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.af-delta {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: #fff;
+}
+.af-delta-swap { background: var(--k-blue); }
+.af-delta-paint { background: var(--a-ok); }
+.af-delta-ft { background: var(--a-warn); }
+.affix-hub .af-red {
+  color: var(--a-danger);
+}
+.affix-hub .af-gold {
+  color: var(--a-warn);
+}
+.affix-hub .af-blue {
+  color: var(--k-blue);
+}
+.affix-hub .af-green {
+  color: var(--a-ok);
+}
+.affix-hub :is(.af-red, .af-green, .af-gold, .af-blue) {
+  border-radius: 5px;
+  padding: 2px 4px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+@media (max-width: 1100px) {
+  .af-split {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 760px) {
+  .affix-hub > nav.af-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.affix-hub > nav.af-bar button {
+  width: 100%;
+  justify-content: center;
+}
+
+.af-body {
+    grid-template-columns: 1fr;
+    overflow: auto;
+  }
+  .af-body .inventory-pane {
+    height: 520px;
+  }
+  .af-scroll {
+    overflow: visible;
+  }
+}

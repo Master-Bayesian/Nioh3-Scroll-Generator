@@ -1,0 +1,190 @@
+{
+  "requests": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "method": {
+          "const": "save.soul_core_search"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "save_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32,64}$"
+            },
+            "source_sha256": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            },
+            "slot_index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2499
+            },
+            "replace_mask": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 127
+            },
+            "target_effect_ids": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65534
+              },
+              "maxItems": 2,
+              "minItems": 0
+            },
+            "target_effect_groups": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65534
+                },
+                "maxItems": 256,
+                "minItems": 1
+              },
+              "maxItems": 2,
+              "minItems": 0
+            },
+            "max_depth": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            }
+          },
+          "required": [
+            "save_id",
+            "source_sha256",
+            "slot_index",
+            "target_effect_ids",
+            "replace_mask"
+          ]
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ]
+    }
+  ],
+  "definitions": {
+    "SoulCoreSearch": {
+      "type": "object",
+      "properties": {
+        "soul_core_pool": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65534
+          },
+          "maxItems": 65534,
+          "minItems": 0
+        },
+        "editable_mask": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "preview",
+            "found",
+            "unreachable",
+            "step_limit",
+            "state_limit",
+            "cancelled",
+            "time_limit"
+          ]
+        },
+        "moves": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "slot": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 6
+              },
+              "effect_id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65534
+              },
+              "replaced_effect_id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65534
+              },
+              "star": {
+                "type": "boolean"
+              },
+              "counter_after": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "choice": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5
+              }
+            },
+            "required": [
+              "slot",
+              "effect_id",
+              "replaced_effect_id",
+              "star",
+              "counter_after"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 20,
+          "minItems": 0
+        },
+        "states": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "elapsed_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "complete_depth": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "soul_core_pool",
+        "editable_mask",
+        "status",
+        "moves"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "job_kinds": [
+    "save.soul_core_search"
+  ]
+}

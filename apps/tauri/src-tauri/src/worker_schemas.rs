@@ -189,6 +189,7 @@ fn extend_player_editor(request: &mut Value, response: &mut Value) -> Result<(),
         include_str!("../../../../packages/contracts/player-editor-extension.json"),
         include_str!("../../../../packages/contracts/equipment-batch-extension.json"),
         include_str!("../../../../packages/contracts/grace-seeker-extension.json"),
+        include_str!("../../../../packages/contracts/soul-core-extension.json"),
         include_str!("../../../../packages/contracts/scroll-route-extension.json"),
     ] {
         merge_editor_extension(request, response, raw)?;
@@ -412,6 +413,7 @@ fn bind_protected_jobs(response: &mut Value) -> Result<(), String> {
             "save.count_edit_source" => "count_source",
             "save.shura_jade_snapshot" => "shura_jade",
             "save.grace_search" => "grace_slot",
+            "save.soul_core_search" => "soul_core_pool",
             "save.equipment_affix_search" => "equipment_affix",
             "save.equipment_unlock_preview" | "runtime.equipment_unlock_preview" => {
                 "equipment_unlock_preview"
@@ -2409,7 +2411,7 @@ fn scroll_route_and_effect_metadata_validate_in_worker_schemas() -> Result<(), S
         for bad_mut in [
             json!({"target_effect_ids": []}),
             json!({"locked_mask": 128}),
-            json!({"max_depth": 11}),
+            json!({"max_depth": 21}),
             json!({"max_solutions": 6}),
             json!({"extra": true}),
         ] {

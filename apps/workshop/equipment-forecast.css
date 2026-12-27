@@ -1,0 +1,582 @@
+.ef-layout {
+  display: grid;
+  grid-template-columns: clamp(290px, 26vw, 365px) minmax(0, 1fr);
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+  --ef-gold: var(--a-warn, #ba8128);
+  --ef-blue: var(--k-blue, #3987e3);
+}
+.ef-layout small {
+  font-size: 0.75rem;
+  color: var(--a-sub);
+  line-height: 1.55;
+}
+.ef-sidebar,
+.ef-work,
+.ef-list,
+.ef-browser nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+.ef-sidebar {
+  overflow: hidden;
+}
+.ef-sidebar > input {
+  width: 100%;
+}
+.ef-browser {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: 8px;
+  min-height: 0;
+  flex: 1;
+}
+.ef-browser nav,
+.ef-list,
+.ef-work {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.ef-browser nav button {
+  flex: none;
+  padding: 8px 3px;
+}
+.ef-list button {
+  height: auto;
+  flex: none;
+  text-align: left;
+  padding: 8px;
+  border-left: 3px solid var(--rarity, #60b77a);
+}
+.ef-browser button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--a-pri) 12%, var(--a-card));
+  box-shadow: inset 0 0 0 1px var(--a-pri);
+}
+.ef-list button > span,
+.ef-affixes label,
+.ef-affixes > div,
+.ef-controls,
+.ef-chain {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ef-list button > span + span {
+  margin-top: 5px;
+  font-size: 0.75rem;
+  justify-content: space-between;
+}
+.ef-list strong,
+.ef-list b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ef-list small,
+.ef-list b,
+.ef-chain b {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--a-fill);
+  font-weight: 500;
+}
+.ef-work {
+  gap: 12px;
+}
+.ef-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 34%);
+  gap: 16px;
+  align-items: start;
+}
+.ef-panel:last-child {
+  flex: 1;
+}
+.ef-panel > div {
+  min-width: 0;
+}
+.ef-panel h3 {
+  margin: 0 0 10px;
+  font-size: 0.9rem;
+}
+.ef-controls {
+  margin-bottom: 20px;
+}
+.ef-controls select,
+.ef-affixes span {
+  flex: 1;
+  min-width: 0;
+}
+.ef-chain {
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.ef-chain b {
+  border-radius: 20px;
+  padding: 5px 9px;
+}
+.ef-affixes {
+  border-left: 1px solid var(--a-line);
+  padding-left: 14px;
+}
+.ef-affixes label,
+.ef-affixes > div {
+  min-height: 31px;
+  padding: 4px 7px;
+  border-radius: 7px;
+}
+.ef-affixes label + label {
+  border-top: 1px solid var(--a-line);
+}
+.ef-layout input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--ef-blue);
+}
+.ef-layout .ef-blue {
+  color: var(--ef-blue);
+}
+.ef-layout .ef-gold {
+  color: var(--ef-gold);
+}
+.ef-layout b:is(.ef-blue, .ef-gold),
+.ef-affixes > .ef-gold,
+.ef-layout .ef-changed {
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+.ef-layout .ef-changed {
+  box-shadow: inset 3px 0 currentColor;
+}
+@media (max-width: 1050px) {
+  .ef-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ef-affixes {
+    border: 0;
+    padding: 0;
+  }
+}
+@media (max-width: 720px) {
+  .ef-layout {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .ef-sidebar {
+    flex: none;
+    height: 440px;
+  }
+  .ef-work {
+    flex: none;
+    overflow: visible;
+  }
+}
+
+/* Clean Rho-loop & single unified right-side equipment card */
+.ef-right-split {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(260px, 24vw, 340px);
+  gap: 12px;
+  align-items: start;
+  min-width: 0;
+}
+.ef-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.ef-card-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ef-target-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ef-target-select {
+  flex: 1 1 180px;
+  min-height: 34px;
+}
+.ef-arrow {
+  color: var(--a-sub, #6b7280);
+  font-size: 0.78rem;
+}
+.ef-hint {
+  font-size: 0.72rem;
+  color: var(--a-sub, #6b7280);
+}
+.ef-empty {
+  font-size: 0.8rem;
+  color: var(--a-sub, #6b7280);
+  padding: 6px 0;
+}
+.ef-status {
+  font-size: 0.78rem;
+  color: var(--a-sub, #6b7280);
+}
+.ef-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ef-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--a-line);
+  background: var(--a-fill);
+  color: var(--a-text);
+  white-space: nowrap;
+}
+.ef-pill-blue {
+  border-color: var(--k-blue);
+  color: var(--k-blue);
+  background: color-mix(in srgb, var(--k-blue) 10%, var(--a-card));
+  font-weight: 600;
+}
+.ef-pill-gold {
+  border-color: var(--a-warn);
+  color: var(--a-warn);
+  background: color-mix(in srgb, var(--a-warn) 12%, var(--a-card));
+  font-weight: 600;
+}
+
+/* Rho-shaped grace cycle visualization */
+.ef-rho {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ef-rho-lead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ef-rho-loop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1.5px dashed color-mix(in srgb, var(--a-warn) 55%, var(--a-line));
+  background: color-mix(in srgb, var(--a-warn) 5%, var(--a-card));
+}
+.ef-rho-tag {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--a-sub, #6b7280);
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--a-fill);
+}
+.ef-rho-tag-loop {
+  color: var(--a-warn);
+  background: color-mix(in srgb, var(--a-warn) 14%, var(--a-card));
+}
+.ef-rho-return {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--a-warn);
+  margin-left: 2px;
+}
+.ef-node {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--a-line);
+  background: var(--a-card);
+  color: var(--a-text);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ef-node.is-current {
+  border-color: var(--k-blue);
+  color: var(--k-blue);
+  background: color-mix(in srgb, var(--k-blue) 10%, var(--a-card));
+}
+.ef-node.is-target {
+  border-color: var(--a-warn);
+  color: #fff;
+  background: var(--a-warn);
+}
+
+/* Keep the before and after values together even when the step is wide. */
+.ef-steps {
+  display: grid;
+  gap: 8px;
+  max-height: clamp(220px, 38vh, 540px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.ef-step {
+  --step-color: var(--ef-blue);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--a-line);
+}
+.ef-step.is-grace {
+  --step-color: var(--ef-gold);
+}
+.ef-step:hover {
+  background: var(--a-hover);
+}
+.ef-step.is-active {
+  border-color: var(--step-color);
+  background: color-mix(in srgb, var(--step-color) 6%, var(--a-card));
+}
+.affix-hub .ef-step .ef-step-btn {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 0 10px 12px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--a-text);
+}
+.ef-step-num {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  background: color-mix(in srgb, var(--step-color) 12%, var(--a-card));
+  border-radius: 50%;
+  font-weight: 700;
+  color: var(--step-color);
+}
+.ef-step.is-active .ef-step-num {
+  background: var(--step-color);
+  color: white;
+}
+.ef-step-info {
+  display: grid;
+  gap: 5px;
+}
+.ef-step-meta,
+.ef-step-text {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  color: var(--a-mute);
+  line-height: 1.45;
+}
+.ef-step-meta {
+  font-size: 0.75rem;
+}
+.ef-step-meta strong {
+  color: var(--step-color);
+}
+.ef-step-text {
+  font-size: 0.84rem;
+}
+.ef-step-text strong {
+  color: var(--a-text);
+}
+.ef-step-text .ef-arrow {
+  margin-right: 10px;
+}
+.ef-step .ef-step-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 5.4rem;
+  padding: 8px 10px;
+  border-left: 1px solid var(--a-line);
+  color: var(--a-mute);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.ef-step.is-done .ef-step-check {
+  color: var(--a-ok);
+}
+.ef-step-check input[type="checkbox"] {
+  accent-color: var(--a-ok);
+}
+
+/* Single unified right-side equipment card */
+.ef-equip-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ef-step-tabs {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.ef-step-tabs button {
+  padding: 2px 7px;
+  font-size: 0.72rem;
+  border-radius: 6px;
+}
+.ef-affix-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ef-affix-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--a-line);
+  background: var(--a-fill);
+  font-size: 0.8rem;
+}
+.ef-affix-grace {
+  border-color: color-mix(in srgb, var(--a-warn) 45%, var(--a-line));
+  background: color-mix(in srgb, var(--a-warn) 8%, var(--a-card));
+  font-weight: 600;
+}
+.ef-affix-row.hl-pad {
+  border-color: var(--k-blue);
+  background: color-mix(in srgb, var(--k-blue) 11%, var(--a-card));
+}
+.ef-affix-row.hl-grace {
+  border-color: var(--a-warn);
+  background: color-mix(in srgb, var(--a-warn) 16%, var(--a-card));
+}
+.ef-slot-num {
+  min-width: 22px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.72rem;
+  color: var(--a-sub, #6b7280);
+}
+.ef-affix-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ef-badge-pad,
+.ef-badge-grace {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: #fff;
+}
+.ef-badge-pad { background: var(--k-blue); }
+.ef-badge-grace { background: var(--a-warn); }
+
+@media (max-width: 1050px) {
+  .ef-right-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 3-way Samurai / Ninja school tabs + weapon subtype pills */
+.ef-school-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--a-fill);
+  border: 1px solid var(--a-line);
+}
+.ef-school-tabs button {
+  padding: 4px 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ef-school-tabs button[aria-pressed="true"] {
+  background: var(--a-card);
+  color: var(--k-blue);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.ef-list-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+}
+.ef-subtypes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.ef-subtypes button {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+/* Equipment card: level top-right, star affix names bottom-left */
+.ef-card-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+.ef-card-lv {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.72rem;
+  color: var(--a-sub, #6b7280);
+}
+.ef-card-bot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+.ef-card-bot > .ef-gold {
+  flex-shrink: 0;
+  max-width: 60%;
+}
+.ef-card-stars {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.72rem;
+  color: var(--a-ok);
+  text-align: left;
+}
