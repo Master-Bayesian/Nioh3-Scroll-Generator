@@ -9,7 +9,8 @@ use super::native_abi::{
     hex, EquipmentAbi, DESCRIPTOR_SIZE, DISPATCH_SOURCE_OFFSET, PC_V202_CANDIDATE_EXECUTABLE_SHA256,
 };
 use super::native_executor::{
-    settled, DispatchMode, LiveAddTransport, NativeDebugTransport, SAVE_GENERATION_SERIAL_MAX,
+    settled, DispatchFailure, DispatchMode, LiveAddTransport, NativeDebugTransport,
+    SAVE_GENERATION_SERIAL_MAX,
 };
 use super::operations::LiveAddOperations;
 use crate::RuntimeError;
@@ -1177,10 +1178,26 @@ impl EquipmentAddition {
         params["descriptor_hex"] = json!(hex(&descriptor));
         params["expected_record_hex"] = json!(hex(&expected));
         self.operations.claim(id, digest)?; // durable before any inserting dispatch
-        let outcome = self.transport.dispatch(DispatchMode::Insert, &params);
-        match outcome {
+        match self
+            .transport
+            .dispatch_with_evidence(DispatchMode::Insert, &params)
+        {
             Ok(_) => self.recover(id),
-            Err(error) => {
+            Err(DispatchFailure::NotSubmitted(error)) => {
+                self.operations.complete_equipment(
+                    id,
+                    &json!({
+                        "operation_id": id,
+                        "state": "rejected_before_dispatch",
+                        "redirect_count": 0,
+                        "admission": "refused_before_submission",
+                    }),
+                )?;
+                let mut state = self.public(id)?;
+                state["error"] = json!(error.message());
+                Ok(state)
+            }
+            Err(DispatchFailure::CheckReceipt(error)) => {
                 let mut state = self.recover(id)?;
                 if state["enhanced_skill_unverified"] != true {
                     state["error"] = json!(error.message());

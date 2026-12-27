@@ -5,6 +5,7 @@ EXTENDS Naturals
 
 CONSTANTS
     ExclusiveClaim,
+    RefuseOnlyBeforeDispatch,
     RecoverChecksEvidence
 
 Procs == {"a", "b"}
@@ -56,8 +57,11 @@ Dispatch(p) ==
     /\ pc' = [pc EXCEPT ![p] = "dispatched"]
     /\ UNCHANGED <<claim, receipt>>
 
+\* EquipmentAddition::execute can close the claim on a synchronous
+\* NotSubmitted witness. Missing evidence on restart cannot trigger Refuse.
 Refuse(p) ==
-    /\ pc[p] = "claimed"
+    /\ IF RefuseOnlyBeforeDispatch THEN pc[p] = "claimed"
+       ELSE pc[p] \in {"claimed", "dispatched"}
     /\ receipt = "none"
     /\ receipt' = "rejected_before_dispatch"
     /\ pc' = [pc EXCEPT ![p] = "idle"]

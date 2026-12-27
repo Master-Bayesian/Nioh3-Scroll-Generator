@@ -1,3 +1,4 @@
+import type { EquipmentAddition } from "../../../packages/contracts/protected-responses";
 import { invalidateSessionReads } from "./session-reads";
 
 type Invoke = (channel: string, value?: unknown) => Promise<unknown>;
@@ -57,6 +58,13 @@ const diagnosticCodes = new Set([
   "COMPATIBILITY_FEATURE_UNSUPPORTED", "COMPATIBILITY_IDENTITY_CHANGED", "COMPATIBILITY_PLAN_EXPIRED",
   "COMPATIBILITY_PLAN_MISMATCH", "COMPATIBILITY_RESOURCE_CONTEXT_CHANGED", "CONTRACT_MISMATCH", "CURSOR_STALE",
   "EQUIPMENT_ADDITION_RESULT_EXPECTED", "EQUIPMENT_BACKUP_SOURCE_REQUIRED",
+  "EQUIPMENT_INVENTORY_FULL", "EQUIPMENT_ADD_PENDING",
+  "EQUIPMENT_ADD_NATIVE_PENDING", "EQUIPMENT_ADD_BUSY",
+  "EQUIPMENT_ADD_BUILD", "EQUIPMENT_ADD_PREVIEW_CHANGED",
+  "EQUIPMENT_ADD_SOURCE_CHANGED", "EQUIPMENT_ADD_BACKUP_CHANGED",
+  "EQUIPMENT_ADD_CHECKPOINT", "EQUIPMENT_ADD_INVENTORY_CHANGED",
+  "EQUIPMENT_ADD_SKILL_UNVERIFIED", "EQUIPMENT_ADD_UNCERTAIN",
+  "EQUIPMENT_ADD_UNVERIFIED", "EQUIPMENT_ADD_REJECTED",
   "EQUIPMENT_HELL_COMBINATION_UNSUPPORTED", "EQUIPMENT_RARITY_UNSUPPORTED",
   "EQUIPMENT_UNLOCK_BACKUP_SOURCE_REQUIRED", "EXPORTED_LOADOUT_NOT_FOUND",
   "FILE_VERSION_UNREADABLE", "FRAME_TOO_LARGE", "GAME_EXECUTABLE_AMBIGUOUS", "GAME_EXECUTABLE_INVALID",
@@ -122,7 +130,7 @@ const knownReasons = new Set([
 ]);
 const knownStates = new Set([
   "queued", "running", "cancel_requested", "cancelling", "completed", "failed", "cancelled",
-  "verified", "rejected", "uncertain", "expired", "partial", "rejected_before_dispatch", "not_applied",
+  "verified", "rejected", "uncertain", "expired", "partial", "rejected_before_dispatch", "rejected_before_insertion", "not_applied",
   "not_admitted", "pending", "none", "unknown", "committed", "committed_with_warning", "not_committed",
   "dispatched_unverified", "prepared", "recovered", "released", "retained", "accepted", "unavailable", "ready",
 ]);
@@ -308,9 +316,67 @@ function playerOutcome(method: string, job: Data | null, reply: Data | null): Ou
   return { kind: "accepted", fields: { method, state } };
 }
 
+// Map only the fixed equipment protocol vocabulary. Neither paths, operation
+// IDs nor free-form worker details belong in support logs.
+function equipmentFailure(method: string | undefined, error: unknown, state: string, skill = false): Fields {
+  const { code, detail } = parseBackendError(error);
+  const phase = method?.endsWith("_prepare") ? "prepare" : method?.endsWith("_execute") ? "dispatch"
+    : method?.endsWith("_recover") ? "recover" : "observe";
+  const fields = (cause: string): Fields => ({ method, phase, state, code: cause });
+  if (skill) return fields("EQUIPMENT_ADD_SKILL_UNVERIFIED");
+  if (code !== "OPERATION_FAILED" && isDiagnosticCode(code)) return fields(code);
+  if (detail === "Another native executor is admitting an operation" ||
+      detail === "Equipment addition requires an idle runtime host" ||
+      detail === "Operation already submitted or executor is occupied") return fields("EQUIPMENT_ADD_BUSY");
+  if (detail === "Recover the previous equipment addition before preparing another")
+    return fields("EQUIPMENT_ADD_PENDING");
+  if (/^Previous native operation [0-9a-f-]{36} is unresolved; recover it, never replay$/i.test(detail))
+    return fields("EQUIPMENT_ADD_NATIVE_PENDING");
+  if (detail === "Equipment addition requires the pinned executable") return fields("EQUIPMENT_ADD_BUILD");
+  if (detail === "Equipment preview changed inventory or allocated a serial") return fields("EQUIPMENT_ADD_PREVIEW_CHANGED");
+  if (detail.startsWith("Source save changed after equipment preparation at ")) return fields("EQUIPMENT_ADD_SOURCE_CHANGED");
+  if (detail.startsWith("Verified backup changed after equipment preparation at ")) return fields("EQUIPMENT_ADD_BACKUP_CHANGED");
+  if (/^(Equipment save checkpoint |A verified save checkpoint |Source save cannot be read at |Verified backup cannot be read at )/.test(detail))
+    return fields("EQUIPMENT_ADD_CHECKPOINT");
+  if (/^Equipment (mode changed after preview|changed after preview|changed during the read)/.test(detail))
+    return fields("EQUIPMENT_ADD_INVENTORY_CHANGED");
+  if (state === "uncertain") return fields("EQUIPMENT_ADD_UNCERTAIN");
+  if (state === "dispatched_unverified") return fields("EQUIPMENT_ADD_UNVERIFIED");
+  if (state === "rejected_before_dispatch" || state === "rejected_before_insertion")
+    return fields("EQUIPMENT_ADD_REJECTED");
+  return fields("OPERATION_FAILED");
+}
+
+function equipmentOutcome(method: string | undefined, job: Data | null, reply: Data | null): Outcome {
+  const invalid: Outcome = { kind: "failed", fields: { method, code: "INVALID_WORKER_RESPONSE" } };
+  if (job && job.kind !== undefined && job.kind !== method) return invalid;
+  if (job?.state === "failed") return { kind: "failed", fields: equipmentFailure(method, job.error, "failed") };
+  if (job && job.state !== "completed")
+    return { kind: "accepted", fields: { method, state: known(knownStates, job.state) ?? "unknown" } };
+  const addition = object((job ? object(job.result) : reply)?.equipment_add);
+  if (!addition) return invalid;
+  const state = known(knownStates, addition.state) as EquipmentAddition["equipment_add"]["state"] | undefined;
+  if (state === undefined) return invalid;
+  const skill = addition.enhanced_skill_unverified === true;
+  switch (state) {
+    case "verified":
+    case "prepared":
+    case "cancelled":
+      if (!skill && !addition.error) return { kind: "accepted", fields: { method, state } };
+      return { kind: "failed", fields: equipmentFailure(method, addition.error, state, skill) };
+    case "uncertain":
+    case "rejected_before_dispatch":
+    case "rejected_before_insertion":
+    case "dispatched_unverified":
+      return { kind: "failed", fields: equipmentFailure(method, addition.error, state, skill) };
+    default: return invalid;
+  }
+}
+
 function operationOutcome(method: string | undefined, job: Data | null, reply: Data | null): Outcome {
   if (method && routine.test(method)) return readOutcome(method, job, reply);
   if (method && playerWrites.has(method)) return playerOutcome(method, job, reply);
+  if (method?.startsWith("runtime.equipment_add_")) return equipmentOutcome(method, job, reply);
   if (job?.state === "failed") return { kind: "failed", fields: failedJob(job, method) };
   // Legacy business failures may be nested. Project states and closed codes
   // only, even when neither the request nor the poll identifies the operation.
@@ -320,6 +386,10 @@ function operationOutcome(method: string | undefined, job: Data | null, reply: D
     const state = known(knownStates, value.commit_status ?? value.state);
     if (state && ["not_committed", "unknown", "committed_with_warning", "uncertain", "rejected_before_dispatch", "partial", "rejected"].includes(state)) {
       return { method, state, ...failureFields(value.warning ?? value.error, "OPERATION_FAILED") };
+    }
+    if (!method && object(value.equipment_add)) {
+      const outcome = equipmentOutcome(undefined, null, value);
+      if (outcome.kind === "failed") return outcome.fields;
     }
     for (const key of ["job", "result", "live_add", "live_batch"]) {
       const failure = inspect(object(value[key]), depth + 1);
@@ -422,7 +492,8 @@ export function createDiagnosticInvoker(rawInvoke: Invoke, diagnosticTimeoutMs =
         else {
           const fallback = observation.has(channel) ? "JOB_OBSERVE_FAILED" : read ? "READ_FAILED" :
             channel === "review:visual-addon" ? "REQUEST_REJECTED" : "OPERATION_FAILED";
-          const failure: Fields = { method, ...failureFields(error, fallback) };
+          const failure: Fields = method?.startsWith("runtime.equipment_add_")
+            ? equipmentFailure(method, error, "failed") : { method, ...failureFields(error, fallback) };
           if (traced) await write(failureLine(header("error"), failure));
           await report(safeChannel, failure, undefined, failure.code !== fallback);
         }

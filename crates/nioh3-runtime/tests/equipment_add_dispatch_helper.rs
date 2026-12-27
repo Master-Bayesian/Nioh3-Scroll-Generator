@@ -95,6 +95,13 @@ fn equipment_coordinator_prepares_confirms_and_recovers_without_repeating_calls(
     line.clear();
     output.read_line(&mut line).unwrap();
     assert_eq!(line.trim(), "live-add-calls\t2");
+    // Two previews and zero insertions in the admission cases below.
+    check_equipment_admission_evidence(pid, &state.join("admission-evidence"));
+    writeln!(input, "live-add-calls").unwrap();
+    input.flush().unwrap();
+    line.clear();
+    output.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "live-add-calls\t4");
     let output_dir = PathBuf::from(
         "D:/Nioh3_v080_deliverables/deliverables/codex-v083-missing-features-20260930/backend",
     );
@@ -105,6 +112,58 @@ fn equipment_coordinator_prepares_confirms_and_recovers_without_repeating_calls(
     writeln!(input, "quit").unwrap();
     input.flush().unwrap();
     child.wait().unwrap();
+}
+
+fn check_equipment_admission_evidence(pid: u32, state: &std::path::Path) {
+    use nioh3_runtime::mutation::{
+        equipment_add::EquipmentAddition, native_executor::AdmissionLock,
+        operations::LiveAddOperations,
+    };
+    let mut app = EquipmentAddition::for_owned_helper(pid, state).unwrap();
+    let input = json!({"item_id":0x1234,"level":1,"plus":0,"rarity":0,"seed":0});
+    let busy = "11111111-1111-4111-8111-111111111111";
+    let prepared = app.prepare(busy, &input).unwrap();
+    let digest = prepared["plan_digest"].as_str().unwrap();
+    let guard = AdmissionLock::acquire(&state.join("live-add/native-executor")).unwrap();
+    let refused = app.execute(busy, digest).unwrap();
+    drop(guard);
+    assert_eq!(refused["state"], "rejected_before_dispatch");
+    assert_eq!(
+        refused["error"],
+        "Another native executor is admitting an operation"
+    );
+    drop(app);
+
+    let mut restarted = EquipmentAddition::for_owned_helper(pid, state).unwrap();
+    for result in [
+        restarted.execute(busy, digest).unwrap(),
+        restarted.status(busy).unwrap(),
+        restarted.recover(busy).unwrap(),
+    ] {
+        assert_eq!(result["state"], "rejected_before_dispatch");
+    }
+    let operations = LiveAddOperations::new(&state.join("equipment-add/operations")).unwrap();
+    assert!(operations.unresolved_ids().unwrap().is_empty());
+
+    // A crash between claim and submission has no synchronous refusal witness.
+    // Seeing a missing receipt after restart must never clear that claim.
+    let interrupted = "22222222-2222-4222-8222-222222222222";
+    let next = restarted.prepare(interrupted, &input).unwrap();
+    let digest = next["plan_digest"].as_str().unwrap();
+    operations.claim(interrupted, digest).unwrap();
+    drop(restarted);
+    let mut reader = EquipmentAddition::for_owned_helper(pid, state).unwrap();
+    assert_eq!(reader.recover(interrupted).unwrap()["state"], "uncertain");
+    assert_eq!(
+        reader.execute(interrupted, digest).unwrap()["state"],
+        "uncertain"
+    );
+    assert_eq!(operations.unresolved_ids().unwrap(), [interrupted]);
+    assert!(reader
+        .prepare("33333333-3333-4333-8333-333333333333", &input)
+        .unwrap_err()
+        .message()
+        .contains("Recover the previous equipment addition"));
 }
 
 #[test]

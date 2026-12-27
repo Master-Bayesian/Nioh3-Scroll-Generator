@@ -1680,6 +1680,15 @@ fn _shim_offsets() -> [u64; 7] {
     ]
 }
 
+/// Local evidence about the current synchronous admission. A late observer
+/// cannot construct a refusal from an absent or unreadable receipt.
+#[cfg(windows)]
+#[derive(Debug)]
+pub(super) enum DispatchFailure {
+    NotSubmitted(RuntimeError),
+    CheckReceipt(RuntimeError),
+}
+
 #[cfg(windows)]
 pub(super) mod windows_transport {
     use super::*;
@@ -2587,88 +2596,76 @@ pub(super) mod windows_transport {
         )
     }
 
-    impl LiveAddTransport for NativeDebugTransport {
-        fn pid(&self) -> u32 {
-            self.pid
-        }
-
-        fn profile_id(&self) -> &'static str {
-            self.layout.profile_id
-        }
-
-        fn module_base(&mut self) -> Result<u64, RuntimeError> {
-            let mut session = self.open()?;
-            session.module_base()
-        }
-
-        fn creation_time(&mut self) -> Result<String, RuntimeError> {
-            let mut session = self.open()?;
-            session.creation_time()
-        }
-
-        fn read(&mut self, address: u64, size: usize) -> Result<Vec<u8>, RuntimeError> {
-            let mut session = self.open()?;
-            session.read(address, size)
-        }
-
-        fn ping(&mut self) -> Result<Value, RuntimeError> {
-            let unresolved_owner = self.unresolved_target_owner()?;
-            Ok(json!({
-                "pid": self.pid,
-                "profile_id": self.layout.profile_id,
-                "busy": self.retained.is_some()
-                    || self.retained_session.is_some()
-                    || unresolved_owner.is_some(),
-                // The authoritative operation the target is still owned by, when
-                // the durable record proves one. A caller refuses admission and
-                // names this exact operation instead of a generic busy fact.
-                "unresolved_operation_id": unresolved_owner,
-            }))
-        }
-
-        /// The exact attached executable, hashed from the image path the target
-        /// itself reports. Read-only file access: no target memory is read and
-        /// no debugger is opened, so a candidate binding can refuse before any
-        /// read or dispatch.
-        fn executable_sha256(&mut self) -> Result<Option<String>, RuntimeError> {
-            let executable = crate::platform::query_image_path(self.pid)?;
-            Ok(Some(sha256_hex(&read_bytes(Path::new(&executable))?)))
-        }
-
-        fn dispatch(&mut self, mode: DispatchMode, params: &Value) -> Result<Value, RuntimeError> {
+    impl NativeDebugTransport {
+        /// Only this synchronous call can attest to a refusal before submission.
+        /// A missing receipt on a later status or recovery request proves nothing.
+        pub(in crate::mutation) fn dispatch_with_evidence(
+            &mut self,
+            mode: DispatchMode,
+            params: &Value,
+        ) -> Result<Value, DispatchFailure> {
             let operation_id = params
                 .get("operation_id")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rejected("Native admission needs an operation identity"))?
+                .ok_or_else(|| {
+                    DispatchFailure::CheckReceipt(rejected(
+                        "Native admission needs an operation identity",
+                    ))
+                })?
                 .to_string();
-            if self.store.exists(&operation_id)
-                || self.retained.is_some()
-                || self.retained_session.is_some()
-            {
-                return Err(dispatch_error(
-                    "Operation already submitted or executor is occupied",
-                ));
+            let occupied = || dispatch_error("Operation already submitted or executor is occupied");
+            if self.store.exists(&operation_id) {
+                return Err(DispatchFailure::CheckReceipt(occupied()));
             }
-            let _admission = AdmissionLock::acquire(&self.store.directory)?;
-            if let Some(unresolved) = self.unresolved_target_owner()? {
-                return Err(dispatch_error(format!(
+            let refused = |error| {
+                // A duplicate, inaccessible receipt or historical classification
+                // must still go through the existing reconciliation path.
+                if matches!(self.store.path(&operation_id).try_exists(), Ok(false))
+                    && matches!(
+                        self.store.classification_path(&operation_id).try_exists(),
+                        Ok(false)
+                    )
+                {
+                    DispatchFailure::NotSubmitted(error)
+                } else {
+                    DispatchFailure::CheckReceipt(error)
+                }
+            };
+            if self.retained.is_some() || self.retained_session.is_some() {
+                return Err(refused(occupied()));
+            }
+            let _admission = AdmissionLock::acquire(&self.store.directory).map_err(refused)?;
+            if let Some(unresolved) = self.unresolved_target_owner().map_err(refused)? {
+                return Err(refused(dispatch_error(format!(
                     "Previous native operation {unresolved} is unresolved; recover it, never replay"
-                )));
+                ))));
             }
             if self.store.exists(&operation_id) {
-                return Err(dispatch_error(
-                    "Operation already submitted or executor is occupied",
-                ));
+                return Err(DispatchFailure::CheckReceipt(occupied()));
             }
-            let mut session = self.open()?;
-            let creation = session.creation_time()?;
+            let mut session = self.open().map_err(refused)?;
+            let creation = session.creation_time().map_err(refused)?;
             if params.get("process_creation_time").and_then(Value::as_str)
                 != Some(creation.as_str())
             {
-                return Err(dispatch_error(
+                return Err(refused(dispatch_error(
                     "PROCESS_INSTANCE_CHANGED: native admission refused",
-                ));
+                )));
             }
+            // From the first persistence attempt onward, require receipt evidence
+            // even if a subsequent read cannot find the file.
+            self.submit_admitted(mode, params, operation_id, session, creation)
+                .map_err(DispatchFailure::CheckReceipt)
+        }
+
+        fn submit_admitted(
+            &mut self,
+            mode: DispatchMode,
+            params: &Value,
+            operation_id: String,
+            mut session: WindowsDebugSession,
+            creation: String,
+        ) -> Result<Value, RuntimeError> {
             let mut receipt = json!({
                 "operation_id": operation_id,
                 "pid": self.pid,
@@ -2728,6 +2725,64 @@ pub(super) mod windows_transport {
                     Err(error)
                 }
             }
+        }
+    }
+
+    impl LiveAddTransport for NativeDebugTransport {
+        fn pid(&self) -> u32 {
+            self.pid
+        }
+
+        fn profile_id(&self) -> &'static str {
+            self.layout.profile_id
+        }
+
+        fn module_base(&mut self) -> Result<u64, RuntimeError> {
+            let mut session = self.open()?;
+            session.module_base()
+        }
+
+        fn creation_time(&mut self) -> Result<String, RuntimeError> {
+            let mut session = self.open()?;
+            session.creation_time()
+        }
+
+        fn read(&mut self, address: u64, size: usize) -> Result<Vec<u8>, RuntimeError> {
+            let mut session = self.open()?;
+            session.read(address, size)
+        }
+
+        fn ping(&mut self) -> Result<Value, RuntimeError> {
+            let unresolved_owner = self.unresolved_target_owner()?;
+            Ok(json!({
+                "pid": self.pid,
+                "profile_id": self.layout.profile_id,
+                "busy": self.retained.is_some()
+                    || self.retained_session.is_some()
+                    || unresolved_owner.is_some(),
+                // The authoritative operation the target is still owned by, when
+                // the durable record proves one. A caller refuses admission and
+                // names this exact operation instead of a generic busy fact.
+                "unresolved_operation_id": unresolved_owner,
+            }))
+        }
+
+        /// The exact attached executable, hashed from the image path the target
+        /// itself reports. Read-only file access: no target memory is read and
+        /// no debugger is opened, so a candidate binding can refuse before any
+        /// read or dispatch.
+        fn executable_sha256(&mut self) -> Result<Option<String>, RuntimeError> {
+            let executable = crate::platform::query_image_path(self.pid)?;
+            Ok(Some(sha256_hex(&read_bytes(Path::new(&executable))?)))
+        }
+
+        fn dispatch(&mut self, mode: DispatchMode, params: &Value) -> Result<Value, RuntimeError> {
+            self.dispatch_with_evidence(mode, params)
+                .map_err(|failure| match failure {
+                    DispatchFailure::NotSubmitted(error) | DispatchFailure::CheckReceipt(error) => {
+                        error
+                    }
+                })
         }
 
         fn status(&mut self, operation_id: &str) -> Result<Value, RuntimeError> {

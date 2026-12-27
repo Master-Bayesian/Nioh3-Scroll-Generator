@@ -319,6 +319,52 @@ fn support_log_persists_closed_metadata_only() {
 }
 
 #[test]
+fn equipment_failure_cause_survives_both_projections_without_exporting_details() {
+    let root = std::env::temp_dir().join(format!("nioh3-equipment-log-{}", uuid::Uuid::new_v4()));
+    for code in [
+        "EQUIPMENT_ADDITION_RESULT_EXPECTED",
+        "EQUIPMENT_BACKUP_SOURCE_REQUIRED",
+        "EQUIPMENT_INVENTORY_FULL",
+        "EQUIPMENT_ADD_PENDING",
+        "EQUIPMENT_ADD_NATIVE_PENDING",
+        "EQUIPMENT_ADD_BUSY",
+        "EQUIPMENT_ADD_BUILD",
+        "EQUIPMENT_ADD_PREVIEW_CHANGED",
+        "EQUIPMENT_ADD_SOURCE_CHANGED",
+        "EQUIPMENT_ADD_BACKUP_CHANGED",
+        "EQUIPMENT_ADD_CHECKPOINT",
+        "EQUIPMENT_ADD_INVENTORY_CHANGED",
+        "EQUIPMENT_ADD_SKILL_UNVERIFIED",
+        "EQUIPMENT_ADD_UNCERTAIN",
+        "EQUIPMENT_ADD_UNVERIFIED",
+        "EQUIPMENT_ADD_REJECTED",
+    ] {
+        let fields = json!({
+            "method":"runtime.equipment_add_execute", "state":"rejected_before_insertion",
+            "phase":"dispatch", "code":code, "operation_id":"PRIVATE_ID", "detail":"PRIVATE_INPUT",
+        });
+        crate::storage::log(
+            &root,
+            "client",
+            &format!("[automatic-failure] channel=operations:snapshot {fields}"),
+        );
+    }
+    let exported = crate::storage::support_log_tail(&root, 16_000);
+    assert_eq!(exported.lines().count(), 16);
+    assert!(exported.lines().all(|line| line.len() <= 299
+        && line.contains("method=runtime.equipment_add_execute")
+        && line.contains("phase=dispatch")
+        && line.contains("state=rejected_before_insertion")
+        && line.contains("code=EQUIPMENT_")
+        && !line.contains("PRIVATE")));
+    assert!(crate::storage::first_failure(&root)
+        .unwrap()
+        .contains("EQUIPMENT_ADDITION_RESULT_EXPECTED"));
+    assert!(crate::storage::safe_code("EQUIPMENT_UNLISTED_CANARY").is_none());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn client_channels_and_typed_outcomes_survive_pinning_and_export() {
     for (channel, code) in [
         ("core:start", "SEARCH_INVALID_REQUEST"),

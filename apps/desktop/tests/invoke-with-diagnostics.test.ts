@@ -75,6 +75,7 @@ test("nested business failures trigger capture even in a completed worker job", 
     { commit_status: "unknown", operation_id: "save-1", warning: "SAVE_COMMIT_UNCERTAIN" },
     { live_add: { state: "rejected_before_dispatch", operation_id: "live-1" } },
     { live_batch: { state: "partial", batch_id: "batch-1" } },
+    { equipment_add: { state: "rejected_before_insertion", operation_id: "private-equipment" } },
   ]) {
     const captured: string[] = [];
     const logged: string[] = [];
@@ -87,6 +88,76 @@ test("nested business failures trigger capture even in a completed worker job", 
     assert.equal(await invoke("operations:snapshot"), job);
     assert.equal(logged.filter(line => line.startsWith("[automatic-failure]")).length, 1);
     assert.ok(!captured.includes("review:copy-log"));
+    if ("equipment_add" in result) {
+      assert.match(logged.join(" "), /"phase":"observe".*EQUIPMENT_ADD_REJECTED/);
+      assert.doesNotMatch(logged.join(" "), /private-equipment|runtime\.equipment_add/);
+    }
+  }
+});
+
+test("equipment admission and terminal receipts retain only the action, phase and safe cause", async () => {
+  const privateText = "D:/PRIVATE_INPUT/76561198888888888/SAVEDATA.BIN";
+  for (const [state, error, expected] of [
+    ["uncertain", "Another native executor is admitting an operation", "EQUIPMENT_ADD_BUSY"],
+    ["rejected_before_insertion", null, "EQUIPMENT_ADD_REJECTED"],
+    ["rejected_before_dispatch", "Equipment preview changed inventory or allocated a serial", "EQUIPMENT_ADD_PREVIEW_CHANGED"],
+    ["dispatched_unverified", privateText, "EQUIPMENT_ADD_UNVERIFIED"],
+    ["uncertain", privateText, "EQUIPMENT_ADD_UNCERTAIN"],
+    ["verified", null, "EQUIPMENT_ADD_SKILL_UNVERIFIED"],
+    ["prepared", null, null],
+    ["cancelled", null, null],
+  ] as const) {
+    for (const polled of [true, false]) {
+      const lines: string[] = [];
+      const method = "runtime.equipment_add_execute";
+      const result = { equipment_add: {
+        state, error, operation_id: privateText, enhanced_skill_unverified: state === "verified",
+        get preview() { throw Error("diagnostics accessed the preview"); },
+      }};
+      const response = polled ? { job: { job_id: privateText, kind: method, state: "completed", result } } : result;
+      const invoke = createDiagnosticInvoker(async (channel, value) => {
+        if (channel === "review:log") return lines.push(String(value));
+        return response;
+      });
+      assert.equal(await invoke(polled ? "operations:snapshot" : "operations:execute", polled ? {} : { method }), response);
+      const captured = lines.filter(line => line.startsWith("[automatic-failure]"));
+      assert.equal(captured.length, expected ? 1 : 0);
+      if (expected) {
+        assert.ok(captured[0].includes(expected) && captured[0].includes(state));
+        assert.match(captured[0], /runtime\.equipment_add_execute.*dispatch/);
+        assert.ok(!lines.some(line => line.includes("[operation] accepted")));
+      }
+      lines.forEach(assertStoredLine);
+      assert.doesNotMatch(lines.join("\n"), /PRIVATE_INPUT|SAVEDATA|preview_record|operation_id|native executor/);
+    }
+  }
+});
+
+test("equipment guard errors in jobs and RPC failures never log paths or caller-controlled reasons", async () => {
+  for (const [detail, expected] of [
+    ["Recover the previous equipment addition before preparing another", "EQUIPMENT_ADD_PENDING"],
+    ["Source save changed after equipment preparation at PRIVATE_INPUT", "EQUIPMENT_ADD_SOURCE_CHANGED"],
+    ["Verified backup changed after equipment preparation at PRIVATE_INPUT", "EQUIPMENT_ADD_BACKUP_CHANGED"],
+    ["EQUIPMENT_ADD_PRIVATE_INPUT: PRIVATE_INPUT", "OPERATION_FAILED"],
+  ]) {
+    for (const direct of [false, true]) {
+      const method = "runtime.equipment_add_prepare";
+      const lines: string[] = [];
+      const fault = new Error("OPERATION_FAILED: " + detail);
+      const invoke = createDiagnosticInvoker(async (channel, value) => {
+        if (channel === "review:log") return lines.push(String(value));
+        if (direct) throw fault;
+        return { job_id: "hidden", kind: method, state: "failed", error: { code: "OPERATION_FAILED", message: detail } };
+      });
+      const call = invoke("operations:execute", { method });
+      if (direct) await assert.rejects(call, error => error === fault);
+      else await call;
+      const captured = lines.filter(line => line.startsWith("[automatic-failure]"));
+      assert.equal(captured.length, 1);
+      assert.ok(captured[0].includes(expected) && captured[0].includes('"phase":"prepare"'));
+      assert.doesNotMatch(lines.join("\n"), /PRIVATE_INPUT|previous equipment|hidden/);
+      lines.forEach(assertStoredLine);
+    }
   }
 });
 
