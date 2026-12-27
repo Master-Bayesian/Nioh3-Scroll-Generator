@@ -2,6 +2,7 @@ import { useLayoutEffect, useSyncExternalStore } from "react";
 import type { ReviewOwner } from "../desktop/src/save-session";
 import { localize, useUiLocale } from "./presentation";
 import { saveSession } from "./save-workspace";
+import { subscribeLoadouts, unsavedLoadouts } from "./loadout-drafts";
 
 // One mounted editor per owner. A new input invalidates consent given for an
 // older draft, even when both are dirty. Save plans still belong to SaveSession.
@@ -11,7 +12,8 @@ const notify = () => listeners.forEach(listener => listener());
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   const unsubscribe = saveSession?.subscribe(listener);
-  return () => { listeners.delete(listener); unsubscribe?.(); };
+  const unsubscribeLoadouts = subscribeLoadouts(listener);
+  return () => { listeners.delete(listener); unsubscribe?.(); unsubscribeLoadouts(); };
 };
 const allOwners: ReviewOwner[] = ["character", "loadout", "backups", "jade", "cart", "scroll"];
 export const equipmentOwners: ReviewOwner[] = ["character", "loadout"];
@@ -28,7 +30,7 @@ export function useReviewDraft(owner: ReviewOwner, dirty: boolean, revision: unk
   }, [owner, dirty, revision]);
 }
 
-const needsCloseReview = () => drafts.size > 0 || !!saveSession?.getReview() ||
+const needsCloseReview = () => !!unsavedLoadouts() || drafts.size > 0 || !!saveSession?.getReview() ||
   !!saveSession?.getSnapshot().preparing;
 
 /** Mirror a single bit for native Alt+F4. A receipt is never a draft. */
@@ -111,13 +113,16 @@ export function requestDeparture(scope: LeaveScope, proceed: () => void, report:
   };
   const review = active();
   const tokens = owners.map(owner => drafts.get(owner));
-  if (!review && !tokens.some(Boolean)) { proceed(); return; }
+  // Local drafts survive a page change. Only exiting loses their in-memory copy.
+  const localDraft = scope === "exit" ? unsavedLoadouts() : undefined;
+  if (!review && !localDraft && !tokens.some(Boolean)) { proceed(); return; }
   deciding = true;
   void (async () => {
     try {
       if (!await ask(scope === "exit" ? "exit" : "page")) return;
       const current = active();
-      if (current?.owner !== review?.owner || current?.planId !== review?.planId ||
+      if ((scope === "exit" && unsavedLoadouts() !== localDraft) ||
+          current?.owner !== review?.owner || current?.planId !== review?.planId ||
           current?.snapshotId !== review?.snapshotId ||
           owners.some((owner,i) => drafts.get(owner) !== tokens[i])) {
         report(localize("修改内容已变化，请重新核对。"));

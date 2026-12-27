@@ -13823,6 +13823,42 @@
     "无法保存添加记录，本次没有执行添加。请检查本地存储后重试。": [
       "The addition was stopped before dispatch because its record could not be saved. Check local storage and try again.",
       "記録を保存できなかったため、追加は実行していません。ローカルストレージを確認してから再度お試しください。"
+    ],
+    "其他窗口已更改本地配装。为避免覆盖，请先导出你的草稿。": [
+      "The saved loadouts changed in another window. Export your drafts first to avoid overwriting them.",
+      "別のウィンドウで装備構成が変更されました。上書きを避けるため、先に下書きをエクスポートしてください。"
+    ],
+    "无法核实本地保存结果。请重试。": [
+      "Could not confirm that your changes were saved locally. Try again.",
+      "ローカル保存を確認できませんでした。再試行してください。"
+    ],
+    "本地存储空间不足，请清理空间后重试。": [
+      "Local storage is full. Free some space and try again.",
+      "ローカルストレージが不足しています。空き容量を確保して再試行してください。"
+    ],
+    "部分本地配装无法读取，原始记录已保留。": [
+      "Some saved loadouts could not be read. The original data has been kept.",
+      "一部の装備構成を読み込めませんでした。元のデータは保持されています。"
+    ],
+    "当前无法访问配装缓存，请检查存储权限后重试。": [
+      "Cannot access the local loadout cache. Check storage permissions and try again.",
+      "ローカルの装備構成キャッシュにアクセスできません。保存権限を確認して再試行してください。"
+    ],
+    "修改尚未保存，退出会丢失。": [
+      "Changes are unsaved and will be lost on exit.",
+      "変更が未保存です。終了すると失われます。"
+    ],
+    "重试保存": [
+      "Retry save",
+      "保存を再試行"
+    ],
+    "尚未保存": [
+      "Unsaved",
+      "未保存"
+    ],
+    "草稿只保留在当前窗口。你仍可导入、编辑或导出配装。": [
+      "This draft is only in this window. You can still import, edit or export a loadout.",
+      "下書きはこのウィンドウ内でのみ保持されています。引き続き装備構成の読み込み、編集、エクスポートが可能です。"
     ]
   },
   "game": {

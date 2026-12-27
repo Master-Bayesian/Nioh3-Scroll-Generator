@@ -1,0 +1,9 @@
+[
+  {"name":"retain-previous-detail","overrides":{"TieSelection":false},"expected":"Invariant ExportMatchesSelection is violated"},
+  {"name":"take-late-reply","overrides":{"BindGeneration":false},"expected":"Invariant IgnoreStaleReply is violated"},
+  {"name":"claim-saved-on-denial","overrides":{"CheckReadback":false},"expected":"Invariant ConfirmedPersistence is violated"},
+  {"name":"lose-draft-on-page-exit","overrides":{"KeepInWindow":false},"expected":"Invariant PreserveUnsaved is violated"},
+  {"name":"replace-foreign-list","overrides":{"RespectOwner":false},"expected":"Invariant NoLostUpdate is violated"},
+  {"name":"discard-on-exit","overrides":{"ConfirmExit":false},"expected":"Invariant GuardUnsavedExit is violated"},
+  {"name":"treat-denied-as-empty","overrides":{"PreserveRows":false},"expected":"Invariant PriorRowsSurvive is violated"}
+]

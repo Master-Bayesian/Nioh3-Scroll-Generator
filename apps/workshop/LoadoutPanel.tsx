@@ -8,18 +8,27 @@ import { itemCatalog, nameLabel } from "./equipment-facets";
 import {
   bonusSets, copyShareFrame, collectSets, combineRaw, effectKey, reducesRequirement, rewardGroups, setMarker,
   importPermissions, shareErrors, audits, bindings, byteLimit, coreLabel, coverageText, parseLoadoutPackage, portableText,
-  readCachedDrafts, slotLabels, suggestedExportName, type CachedDraft,
+  slotLabels, suggestedExportName, type CachedDraft,
 } from "./loadout-model";
 import {
   decodeShareCode, encodeLoadoutShareCode, encodeSingleItemShareCode, ShareCodeError, singleItemToLoadoutPackage,
 } from "../desktop/src/loadout-share-code";
 import { LoadoutReview } from "./LoadoutReview";
+import { openLoadouts, subscribeLoadouts, needsDraftSave, type DraftState } from "./loadout-drafts";
 import guardians from "./loadout-guardians.json";
 import soulCoreOnmyo from "./soul-core-onmyo.json";
 import "./loadout.css";
 
 type Props = { mode: "live" | "save"; save: SaveSessionState | null; effects: Map<number, string> };
-type Source = { index: LoadoutIndex; active: LoadoutDetail; current: LoadoutDetail };
+type Source = { index: LoadoutIndex; active: LoadoutDetail; preset: LoadoutDetail | null };
+type SourceKey = "active" | `preset:${number}` | `draft:${string}`;
+
+function selectedDetail(source: Source | null, key: SourceKey) {
+  if (!source) return null;
+  if (key === "active") return source.active;
+  const detail = source.preset;
+  return detail?.selection.kind === "preset" && key === `preset:${detail.selection.index}` ? detail : null;
+}
 type Import = {
   allowPrepare: boolean;
   allowPreparePreset: boolean;
@@ -60,7 +69,6 @@ const EQUIP_GRID_SLOTS: (number | null)[] = [
   10, null,   // Scroll
 ];
 
-const DRAFTS_STORAGE_KEY = "nioh3-workshop-cached-loadouts-v1";
 const PINNED_STORAGE_KEY = "nioh3-workshop-pinned-effects-v1";
 const COMMON_STORAGE_KEY = "nioh3-workshop-common-effects-v1";
 
@@ -94,6 +102,8 @@ async function readDetail(index: LoadoutIndex, selection: Selection, save_id?: s
   const detail = result.loadout_detail;
   if (detail.selection.kind !== selection.kind || (selection.kind === "preset" &&
       detail.selection.kind === "preset" && detail.selection.index !== selection.index)) throw Error("LOADOUT_STALE");
+  if (detail.package.origin !== (selection.kind === "active" ? "active" : "shrine") ||
+      detail.package.character.level !== detail.summary.character.level) throw Error("LOADOUT_STALE");
   return detail;
 }
 
@@ -202,6 +212,16 @@ function aggregateStyleEffects(
   );
 }
 
+function draftIssue(state: Extract<DraftState, {phase: "failed"}>) {
+  switch (state.issue) {
+    case "changed": return "其他窗口已更改本地配装。为避免覆盖，请先导出你的草稿。";
+    case "unconfirmed": return "无法核实本地保存结果。请重试。";
+    case "quota": return "本地存储空间不足，请清理空间后重试。";
+    case "damaged": return "部分本地配装无法读取，原始记录已保留。";
+    case "unavailable": return "当前无法访问配装缓存，请检查存储权限后重试。";
+  }
+}
+
 export function LoadoutPanel({ mode, save, effects }: Props) {
   const locale = useUiLocale();
   const [source, setSource] = useState<Source | null>(null);
@@ -213,14 +233,19 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
   const [review, setReview] = useState<Import | null>(null);
 
   // Selected source ("active" | "preset:<idx>" | "draft:<id>") and active style (0=Samurai, 1=Ninja).
-  const [selectedKey, setSelectedKey] = useState<string>("active");
+  const [selectedKey, setSelectedKey] = useState<SourceKey>("active");
   const selectedKeyRef = useRef(selectedKey);
   selectedKeyRef.current = selectedKey;
   const [styleIdx, setStyleIdx] = useState<StyleIdx>(0);
 
-  // Locally cached draft loadouts.
-  const [drafts, setDrafts] = useState(() => readCachedDrafts(loadJsonStorage<unknown>(DRAFTS_STORAGE_KEY, [])));
-  const persistedDrafts = useRef(drafts);
+  // Failed local saves belong to this window, independent of the current game or save.
+  const [shelf] = useState(openLoadouts);
+  const cache = React.useSyncExternalStore(subscribeLoadouts, shelf.snapshot);
+  const { drafts } = cache;
+  const setDrafts = shelf.edit;
+  const unsaved = needsDraftSave(cache);
+  const incoming = useRef(0);
+  React.useLayoutEffect(() => () => { ++incoming.current; }, [mode, save?.inventory, selectedKey]);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
 
@@ -253,13 +278,8 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
 
   const effectsDlgOpen = panelModal.kind === "effects" && !modalOpen;
   const importDlgOpen = panelModal.kind === "import" && !modalOpen;
+  React.useLayoutEffect(() => () => { ++incoming.current; }, [importDlgOpen]);
 
-  useEffect(() => {
-    // Opening the panel must not overwrite a malformed cache with a partial list.
-    if (persistedDrafts.current === drafts) return;
-    saveJsonStorage(DRAFTS_STORAGE_KEY, drafts);
-    persistedDrafts.current = drafts;
-  }, [drafts]);
   useEffect(() => { saveJsonStorage(PINNED_STORAGE_KEY, pinnedByKey); }, [pinnedByKey]);
   useEffect(() => { saveJsonStorage(COMMON_STORAGE_KEY, commonEffects); }, [commonEffects]);
 
@@ -288,6 +308,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
     setProblem("");
     setExportNotice(null);
     if (!selectedKeyRef.current.startsWith("draft:")) setSelectedKey("active");
+    setAttrEdits(old => Object.fromEntries(Object.entries(old).filter(([key]) => key.startsWith("draft:"))));
     if ((!live && !target) || blocked) {
       settled = true;
       return;
@@ -303,7 +324,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
         throw Error("LOADOUT_STALE");
       if (!index.capabilities.includes("inspect")) throw Error("LOADOUT_UNSUPPORTED");
       const active = await readDetail(index, { kind: "active" }, target?.save_id);
-      if (generation.current === id) setSource({ index, active, current: active });
+      if (generation.current === id) setSource({ index, active, preset: null });
     };
     setReading(true);
     void read().catch(e => { if (generation.current === id) setProblem(loadoutError(e)); })
@@ -330,22 +351,34 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
     }
   }, [review, reading, synced, blocked, problem, source, save?.plan]);
 
-  async function selectSourceItem(key: string) {
-    setRenamingId(null);
-    if (key.startsWith("draft:")) {
-      setSelectedKey(key);
-      return;
+  function choose(key: SourceKey) {
+    // A draft can be selected while the initial source is loading. Invalidate
+    // only an outstanding preset read and keep that initial load intact.
+    if (source && synced && reading) {
+      ++generation.current;
+      setReading(false);
     }
-    if (!source || reading) return;
-    const id = ++generation.current;
+    ++incoming.current;
+    selectedKeyRef.current = key;
     setSelectedKey(key);
-    setReading(true);
+    setRenamingId(null);
     setProblem("");
+    setImportErr("");
+  }
+
+  async function selectSourceItem(key: SourceKey) {
+    if (key.startsWith("draft:")) { choose(key); return; }
+    if (!source || !synced) return;
+    if (key === "active") { choose(key); return; }
+    if (reading) return;
+    choose(key);
+    const id = ++generation.current;
+    setSource({ ...source, preset: null });
+    setReading(true);
     try {
-      const current = key === "active"
-        ? source.active
-        : await readDetail(source.index, { kind: "preset", index: Number(key.slice("preset:".length)) }, target?.save_id);
-      if (id === generation.current) setSource({ ...source, current });
+      const preset = await readDetail(source.index,
+        { kind: "preset", index: Number(key.slice("preset:".length)) }, target?.save_id);
+      if (id === generation.current && key === selectedKeyRef.current) setSource({ ...source, preset });
     } catch (error) {
       if (id === generation.current) { setProblem(loadoutError(error)); setSource(null); }
     } finally {
@@ -353,23 +386,34 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
     }
   }
 
+  function nextId() {
+    let value = Date.now();
+    while (drafts.some(draft => draft.id === `d-${value}`)) ++value;
+    return `d-${value}`;
+  }
+
   function createNewDraft() {
     const nextIdx = drafts.length + 1;
     const draft: CachedDraft = {
-      id: `d-${Date.now()}`,
+      id: nextId(),
       name: localizeFormat("新建配装 {n}", { n: nextIdx }),
       updatedAt: Date.now(),
       rawJson: null,
       pkg: null,
     };
     setDrafts(prev => [draft, ...prev]);
-    setSelectedKey(`draft:${draft.id}`);
+    choose(`draft:${draft.id}`);
     setRenamingId(null);
   }
 
   function deleteDraft(draftId: string) {
     setDrafts(prev => prev.filter(d => d.id !== draftId));
-    if (selectedKey === `draft:${draftId}`) setSelectedKey("active");
+    if (selectedKey === `draft:${draftId}`) choose("active");
+    setAttrEdits(old => {
+      const next = { ...old };
+      delete next[`draft:${draftId}`];
+      return next;
+    });
   }
 
   function commitRename(draftId: string) {
@@ -380,9 +424,11 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
     setRenamingId(null);
   }
 
-  async function importRawIntoDraft(rawText: string, fileName?: string) {
+  async function importRawIntoDraft(rawText: string, fileName?: string, request = ++incoming.current) {
+    if (request !== incoming.current) return;
     if (!rawText.trimStart().startsWith("{") || /N3[LI]\d+(?:-START)?:|:N3[LI]\d+-END/.test(rawText)) {
       const decoded = await decodeShareCode(rawText);
+      if (request !== incoming.current) return;
       if (decoded.kind === "item") {
         if (!canReview) throw Error("LOADOUT_UNSUPPORTED");
         const item = singleItemToLoadoutPackage(decoded);
@@ -406,14 +452,14 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
       });
     } else {
       const draft: CachedDraft = {
-        id: `d-${Date.now()}`,
+        id: nextId(),
         name: cleanName || localizeFormat("导入配装 {n}", { n: drafts.length + 1 }),
         updatedAt: Date.now(),
         rawJson: rawText,
         pkg,
       };
       setDrafts(prev => [draft, ...prev]);
-      setSelectedKey(`draft:${draft.id}`);
+      choose(`draft:${draft.id}`);
     }
     setPanelModal({ kind: "none" });
     setImportErr("");
@@ -421,11 +467,13 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
 
   async function handleDraftFileChosen(chosen: File | undefined) {
     if (!chosen) return;
+    const request = ++incoming.current;
     try {
       if (chosen.size > byteLimit) throw Error("LOADOUT_PACKAGE");
       const text = new TextDecoder("utf-8", { fatal: true }).decode(await chosen.arrayBuffer());
-      await importRawIntoDraft(text, chosen.name);
+      await importRawIntoDraft(text, chosen.name, request);
     } catch (error) {
+      if (request !== incoming.current) return;
       setImportErr(error instanceof ShareCodeError ? localize(shareErrors[error.code]) : loadoutError(error));
     }
   }
@@ -433,7 +481,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
   const currentDraft = selectedKey.startsWith("draft:")
     ? drafts.find(d => `draft:${d.id}` === selectedKey) ?? null
     : null;
-  const activeDetail = !currentDraft ? source?.current ?? null : null;
+  const activeDetail = selectedDetail(synced ? source : null, selectedKey);
   const activePkg: LoadoutV1 | null = currentDraft ? currentDraft.pkg : activeDetail?.package ?? null;
 
   const baseStats: WorkingStats = useMemo(() => {
@@ -525,7 +573,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
     setPanelModal({ kind: "import" });
   }
 
-  const canReview = !live && !!target && !save?.plan && !blocked && !!source?.index.capabilities.includes("review");
+  const canReview = synced && !live && !!target && !save?.plan && !blocked && !!source?.index.capabilities.includes("review");
   const canSupplementDraft = canReview && !!currentDraft?.rawJson && !!source && !!save?.selected;
 
   function openReviewForFile(chosen: File, singleItemImport = false) {
@@ -786,6 +834,12 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
       {live && <small className="lo-live-note">实时模式仅供查看和导出。请切换到存档模式并选择存档后再添加物品或写入预设。</small>}
       {reading && <p role="status">正在读取配装…</p>}
       {problem && <p role="alert">{problem}</p>}
+      {cache.phase === "failed" && <div className="lo-cache-notice" role={unsaved ? "alert" : "status"} data-cache-issue={cache.issue}>
+        <span>{unsaved && <strong>修改尚未保存，退出会丢失。</strong>}{" "}{localize(draftIssue(cache))}</span>
+        <button type="button" data-action="retry-draft-save" onClick={shelf.retry}>
+          {unsaved ? "重试保存" : "重新读取"}
+        </button>
+      </div>}
 
       <div className="lo-workspace">
         {/* Left column: New draft + active gear + local cached drafts + Shrine Battle Preparation presets */}
@@ -800,7 +854,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
               type="button"
               data-loadout-source="active"
               className={`lo-nav-item ${selectedKey === "active" ? "selected" : ""}`}
-              disabled={!source || reading}
+              disabled={!source || !synced}
               onClick={() => void selectSourceItem("active")}
             >
               <span className="lo-nav-title">{localizeFormat("当前穿戴{suffix}", { suffix: "" })}</span>
@@ -824,11 +878,12 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
                 <div
                   key={d.id}
                   data-loadout-source={`draft:${d.id}`}
+                  data-draft-unsaved={!shelf.saved(d)}
                   className={`lo-nav-item ${selectedKey === `draft:${d.id}` ? "selected" : ""}`}
                   role="button"
                   tabIndex={0}
                   onClick={() => void selectSourceItem(`draft:${d.id}`)}
-                  onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); void selectSourceItem(`draft:${d.id}`); } }}
+                  onKeyDown={e => { if (e.currentTarget === e.target && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); void selectSourceItem(`draft:${d.id}`); } }}
                 >
                   <div className="lo-nav-row">
                     {React.createElement("span", { className: "lo-nav-title", title: d.name }, d.name)}
@@ -839,7 +894,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
                         title="重命名"
                         onClick={e => {
                           e.stopPropagation();
-                          setSelectedKey(`draft:${d.id}`);
+                          choose(`draft:${d.id}`);
                           setRenamingId(d.id);
                           setRenameText(d.name);
                         }}
@@ -854,7 +909,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
                   </div>
                   <div className="lo-nav-meta">
                     <span>{d.pkg ? `Lv.${d.pkg.character.level}` : localize("空白草稿")}</span>
-                    <span>本地缓存</span>
+                    <span>{shelf.saved(d) ? "本地缓存" : "尚未保存"}</span>
                   </div>
                 </div>
               ))
@@ -1002,7 +1057,9 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
             >
               <div className="lo-empty-import">
                 {React.createElement("h3", null, localizeFormat("空白配装草稿 · {name}", { name: currentDraft.name }))}
-                <p>已保存在工具本地缓存中，不受游戏神社 20 个战斗准备槽位限制。你可以选择或拖入配装 JSON 文件，或直接粘贴 JSON 内容导入。</p>
+                {!shelf.saved(currentDraft)
+                  ? <p>草稿只保留在当前窗口。你仍可导入、编辑或导出配装。</p>
+                  : <p>已保存在工具本地缓存中，不受游戏神社 20 个战斗准备槽位限制。你可以选择或拖入配装 JSON 文件，或直接粘贴 JSON 内容导入。</p>}
                 <div className="lo-empty-actions">
                   <button type="button" className="primary" onClick={() => draftFileInput.current?.click()}>
                     选择 JSON 文件导入

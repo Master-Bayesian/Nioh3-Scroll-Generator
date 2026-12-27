@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { decodeShareCode, encodeLoadoutShareCode, encodeSingleItemShareCode } from "../src/loadout-share-code";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { draftStorageKey, LoadoutDrafts, needsDraftSave } from "../../workshop/loadout-drafts";
 import type {
   LoadoutDetail, LoadoutEquipBlocker, LoadoutEquipPreview, LoadoutExclusion,
   LoadoutPresetBlocker, LoadoutPresetPreview, LoadoutReview, LocalId,
@@ -186,6 +187,75 @@ function emptyLoadout() {
     configuration: { bindings: [], controls: [], skills: [], prestige: [], allocations: [], benefits: [] },
   };
 }
+
+test("draft persistence checks readback, preserves the original text and retries against the same baseline", () => {
+  const blank = { id: "previous", name: "Earlier", updatedAt: 1, pkg: null, rawJson: null };
+  const rawJson = "  " + JSON.stringify(emptyLoadout()) + "\n";
+  const next = { id: "next", name: "Local", updatedAt: 2, rawJson, pkg: parseLoadoutPackage(rawJson) };
+  const key = draftStorageKey;
+  for (const issue of ["denied", "quota", "silent", "verify"] as const) {
+    const values = new Map([[key, JSON.stringify([blank])]]);
+    let failing = true;
+    let writes = 0;
+    const store = {
+      getItem(k: string) {
+        if (failing && (issue === "denied" || (issue === "verify" && writes))) throw Error("denied");
+        return values.get(k) ?? null;
+      },
+      setItem(k: string, v: string) {
+        writes++;
+        if (failing && issue === "quota") throw new DOMException("quota", "QuotaExceededError");
+        if (failing && issue === "silent") return;
+        values.set(k, v);
+      },
+    };
+    const cache = new LoadoutDrafts(() => store);
+    assert.equal(writes, 0);
+    assert.equal(needsDraftSave(cache.snapshot()), false);
+    cache.edit(rows => [next, ...rows]);
+    assert.equal(cache.snapshot().phase, "failed");
+    assert.equal(needsDraftSave(cache.snapshot()), true);
+    assert.equal(cache.snapshot().drafts[0]?.rawJson, rawJson);
+    if (issue !== "verify") assert.equal(values.get(key), JSON.stringify([blank]));
+    failing = false;
+    cache.retry();
+    assert.equal(cache.snapshot().phase, "saved");
+    assert.equal(needsDraftSave(cache.snapshot()), false);
+    const reopened = new LoadoutDrafts(() => store);
+    assert.deepEqual(reopened.snapshot().drafts, [next, blank]);
+    const persisted = JSON.parse(values.get(key)!);
+    assert.equal("pkg" in persisted[0], false);
+    assert.equal(persisted[0].rawJson, rawJson);
+    assert.equal(persisted[1].pkg, null);
+    if (issue === "verify") assert.equal(writes, 1);
+  }
+});
+
+test("opening damaged drafts is passive and neither recovery nor edits overwrite a newer writer", () => {
+  const blank = { id: "ok", name: "Known", updatedAt: 1, rawJson: null, pkg: null };
+  const fresh = { ...blank, id: "fresh" };
+  const key = draftStorageKey;
+  const archive = key + "-unreadable";
+  for (const original of ["{bad", "null", JSON.stringify([null, blank, { id: "invalid" }])]) {
+    const values = new Map([[key, original]]);
+    const store = { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => { values.set(k, v); } };
+    const cache = new LoadoutDrafts(() => store);
+    assert.equal(cache.snapshot().phase, "failed");
+    assert.equal(needsDraftSave(cache.snapshot()), false);
+    assert.deepEqual([...values], [[key, original]]);
+    const readable = cache.snapshot().drafts;
+    cache.edit(rows => [fresh, ...rows]);
+    assert.equal(values.get(archive), original);
+    assert.equal(cache.snapshot().phase, "saved");
+    assert.deepEqual(new LoadoutDrafts(() => store).snapshot().drafts, [fresh, ...readable]);
+    const other = JSON.stringify([{...blank, name:"Other window"}]);
+    values.set(key, other);
+    cache.edit(rows => rows.filter(d => d.id !== "fresh"));
+    cache.retry();
+    assert.equal(values.get(key), other);
+    assert.deepEqual(cache.snapshot(), {phase:"failed", issue:"changed", changed:true, drafts:readable});
+  }
+});
 
 test("draft hydration isolates malformed entries and derives the displayed package from the original standalone text", () => {
   const pkg = emptyLoadout();

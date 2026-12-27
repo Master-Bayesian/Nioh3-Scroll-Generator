@@ -50,6 +50,7 @@ html .character-page:has(.lo-panel) .character-toolbar button {
 }
 
 /* ================= Wave 3D export notice ================= */
+.lo-cache-notice,
 .lo-export-notice {
   display: flex;
   align-items: center;
@@ -63,6 +64,10 @@ html .character-page:has(.lo-panel) .character-toolbar button {
   background: var(--a-fill);
   color: var(--a-text);
   min-inline-size: 0;
+}
+.lo-cache-notice > span {
+  flex: 1 1 18rem;
+  overflow-wrap: anywhere;
 }
 .lo-export-summary {
   display: block;
