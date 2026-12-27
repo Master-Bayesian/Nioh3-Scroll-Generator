@@ -326,7 +326,37 @@ fn support_log_persists_closed_metadata_only() {
 }
 
 #[test]
+fn first_failures_are_bounded_per_session_and_distinct_per_root() {
+    let fixture = std::env::temp_dir().join(format!("nioh3-logs-{}", uuid::Uuid::new_v4()));
+    let session = crate::storage::SessionLog::default();
+    let other = crate::storage::SessionLog::default();
+    let held = fixture.join("0");
+    session.log(&held, "worker-error", "code=WORKER_PIPE_CLOSED");
+    for i in 0..5 {
+        other.log(
+            &fixture.join(i.to_string()),
+            "worker-error",
+            "code=PC30001_INVALID_DATA",
+        );
+    }
+    assert!(other.first_failure(&held).is_none());
+    for i in 1..5 {
+        assert!(other
+            .first_failure(&fixture.join(i.to_string()))
+            .unwrap()
+            .ends_with("code=PC30001_INVALID_DATA"));
+    }
+    session.log(&held, "worker-error", "code=PC30001_INVALID_DATA");
+    assert!(session
+        .first_failure(&held)
+        .unwrap()
+        .ends_with("code=WORKER_PIPE_CLOSED"));
+    std::fs::remove_dir_all(fixture).unwrap();
+}
+
+#[test]
 fn equipment_failure_cause_survives_both_projections_without_exporting_details() {
+    let session = crate::storage::SessionLog::default();
     let root = std::env::temp_dir().join(format!("nioh3-equipment-log-{}", uuid::Uuid::new_v4()));
     for code in [
         "EQUIPMENT_ADDITION_RESULT_EXPECTED",
@@ -350,7 +380,7 @@ fn equipment_failure_cause_survives_both_projections_without_exporting_details()
             "method":"runtime.equipment_add_execute", "state":"rejected_before_insertion",
             "phase":"dispatch", "code":code, "operation_id":"PRIVATE_ID", "detail":"PRIVATE_INPUT",
         });
-        crate::storage::log(
+        session.log(
             &root,
             "client",
             &format!("[automatic-failure] channel=operations:snapshot {fields}"),
@@ -364,7 +394,8 @@ fn equipment_failure_cause_survives_both_projections_without_exporting_details()
         && line.contains("state=rejected_before_insertion")
         && line.contains("code=EQUIPMENT_")
         && !line.contains("PRIVATE")));
-    assert!(crate::storage::first_failure(&root)
+    assert!(session
+        .first_failure(&root)
         .unwrap()
         .contains("EQUIPMENT_ADDITION_RESULT_EXPECTED"));
     assert!(crate::storage::safe_code("EQUIPMENT_UNLISTED_CANARY").is_none());
@@ -373,6 +404,7 @@ fn equipment_failure_cause_survives_both_projections_without_exporting_details()
 
 #[test]
 fn client_channels_and_typed_outcomes_survive_pinning_and_export() {
+    let session = crate::storage::SessionLog::default();
     for (channel, code) in [
         ("core:start", "SEARCH_INVALID_REQUEST"),
         ("operations:live-add", "INVALID_REQUEST"),
@@ -381,12 +413,12 @@ fn client_channels_and_typed_outcomes_survive_pinning_and_export() {
     ] {
         let data = std::env::temp_dir().join(format!("nioh3-channel-{}", uuid::Uuid::new_v4()));
         let fields = json!({"code":code,"saved":"true","revealed":1});
-        crate::storage::log(
+        session.log(
             &data,
             "client",
             &format!("[automatic-failure] channel={channel} {fields}"),
         );
-        let pinned = crate::storage::first_failure(&data).unwrap();
+        let pinned = session.first_failure(&data).unwrap();
         assert_eq!(
             pinned.contains(&format!("channel={channel}")),
             channel != "unknown:CANARY"
@@ -397,7 +429,7 @@ fn client_channels_and_typed_outcomes_survive_pinning_and_export() {
             json!({"channel":"review:export-loadout","saved":true}),
             json!({"channel":"review:reveal-exported-loadout","revealed":false}),
         ] {
-            crate::storage::log(&data, "client", &format!("[loadout] {fields}"));
+            session.log(&data, "client", &format!("[loadout] {fields}"));
         }
         let text = std::fs::read_to_string(data.join("logs/desktop.log")).unwrap();
         assert_eq!(text.lines().next(), Some(pinned.as_str()));
@@ -525,8 +557,9 @@ fn single_oversized_payload_cannot_exceed_the_segment_limit() {
 
 #[test]
 fn first_actionable_error_is_pinned_across_rotation_and_cleanup_errors() {
+    let session = crate::storage::SessionLog::default();
     let data = std::env::temp_dir().join(format!("nioh3-first-{}", uuid::Uuid::new_v4()));
-    crate::storage::log(
+    session.log(
         &data,
         "worker-error",
         "code=PC30001_INVALID_DATA origin=runtime phase=archive_member member=31 C:/Users/CANARY",
@@ -538,8 +571,8 @@ fn first_actionable_error_is_pinned_across_rotation_and_cleanup_errors() {
         .unwrap()
         .set_len(4 * 1024 * 1024)
         .unwrap();
-    crate::storage::log(&data, "worker-error", "code=WORKER_PIPE_CLOSED");
-    let pinned = crate::storage::first_failure(&data).unwrap();
+    session.log(&data, "worker-error", "code=WORKER_PIPE_CLOSED");
+    let pinned = session.first_failure(&data).unwrap();
     assert!(
         pinned.ends_with("code=PC30001_INVALID_DATA origin=runtime phase=archive_member member=31")
     );

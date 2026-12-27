@@ -11,7 +11,15 @@ const LOG_ARCHIVE_COUNT: usize = 4;
 static LOG_LOCK: Mutex<()> = Mutex::new(());
 // One bounded capsule for the first actionable failure of this app session.
 // Persistent operation/native receipts remain the restart recovery authority.
-static FIRST_FAILURE: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+static SESSION_LOG: SessionLog = SessionLog {
+    first: Mutex::new(Vec::new()),
+};
+
+// Independent app sessions must not evict each other when exercised in one process.
+#[derive(Default)]
+pub(super) struct SessionLog {
+    first: Mutex<Vec<(PathBuf, String)>>,
+}
 
 pub fn write_json(path: &Path, value: &Value) -> Result<(), String> {
     let temporary = path.with_extension("json.tmp");
@@ -708,46 +716,56 @@ fn reproject(line: &str) -> Option<String> {
 }
 
 pub fn log(root: &Path, category: &str, message: &str) {
-    let timestamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let Some(line) = project(&timestamp, category, message) else {
-        return;
-    };
-    let Ok(_guard) = LOG_LOCK.lock() else { return };
-    let directory = root.join("logs");
-    if std::fs::create_dir_all(&directory).is_err() {
-        return;
-    }
-    if category == "worker-error"
-        || category == "visual-addon" && line.contains("status=failed")
-        || message.starts_with("[automatic-failure]")
-        || category.ends_with("-stderr")
-            && [
-                "[native-failure]",
-                "[native-receipt-write-error]",
-                "[protected-failure]",
-            ]
-            .iter()
-            .any(|tag| line.contains(*tag))
-    {
-        if let Ok(mut failure) = FIRST_FAILURE.lock() {
-            if !failure.iter().any(|(owner, _)| owner == root) {
-                if failure.len() == 4 {
-                    failure.remove(0);
-                }
-                failure.push((root.to_owned(), line.clone()));
-            }
-        }
-    }
-    let _ = append_line(&directory, &format!("{line}\n"));
+    SESSION_LOG.log(root, category, message);
 }
 
 pub fn first_failure(root: &Path) -> Option<String> {
-    FIRST_FAILURE.lock().ok().and_then(|value| {
-        value
-            .iter()
-            .find(|(owner, _)| owner == root)
-            .and_then(|(_, text)| reproject(text))
-    })
+    SESSION_LOG.first_failure(root)
+}
+
+impl SessionLog {
+    pub(super) fn log(&self, root: &Path, category: &str, message: &str) {
+        let timestamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let Some(line) = project(&timestamp, category, message) else {
+            return;
+        };
+        let Ok(_guard) = LOG_LOCK.lock() else { return };
+        let directory = root.join("logs");
+        if std::fs::create_dir_all(&directory).is_err() {
+            return;
+        }
+        if category == "worker-error"
+            || category == "visual-addon" && line.contains("status=failed")
+            || message.starts_with("[automatic-failure]")
+            || category.ends_with("-stderr")
+                && [
+                    "[native-failure]",
+                    "[native-receipt-write-error]",
+                    "[protected-failure]",
+                ]
+                .iter()
+                .any(|tag| line.contains(*tag))
+        {
+            if let Ok(mut failure) = self.first.lock() {
+                if !failure.iter().any(|(owner, _)| owner == root) {
+                    if failure.len() == 4 {
+                        failure.remove(0);
+                    }
+                    failure.push((root.to_owned(), line.clone()));
+                }
+            }
+        }
+        let _ = append_line(&directory, &format!("{line}\n"));
+    }
+
+    pub(super) fn first_failure(&self, root: &Path) -> Option<String> {
+        self.first.lock().ok().and_then(|value| {
+            value
+                .iter()
+                .find(|(owner, _)| owner == root)
+                .and_then(|(_, text)| reproject(text))
+        })
+    }
 }
 
 pub fn support_log_tail(root: &Path, maximum_bytes: usize) -> String {
