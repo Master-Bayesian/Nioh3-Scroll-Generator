@@ -19,6 +19,14 @@ WebView2 Runtime, normally already present on Windows.
 [Download the latest release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [Read the current release notes](packaging/release-notes.md)
 
+## 0.8.31 highlights
+
+[Release details](docs/product/releases/v0.8.31.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.31/Nioh3Studio-0.8.31-win-x64.exe)
+
+- **Scroll forecasts.** Open Reroll & Revision prediction in Scroll Editor to preview five ordinary clears and extend to ten. Compare options, change a round or undo a decision. Extra attempts are simulated only on request. The save stays untouched.
+- **Loadout import.** An unrelated duplicate no longer makes every missing item unavailable. Select a batch of up to 16 from one family. Refresh to supply the rest and see which scrolls still need a first clear.
+- **New equipment.** On PC 3.1.1.0, Studio checks the NEW ITEMS marker on newly granted live equipment. Close Equipment and Inventory before adding and reopen Inventory afterwards.
+
 ## 0.8.30 highlights
 
 [Release details](docs/product/releases/v0.8.30.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.30/Nioh3Studio-0.8.30-win-x64.exe)

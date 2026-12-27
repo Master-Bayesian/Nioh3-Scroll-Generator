@@ -15,6 +15,14 @@
 [下载最新版本](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [查看当前发布说明](packaging/release-notes.md)
 
+## 0.8.31 更新内容
+
+[查看版本说明](docs/product/releases/v0.8.31.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.31/Nioh3Studio-0.8.31-win-x64.exe)
+
+- **绘卷观星。** 在「绘卷编辑 → 洗词条与添画预测」里一次看最多 5 轮普通通关结果，可继续推演到第 10 轮。选中一轮就能比较不同选择的下一轮，也可以回头改选或撤销。次数用完后可自行选择模拟补充，不改存档。
+- **配装补齐。** 修复无关物品的序号冲突导致整套配装都显示不可用的问题。同类物品每批最多选择 16 件，写入后刷新即可继续补齐。需要在游戏中揭秘的绘卷会单独标出。
+- **实时装备。** PC 3.1.1.0 新增装备后会核对「新道具」标记。添加前请退出「装备」和「持有物品」界面，添加完成后重新打开「持有物品 → 新道具」查看。
+
 ## 0.8.30 更新内容
 
 [查看版本说明](docs/product/releases/v0.8.30.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.30/Nioh3Studio-0.8.30-win-x64.exe)

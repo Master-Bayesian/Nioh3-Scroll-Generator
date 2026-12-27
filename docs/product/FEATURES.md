@@ -1,5 +1,11 @@
 # Product feature catalog
 
+## [v0.8.31](releases/v0.8.31.md) (candidate)
+
+- **[Scroll forecasts](../../spec/scroll_forecast/README.md).** Preview a path of ordinary clears, compare the next effects for each option, backtrack and extend from five to ten rounds. Only simulate extra attempts on request.
+- **[Loadout import](../engineering/LOADOUT_AND_PRESETS.md).** Separate inventory coverage from conflicts in the requested identities. Supply missing items in reviewed batches without duplicating unrevealed scrolls.
+- **[Live equipment](../knowledge/versions/pc-v3.01.01/equipment-new-items.md).** Preserve the New Items marker for a verified fresh PC 3.1.1.0 equipment grant. Recovery never repeats a grant or restores a marker removed by viewing the item.
+
 ## [v0.8.30](releases/v0.8.30.md) (published stable)
 
 - **[Scroll favorites](../../spec/scroll_preview/FavoritePreview.tla).** Resolve older PC 3.x projections against the active worker on open. Keep saved entries intact. If identity verification fails, allow retry, copying the ID and removal without offering a stale addition.

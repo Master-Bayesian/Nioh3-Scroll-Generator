@@ -1,9 +1,9 @@
-# Nioh 3 Studio v0.8.30
+# Nioh 3 Studio v0.8.31
 
-Download **Nioh3Studio-0.8.30-win-x64.exe** for Windows x64. Back up your save before editing.
+Download **Nioh3Studio-0.8.31-win-x64.exe** for Windows x64. Back up your save before editing.
 
-- **Preview a green scroll's upgrade (#82).** On PC 3.1.1.0 choose Revision 2, R4 and Grace. Turn on **Show upgrade targets only**, then select an Unfinished Masterpiece target. Search checks effects, stars and scores against the six effects after Finishing Touches. Switch views to compare first clear and the later seventh effect. You still add the original green scroll. Share it before upgrading. The recipient's Grace bonuses can change the outcome.
-- **First-clear predictions.** Studio now accounts for the first eligible automatic star replacement before predicting Revision. Predictions assume fresh counters and no manual swaps. A full Deep Shura ID shows its encoded depth without changing your search settings.
-- **Favorites.** Older PC 3.x results refresh when you open Favorites. If a preview cannot be verified, you can retry or copy the ID. Opening the list leaves the saved entries intact.
-- **Live equipment.** A confirmed refusal before submission no longer blocks the next addition. Diagnostics distinguish more failure causes. If a write is uncertain, check in game before trying again.
-- **Startup.** An explicit profile can open when Windows cannot locate the default roaming folder.
+- **Look ahead on a scroll.** In Scroll Editor, open **Reroll & Revision prediction**. Preview up to five ordinary clears, then continue to ten. Compare the next round for each choice, change an earlier choice or undo it. Rounds beyond your remaining challenges are clearly marked and require your permission to simulate extra attempts. Forecasting leaves your save untouched.
+- **Import a loadout in batches.** An unrelated duplicate in the inventory could make every requested item appear unavailable. Studio now checks the items that the loadout actually uses. Select up to 16 items of one type, then refresh the review to add the rest. Scrolls awaiting their first clear are shown separately.
+- **Find newly added equipment.** On PC 3.1.1.0, Studio now checks the NEW ITEMS marker after a live equipment grant and restores it when the game clears it during insertion. Close Equipment and Inventory before adding, then reopen Inventory and select NEW ITEMS. If Studio reports that the equipment was added, look for it by name before trying again.
+
+The new marker handling has been checked offline. In-game confirmation is still pending. This update does not address every reported live write failure.
