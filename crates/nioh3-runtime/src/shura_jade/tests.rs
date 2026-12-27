@@ -302,7 +302,7 @@ fn gain_rechecks_the_entire_prefix_and_suffix_at_every_dispatch() {
             let memory = ChangeAt {
                 memory: &m,
                 check: Cell::new(0),
-                trigger: step + 1,
+                trigger: 2 * step + 1,
                 address,
             };
             let mut writer = Writer::new(&m);
@@ -322,7 +322,51 @@ fn gain_rechecks_the_entire_prefix_and_suffix_at_every_dispatch() {
 }
 
 #[test]
-fn gain_fences_interference_between_the_final_compare_and_write() {
+fn gain_preserves_each_field_changed_during_intent_persistence() {
+    for build in [PlayerBuild::Pc30101, PlayerBuild::Pc30002] {
+        for step in 0..5 {
+            let memory = fixture_for(build);
+            let reviewed = snapshot(&memory, build).unwrap();
+            let (_, patches) = reviewed.plan(Edit::Gain(7)).unwrap();
+            let patch = &patches[step];
+            let mut changed = patch.before.clone();
+            changed[0] ^= 0x40;
+            assert_ne!(changed, patch.after);
+            let mut writer = Writer::new(&memory);
+            let mut attempted = 0;
+            let mut confirmed = 0;
+            let result = apply_with_progress(
+                &memory,
+                &mut writer,
+                &reviewed,
+                Edit::Gain(7),
+                &mut |progress| {
+                    match progress {
+                        WriteProgress::Attempting(n) => {
+                            attempted = n;
+                            if n == step + 1 {
+                                memory.put(patch.address, &changed);
+                            }
+                        }
+                        WriteProgress::Confirmed(n) => confirmed = n,
+                    }
+                    Ok(())
+                },
+            );
+            assert_eq!(writer.writes.len(), step, "{build:?} patch {step}");
+            assert_eq!((attempted, confirmed), (step + 1, step));
+            assert_eq!(memory.read(patch.address, changed.len()).unwrap(), changed);
+            if step == 0 {
+                assert!(matches!(result, LiveEditOutcome::Rejected(_)));
+            } else {
+                assert!(matches!(result, LiveEditOutcome::Uncertain(_)));
+            }
+        }
+    }
+}
+
+#[test]
+fn gain_stops_when_intent_persistence_overlaps_a_change_to_the_prefix() {
     let memory = fixture();
     let reviewed = snapshot(&memory, PlayerBuild::Pc30002).unwrap();
     let mut writer = Writer::new(&memory);
@@ -341,12 +385,12 @@ fn gain_fences_interference_between_the_final_compare_and_write() {
             Ok(())
         },
     );
-    assert_eq!(confirmed, 5);
-    assert_eq!(writer.writes.len(), 5);
+    assert_eq!(confirmed, 4);
+    assert_eq!(writer.writes.len(), 4);
     assert!(matches!(result, LiveEditOutcome::Uncertain(_)));
     let actual = snapshot(&memory, PlayerBuild::Pc30002).unwrap();
     assert_eq!(actual.count_a, 268);
-    assert_eq!(actual.notification_pending, Some(true));
+    assert_eq!(actual.notification_pending, Some(false));
 }
 
 #[test]

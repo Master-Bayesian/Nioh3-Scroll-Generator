@@ -656,15 +656,23 @@ pub fn apply_with_progress(
     };
     for (index, patch) in patches.iter().enumerate() {
         let (written, remaining) = patches.split_at(index);
-        if !target_still_matches(memory, reviewed, &next, written, remaining, edit).unwrap_or(false)
-        {
-            return if index == 0 {
-                LiveEditOutcome::Rejected(
+        let check_targets = || {
+            if target_still_matches(memory, reviewed, &next, written, remaining, edit)
+                .unwrap_or(false)
+            {
+                Ok(())
+            } else if index == 0 {
+                Err(LiveEditOutcome::Rejected(
                     "Blood Jade targets changed before the first write".into(),
-                )
+                ))
             } else {
-                LiveEditOutcome::Uncertain("Blood Jade targets changed during the write".into())
-            };
+                Err(LiveEditOutcome::Uncertain(
+                    "Blood Jade targets changed during the write".into(),
+                ))
+            }
+        };
+        if let Err(outcome) = check_targets() {
+            return outcome;
         }
         let count = index + 1;
         // If a crash falls between recording this intent and dispatch, the
@@ -675,6 +683,11 @@ pub fn apply_with_progress(
             } else {
                 LiveEditOutcome::Uncertain(error)
             };
+        }
+        // Persisting intent can block while the game changes any part of the plan.
+        // Keep the attempted upper bound, but never dispatch across observed drift.
+        if let Err(outcome) = check_targets() {
+            return outcome;
         }
         if let Err(error) = writer.write(patch.address, &patch.after) {
             return LiveEditOutcome::Uncertain(error.to_string());

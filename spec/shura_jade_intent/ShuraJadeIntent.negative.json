@@ -1,0 +1,3 @@
+[
+  {"name":"skip-post-log-check","overrides":{"Revalidate":false},"expected":"Invariant NoStaleDispatch is violated"}
+]
