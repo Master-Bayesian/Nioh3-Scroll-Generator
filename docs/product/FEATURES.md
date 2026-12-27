@@ -9,6 +9,8 @@
 
 - **[Shorter share codes](../engineering/LOADOUT_AND_PRESETS.md#compact-offline-codes-under-review).** Full loadouts, individual items and equipment collections retain old import support. Hold Shift while copying to share with 0.8.28. The new equipment format carries all 100 favorites.
 
+- **[Co-op sharing guidance](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/issues/82).** On a known PC 3.1.1.0 installation, the Grace picker and add review flag reports of R5 changing on receipt. A directory filter reveals valid upgrade targets without changing the query. Current and predicted Graces are alternatives. Other R4 filters still refer to first clear. The card labels the predicted Grace and the no-swap preview. Sharing advice preserves the original R4 and makes no guarantee about the recipient.
+
 ## [v0.8.28](releases/v0.8.28.md) (published stable)
 
 - **Soul Core & Prepared Onmyo Direct Equip (`LOADOUT-PRESETS`, Module B Scope 2):** Keeps 22-slot gear/scroll equip (`equipment_and_scrolls`) as the default and adds an explicit opt-in checkbox for 30-slot equip (`equipment_scrolls_and_cores`) synchronizing equipped Soul Cores (`0xAB0E9943`), Prepared Onmyo (`0xBBFB81A6`), and Seen Items (`0xB4801375`) inside one atomic backed-up transaction (`prepare_equip_with_cores`, `equip_all_ready`, `equip_all_blockers`, `soul_cores_untouched: false` preview). Extended `Loadout.tla` (`37/37` positive + negative controls). Live-verified on PC `3.1.1.0` `SAVEDATA02` (`soul_cores_changed: 2`, `prepared_onmyo_written: 8`, `serials_consumed: 8`, `cores_match: true`, confirmed in game, backup restored).

@@ -13323,6 +13323,54 @@
     "请到“装备与道具 → 配装”导入这段分享码。": [
       "Import this share code in Equipment & items → Loadouts.",
       "この共有コードは「装備と道具 → 装備構成」で読み込めます。"
+    ],
+    "只看升级目标": [
+      "Show upgrade targets only",
+      "強化後の候補だけ表示"
+    ],
+    "未找到匹配的恩宠": [
+      "No matching Graces",
+      "該当する恩寵がありません"
+    ],
+    "普通恩宠仍已选中。普通恩宠与升级目标满足任一项即可。": [
+      "Current Graces remain selected. A match in either group counts.",
+      "元の恩寵も選択中です。元の恩寵か強化後の候補のどちらかが一致すれば対象になります。"
+    ],
+    "升级目标只筛恩宠。词条、星号和评分按首通结果筛选。": [
+      "Only the Grace is predicted for this filter. Effects, stars and rolls use the first clear.",
+      "強化後を指定できるのは恩寵のみです。特殊効果・星・評価は初回クリア時の内容で絞り込みます。"
+    ],
+    "有玩家反馈，联机接收 R5 时可能变为 R4，恩宠和词条也可能变化。": [
+      "Players report that co-op recipients may get an R4 instead of R5, with a different Grace and effects.",
+      "マルチプレイで R5 を受け取ると R4 になり、恩寵や特殊効果が変わる場合があるとの報告があります。"
+    ],
+    "想分享给队友，可在修订 2 的 R4 恩宠中勾选“只看升级目标”。": [
+      "For co-op, try “Show upgrade targets only” in the R4 Grace list with revision 2.",
+      "共有する場合は改訂 2 の R4 の恩寵一覧で「強化後の候補だけ表示」をお試しください。"
+    ],
+    "添加的是 R4 未完成的杰作。请在画龙点睛前分享，由队友自行升级。预测按初始计数且不换词条计算，接收方的恩宠加成可能影响结果。": [
+      "Adds the original R4 Unfinished Masterpiece. Share before Finishing Touches so your partner can upgrade it. Predictions assume fresh counters and no effect swaps. The recipient’s Grace bonuses may affect the result.",
+      "追加するのは R4 の未完の大作です。画竜点睛の前に共有し、受け取った側で強化してください。予測は初期カウントで特殊効果を入れ替えない場合です。相手の恩寵ボーナスで結果が変わる場合があります。"
+    ],
+    "从零开始且不换词条，预计第 {finish} 次画龙点睛、第 {paint} 次添画成功。": [
+      "With fresh counters and no swaps, expect Finishing Touches on attempt {finish} and Revision on attempt {paint}.",
+      "初期カウントで効果を入れ替えない場合、画竜点睛は {finish} 回目、補筆は {paint} 回目に成功する予測です。"
+    ],
+    "画龙点睛目标": [
+      "Finishing Touches target",
+      "画竜点睛の候補"
+    ],
+    "联机接收 R5 可能变为 R4": [
+      "Co-op may reduce R5 to R4",
+      "共有時に R5 が R4 になる可能性"
+    ],
+    "混选恩宠时，匹配任一项即可": [
+      "Either Grace group can match",
+      "混在時はいずれかの恩寵で一致"
+    ],
+    "词条和评分按首通筛选": [
+      "Effects use first-clear rolls",
+      "特殊効果は初回クリア時で判定"
     ]
   },
   "game": {

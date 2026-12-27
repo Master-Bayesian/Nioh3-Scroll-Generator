@@ -1359,3 +1359,24 @@ html .editor-page .encounter-pace,html .editor-page .encounter-pace label {
 }
 html .editor-page .encounter-pace {justify-content:space-between; gap:6px 12px}
 html .editor-page .encounter-pace select {width:auto; min-width:100px; height:29px; font-size:.75rem}
+
+html .search-page .grace-scope {
+  display:flex; align-items:center; gap:7px; flex:none; padding:3px 8px;
+  font-size:.8125rem; color:var(--a-text); cursor:pointer;
+}
+html .search-page .grace-scope input {flex:none; width:15px; height:15px; margin:0}
+html .search-page .grace-list .grace-hint {
+  padding:7px 10px; margin:0 0 4px; border-inline-start:2px solid var(--tone);
+  color:var(--a-text2); font-size:.75rem; line-height:1.5; overflow-wrap:anywhere;
+}
+html .search-page .grace-list .grace-hint summary {
+  display:list-item; list-style:revert; list-style-position:inside; font:inherit; font-weight:600;
+  text-align:start; border:none; border-radius:0; width:auto; height:auto; color:var(--a-text); cursor:pointer;
+}
+html .search-page .grace-list .grace-hint p {
+  position:static; width:auto; background:none; border:0; border-radius:0;
+  box-shadow:none; padding:0; margin:5px 0; color:inherit; font:inherit;
+}
+html .search-page .module>header .back-top {
+  position:static; flex:none; transform:none; margin-inline-start:auto; width:22px; height:22px;
+}

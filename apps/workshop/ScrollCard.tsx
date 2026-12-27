@@ -5,7 +5,7 @@ import { copyText } from "./desktop-bridge";
 import { enemyDisplayState, type EnemyDisplayState } from "./enemy-preview";
 import { scrollTypeLabel } from "./installed-catalog";
 import { localize, localizeFormat } from "./presentation";
-import { ScrollEffectLabel, scrollEffectMetadata } from "./scroll-effect-labels";
+import { ScrollEffectLabel, scrollEffectMetadata, scrollEffectName } from "./scroll-effect-labels";
 
 const hex = (id: string) =>
   "0x" + Number(id).toString(16).toUpperCase().padStart(4, "0");
@@ -71,6 +71,8 @@ export function ScrollCard({
   const [showUpgrade, setShowUpgrade] = React.useState(false);
   const [showRevision, setShowRevision] = React.useState(true);
   const upgrade = sample.masterpieceUpgrade;
+  const target = (sample.rarity === 3 || sample.rarity === 4) && pc30001
+    ? sample.masterpiece_grace_id : undefined;
   const revision = !upgrade ? sample.revisionPrediction : undefined;
   const projected = showUpgrade && upgrade;
   const revised = showRevision && revision;
@@ -108,9 +110,9 @@ export function ScrollCard({
           <h3 className="masterpiece-heading">
             <span>{projected ? "R5 预测 · 不洗词条" : "R4 首通"}</span>
             <button type="button" aria-pressed={!!projected}
-              title={localize("画龙点睛第%finish%次成功，添画第%paint%次成功。")
-                .replace("%finish%", String(upgrade.finishingAttempts))
-                .replace("%paint%", String(upgrade.paintingAttempts))}
+              title={localizeFormat("从零开始且不换词条，预计第 {finish} 次画龙点睛、第 {paint} 次添画成功。", {
+                finish: upgrade.finishingAttempts, paint: upgrade.paintingAttempts,
+              })}
               onClick={(event) => { event.stopPropagation(); setShowUpgrade(!showUpgrade); }}>
               {projected ? "查看首通" : "预测画龙点睛与添画"}
             </button>
@@ -140,13 +142,19 @@ export function ScrollCard({
             >
               <span className="slot-mark">{i === 0 ? "◆" : "◇"}</span>
               <div>
-                <ScrollEffectLabel effect={e} metadata={effectMetadata.get(Number(e.id))}>
+                {target !== undefined && e.id === "1" && e.role === "成长词条" ? (
+                  <span className="scroll-effect-label" data-masterpiece-goal={target}
+                    title={scrollEffectName(e) + " · " + localize("画龙点睛目标") + " " + hex(String(target))}>
+                    <span className="masterpiece-revision">{localize("画龙点睛目标")} R{sample.rarity + 1}</span>
+                    {" "}{scrollEffectName({id: target, name: e.name})}
+                  </span>
+                ) : <ScrollEffectLabel effect={e} metadata={effectMetadata.get(Number(e.id))}>
                   {((projected && i + 1 === (projected.paintingSlot ?? effects.length - 1)) ||
                     (revised && i + 1 === revised.paintingSlot)) &&
                     <span className="masterpiece-revision">添画</span>}
                   {e.star === true && (e.role === "主词条" || e.role === "副词条") &&
                     <span className="scroll-effect-star" role="img" aria-label="星号词条"><span aria-hidden="true">★</span></span>}
-                </ScrollEffectLabel>
+                </ScrollEffectLabel>}
                 {showIds && (
                   <small>
                     {hex(e.id)} · {e.role}

@@ -223,11 +223,19 @@ function Panel({
   const expanded = opened.catalog === title;
   const [scrolled, setScrolled] = useState(false);
   const body = useRef<HTMLDivElement>(null);
+  function returnToTop() {
+    body.current?.querySelectorAll(".catalog-list,.rule-tree").forEach(e => e.scrollTo({top:0}));
+    body.current?.scrollTo({top:0});
+    setScrolled(false);
+  }
+  const inlineTop = title === "恩宠";
   return (
     <section className={"module " + tone + (expanded ? " is-open" : "")} hidden={!expanded} data-group={group}>
       <header>
         <h2 className="panel-title">{title}</h2>
         {extra}
+        {inlineTop && expanded && scrolled && <button type="button" className="back-top"
+          aria-label={title+"返回顶部"} onClick={returnToTop}>↑</button>}
         <SectionHelp key={String(expanded)} title={title + "说明"}>
           {help}
         </SectionHelp>
@@ -242,7 +250,7 @@ function Panel({
       >
         {children}
       </div>
-      {expanded && scrolled && (
+      {!inlineTop && expanded && scrolled && (
         <button
           className="back-top"
           style={{
@@ -253,13 +261,7 @@ function Panel({
               3,
           }}
           aria-label={title + "返回顶部"}
-          onClick={() => {
-            body.current
-              ?.querySelectorAll(".catalog-list,.rule-tree")
-              .forEach((e) => e.scrollTo({ top: 0 }));
-            body.current?.scrollTo({ top: 0 });
-            setScrolled(false);
-          }}
+          onClick={returnToTop}
         >
           ↑
         </button>
@@ -267,6 +269,83 @@ function Panel({
     </section>
   );
 }
+function SharingAdvice({samples}: {samples: Sample[]}) {
+  return <>
+      {samples.some(s => s.rarity === 5) && (
+        <p className="temporary-warning" data-coop-sharing="r5">
+          有玩家反馈，联机接收 R5 时可能变为 R4，恩宠和词条也可能变化。
+        </p>
+      )}
+      {samples.some(s => s.rarity === 4 && s.revision === 2 && s.masterpieceUpgrade) && (
+        <p className="cart-hint" data-coop-sharing="r4">
+          添加的是 R4 未完成的杰作。请在画龙点睛前分享，由队友自行升级。预测按初始计数且不换词条计算，接收方的恩宠加成可能影响结果。
+        </p>
+      )}
+  </>;
+}
+
+type GraceRow = {id: string; name: string; disabledReason?: string};
+type GraceDirectoryScope = "all" | "targets";
+
+function GraceDirectory({rows, selected, find, showIds, onToggle, sharing}: {
+  rows: GraceRow[];
+  selected: string[];
+  find: string;
+  showIds: boolean;
+  onToggle: (id: string) => void;
+  sharing: "local" | "r5" | "r5-with-route";
+}) {
+  const [scope, setScope] = useState<GraceDirectoryScope>("all");
+  const target = (id: string) => masterpieceTarget(id) !== undefined;
+  const hasTargets = rows.some(row => target(row.id));
+  const targetsOnly = hasTargets && scope === "targets";
+  const explain = hasTargets && (targetsOnly || selected.some(target));
+  const visible = rows.filter(row => {
+    if (targetsOnly && !target(row.id)) return false;
+    return [row.name,localize(row.name),hex(String(masterpieceTarget(row.id) ?? row.id))]
+      .join(" ").toLowerCase().includes(find.toLowerCase());
+  });
+  return <>
+    {hasTargets && <label className="grace-scope">
+      <input type="checkbox" checked={targetsOnly} data-upgrade-only
+        onChange={event => setScope(event.target.checked ? "targets" : "all")} />
+      只看升级目标
+    </label>}
+    <div className="catalog-list grace-list" key={targetsOnly ? "targets" : "all"}>
+      {sharing !== "local" && <details className="grace-hint" data-coop-sharing="r5">
+        <summary>联机接收 R5 可能变为 R4</summary>
+        <p>有玩家反馈，联机接收 R5 时可能变为 R4，恩宠和词条也可能变化。</p>
+        {sharing === "r5-with-route" && <p data-coop-route>想分享给队友，可在修订 2 的 R4 恩宠中勾选“只看升级目标”。</p>}
+      </details>}
+      {explain && <details className="grace-hint" data-upgrade-match>
+        <summary>{selected.some(id => !target(id)) ? "混选恩宠时，匹配任一项即可" : "词条和评分按首通筛选"}</summary>
+        <p>升级目标只筛恩宠。词条、星号和评分按首通结果筛选。</p>
+        {selected.some(id => !target(id)) && <p data-grace-union>普通恩宠仍已选中。普通恩宠与升级目标满足任一项即可。</p>}
+      </details>}
+      {visible.map(row => {
+        const id = hex(String(masterpieceTarget(row.id) ?? row.id));
+        const chosen = selected.includes(row.id);
+        return <div className={"catalog-row " + (chosen ? "chosen" : "")} key={row.id} data-grace-choice={row.id}>
+          <span>
+            {row.name}
+            {showIds && <small>{id}</small>}
+            {row.disabledReason && <small id={"grace-restriction-"+row.id} className="option-restriction">{row.disabledReason}</small>}
+          </span>
+          <button type="button" aria-label={"选择恩宠" + localize(row.name) + " " + id}
+            aria-pressed={chosen} aria-disabled={!!row.disabledReason || undefined}
+            aria-describedby={row.disabledReason ? "grace-restriction-"+row.id : undefined}
+            onClick={() => !row.disabledReason && onToggle(row.id)}>
+            {chosen ? "已选" : "＋"}
+          </button>
+        </div>;
+      })}
+      {!visible.length && <p className="empty-list">
+        {rows.length ? "未找到匹配的恩宠" : "当前周目／稀有度不开放恩宠筛选"}
+      </p>}
+    </div>
+  </>;
+}
+
 function Finder({
   label,
   value,
@@ -835,6 +914,11 @@ function App() {
     generation = useRef(0);
   const dialogBackdropDismiss = useDialogBackdropDismiss();
   const pool = pc30001 && installedPool(q.ng,q.rarity,q.calamityExtra,q.revision);
+  const showSharingAdvice = !!pc30001 && installInfo?.file_version === "3.1.1.0" &&
+    !installInfo.restart_required && installInfo.compatibility.status === "known" &&
+    !installInfo.compatibility.version_mismatch;
+  const r4Targets = showSharingAdvice && q.rarity === 5 &&
+    installedPool(q.ng,4,q.calamityExtra,2)?.graceRoster.some(row => masterpieceTarget(row.id) !== undefined);
   const catalog = pool || data;
   const exactTerrainGroups = useMemo(() => searching && pool ? terrainGroups(pool.terrains) : [], [searching,pool,locale]);
   const terrainChips = pool
@@ -1766,6 +1850,7 @@ function App() {
                   </footer>
                 </Panel>
                 <Panel
+                  key={JSON.stringify([q.ng,q.rarity,q.calamityExtra,q.revision])}
                   title="恩宠"
                   tone="purple"
                   help="可以添加多个恩宠，结果有其中一个即可。不添加时不限制恩宠。"
@@ -1775,47 +1860,13 @@ function App() {
                     value={graceFind}
                     set={setGraceFind}
                   />
-                  <div className="catalog-list grace-list">
-                    {chosenFirst(pool ? pool.graceRoster : context.graces.map(e=>({...e,disabledReason:undefined})), (e) => q.graces.includes(e.id))
-                      .filter((e) =>
-                        `${e.name} ${localize(e.name)} ${hex(String(masterpieceTarget(e.id) ?? e.id))}`.toLowerCase().includes(graceFind.toLowerCase()),
-                      )
-                      .map((e) => (
-                        <div
-                          className={
-                            "catalog-row " +
-                            (q.graces.includes(e.id) ? "chosen" : "")
-                          }
-                          key={e.id}
-                        >
-                          <span>
-                            {e.name}
-                            {showIds && <small>{hex(String(masterpieceTarget(e.id) ?? e.id))}</small>}
-                            {e.disabledReason && <small id={'grace-restriction-'+e.id} className="option-restriction">{e.disabledReason}</small>}
-                          </span>
-                          <button
-                            aria-label={"选择恩宠" + localize(e.name) + " " + hex(String(masterpieceTarget(e.id) ?? e.id))}
-                            aria-disabled={!!e.disabledReason || undefined}
-                            aria-describedby={e.disabledReason ? 'grace-restriction-'+e.id : undefined}
-                            onClick={() => !e.disabledReason &&
-                              change(
-                                "graces",
-                                q.graces.includes(e.id)
-                                  ? q.graces.filter((id) => id !== e.id)
-                                  : [...q.graces, e.id],
-                              )
-                            }
-                          >
-                            {q.graces.includes(e.id) ? "已选" : "＋"}
-                          </button>
-                        </div>
-                      ))}
-                    {!(pool ? pool.graceRoster : context.graces).length && (
-                      <p className="empty-list">
-                        当前周目／稀有度不开放恩宠筛选
-                      </p>
-                    )}
-                  </div>
+                  <GraceDirectory
+                    rows={chosenFirst(pool ? pool.graceRoster : context.graces, row => q.graces.includes(row.id))}
+                    selected={q.graces} find={graceFind} showIds={showIds}
+                    sharing={showSharingAdvice && q.rarity === 5 ? (r4Targets ? "r5-with-route" : "r5") : "local"}
+                    onToggle={id => change("graces", q.graces.includes(id)
+                      ? q.graces.filter(value => value !== id) : [...q.graces,id])}
+                  />
                 </Panel>
               </div>
               <div
@@ -3313,6 +3364,7 @@ function App() {
               绘卷 ID <strong>{directAdd.sample.seed}</strong> · R{directAdd.sample.rarity}
               {" · "}{directAdd.mode === "live" ? "游戏内实时添加" : "添加到存档"}
             </p>
+            {showSharingAdvice && <SharingAdvice samples={[directAdd.sample]} />}
             {desktop ? (
               <DesktopCartActions
                 samples={[directAdd.sample]}
@@ -3330,6 +3382,7 @@ function App() {
               {cart.filter((s) => cartSelected.includes(cartKey(s))).length} 张
               · {installMode === "live" ? "游戏内实时添加" : "添加到存档"}
             </p>
+            {showSharingAdvice && <SharingAdvice samples={cart.filter(s => cartSelected.includes(cartKey(s)))} />}
             <div className="compare-grid">
               {cart.map((s) => (
                 <div className="collection-card-item" key={cartKey(s)}>

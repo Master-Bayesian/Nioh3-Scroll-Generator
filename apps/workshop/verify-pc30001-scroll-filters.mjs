@@ -111,7 +111,7 @@ const server = createServer((request, response) => {
 await new Promise(ready => server.listen(0, '127.0.0.1', ready));
 const origin = 'http://127.0.0.1:' + server.address().port;
 
-function mockDesktop({ progress, locale, installed, capability, restore, terrains, theme, pickerEntries, onlyPickerEffects }) {
+function mockDesktop({ current, progress, locale, installed, capability, restore, terrains, theme, pickerEntries, onlyPickerEffects }) {
   localStorage.setItem('nioh3-ui-locale', locale);
   localStorage.setItem('nioh3-theme', theme);
   const log = (method, params) => state.requests.push({ method, params: structuredClone(params) });
@@ -131,6 +131,11 @@ function mockDesktop({ progress, locale, installed, capability, restore, terrain
       candidate_id: String(canonical), context_digest: digest, seed: canonical,
       playthrough, rarity, level, revision, mode_mask: mode, record_type: record[playthrough],
       initial_challenge_capacity: 5, installable: true, effects,
+      ...(current && rarity===4 && revision===2 && playthrough===5 ? {
+        masterpiece_grace_id:16, effects:effects.filter(e=>e.effect_id!==16),
+        masterpiece_upgrade:{finishing_attempts:1,painting_attempts:2,painting_slot:6,
+          effects:effects.map(e=>e.effect_id===1?{...e,effect_id:11,metadata:0}:e)},
+      }:{}),
     };
   };
   const snapshot = (params, status) => ({
@@ -149,7 +154,7 @@ function mockDesktop({ progress, locale, installed, capability, restore, terrain
     get(target, method) { return Object.hasOwn(target, method) ? target[method] : forbidden(String(method)); },
   });
   const handshake = async () => ({
-    context: { context_digest: digest, game_file_version: installed ? '3.0.2.0' : '2.0.2.0' },
+    context: { context_digest: digest, game_file_version: installed ? (current ? '3.1.1.0' : '3.0.2.0') : '2.0.2.0' },
     capabilities: { ...(capability ? { star_effect_filter: true } : {}), cpu_exact_replay: true },
   });
   window.nioh = readOnly({
@@ -165,6 +170,9 @@ function mockDesktop({ progress, locale, installed, capability, restore, terrain
           .map(effect_id => ({ effect_id, name: 'Effect ' + effect_id,
             allowed_positions: effect_id === 0x5a80 ? [2] : playthrough === 5 ? [1,3,4] : [1,2,3,4] })),
         grace_effects: [{ effect_id: 16, name: 'Grace' }],
+        ...(current && rarity===4 && revision===2 && playthrough===5 ? {
+          masterpiece_graces:[{effect_id:16,name:'Grace'},{effect_id:25,name:'Restricted Grace'}],
+        }:{}),
         grace_roster: [
           { effect_id: 16, name: 'Grace', profiles: [{ record_type: record[playthrough], mode_mask: mask(playthrough,calamity_extra), rarity }] },
           { effect_id: 25, name: 'Restricted Grace', profiles: [{ record_type: 0xdd82, mode_mask: 1, rarity: 5 }] },
@@ -210,7 +218,7 @@ function mockDesktop({ progress, locale, installed, capability, restore, terrain
     release: async () => null, favorites: async () => [], listFavorites: async () => [],
     update: async () => ({ phase: 'current', canApply: true }), log: async () => null,
     gameInstallation: async () => ({
-      executable: 'D:/fixture/Nioh3.exe', file_version: installed ? '3.0.2.0' : '2.0.2.0',
+      executable: 'D:/fixture/Nioh3.exe', file_version: installed ? (current ? '3.1.1.0' : '3.0.2.0') : '2.0.2.0',
       restart_required: false, compatibility: { status: 'known', features: {} },
     }),
   });
@@ -291,7 +299,7 @@ async function close(page, name) {
 async function screenshot(page, name) {
   if (pickerScreenshots) return;
   const path = join(output, name + '.png');
-  await page.screenshot({ path });
+  await page.screenshot({ path, animations:"disabled" });
   report.screenshots.push(path);
 }
 
@@ -494,6 +502,7 @@ try {
     for (const [label, value, reset] of [['稀有度', '5', '4'], ['绘卷修订', '1', '2']]) {
       const setting = page.getByRole('combobox', name(label));
       await setting.selectOption(value);
+      check(locale+' historical build avoids exchange claim '+label,await page.locator('[data-coop-sharing]').count(),0);
       check(locale + ' NG5 tier retained across ' + label, await tier.inputValue(), '1');
       check(locale + ' star retained across ' + label, await toggle.isChecked());
       await setting.selectOption(reset);
@@ -567,6 +576,116 @@ try {
       }));
     }
     await close(page, locale);
+
+    const coop = await open(locale,viewports[1],{current:true,theme:index===1?'dark':'light'});
+    const rarity = coop.getByRole('combobox',name('稀有度'));
+    const revision = coop.getByRole('combobox',name('绘卷修订'));
+    await coop.getByRole('combobox',name('周目')).selectOption('5');
+    await revision.selectOption('2');
+    await rarity.selectOption('4');
+    await coop.getByRole('tab',name('恩宠')).click();
+    const scope = coop.locator('[data-upgrade-only]');
+    const choice = id => coop.locator('[data-grace-choice="'+id+'"] button');
+    const submit = coop.getByRole('button',name('⌕ 开始搜索'));
+    check(locale+' same Grace available in two stages',await choice('16').count()+await choice('masterpiece:16').count(),2);
+    await choice('16').click();
+    const requestsBeforeScope = await requestCount(coop);
+    await scope.focus();
+    await coop.keyboard.press('Space');
+    check(locale+' upgrade scope toggled by keyboard',await scope.isChecked());
+    check(locale+' current Grace hidden in directory',await choice('16').count(),0);
+    check(locale+' current Grace selection retained',await coop.locator('.grace-chip').count(),1);
+    const reachable = control => control.evaluate(el=>{
+      const b=el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2));
+    });
+    const fits = control => control.evaluate(el=>{
+      const row=el.closest('details');
+      return el.clientWidth >= row.clientWidth * 0.75 && el.scrollWidth<=el.clientWidth+1 &&
+        el.scrollHeight<=el.clientHeight+1 && el.getBoundingClientRect().bottom<=row.getBoundingClientRect().bottom+1;
+    });
+    const hint = coop.locator('[data-upgrade-match] summary');
+    check(locale+' directory summary fits',await fits(hint));
+    check(locale+' can see target in short directory',await reachable(choice('masterpiece:16')));
+    await hint.click();
+    check(locale+' expanded hint fits',await fits(coop.locator('[data-grace-union]')));
+    check(locale+' explains mixed Grace logic',await coop.locator('[data-grace-union]').isVisible());
+    check(locale+' stages localized', (await coop.locator('[data-upgrade-match]').innerText()).includes(t('升级目标只筛恩宠。词条、星号和评分按首通结果筛选。')));
+    check(locale+' scope never starts search',await coop.evaluate(after=>window.scrollFilters.requests.slice(after).every(r=>r.method!=='search.start'),requestsBeforeScope));
+    await hint.click();
+    await choice('masterpiece:16').focus();
+    await coop.keyboard.press('Enter');
+    const mixedBefore = await requestCount(coop);
+    await submit.click();
+    const mixed = await lastRequest(coop,'search.start',mixedBefore);
+    checkPayload(locale+' ordinary and upgraded IDs coexist',[mixed.query.grace_effect_ids,mixed.query.masterpiece_grace_ids],[[16],[16]]);
+    const goal = coop.locator('.result-scroll [data-masterpiece-goal="16"]').first();
+    await goal.waitFor();
+    check(locale+' rendered from candidate target', (await goal.innerText()).includes(locale+' effect 16'));
+    check(locale+' goal label localized', (await goal.innerText()).includes(t('画龙点睛目标')));
+    check(locale+' scrolling leaves directory toggle accessible',await reachable(scope.locator('..')));
+    await screenshot(coop, locale+'-masterpiece-mixed');
+    await scope.uncheck();
+    const pre = await requestCount(coop);
+    await choice('16').click();
+    check(locale+' ordinary selection removed',await choice('16').getAttribute('aria-pressed'),'false');
+    await coop.waitForFunction(after=>window.scrollFilters.requests.slice(after).some(request=>
+      request.method==='search.feasibility' && !request.params.query.grace_effect_ids.length &&
+      request.params.query.masterpiece_grace_ids?.[0]===16),pre);
+    const exact = await lastRequest(coop,'search.feasibility',pre);
+    checkPayload(locale+' preflight checks just target', [exact.query.grace_effect_ids,exact.query.masterpiece_grace_ids],[[],[16]]);
+    await coop.evaluate(()=>{window.scrollFilters.manualCancel=true;});
+    await submit.click();
+    const targeted = await lastRequest(coop,'search.start',pre);
+    checkPayload(locale+' start uses target preflight',targeted.query,exact.query);
+    await coop.locator('.search-actions .stop-search').click();
+    await lastRequest(coop,'job.cancel',pre);
+    const restart = await requestCount(coop);
+    await coop.getByRole('button',name('下一批 →')).click();
+    checkPayload(locale+' resume targets retained',await lastRequest(coop,'search.start',restart),{...targeted,resume_token:'fixture-resume'});
+    await coop.evaluate(()=>{window.scrollFilters.manualCancel=false;});
+    await coop.locator('.direct-seed input').fill('42');
+    await coop.locator('.direct-seed button').click();
+    const manual = await lastRequest(coop,'candidate.preview',restart);
+    check(locale+' ID entry omits target',Object.hasOwn(manual,'masterpiece_grace_ids'),false);
+    await coop.locator('.direct-seed[data-preview-state=current]').waitFor();
+    const switchStage = coop.locator('.result-scroll .masterpiece-heading button').first();
+    await switchStage.click();
+    check(locale+' projection toggles without changing R4',await switchStage.getAttribute('aria-pressed'),'true');
+    check(locale+' clear and painting counts shown', (await switchStage.getAttribute('title')).includes('2'));
+    await screenshot(coop, locale+'-masterpiece-prediction');
+    await coop.locator('.result-cart-actions .cart-toggle').click();
+    await coop.locator('.result-cart-actions .compare-button').click();
+    await coop.locator('.cart-review [data-coop-sharing="r4"]').waitFor();
+    check(locale+' projection keeps R4 original in cart',await coop.locator('.cart-review [data-coop-sharing="r5"]').count(),0);
+    await screenshot(coop,locale+'-masterpiece-review');
+    await coop.keyboard.press('Escape');
+    await coop.locator('.cart-review').waitFor({state:'hidden'});
+    await scope.check();
+    await revision.selectOption('1');
+    check(locale+' no targets in older R4 revision',await scope.count(),0);
+    await revision.selectOption('2');
+    check(locale+' changing pools resets directory',await scope.isChecked(),false);
+    await rarity.selectOption('5');
+    const r5Guide = coop.locator('.grace-list [data-coop-sharing="r5"] summary');
+    await r5Guide.waitFor();
+    check(locale+' R5 hint fits',await fits(r5Guide));
+    check(locale+' local R5 choice in view',await reachable(choice('16')));
+    await r5Guide.click();
+    await coop.locator('.grace-list [data-coop-route]').waitFor();
+    check(locale+' R5 sharing guidance localized',(await coop.locator('.grace-list [data-coop-route]').innerText()).includes(t('想分享给队友，可在修订 2 的 R4 恩宠中勾选“只看升级目标”。')));
+    await r5Guide.click();
+    const r5start = await requestCount(coop);
+    await submit.click();
+    const ordinary = await lastRequest(coop,'search.start',r5start);
+    check(locale+' local R5 search remains available',ordinary.query.rarity,5);
+    check(locale+' R5 never inherits target filter',Object.hasOwn(ordinary.query,'masterpiece_grace_ids'),false);
+    await coop.locator('.result-scroll article.rarity-5').first().waitFor();
+    await screenshot(coop,locale+'-masterpiece-r5-guide');
+    await coop.locator('.result-cart-actions .cart-toggle').click();
+    await coop.locator('.result-cart-actions .compare-button').click();
+    await coop.locator('.cart-review [data-coop-sharing="r5"]').waitFor();
+    await close(coop,locale+'-masterpiece');
 
     const partial = await open(locale, viewports[0], {
       restore: { ...plain, query: { ...plain.query, terrain_selection_ids: ['terrain:D4'] } },
