@@ -479,11 +479,11 @@ try {
     await page.evaluate(() => { window.scrollFilters.absence = false; });
 
     for (const [view, ng, extra, typeLabel, tierLabel, help] of [
-      ['ng4', 4, false, '四周目 · 普通战绘卷', null, '四周目使用普通战绘卷。'],
-      ['ng5-normal', 5, false, '五周目 · 战界绘卷', '普通修罗（≤20）',
-        '五周目使用战界绘卷。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。'],
-      ['ng5-deep', 5, true, '五周目 · 战界绘卷', '深层修罗（>20）',
-        '五周目使用战界绘卷。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。'],
+      ['ng4', 4, false, '四周目 · 普通战绘卷', null, '四周目还有战界绘卷，在“周目”里选。'],
+      ['ng5-normal', 5, false, '四周目 · 战界绘卷', '普通修罗（≤20）',
+        '战界绘卷也属于四周目。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。'],
+      ['ng5-deep', 5, true, '四周目 · 战界绘卷', '深层修罗（>20）',
+        '战界绘卷也属于四周目。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。'],
     ]) {
       const id = locale + '-' + view;
       const before = await requestCount(page);

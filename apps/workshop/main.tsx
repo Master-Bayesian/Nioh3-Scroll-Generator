@@ -95,6 +95,7 @@ import { terminal } from "../desktop/src/search-controller";
 import { searchStartParams, searchStatusText } from "./search-policy";
 import { conditionsElsewhere, droppedConditions, relaxations, type Elsewhere, type Scope } from "./search-scope";
 import { Disclosure, ElsewhereRows, NoResults, ScopeNotice, scopeChange } from "./SearchFlow";
+import { useTopbarLayout } from "./topbar-layout";
 import { isKnownIdPreview, knownIdDeepShura, knownIdPreviewState, knownIdUseBlocked, parseKnownScrollId } from "./known-id-preview";
 import { resultSourceLabel, type ResultOrigin } from "./result-source";
 import { useConditionDrag } from "./condition-drag";
@@ -1621,31 +1622,21 @@ function App() {
     terrainChips.length +
     q.capacities.length +
     q.graces.length;
-  // UI-018: what is already chosen lists first, so it can be found and unpicked.
-  const chosenFirst = <T,>(rows: T[], chosen: (row: T) => boolean) => [
-    ...rows.filter(chosen),
-    ...rows.filter((row) => !chosen(row)),
-  ];
+  // Picking a row must not move it: the review column lists what is chosen and removes it.
   const effectChosen = (id: string) => q.effects.some((x) => x.id === id);
   const enemyChosen = (id: string) => q.enemies.some((x) => x.id === id);
-  const effectRows = useMemo(() => !searching ? [] : chosenFirst(
-    context.effects.filter((e) =>
+  const effectRows = useMemo(() => !searching ? [] : context.effects.filter((e) =>
       `${e.name} ${scrollEffectName(e)} ${hex(e.id)}`
         .toLowerCase()
         .includes(find.trim().toLowerCase()),
-    ),
-    (e) => effectChosen(e.id),
-  ),[searching,context.effects,q.effects,locale,find]);
-  const enemyRows = useMemo(() => !searching ? [] : chosenFirst(
-    catalog.enemies.filter(
+  ),[searching,context.effects,locale,find]);
+  const enemyRows = useMemo(() => !searching ? [] : catalog.enemies.filter(
       (e) =>
         (catalogTab === "全部" || tier === "全部" || e.tier.includes(tier.replace("手", ""))) &&
         `${e.name} ${localize(e.name)} ${hex(e.id)}`
           .toLowerCase()
           .includes(find.trim().toLowerCase()),
-    ),
-    (e) => enemyChosen(e.id),
-  ),[searching,catalog.enemies,q.enemies,locale,tier,catalogTab,find]);
+  ),[searching,catalog.enemies,locale,tier,catalogTab,find]);
   const ruleRows = useMemo(() => !searching ? [] : catalog.rules.filter((r) =>
     `${r.name} ${localize(`${r.name} ${r.variants.map((v) => v.label).join(" ")}`)}`
       .toLowerCase()
@@ -1667,6 +1658,7 @@ function App() {
   const foundAnywhere = !!(effectRows.length + enemyRows.length + ruleRows.length + terrainMatches.length +
     elsewhereMatches("effects").length + elsewhereMatches("enemies").length + elsewhereMatches("rules").length) ||
     graceRoster.some((row) => graceMatches(row, find.trim()));
+  const topbar = useTopbarLayout();
   const navigation = useMemo(() => (
         <nav
           className="nav"
@@ -1774,7 +1766,7 @@ function App() {
   return (
     <div className="shell">
       <FollowSave apply={follow} locked={followLocked}/>
-      <header className="topbar">
+      <header className="topbar" ref={topbar}>
         <div className="brand">
           <BrandMark />
           <div className="brand-text">
@@ -1903,7 +1895,7 @@ function App() {
                     ["2", "二周目"],
                     ["3", "三周目"],
                     ["4", pc30001 ? standardBattleScroll : "四周目（研究）"],
-                    ["5", pc30001 ? calamityScroll : "五周目（研究）"],
+                    ["5", pc30001 ? calamityScroll : "战界绘卷（研究）"],
                   ]}
                   onChange={(v) => swapContext(Number(v), q.rarity)}
                 />
@@ -1929,8 +1921,8 @@ function App() {
               <p>{localizeFormat(selectableGraces ? "这个范围有 {effects} 种词条、{graces} 个恩宠可选" : "这个范围有 {effects} 种词条可选，没有恩宠", {
                 effects: new Set(context.effects.map((e) => e.name)).size, graces: selectableGraces,
               })}</p>
-              {pc30001 && q.ng===4 && <p className="scroll-type-help">四周目使用普通战绘卷。</p>}
-              {pc30001 && q.ng===5 && <p className="scroll-type-help">五周目使用战界绘卷。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。</p>}
+              {pc30001 && q.ng===4 && <p className="scroll-type-help">四周目还有战界绘卷，在“周目”里选。</p>}
+              {pc30001 && q.ng===5 && <p className="scroll-type-help">战界绘卷也属于四周目。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。</p>}
             </div>
             <Disclosure className="search-more" label="更多设置"
               summary={localizeFormat("更多设置：绘卷 {level} 级 · 敌人 {enemy} 级 · 找 {count} 张", {
@@ -2097,7 +2089,7 @@ function App() {
                 >
                   <GraceDirectory
                     rarity={q.rarity}
-                    rows={chosenFirst(graceRoster, row => q.graces.includes(row.id))}
+                    rows={graceRoster}
                     current={scope} elsewhere={elsewhere.graces} onSwitch={switchScope} limit={preview}
                     selected={q.graces} find={find.trim()} showIds={showIds}
                     sharing={showSharingAdvice && q.rarity === 5 ? (r4Targets ? "r5-with-route" : "r5") : "local"}

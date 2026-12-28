@@ -219,7 +219,7 @@ function Workspace({ equipment }: { equipment: boolean }) {
         <dialog ref={dialog} className="af-card" onCancel={cancelPending} aria-labelledby="af-simulation-title">
           <form onSubmit={preview}>
             <h3 id="af-simulation-title">按种子模拟新绘卷</h3>
-            <strong>五周目 · 战界绘卷 · 首通后</strong>
+            <strong>四周目 · 战界绘卷 · 首通后</strong>
             <p>按首通揭示后的词条模拟，不会添加绘卷。</p>
             <label>
               战界层级

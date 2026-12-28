@@ -52,7 +52,7 @@ export function selectedTerrainGroups(groups: ReturnType<typeof terrainGroups>, 
 const pools = new Map<string, Pool>();
 const recordTypes = [0,0x1e82,0x516d,0xe604,0xdd82,0xd523];
 export const standardBattleScroll = "四周目 · 普通战绘卷";
-export const calamityScroll = "五周目 · 战界绘卷";
+export const calamityScroll = "四周目 · 战界绘卷";
 export const normalShura = "普通修罗（≤20）";
 export const deepShura = "深层修罗（>20）";
 

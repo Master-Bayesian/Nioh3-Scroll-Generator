@@ -351,7 +351,7 @@ export function DesktopCartActions({
       await withdrawCart();
       setPlan(null);
       if (!pc30001 && mode === "live" && samples.some((s) => (s.playthrough || 3) > 3))
-        throw Error("四、五周目的研究候选不能添加。");
+        throw Error("四周目的研究候选不能添加。");
       let inventory = state.inventory;
       if (!inventory) throw Error("请先选择并读取存档。");
       if (references.some((r) => !r))

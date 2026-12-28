@@ -3,7 +3,7 @@ import { deepShura } from "./installed-catalog";
 import { localize, localizeFormat } from "./presentation";
 import type { Elsewhere, Relaxation, Scope } from "./search-scope";
 
-const JOURNEYS = ["", "一周目", "二周目", "三周目", "四周目", "五周目"];
+const JOURNEYS = ["", "一周目", "二周目", "三周目", "四周目", "四周目 · 战界绘卷"];
 
 /** Button text naming only the settings that a switch would change. */
 export function scopeChange(current: Scope, target: Scope): string {

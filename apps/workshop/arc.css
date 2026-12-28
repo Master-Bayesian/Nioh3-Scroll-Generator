@@ -898,7 +898,7 @@ html .shell .notice-warning::before{content:"⚠";color:var(--a-warn);margin-inl
 html .character-page :is(.character-tabs,.character-edit-modes,.character-modes) button.active{background:var(--a-accent);color:var(--a-accent-fg);border-color:var(--a-accent-border)}
 html .shell .topbar .toplinks button:not(.icon-button){background:var(--a-card);color:var(--a-text);border:1px solid var(--a-line);box-shadow:none}
 html .shell .topbar .toplinks button:not(.icon-button):hover:not(:disabled){background:var(--a-hover);opacity:1}
-@media (max-width:1440px){
+@media (max-width:1760px){
   html .shell>.topbar{padding-left:10px;column-gap:6px}
   html .shell .topbar .brand{min-width:0;flex:1 1 190px;gap:6px}
   html .shell .nav{gap:1px}
@@ -1414,3 +1414,14 @@ html [data-startup-recovery] p { line-height: 1.65; margin: 12px 0 18px; }
 html .startup-recovery-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 html .startup-recovery-actions button { white-space: normal; min-height: 2.4rem; }
 html [data-startup-recovery] [role=alert] { color: var(--a-danger); }
+/* The left basis balances the reserved window controls on the right, so the navigation
+   sits in the middle of the window whenever both sides have room. */
+html .shell>.topbar>.nav{margin-inline:0}
+html .shell .topbar .brand{flex:1 1 calc(var(--title-controls-width,138px) - 6px);min-width:max-content}
+html .shell .topbar .brand-text small{flex-wrap:nowrap;white-space:nowrap}
+html .shell .topbar .toplinks{flex:1 1 0;min-width:max-content;flex-wrap:nowrap}
+/* Set by useTopbarLayout when one row is too narrow. */
+html .shell>.topbar[data-layout=stacked]>.nav{order:1;margin-inline:auto;justify-content:center;left:calc(var(--title-controls-width,138px)/2 - 5px)}
+html .shell>.topbar[data-layout=stacked]::after{content:"";order:0;flex:0 0 100%;height:0}
+html .shell>.topbar[data-layout=stacked]>.title-controls{height:52px}
+@media (max-width:1099px){html .shell .topbar .brand{min-width:0}}

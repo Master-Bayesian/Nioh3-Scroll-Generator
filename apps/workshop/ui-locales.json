@@ -500,9 +500,9 @@
       "Fourth playthrough (research)",
       "4周目（研究用）"
     ],
-    "五周目（研究）": [
-      "Fifth playthrough (research)",
-      "5周目（研究用）"
+    "战界绘卷（研究）": [
+      "Calamity Scroll (research)",
+      "戦界の絵巻（研究用）"
     ],
     "稀有度": [
       "Rarity",
@@ -1460,9 +1460,9 @@
       "Check the previous addition first.",
       "先に前回の追加結果を確認してください。"
     ],
-    "四、五周目的研究候选不能添加。": [
-      "Research candidates from playthroughs 4 and 5 cannot be added.",
-      "研究用の4・5周目の候補は追加できません。"
+    "四周目的研究候选不能添加。": [
+      "Research candidates from playthrough 4 cannot be added.",
+      "研究用の4周目の候補は追加できません。"
     ],
     "购物车存在失效的候选，请重新搜索后添加。": [
       "A cart candidate has expired. Search again before adding.",
@@ -6824,10 +6824,6 @@
       "Fourth playthrough",
       "4周目"
     ],
-    "五周目": [
-      "Fifth playthrough",
-      "5周目"
-    ],
     "绘卷修订": [
       "Scroll revision",
       "絵巻の版"
@@ -7124,9 +7120,9 @@
       "NG4 · Standard Battle Scroll",
       "4周目 · 通常の戦絵巻"
     ],
-    "五周目 · 战界绘卷": [
-      "NG5 · Calamity Scroll",
-      "5周目 · 戦界の絵巻"
+    "四周目 · 战界绘卷": [
+      "NG4 · Calamity Scroll",
+      "4周目 · 戦界の絵巻"
     ],
     "战界层级": [
       "Calamity tier",
@@ -7140,13 +7136,13 @@
       "Deep Shura (>20)",
       "深層修羅（>20）"
     ],
-    "四周目使用普通战绘卷。": [
-      "NG4 uses Standard Battle Scrolls.",
-      "4周目では通常の戦絵巻を使用します。"
+    "四周目还有战界绘卷，在“周目”里选。": [
+      "NG4 also has Calamity Scrolls. Choose them under Playthrough.",
+      "4周目には戦界の絵巻もあります。「周回」で選べます。"
     ],
-    "五周目使用战界绘卷。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。": [
-      "NG5 uses Calamity Scrolls. Shura floor 20 and below is Normal Shura. Deep Shura starts at floor 21.",
-      "5周目では戦界の絵巻を使用します。修羅の20層以下は通常修羅、21層以降は深層修羅です。"
+    "战界绘卷也属于四周目。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。": [
+      "Calamity Scrolls also belong to NG4. Shura floor 20 and below is Normal Shura. Deep Shura starts at floor 21.",
+      "戦界の絵巻も4周目のものです。修羅の20層以下は通常修羅、21層以降は深層修羅です。"
     ],
     "测试版启动提示": [
       "Beta startup notice",
@@ -13892,9 +13888,9 @@
       "Simulate a scroll from a seed",
       "シードから絵巻をシミュレート"
     ],
-    "五周目·战界深层 · Rev 2": [
-      "Journey 5 · Deep Shura · Rev 2",
-      "5周目・戦界深層 · Rev 2"
+    "四周目·战界深层 · Rev 2": [
+      "Journey 4 · Deep Shura · Rev 2",
+      "4周目・戦界深層 · Rev 2"
     ],
     "模拟": [
       "Simulate",
@@ -14484,9 +14480,9 @@
       "Protected slots (fixed effects marked)",
       "保護する枠（固定効果を表示）"
     ],
-    "五周目 · 战界绘卷 · 首通后": [
-      "NG5 · Calamity Scroll after first clear",
-      "5周目・戦界の絵巻（初回クリア後）"
+    "四周目 · 战界绘卷 · 首通后": [
+      "NG4 · Calamity Scroll after first clear",
+      "4周目・戦界の絵巻（初回クリア後）"
     ],
     "自动识别（无标记按深层）": [
       "Auto (untagged seeds use Deep Shura)",
