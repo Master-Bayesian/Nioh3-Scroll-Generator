@@ -69,6 +69,7 @@ const PUBLIC_METHODS: &[&str] = &[
     "save.character",
     "save.equipment_affix_search",
     "save.grace_search",
+    "save.soul_core_search",
     "save.loadout_index",
     "runtime.loadout_index",
     "save.loadout_detail",
@@ -1355,7 +1356,14 @@ impl Broker {
                 } else {
                     self.retain(value["transfer"].clone()).await?["reference_id"].clone()
                 };
-                Ok(json!({"candidate":value["candidate"],"reference_id":reference}))
+                let mut result = json!({"candidate":value["candidate"],"reference_id":reference});
+                if p["forecast"] == true && p["retain"] == false {
+                    let transfer = &value["transfer"];
+                    if transfer["record_stage"] == "final_record" {
+                        result["forecast_record"] = transfer["record_hex"].clone();
+                    }
+                }
+                Ok(result)
             }
             "review:prepare-cart" => {
                 let candidates = self.resolve_records(&p["references"]).await?;
@@ -1928,6 +1936,7 @@ fn require_public(job: &Value) -> Result<(), String> {
         "save.character",
         "save.equipment_affix_search",
         "save.grace_search",
+        "save.soul_core_search",
         "save.loadout_index",
         "runtime.loadout_index",
         "save.loadout_detail",

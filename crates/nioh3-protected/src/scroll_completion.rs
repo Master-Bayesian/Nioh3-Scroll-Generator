@@ -94,7 +94,7 @@ pub fn prediction_json(
 use crate::pc30001::{long, word};
 use nioh3_pc30001::{
     scroll_engine::{self as sc, CandidateFilter, CandidateSlot, ScrollContext},
-    Resources, Revision,
+    Resources, Revision, Stream,
 };
 
 pub(crate) type Slots = [[u8; 24]; 7];
@@ -102,6 +102,7 @@ pub(crate) type Slots = [[u8; 24]; 7];
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ValidatedScrollHeader {
     pub ctx: ScrollContext,
+    pub revision: Revision,
     pub mode: u8,
     pub level: u16,
     pub seed: u32,
@@ -109,6 +110,8 @@ pub(crate) struct ValidatedScrollHeader {
     pub pity: u8,
     pub attempts: u8,
     pub occupied: usize,
+    pub finished: bool,
+    pub finishing_slot: Option<usize>,
     pub painted: bool,
     pub slots: Slots,
 }
@@ -130,12 +133,16 @@ pub(crate) struct ScrollPaintingInfo {
     pub success: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct ScrollBranchStep {
     pub choice: Option<usize>,
     pub offer: Option<ScrollOffer>,
     pub replaced_effect_id: Option<u16>,
     pub painting: Option<ScrollOffer>,
+    pub finishing_success: bool,
+    pub finishing_new_rarity: Option<u8>,
+    pub finishing_grace_effect_id: Option<u16>,
+    pub finishing_boosted_slots: Vec<u8>,
     pub attempt_preserved: bool,
     pub attempts_before: u8,
     pub attempts_after: u8,
@@ -293,6 +300,7 @@ pub(crate) fn validate_scroll_state(
     let mut slots = [[0; 24]; 7];
     slots.as_flattened_mut().copy_from_slice(&b[52..220]);
     let mut n = 0;
+    let mut finishing_slot = None;
     for (i, s) in slots.iter().enumerate() {
         // PC 3.0.2.0 2504C7C..9F / 2500E21..7C: occupancy is strictly prefix word != 0.
         // Trailing zero-prefix slots (including residual Grace IDs) are unoccupied.
@@ -311,7 +319,12 @@ pub(crate) fn validate_scroll_state(
         let _x = r
             .effect(id_u16)
             .map_err(|_| format!("slot {i}: unknown effect id {id_u16}"))?;
-        if s[12] > 100 {
+        // For Unfinished Masterpiece (ID 1), byte +0x0C stores the Finishing
+        // Touches pity counter (saturates at 255 per 0x24FE48C, clamped to 100
+        // on read per 0x2502510).
+        if id_u16 == 1 && finishing_slot.is_none() {
+            finishing_slot = Some(i);
+        } else if s[12] > 100 {
             return Err(format!("slot {i}: roll out of range ({})", s[12]));
         }
         if s[13] & 63 >= 32 {
@@ -326,6 +339,7 @@ pub(crate) fn validate_scroll_state(
     }
     Ok(ValidatedScrollHeader {
         ctx,
+        revision: rev,
         mode,
         level,
         seed,
@@ -333,6 +347,8 @@ pub(crate) fn validate_scroll_state(
         pity,
         attempts,
         occupied: n,
+        finished: b[27] & 16 != 0,
+        finishing_slot,
         painted: b[27] & 32 != 0,
         slots,
     })
@@ -362,7 +378,10 @@ fn replace_slot(
     // Preserve all 7 physical (id, roll) pairs for reroll_seed (2500CE7..D4B).
     let entries = source.map(|s| (long(&s, 4), s[12]));
     let (_, mut rng) = sc::reroll_seed(header.seed, ctx.grade, target as u8, salt, entries)?;
-    let mut caps = pool_index.map_or_else(|| r.capacities(ctx.grade), |idx| idx.base_caps);
+    let matched_pool_index = pool_index.filter(|idx| {
+        idx.ctx.item == ctx.item && idx.ctx.grade == ctx.grade && idx.mode == header.mode
+    });
+    let mut caps = matched_pool_index.map_or_else(|| r.capacities(ctx.grade), |idx| idx.base_caps);
     let mut used = [0; 32];
     let mut groups = prior.to_vec();
     for (i, s) in source[..n].iter().enumerate() {
@@ -396,15 +415,9 @@ fn replace_slot(
         0 | u32::MAX => None,
         raw => u16::try_from(raw).ok(),
     };
-    let pool = match pool_index {
-        Some(idx)
-            if idx.ctx.item == ctx.item
-                && idx.ctx.grade == ctx.grade
-                && idx.mode == header.mode =>
-        {
-            idx.candidates(r, target < n, tail_1 & 1 != 0, old, &groups, &caps)?
-        }
-        _ => r.candidates(
+    let pool = match matched_pool_index {
+        Some(idx) => idx.candidates(r, target < n, tail_1 & 1 != 0, old, &groups, &caps)?,
+        None => r.candidates(
             ctx,
             CandidateFilter {
                 column: r.weight_slot(ctx.item, header.mode, target < n)?,
@@ -497,8 +510,61 @@ pub(crate) fn evaluate_checked_step(
         prior.push(word(&new, 0));
         offers.push(describe_offer(i, &new));
     }
+    // Mission completion (0x1FB83C7..0x1FB840C) runs Finishing Touches
+    // (0x236DBAC -> 0x24FF100) before Revision/Painting (0x236DB38 -> 0x24FEF04).
+    // While an Unfinished Masterpiece (ID 1) is eligible for Finishing Touches,
+    // Revision does not run on the same clear.
+    let finishing_slot = if !header.finished {
+        header.finishing_slot
+    } else {
+        None
+    };
+    let finishing_eligible = finishing_slot.is_some();
+    let finishing_upgrade = if let Some(id1_idx) = finishing_slot {
+        let ft_pity = header.slots[id1_idx][12];
+        let ft_ticket = r.finishing_ticket_at(header.seed, ft_pity)?;
+        if ft_ticket.accepted() {
+            let max_grade = if header.revision == Revision::Expanded {
+                5
+            } else {
+                4
+            };
+            let new_grade = (header.ctx.grade.get() + 1).min(max_grade);
+            let new_ctx = ScrollContext::new(header.ctx.item, new_grade)?;
+            let gpool = r.grace_pool(
+                new_ctx.weight()?,
+                sc::grace_mask(header.ctx.item, header.seed),
+                u32::MAX,
+                false,
+            )?;
+            if gpool.is_empty() {
+                return Err(StepError::Transition(format!(
+                    "missing R{new_grade} grace pool for finishing touches"
+                )));
+            }
+            let mut grng = Stream::new(header.seed & sc::DISPLAY_MASK);
+            let grace_id = sc::draw_weighted(&gpool, &mut grng)?;
+            let norm = r.normalize_slot(
+                grace_id,
+                0,
+                new_ctx.grade.value_level(header.level),
+                false,
+                false,
+            )?;
+            let mut grace_slot = [0u8; 24];
+            grace_slot[4..6].copy_from_slice(&grace_id.to_le_bytes());
+            grace_slot[14] = 0x82;
+            norm.apply(&mut grace_slot);
+            Some((id1_idx, new_ctx, grace_slot))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     let ticket = r.painting_ticket(header.seed, header.pity)?;
-    let eligible = n < 7 && !header.painted && r.painting_eligible(b[48], n);
+    let eligible = !finishing_eligible && n < 7 && !header.painted && r.painting_eligible(b[48], n);
     let success = eligible && ticket.accepted();
     let preserved = sc::preserve_attempt(header.seed, header.counter, threshold);
     if success {
@@ -521,7 +587,43 @@ pub(crate) fn evaluate_checked_step(
         bytes[12..14].copy_from_slice(&next.to_le_bytes());
         bytes[51] = attempts_after;
         let mut origins = [0, 1, 2, 3, 4, 5, 6];
-        let painting = if success {
+        let mut boosted = [false; 7];
+        let painting = if let Some((id1_idx, new_ctx, grace_slot)) = finishing_upgrade {
+            after[id1_idx] = grace_slot;
+            // 0x250008C upgrades non-Grace rolls only when reaching R5.
+            if new_ctx.grade.get() >= 5 {
+                let d = header.seed & sc::DISPLAY_MASK;
+                let mut brng = Stream::new(
+                    (d + 5)
+                        .wrapping_shl(16)
+                        .wrapping_add(5)
+                        .wrapping_add(d >> 16),
+                );
+                let vlevel = new_ctx.grade.value_level(header.level);
+                for (index, slot) in after[..n].iter_mut().enumerate() {
+                    if slot[14] & 2 != 0 || long(slot, 4) == u32::MAX {
+                        continue;
+                    }
+                    let old_roll = slot[12];
+                    let new_roll = r.roll(new_ctx.grade, &mut brng)?;
+                    if new_roll > old_roll {
+                        let eff_id = word(slot, 4);
+                        let norm = r.normalize_slot(eff_id, new_roll, vlevel, false, false)?;
+                        slot[8..12].copy_from_slice(&norm.value.to_le_bytes());
+                        boosted[index] = true;
+                        slot[12] = new_roll;
+                    }
+                }
+            }
+            origins = r.exchange_tracking_all(header.ctx.item, &mut after)?;
+            bytes[48] = new_ctx.grade.get();
+            bytes[27] |= 16;
+            None
+        } else if let Some(id1_idx) = finishing_slot {
+            // 0x24FE48C saturates the Unfinished Masterpiece pity byte at 255.
+            after[id1_idx][12] = after[id1_idx][12].saturating_add(1);
+            None
+        } else if success {
             let new = replace_slot(r, pool_index, &header, &after, n, next, &[])?;
             after[n] = new;
             // PC 3.0.2.0 3478C2..34798F refreshes all seven prefixes before 347CB4.
@@ -552,6 +654,14 @@ pub(crate) fn evaluate_checked_step(
             offer: choice,
             replaced_effect_id,
             painting,
+            finishing_success: finishing_upgrade.is_some(),
+            finishing_new_rarity: finishing_upgrade.map(|(_, ctx, _)| ctx.grade.get()),
+            finishing_grace_effect_id: finishing_upgrade.map(|(_, _, slot)| word(&slot, 4)),
+            finishing_boosted_slots: origins
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &origin)| boosted[origin].then_some(i as u8))
+                .collect(),
             attempt_preserved: preserved,
             attempts_before: header.attempts,
             attempts_after,
@@ -778,6 +888,9 @@ mod tests {
             if residual {
                 raw.copy_within(172..196, 196);
             } else {
+                // Mark Finishing Touches already done (bit 28) so painting runs
+                // and shifts priority-4 placeholder ID 1 from slot 4 to slot 5.
+                raw[27] |= 16;
                 raw[152..156].copy_from_slice(&1u32.to_le_bytes());
                 raw[162] = 0x80;
             }
@@ -966,6 +1079,113 @@ mod tests {
         .err()
         .ok_or("expected rejection")?;
         assert_eq!(err_empty, "empty scroll");
+        Ok(())
+    }
+
+    #[test]
+    fn finishing_touches_r4_masterpiece_441187179_matches_live_save() -> Result<(), String> {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let eq = crate::pc30001::Equipment::load(&exe)?;
+        let r = &eq.r;
+
+        // Post-first-clear R4 Unfinished Masterpiece (seed 441187179 = 0x1A4BFB6B, counter 0).
+        const SEED_441187179_POST_FC_HEX: &str = "23d510010100be00be0000000000000250045004415bf311800080047c4002006bfb4b1a00000000c676b2000000000004040007a5b60000084e00001000000060430000000000000000000009b70000cf1f000000000000590d000000000000010000009431000079950000910000005c190000000000000000000029430000e823000096000000550d04000000000000000000010000000100000000000000000c84000000000000000000c5ec000046a10000960000005d0d0400000000000000000000000000ffffffff00000000000000000000000000000000ffffffff0000000000000000";
+
+        let r0 = decode_record(SEED_441187179_POST_FC_HEX)?;
+        // Round 1 (counter 0 -> 1, keep): Finishing Touches succeeds (R4 -> R5, Susanoo Grace 52840,
+        // R5 roll boost on slots 1, 2 and 3, bit 28 set, painting suppressed so pity stays 0).
+        let step1 = evaluate_step(r, None, r0.as_bytes(), 0)?;
+        assert!(!step1.painting.eligible);
+        assert!(!step1.painting.success);
+        let b1 = step1
+            .branches
+            .iter()
+            .find(|b| b.choice.is_none())
+            .ok_or("missing keep branch on round 1")?;
+        assert!(b1.painting.is_none());
+        assert_eq!(b1.record[48], 5);
+        assert_ne!(b1.record[27] & 16, 0);
+        assert_eq!(b1.record[50], 0);
+        let s1 = b1.record[52..220].as_chunks::<24>().0;
+        assert_eq!(word(&s1[2], 4), 38265);
+        assert_eq!(s1[2][12], 94);
+        assert_eq!(long(&s1[2], 8), 146);
+        assert_eq!(word(&s1[3], 4), 9192);
+        assert_eq!(s1[3][12], 93);
+        assert_eq!(word(&s1[4], 4), 41286);
+        assert_eq!(word(&s1[5], 4), 52840);
+        assert_eq!(s1[5][14], 0x82);
+
+        // Round 2 (counter 1 -> 2, replace slot 1): Guide becomes 53035 (Asura Realm),
+        // painting fails and increments pity 0 -> 1.
+        let step2 = evaluate_step(r, None, &b1.record, 0)?;
+        assert!(step2.painting.eligible);
+        assert!(!step2.painting.success);
+        let b2 = step2
+            .branches
+            .iter()
+            .find(|b| b.choice == Some(1))
+            .ok_or("missing slot 1 branch on round 2")?;
+        assert_eq!(b2.offer.ok_or("missing offer")?.effect_id, 53035);
+        assert_eq!(b2.offer.ok_or("missing offer")?.roll, 92);
+        assert_eq!(b2.pity_after, 1);
+
+        // Round 3 (counter 2 -> 3, replace slot 1): Guide becomes 49694 (Desire Realm),
+        // painting succeeds with 40610 (Item Drop Rate, roll 96, value 101).
+        let step3 = evaluate_step(r, None, &b2.record, 0)?;
+        assert!(step3.painting.eligible);
+        assert!(step3.painting.success);
+        let b3 = step3
+            .branches
+            .iter()
+            .find(|b| b.choice == Some(1))
+            .ok_or("missing slot 1 branch on round 3")?;
+        assert_eq!(b3.offer.ok_or("missing offer")?.effect_id, 49694);
+        assert_eq!(b3.offer.ok_or("missing offer")?.roll, 92);
+        let painted = b3.painting.ok_or("missing painting on round 3")?;
+        assert_eq!(painted.slot, 5);
+        assert_eq!(painted.effect_id, 40610);
+        assert_eq!(painted.roll, 96);
+        assert_eq!(painted.value, 101);
+        let s3 = b3.record[52..220].as_chunks::<24>().0;
+        assert_eq!(word(&s3[5], 4), 40610);
+        assert_eq!(word(&s3[6], 4), 52840);
+
+        // Route planner must also traverse R4 -> R5 Finishing Touches to reach 49694 + 40610.
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let req = crate::scroll_route::RouteRequest {
+            record: *r0.as_bytes(),
+            target_effect_ids: vec![49694, 40610],
+            target_effect_groups: Vec::new(),
+            keep_effect_ids: Vec::new(),
+            lock_default_painting: false,
+            locked_mask: 0,
+            preservation_threshold: 0,
+            max_depth: 3,
+            max_states: 10_000,
+            max_solutions: 1,
+            time_budget_ms: 5_000,
+        };
+        let plan = crate::scroll_route::plan_scroll_route(r, &req, &cancel);
+        assert_eq!(plan["status"], "found");
+        let steps = plan["solutions"][0]["steps"]
+            .as_array()
+            .ok_or("missing solution steps")?;
+        assert_eq!(steps.len(), 3);
+        assert_eq!(steps[0]["finishing_success"], true);
+        assert_eq!(steps[0]["finishing_new_rarity"], 5);
+        assert_eq!(steps[0]["finishing_grace_effect_id"], 52840);
+        assert_eq!(steps[0]["finishing_boosted_slots"], json!([1, 2, 3]));
+        assert_eq!(steps[0]["action"], "keep");
+        assert_eq!(steps[1]["action"], "replace");
+        assert_eq!(steps[1]["target_slot"], 1);
+        assert_eq!(steps[1]["gained_effect_id"], 53035);
+        assert_eq!(steps[2]["action"], "replace");
+        assert_eq!(steps[2]["target_slot"], 1);
+        assert_eq!(steps[2]["gained_effect_id"], 49694);
+        assert_eq!(steps[2]["painting_effect_id"], 40610);
         Ok(())
     }
 }

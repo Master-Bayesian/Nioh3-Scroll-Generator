@@ -1,6 +1,7 @@
 import type {AffixJob,AffixResult,AffixOperation} from "../../../packages/contracts/equipment-affix";
 import type { ProtectedParams } from './protected-client';
 import type { ProtectedResponse, ProtectedJob } from '../../../packages/contracts/protected-responses';
+import type { SoulCoreSearch, SoulCoreJob, SoulCoreOperation } from '../../../packages/contracts/soul-core';
 import type { GraceSearch, GraceSearchJob, GraceSearchOperation } from '../../../packages/contracts/grace-seeker';
 import type { ScrollRouteJob, ScrollRouteOperation, ScrollRoutePlan } from '../../../packages/contracts/scroll-route';
 import type { PlayerEditorOperation, PlayerEditorResult, TitleProgressEdit, TitleProgressOperation } from "../../../packages/contracts/player-editor";
@@ -16,7 +17,7 @@ type TitleProgressJob = Omit<ProtectedJob, "kind" | "result"> & {
   kind: Extract<TitleProgressOperation["method"], "runtime.title_progress_edit" | "runtime.title_progress_recover">;
   result: TitleProgressEdit | null;
 };
-export type PublicOperationJob = LoadoutJob | TitleProgressJob | AffixJob | ProtectedJob | GraceSearchJob | ScrollRouteJob;
+export type PublicOperationJob = LoadoutJob | TitleProgressJob | AffixJob | ProtectedJob | GraceSearchJob | SoulCoreJob | ScrollRouteJob;
 import type { SkillCapacityResult, SkillMarkerCommand, SkillMarkerOutcome, SkillMarkerStatus } from './skill-capacity-api';
 
 export interface EquipmentUnlockOptions {
@@ -65,6 +66,8 @@ export type EquipmentUnlockResult =
 import type { EquipmentDefinitions, EquipmentSelection, SelectionRequest } from '../../../packages/contracts/equipment-selection';
 export type ProtectedResult = LoadoutJob | LoadoutResults[LoadoutMethod] | TitleProgressJob | AffixJob | AffixResult | EquipmentSelection | EquipmentDefinitions | Extract<ProtectedResponse, { ok: true }>['result']
   | import('../../../packages/contracts/equipment-batch').BatchResult
+  | SoulCoreSearch
+  | SoulCoreJob
   | GraceSearch
   | GraceSearchJob
   | ScrollRoutePlan
@@ -111,6 +114,7 @@ export type PublicOperation =
   | { method: 'save.skill_capacity'; params: {save_id: string} }
   | { method: 'runtime.skill_capacity_markers'; params: SkillMarkerCommand }
   | { method: 'save.character'; params: ProtectedParams<'save.character'> }
+  | SoulCoreOperation
   | GraceSearchOperation
   | ScrollRouteOperation
   | { method: 'save.equipment_unlock_preview'; params: { save_id: string } }

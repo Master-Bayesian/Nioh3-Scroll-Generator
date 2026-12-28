@@ -809,6 +809,7 @@ fn dispatch(
             let cancellable = matches!(
                 method,
                 "save.grace_search"
+                    | "save.soul_core_search"
                     | "save.equipment_affix_search"
                     | "save.scroll_completion_plan"
                     | "runtime.scroll_completion_plan"

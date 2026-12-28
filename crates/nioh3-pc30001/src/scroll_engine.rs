@@ -623,6 +623,24 @@ impl Resources {
         }
         Ok(None)
     }
+    /// Evaluate a single Finishing Touches (`画龙点睛`, 0x24FF100) lottery at
+    /// the stored pity (`slot[id==1]+0x0C`, clamped to 0..=100 per 0x2502510).
+    pub fn finishing_ticket_at(&self, seed: u32, pity: u8) -> Result<PaintingTicket> {
+        let pity = pity.min(100);
+        let base = self.param(0x60cb)? * 0.01_f32;
+        let step = self.param(0x32e1)? * 0.01_f32;
+        let cap = self.param(0x3534)? * 0.01_f32;
+        let threshold = (cap.min(base + f32::from(pity) * step) * 10000.0) as u32;
+        let mut rng = Stream::new(seed & DISPLAY_MASK);
+        for _ in 0..pity {
+            rng.high_word();
+        }
+        Ok(PaintingTicket {
+            draw: rng.index(10000),
+            threshold,
+            state: rng.state(),
+        })
+    }
     pub fn painting_ticket(&self, seed: u32, pity: u8) -> Result<PaintingTicket> {
         let pct = |k| self.param(k).map(|x| x * 0.01);
         let threshold =

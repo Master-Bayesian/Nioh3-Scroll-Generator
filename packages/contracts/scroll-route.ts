@@ -51,6 +51,10 @@ export interface ScrollRouteStep {
   gained_roll: number | null;
   painting_effect_id: number | null;
   painting_slot: number | null;
+  finishing_success?: boolean;
+  finishing_new_rarity?: number | null;
+  finishing_grace_effect_id?: number | null;
+  finishing_boosted_slots?: number[];
   attempt_preserved: boolean;
   attempts_before: number;
   attempts_after: number;
@@ -61,7 +65,7 @@ export interface ScrollRouteStep {
 }
 
 export interface ScrollRouteSolution {
-  /** @maxItems 10 */
+  /** @maxItems 20 */
   steps: ScrollRouteStep[];
 }
 
@@ -88,9 +92,11 @@ export interface ScrollRouteParams {
   record_hex: string;
   context_digest: string;
   target_effect_ids: number[];
+  target_effect_groups?: number[][];
   keep_effect_ids?: number[];
   locked_mask?: number;
   preservation_threshold?: number;
+  lock_default_painting?: boolean;
   max_depth?: number;
   max_states?: number;
   max_solutions?: number;
@@ -176,7 +182,7 @@ function isScrollRouteStep(value: unknown): value is ScrollRouteStep {
   if (!value || typeof value !== "object") return false;
   const step = value as Record<string, unknown>;
   return (
-    isIntInRange(step.step, 1, 10) &&
+    isIntInRange(step.step, 1, 20) &&
     (step.action === "keep" || step.action === "replace") &&
     (step.target_slot === null || isIntInRange(step.target_slot, 0, 6)) &&
     (step.replaced_effect_id === null || isIntInRange(step.replaced_effect_id, 1, 65535)) &&
@@ -185,6 +191,12 @@ function isScrollRouteStep(value: unknown): value is ScrollRouteStep {
     (step.gained_roll === null || isIntInRange(step.gained_roll, 0, 100)) &&
     (step.painting_effect_id === null || isIntInRange(step.painting_effect_id, 1, 65535)) &&
     (step.painting_slot === null || isIntInRange(step.painting_slot, 0, 6)) &&
+    (step.finishing_success === undefined || typeof step.finishing_success === "boolean") &&
+    (step.finishing_new_rarity == null || isIntInRange(step.finishing_new_rarity, 0, 255)) &&
+    (step.finishing_grace_effect_id == null || isIntInRange(step.finishing_grace_effect_id, 1, 65535)) &&
+    (step.finishing_boosted_slots === undefined || (Array.isArray(step.finishing_boosted_slots) &&
+      step.finishing_boosted_slots.length <= 7 && new Set(step.finishing_boosted_slots).size === step.finishing_boosted_slots.length &&
+      step.finishing_boosted_slots.every((slot: unknown) => isIntInRange(slot, 0, 6)))) &&
     typeof step.attempt_preserved === "boolean" &&
     isIntInRange(step.attempts_before, 0, 255) &&
     isIntInRange(step.attempts_after, 0, 255) &&
@@ -213,7 +225,7 @@ export function isScrollRoutePlanResult(value: unknown): value is ScrollRoutePla
     data.solutions.every((sol) => {
       if (!sol || typeof sol !== "object") return false;
       const steps = (sol as Record<string, unknown>).steps;
-      return Array.isArray(steps) && steps.length <= 10 && steps.every(isScrollRouteStep);
+      return Array.isArray(steps) && steps.length <= 20 && steps.every(isScrollRouteStep);
     }) &&
     !!metrics &&
     typeof metrics === "object" &&
@@ -222,7 +234,7 @@ export function isScrollRoutePlanResult(value: unknown): value is ScrollRoutePla
     typeof metrics.elapsed_ms === "number" &&
     Number.isInteger(metrics.elapsed_ms) &&
     metrics.elapsed_ms >= 0 &&
-    isIntInRange(metrics.deepest_complete_depth, 0, 10) &&
+    isIntInRange(metrics.deepest_complete_depth, 0, 20) &&
     typeof metrics.all_ties_enumerated === "boolean"
   );
 }

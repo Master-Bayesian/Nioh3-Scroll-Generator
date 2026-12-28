@@ -536,6 +536,7 @@ impl SaveSource {
             | "inventory"
             | "character"
             | "grace_search"
+            | "soul_core_search"
             | "skill_capacity"
             | "backups"
             | "backup_location"

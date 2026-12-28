@@ -619,6 +619,7 @@ pub struct SoulCoreOffer {
     pub roll: u8,
 }
 
+#[derive(Clone, Copy)]
 struct SoulCoreOfferCandidate {
     effect_id: u16,
     group: u16,
@@ -2370,3 +2371,9 @@ mod tests {
         assert_eq!(GeneratedEntry::EMPTY.category(), 0);
     }
 }
+
+// The PC3 Shrine synchronizes the star bit from the *new* row. Keep this
+// separate from the legacy replay/audit path which preserves slot markers.
+#[path = "shrine_menu.rs"]
+mod shrine_menu;
+pub use shrine_menu::ShrineMenu;

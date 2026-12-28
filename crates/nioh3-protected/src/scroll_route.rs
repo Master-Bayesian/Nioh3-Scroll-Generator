@@ -19,6 +19,7 @@ pub(crate) const DEFAULT_MAX_DEPTH: u8 = 5;
 pub(crate) const DEFAULT_MAX_STATES: u32 = 50_000;
 pub(crate) const DEFAULT_MAX_SOLUTIONS: u8 = 3;
 pub(crate) const DEFAULT_TIME_BUDGET_MS: u32 = 5_000;
+const PREFLIGHT_COMBINATION_BUDGET: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RouteStatus {
@@ -53,7 +54,9 @@ impl RouteStatus {
 pub(crate) struct RouteRequest {
     pub record: [u8; 232],
     pub target_effect_ids: Vec<u16>,
+    pub target_effect_groups: Vec<Vec<u16>>,
     pub keep_effect_ids: Vec<u16>,
+    pub lock_default_painting: bool,
     pub locked_mask: u8,
     pub preservation_threshold: u32,
     pub max_depth: u8,
@@ -97,6 +100,37 @@ impl RouteRequest {
             Ok(out)
         };
         let target_effect_ids = parse_id_list("target_effect_ids", true)?;
+        let target_effect_groups = match params.get("target_effect_groups") {
+            None => Vec::new(),
+            Some(raw) => {
+                let arr = raw.as_array().ok_or_else(HostError::invalid_request)?;
+                if arr.is_empty() || arr.len() > 7 {
+                    return Err(HostError::invalid_request());
+                }
+                let mut groups = Vec::with_capacity(arr.len());
+                for item in arr {
+                    let sub = item.as_array().ok_or_else(HostError::invalid_request)?;
+                    if sub.is_empty() || sub.len() > 16 {
+                        return Err(HostError::invalid_request());
+                    }
+                    let mut seen = BTreeSet::new();
+                    let mut ids = Vec::with_capacity(sub.len());
+                    for entry in sub {
+                        let id = entry
+                            .as_u64()
+                            .and_then(|n| u16::try_from(n).ok())
+                            .filter(|&id| id >= 1)
+                            .ok_or_else(HostError::invalid_request)?;
+                        if !seen.insert(id) {
+                            return Err(HostError::invalid_request());
+                        }
+                        ids.push(id);
+                    }
+                    groups.push(ids);
+                }
+                groups
+            }
+        };
         let keep_effect_ids = parse_id_list("keep_effect_ids", false)?;
         let locked_mask = params
             .get("locked_mask")
@@ -114,7 +148,7 @@ impl RouteRequest {
         let max_depth = params
             .get("max_depth")
             .map_or(Some(u64::from(DEFAULT_MAX_DEPTH)), Value::as_u64)
-            .filter(|&n| (1..=10).contains(&n))
+            .filter(|&n| (1..=20).contains(&n))
             .ok_or_else(HostError::invalid_request)? as u8;
         let max_states = params
             .get("max_states")
@@ -134,7 +168,12 @@ impl RouteRequest {
         Ok(Self {
             record,
             target_effect_ids,
+            target_effect_groups,
             keep_effect_ids,
+            lock_default_painting: match params.get("lock_default_painting") {
+                None => false,
+                Some(value) => value.as_bool().ok_or_else(HostError::invalid_request)?,
+            },
             locked_mask,
             preservation_threshold,
             max_depth,
@@ -145,7 +184,7 @@ impl RouteRequest {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct StepMeta {
     choice: Option<u8>,
     replaced_effect_id: Option<u16>,
@@ -154,6 +193,10 @@ struct StepMeta {
     gained_roll: Option<u8>,
     painting_effect_id: Option<u16>,
     painting_slot: Option<u8>,
+    finishing_success: bool,
+    finishing_new_rarity: Option<u8>,
+    finishing_grace_effect_id: Option<u16>,
+    finishing_boosted_slots: Vec<u8>,
     attempt_preserved: bool,
     attempts_before: u8,
     attempts_after: u8,
@@ -171,6 +214,10 @@ impl StepMeta {
             gained_roll: branch.offer.map(|o| o.roll),
             painting_effect_id: branch.painting.map(|o| o.effect_id),
             painting_slot: branch.painting.map(|o| o.slot as u8),
+            finishing_success: branch.finishing_success,
+            finishing_new_rarity: branch.finishing_new_rarity,
+            finishing_grace_effect_id: branch.finishing_grace_effect_id,
+            finishing_boosted_slots: branch.finishing_boosted_slots.clone(),
             attempt_preserved: branch.attempt_preserved,
             attempts_before: branch.attempts_before,
             attempts_after: branch.attempts_after,
@@ -203,16 +250,32 @@ enum Cutoff {
 
 struct GoalCheck {
     required_ids: Vec<u16>,
+    required_groups: Vec<Vec<u16>>,
 }
 
 impl GoalCheck {
-    fn new(targets: &[u16], keeps: &[u16]) -> Self {
+    fn new(targets: &[u16], target_groups: &[Vec<u16>], keeps: &[u16]) -> Self {
         let mut set = BTreeSet::new();
         set.extend(targets.iter().copied());
         set.extend(keeps.iter().copied());
+        let mut groups: Vec<Vec<u16>> = if target_groups.is_empty() {
+            targets.iter().map(|&id| vec![id]).collect()
+        } else {
+            target_groups.to_vec()
+        };
+        for &k in keeps {
+            if !groups.iter().any(|g| g.contains(&k)) {
+                groups.push(vec![k]);
+            }
+        }
         Self {
             required_ids: set.into_iter().collect(),
+            required_groups: groups,
         }
+    }
+
+    fn has_multi_id_group(&self) -> bool {
+        self.required_groups.iter().any(|g| g.len() > 1)
     }
 
     fn satisfied_by(&self, b: &[u8; 232]) -> bool {
@@ -226,9 +289,9 @@ impl GoalCheck {
             present[count] = word(s, 4);
             count += 1;
         }
-        self.required_ids
+        self.required_groups
             .iter()
-            .all(|&req| present[..count].contains(&req))
+            .all(|group| group.iter().any(|req| present[..count].contains(req)))
     }
 }
 
@@ -309,6 +372,32 @@ fn preflight_targets(
     goal: &GoalCheck,
     locked_mask: u8,
 ) -> Option<(&'static str, String, Vec<u16>)> {
+    if goal.has_multi_id_group() {
+        // Enumerate only a bounded product. One possible member or an
+        // unfinished product leaves the verdict to the actual search.
+        let groups = &goal.required_groups;
+        let mut cursor = vec![0; groups.len()];
+        let mut first_rejection = None;
+        for _ in 0..PREFLIGHT_COMBINATION_BUDGET {
+            let mut ids = Vec::with_capacity(groups.len());
+            for (group, &index) in groups.iter().zip(&cursor) {
+                ids.push(*group.get(index)?);
+            }
+            let candidate = GoalCheck::new(&ids, &[], &[]);
+            let rejection = preflight_targets(r, pool_index, header, &candidate, locked_mask)?;
+            first_rejection.get_or_insert(rejection);
+            let Some(index) = (0..cursor.len())
+                .rev()
+                .find(|&i| cursor[i] + 1 < groups[i].len())
+            else {
+                return first_rejection;
+            };
+            cursor[index] += 1;
+            cursor[index + 1..].fill(0);
+        }
+        return None;
+    }
+
     if goal.required_ids.len() > 7 {
         return Some((
             "too_many_required_effects",
@@ -373,6 +462,13 @@ fn preflight_targets(
                 }
             }
         }
+    }
+
+    // Scrolls eligible for Finishing Touches can upgrade rarity (e.g. R4 -> R5),
+    // unlocking a new Grace, higher category caps, and a 7th painting slot.
+    // Skip root-rarity preflight pruning and let BFS explore the actual transitions.
+    if !header.finished && header.finishing_slot.is_some() {
+        return None;
     }
 
     // 3. Check reachability for required IDs that are not already present on root.
@@ -556,7 +652,7 @@ fn reconstruct_solutions(
                 let mut steps = Vec::with_capacity(path.len().saturating_sub(1));
                 for (step_no, window) in path.windows(2).rev().enumerate() {
                     let (after_idx, _) = window[0];
-                    let (_, Some(meta)) = window[1] else {
+                    let (_, Some(ref meta)) = window[1] else {
                         continue;
                     };
                     let after_node = &nodes[after_idx];
@@ -570,6 +666,10 @@ fn reconstruct_solutions(
                         "gained_roll": meta.gained_roll,
                         "painting_effect_id": meta.painting_effect_id,
                         "painting_slot": meta.painting_slot,
+                        "finishing_success": meta.finishing_success,
+                        "finishing_new_rarity": meta.finishing_new_rarity,
+                        "finishing_grace_effect_id": meta.finishing_grace_effect_id,
+                        "finishing_boosted_slots": meta.finishing_boosted_slots,
                         "attempt_preserved": meta.attempt_preserved,
                         "attempts_before": meta.attempts_before,
                         "attempts_after": meta.attempts_after,
@@ -583,7 +683,7 @@ fn reconstruct_solutions(
             }
             for edge in node.parents.iter().rev() {
                 let mut next = path.clone();
-                next.push((edge.parent_idx, Some(edge.meta)));
+                next.push((edge.parent_idx, Some(edge.meta.clone())));
                 idx_stack.push(next);
             }
         }
@@ -615,7 +715,11 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
         }
     };
 
-    let goal = GoalCheck::new(&req.target_effect_ids, &req.keep_effect_ids);
+    let goal = GoalCheck::new(
+        &req.target_effect_ids,
+        &req.target_effect_groups,
+        &req.keep_effect_ids,
+    );
     if goal.satisfied_by(&req.record) {
         return build_plan_json(
             RouteStatus::AlreadySatisfied,
@@ -672,6 +776,12 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
         );
     }
 
+    let mut pool_indices: [Option<PoolIndex>; 6] = [None, None, None, None, None, None];
+    let root_grade = usize::from(header.ctx.grade.get());
+    if root_grade < pool_indices.len() {
+        pool_indices[root_grade] = Some(pool_index);
+    }
+
     if header.attempts == 0 || header.counter == u16::MAX {
         return build_plan_json(
             RouteStatus::Exhausted,
@@ -713,6 +823,31 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
     let max_states = req.max_states as usize;
     let max_solutions = req.max_solutions as usize;
     let time_budget_ms = u128::from(req.time_budget_ms);
+
+    // The default paint is the first one on the unmodified keep-only path.
+    // Comparing against each node's keep branch would allow earlier swaps
+    // to change the very effect the user chose to protect.
+    let mut default_paint = None;
+    if req.lock_default_painting && !header.painted {
+        let mut baseline = req.record;
+        for _ in 0..req.max_depth {
+            if cancel.load(Ordering::Relaxed) || started.elapsed().as_millis() >= time_budget_ms {
+                break;
+            }
+            let Ok(step) = evaluate_checked_step(r, None, &baseline, req.preservation_threshold)
+            else {
+                break;
+            };
+            let Some(keep) = step.branches.iter().find(|branch| branch.choice.is_none()) else {
+                break;
+            };
+            if let Some(paint) = keep.painting {
+                default_paint = Some(paint.effect_id);
+                break;
+            }
+            baseline = keep.record;
+        }
+    }
 
     let mut nodes: Vec<Node> = vec![Node {
         record: req.record,
@@ -774,34 +909,41 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
             break;
         }
 
-        let step_plan = match evaluate_checked_step(
-            r,
-            Some(&pool_index),
-            &node_record,
-            req.preservation_threshold,
-        ) {
-            Ok(plan) => plan,
-            Err(error) => {
-                let (reason, detail) = match error {
-                    StepError::Residual(detail) => ("painting_residual_invalid", detail),
-                    StepError::Transition(detail) => ("transition_unavailable", detail),
-                };
-                return build_plan_json(
-                    RouteStatus::InsufficientData,
-                    Some(reason),
-                    Some(detail),
-                    Vec::new(),
-                    Vec::new(),
-                    RouteMetrics {
-                        expanded_states,
-                        discovered_states: nodes.len() as u32,
-                        elapsed_ms: elapsed_ms(),
-                        deepest_complete_depth,
-                        all_ties_enumerated: false,
-                    },
-                );
+        let node_grade = usize::from(node_record[48]);
+        if node_grade < pool_indices.len() && pool_indices[node_grade].is_none() {
+            if let Ok(ctx) =
+                nioh3_pc30001::scroll_engine::ScrollContext::new(header.ctx.item, node_record[48])
+            {
+                if let Ok(idx) = PoolIndex::build(r, ctx, header.mode) {
+                    pool_indices[node_grade] = Some(idx);
+                }
             }
-        };
+        }
+        let active_pool = pool_indices.get(node_grade).and_then(Option::as_ref);
+        let step_plan =
+            match evaluate_checked_step(r, active_pool, &node_record, req.preservation_threshold) {
+                Ok(plan) => plan,
+                Err(error) => {
+                    let (reason, detail) = match error {
+                        StepError::Residual(detail) => ("painting_residual_invalid", detail),
+                        StepError::Transition(detail) => ("transition_unavailable", detail),
+                    };
+                    return build_plan_json(
+                        RouteStatus::InsufficientData,
+                        Some(reason),
+                        Some(detail),
+                        Vec::new(),
+                        Vec::new(),
+                        RouteMetrics {
+                            expanded_states,
+                            discovered_states: nodes.len() as u32,
+                            elapsed_ms: elapsed_ms(),
+                            deepest_complete_depth,
+                            all_ties_enumerated: false,
+                        },
+                    );
+                }
+            };
         expanded_states += 1;
 
         let child_depth = node_depth + 1;
@@ -813,8 +955,16 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
                     continue;
                 }
             }
+            let mut child_locked = remap_locked_mask(node_locked, &branch.origins);
+            if req.lock_default_painting {
+                if let Some(paint) = branch.painting {
+                    if default_paint != Some(paint.effect_id) {
+                        continue;
+                    }
+                    child_locked |= 1 << paint.slot;
+                }
+            }
             generated = true;
-            let child_locked = remap_locked_mask(node_locked, &branch.origins);
             let key = (branch.record, child_locked);
             let meta = StepMeta::from_branch(branch);
 
@@ -953,7 +1103,9 @@ mod tests {
         RouteRequest {
             record,
             target_effect_ids: targets,
+            target_effect_groups: Vec::new(),
             keep_effect_ids: Vec::new(),
+            lock_default_painting: false,
             locked_mask: 0,
             preservation_threshold: 0,
             max_depth: 5,
@@ -1008,7 +1160,7 @@ mod tests {
             .iter()
             .map(|e| e.id)
             .find(|&id| {
-                let goal = GoalCheck::new(&[id], &[]);
+                let goal = GoalCheck::new(&[id], &[], &[]);
                 !step.branches.iter().any(|b| goal.satisfied_by(&b.record))
                     && preflight_targets(r, &pool, &step.header, &goal, 0).is_none()
             })
@@ -1224,8 +1376,10 @@ mod tests {
         assert_eq!(paint_at, 5);
         assert_eq!(remap_locked_mask(1 << 4, &s1.branches[0].origins), 1 << 4);
 
-        // Force painting exchange shift: put priority-4 placeholder ID 1 in slot 4.
+        // Force painting exchange shift: put priority-4 placeholder ID 1 in slot 4
+        // with Finishing Touches bit 28 already set so painting executes.
         let mut shift_root = root;
+        shift_root[27] |= 16;
         shift_root[152..156].copy_from_slice(&1u32.to_le_bytes());
         shift_root[162] = 0x80;
         let s1_shift = evaluate_step(r, None, &shift_root, 0)?;
@@ -1312,6 +1466,35 @@ mod tests {
         );
         assert_eq!(unknown["status"], "impossible");
         assert_eq!(unknown["reason_code"], "unknown_target_effect");
+        Ok(())
+    }
+
+    #[test]
+    fn multi_id_group_preflight_rejects_only_when_every_choice_is_impossible() -> Result<(), String>
+    {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let eq = crate::pc30001::Equipment::load(&exe)?;
+        let r = &eq.r;
+        let root = decode_627()?;
+        let header = validate_scroll_state(r, &root, false)?;
+        let pool = PoolIndex::build(r, header.ctx, header.mode)?;
+        let reachable = pool
+            .bucket(true, false)
+            .first()
+            .ok_or("missing reachable effect")?
+            .id;
+
+        let mixed = GoalCheck::new(&[], &[vec![0xDEAD, reachable]], &[]);
+        assert!(preflight_targets(r, &pool, &header, &mixed, 0).is_none());
+
+        let impossible = GoalCheck::new(&[], &[vec![0xDEAD, 0xBEEF]], &[]);
+        assert_eq!(
+            preflight_targets(r, &pool, &header, &impossible, 0).map(|result| result.0),
+            Some("unknown_target_effect")
+        );
+
         Ok(())
     }
 
@@ -1456,7 +1639,10 @@ mod tests {
             bad2["params"]["extra"] = json!(true);
             assert!(!contract.request_valid(&bad2));
             let mut bad3 = req.clone();
-            bad3["params"]["max_depth"] = json!(11);
+            bad3["params"]["max_depth"] = json!(20);
+            bad3["params"]["lock_default_painting"] = json!(true);
+            assert!(contract.request_valid(&bad3));
+            bad3["params"]["max_depth"] = json!(21);
             assert!(!contract.request_valid(&bad3));
 
             let resp = json!({

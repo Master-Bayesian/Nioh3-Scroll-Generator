@@ -13859,6 +13859,654 @@
     "草稿只保留在当前窗口。你仍可导入、编辑或导出配装。": [
       "This draft is only in this window. You can still import, edit or export a loadout.",
       "下書きはこのウィンドウ内でのみ保持されています。引き続き装備構成の読み込み、編集、エクスポートが可能です。"
+    ],
+    "词条预测": [
+      "Affix Forecast",
+      "特殊効果予測"
+    ],
+    "绘卷洗练与添画": [
+      "Scroll Rerolls & Revision",
+      "絵巻の付け替えと補筆"
+    ],
+    "装备恩宠预测": [
+      "Equipment Grace Forecast",
+      "装備の恩寵予測"
+    ],
+    "魂核预测": [
+      "Soul Core Forecast",
+      "魂代予測"
+    ],
+    "魂核预测规则尚未开放。": [
+      "Soul Core forecasts are not available yet.",
+      "魂代予測はまだ利用できません。"
+    ],
+    "请在游戏背包中选中已保存的绘卷，然后重新读取。": [
+      "Select a saved scroll in the game inventory and reload.",
+      "ゲーム内で保存済みの絵巻を選択して再読み込みしてください。"
+    ],
+    "+ 按种子模拟新绘卷": [
+      "+ Simulate a scroll from a seed",
+      "+ シードから絵巻をシミュレート"
+    ],
+    "按种子模拟新绘卷": [
+      "Simulate a scroll from a seed",
+      "シードから絵巻をシミュレート"
+    ],
+    "五周目·战界深层 · Rev 2": [
+      "Journey 5 · Deep Shura · Rev 2",
+      "5周目・戦界深層 · Rev 2"
+    ],
+    "模拟": [
+      "Simulate",
+      "シミュレート"
+    ],
+    "请选择绘卷或按种子模拟新绘卷。": [
+      "Select a scroll or simulate one from a seed.",
+      "絵巻を選択するかシードからシミュレートしてください。"
+    ],
+    "读取装备": [
+      "Load equipment",
+      "装備を読み込む"
+    ],
+    "没有可预测的装备。": [
+      "No eligible equipment.",
+      "予測可能な装備がありません。"
+    ],
+    "剩余次数": [
+      "Attempts left",
+      "残り回数"
+    ],
+    "已添画": [
+      "Revised",
+      "補筆済み"
+    ],
+    "未添画": [
+      "Not revised",
+      "未補筆"
+    ],
+    "展开修改条件 ▾": [
+      "Edit conditions ▾",
+      "条件を変更 ▾"
+    ],
+    "未添画策略": [
+      "Revision strategy",
+      "補筆方針"
+    ],
+    "允许动态添画": [
+      "Allow Revision changes",
+      "補筆の変化を許可"
+    ],
+    "锁定默认添画": [
+      "Lock default Revision",
+      "既定の補筆を固定"
+    ],
+    "最大步数": [
+      "Step limit",
+      "最大手数"
+    ],
+    "允许百夜香续次": [
+      "Allow Hundred Night Incense",
+      "百夜の香での回数回復を許可"
+    ],
+    "高级设置 ▾": [
+      "Advanced ▾",
+      "詳細設定 ▾"
+    ],
+    "次数保留阈值": [
+      "Attempt preservation threshold",
+      "回数維持のしきい値"
+    ],
+    "仅看下一轮候选": [
+      "Next offers only",
+      "次の候補のみ"
+    ],
+    "点睛": [
+      "Finishing Touches",
+      "画竜点睛"
+    ],
+    "百夜香": [
+      "Hundred Night Incense",
+      "百夜の香"
+    ],
+    "方案": [
+      "Plan",
+      "経路"
+    ],
+    "保留": [
+      "Keep",
+      "維持"
+    ],
+    "换": [
+      "Swap",
+      "変更"
+    ],
+    "✦ 强化": [
+      "✦ Boost",
+      "✦ 強化"
+    ],
+    "✦ 恩宠": [
+      "✦ Grace",
+      "✦ 恩寵"
+    ],
+    "请在上方选择目标存档。": [
+      "Choose a save above.",
+      "上でセーブデータを選択してください。"
+    ],
+    "未能读取预测数据，请重新读取绘卷。": [
+      "Could not read the forecast. Reload the scroll.",
+      "予測を取得できません。絵巻を読み込み直してください。"
+    ],
+    "的指引": [
+      "Guidance",
+      "導き"
+    ],
+    "之深奥": [
+      "Ultimate",
+      "の深奥"
+    ],
+    "精髓并存": [
+      "Essence Synergy",
+      "精髄共存"
+    ],
+    "与": [
+      "and",
+      "と"
+    ],
+    "剩余次数为 0，请勾选「允许百夜香续次」。": [
+      "No attempts left. Enable “Allow Hundred Night Incense”.",
+      "残り回数がありません。「百夜の香での回数回復を許可」を有効にしてください。"
+    ],
+    "词条互斥：": [
+      "Conflicting effects:",
+      "両立しない効果："
+    ],
+    "。请移除其中一项或解除锁定。": [
+      ". Remove one effect or unlock a slot.",
+      "。どちらかを外すか、固定を解除してください。"
+    ],
+    "请先添加至少一个目标词条。": [
+      "Add at least one target effect.",
+      "目標の特殊効果を1つ以上追加してください。"
+    ],
+    "正在核对锁定的添画，完成后即可计算。": [
+      "Checking the locked Revision effect…",
+      "固定する補筆の効果を確認中…"
+    ],
+    "当前条件下无法锁定添画，请允许动态添画或调整次数和步数。": [
+      "This Revision cannot be locked with these settings. Allow changes or adjust the attempts and step limit.",
+      "現在の条件では補筆を固定できません。変更を許可するか、残り回数と最大手数を調整してください。"
+    ],
+    "已取消搜索。": [
+      "Search cancelled.",
+      "検索をキャンセルしました。"
+    ],
+    "次": [
+      "attempts",
+      "回"
+    ],
+    "想要的词条（": [
+      "Target effects (",
+      "目標の効果（"
+    ],
+    "已选满 7 项，移除一项后可继续添加。": [
+      "All seven targets are selected. Remove one to add another.",
+      "目標は7件までです。変更するには1つ外してください。"
+    ],
+    "绘卷词条": [
+      "Scroll effects",
+      "絵巻の特殊効果"
+    ],
+    "没有匹配的绘卷词条": [
+      "No matching scroll effects",
+      "該当する絵巻の効果がありません"
+    ],
+    "正在推演当前条件下的默认添画…": [
+      "Predicting Revision without swaps…",
+      "変更なしでの補筆を予測中…"
+    ],
+    "✎ 若不换词条，预计 S": [
+      "✎ With no swaps, step",
+      "✎ 変更なしの場合、手順"
+    ],
+    "添画至 #": [
+      "adds an effect to slot #",
+      "で補筆される枠 #"
+    ],
+    "中途换词条会改变添画结果": [
+      "Swapping effects can change the result",
+      "途中で付け替えると補筆の結果が変わります"
+    ],
+    "剩余次数不足以触发添画，允许百夜香续次后可查看。": [
+      "Not enough attempts to reach Revision. Enable Hundred Night Incense to preview it.",
+      "補筆までの回数が不足しています。百夜の香を許可すると確認できます。"
+    ],
+    "槽位已满，无法继续添画": [
+      "All slots are full. Revision cannot add an effect.",
+      "空き枠がないため補筆できません"
+    ],
+    "当前步数和次数条件下未预测到添画": [
+      "No Revision predicted within the current steps and attempts",
+      "現在の手数と残り回数では補筆の予測はありません"
+    ],
+    "锁定此添画": [
+      "Lock this Revision",
+      "この補筆を固定"
+    ],
+    "当前词条（勾选锁定不换）": [
+      "Current effects (check to lock)",
+      "現在の効果（チェックで固定）"
+    ],
+    "共": [
+      "Total",
+      "合計"
+    ],
+    "/ 7 槽": [
+      "/ 7 slots",
+      "/ 7 枠"
+    ],
+    "若不换词条，预计将添画到此空槽；可点击左侧“锁定此添画”固定": [
+      "Expected position after reordering. Lock this Revision to preserve the effect.",
+      "並べ替え後の予測位置です。補筆を固定するとこの効果を保持できます。"
+    ],
+    "✎ 预计添画 S": [
+      "✎ Revision at step",
+      "✎ 補筆の手順"
+    ],
+    "空槽不能锁定": [
+      "Empty slots cannot be locked",
+      "空き枠は固定できません"
+    ],
+    "固定词条不能替换": [
+      "Fixed effects cannot be replaced",
+      "固定効果は変更できません"
+    ],
+    "正在计算最短路径…": [
+      "Finding the shortest route…",
+      "最短経路を検索中…"
+    ],
+    "正在读取下一轮候选…": [
+      "Reading next offers…",
+      "次の候補を取得中…"
+    ],
+    "点睛 R": [
+      "Finishing Touches R",
+      "画竜点睛 R"
+    ],
+    "香": [
+      "Incense",
+      "香"
+    ],
+    "步 · 替换": [
+      "steps · Swaps",
+      "手 · 変更"
+    ],
+    "点睛 → R": [
+      "Finishing Touches → R",
+      "画竜点睛 → R"
+    ],
+    "添画：": [
+      "Revision:",
+      "補筆："
+    ],
+    "需百夜香": [
+      "Needs incense",
+      "百夜の香が必要"
+    ],
+    "路线演化泳道图": [
+      "Effects by step",
+      "手順ごとの効果"
+    ],
+    "点睛 / 强化": [
+      "Finishing Touches / Boost",
+      "画竜点睛・強化"
+    ],
+    "自动添画": [
+      "Automatic Revision",
+      "自動補筆"
+    ],
+    "主动替换": [
+      "Manual swap",
+      "手動で変更"
+    ],
+    "保持不变": [
+      "Unchanged",
+      "変更なし"
+    ],
+    "起点槽位": [
+      "Starting slots",
+      "開始時の枠"
+    ],
+    "最终成品": [
+      "Final result",
+      "完成形"
+    ],
+    "(空槽)": [
+      "(Empty)",
+      "（空き枠）"
+    ],
+    "逐轮操作清单": [
+      "Step checklist",
+      "各手順の確認"
+    ],
+    "换 #": [
+      "Swap #",
+      "変更する枠 #"
+    ],
+    "结算后 · 7 槽对照": [
+      "All seven slots after this step",
+      "操作後の7枠"
+    ],
+    "存档已更新，请重新读取存档。": [
+      "The save has changed. Reload it.",
+      "セーブデータが更新されました。読み込み直してください。"
+    ],
+    "头盔": [
+      "Head",
+      "頭"
+    ],
+    "胸甲": [
+      "Torso",
+      "胴"
+    ],
+    "护手": [
+      "Hands",
+      "腕"
+    ],
+    "腿甲": [
+      "Legs",
+      "膝"
+    ],
+    "足具": [
+      "Feet",
+      "足"
+    ],
+    "查找装备名称或当前恩宠": [
+      "Find equipment or its current Grace",
+      "装備名または現在の恩寵で検索"
+    ],
+    "已自动过滤套装装备，仅显示可洗恩宠的武器与防具": [
+      "Only weapons and armor with a changeable Grace are shown. Set items are excluded.",
+      "恩寵を変更できる武器と防具のみ表示します。揃え効果のある装備は除外します。"
+    ],
+    "流派筛选": [
+      "Filter by style",
+      "スタイルで絞り込み"
+    ],
+    "没有匹配的装备。": [
+      "No matching equipment.",
+      "該当する装備がありません。"
+    ],
+    "存档正在读取，请稍候。": [
+      "Reading the save…",
+      "セーブデータを読み込み中…"
+    ],
+    "请选择目标恩宠。": [
+      "Select a target Grace.",
+      "目標の恩寵を選択してください。"
+    ],
+    "当前：": [
+      "Current:",
+      "現在："
+    ],
+    "入口": [
+      "Start",
+      "開始"
+    ],
+    "↻ 循环周期": [
+      "↻ Cycle length",
+      "↻ 周期"
+    ],
+    "↩ 回到": [
+      "↩ Back to",
+      "↩ 戻り先"
+    ],
+    "点击步骤查看装备变化": [
+      "Select a step to see how the equipment changes",
+      "手順を選択すると装備の変化を確認できます"
+    ],
+    "当前已是目标恩宠，无需加工。": [
+      "This item already has the target Grace.",
+      "目標の恩寵がすでに付いています。"
+    ],
+    "选择目标恩宠（或在右侧勾选保护词条）后点击搜索。": [
+      "Choose a Grace, protect any effects on the right, then search.",
+      "目標の恩寵を選び、必要に応じて右側の効果を保護してから検索してください。"
+    ],
+    "洗恩宠": [
+      "Reroll Grace",
+      "恩寵を変更"
+    ],
+    "垫刀 · 槽位 #": [
+      "Advance · Slot #",
+      "調整する枠 #"
+    ],
+    "目标达成": [
+      "Target reached",
+      "目標達成"
+    ],
+    "下次恩宠 ·": [
+      "Next Grace ·",
+      "次の恩寵・"
+    ],
+    "完成 S": [
+      "Complete step",
+      "手順完了"
+    ],
+    "当前词条（勾选保护）": [
+      "Current effects (check to protect)",
+      "現在の効果（チェックで保護）"
+    ],
+    "后装备": [
+      "Equipment after this step",
+      "操作後の装備"
+    ],
+    "全部允许": [
+      "Allow all",
+      "すべて許可"
+    ],
+    "全部保护": [
+      "Protect all",
+      "すべて保護"
+    ],
+    "允许垫刀": [
+      "Allow rerolls on",
+      "調整可能"
+    ],
+    "个槽位": [
+      "slots",
+      "枠"
+    ],
+    "· 仅连续加工恩宠": [
+      "· Reroll Grace only",
+      "・恩寵のみ連続で変更"
+    ],
+    "· 目标不在循环链上，请先解除至少一项保护": [
+      "· Target outside the cycle. Unprotect at least one effect.",
+      "・目標は周期外です。保護を1つ以上解除してください"
+    ],
+    "垫刀": [
+      "Advance",
+      "調整"
+    ],
+    "固定": [
+      "Fixed",
+      "固定"
+    ],
+    "我的魂核": [
+      "My Soul Cores",
+      "所持している魂代"
+    ],
+    "查找魂核名称或星号词条": [
+      "Find a Soul Core or starred effect",
+      "魂代名または星付き効果で検索"
+    ],
+    "仅看带星号": [
+      "Starred only",
+      "星付きのみ"
+    ],
+    "· 已锁": [
+      "· Locked",
+      "・ロック中"
+    ],
+    "正在读取魂核…": [
+      "Loading Soul Cores…",
+      "魂代を読み込み中…"
+    ],
+    "没有符合条件的魂核。": [
+      "No matching Soul Cores.",
+      "該当する魂代がありません。"
+    ],
+    "选择目标后搜索最短路径。": [
+      "Choose a target to find the shortest route.",
+      "目標を選んで最短経路を検索してください。"
+    ],
+    "当前魂核已达成目标。": [
+      "This Soul Core already meets the target.",
+      "目標を満たしている魂代です。"
+    ],
+    "在指定步数内未找到路径。": [
+      "No route found within the step limit.",
+      "指定した手数内に経路が見つかりませんでした。"
+    ],
+    "已达到搜索上限，可调整保护槽位后重试。": [
+      "Search limit reached. Adjust protected slots and try again.",
+      "検索上限に達しました。保護する枠を調整して再試行してください。"
+    ],
+    "当前保护设置下无法达成目标。": [
+      "The target is unreachable with these protected slots.",
+      "現在の保護設定では達成できません。"
+    ],
+    "搜索达到时间上限，可调整条件后重试。": [
+      "Time limit reached. Adjust the search conditions and try again.",
+      "時間切れです。条件を調整して再試行してください。"
+    ],
+    "保留的星号与目标合计超过两颗，请取消部分保护。": [
+      "Protected and target effects exceed two stars. Unprotect an effect.",
+      "保護中の星と目標の合計が2つを超えています。保護を解除してください。"
+    ],
+    "可洗槽位不足，请取消部分保护。": [
+      "Not enough editable slots. Unprotect an effect.",
+      "変更できる枠が不足しています。保護を解除してください。"
+    ],
+    "目标与固定或已保护的词条互斥。": [
+      "The target conflicts with a fixed or protected effect.",
+      "目標が固定効果または保護中の効果と両立しません。"
+    ],
+    "这两个目标词条互斥，请更换其中一个。": [
+      "These targets conflict. Choose a different effect.",
+      "目標同士が両立しません。どちらかを変更してください。"
+    ],
+    "魂核词条规划": [
+      "Soul Core effect planner",
+      "魂代の特殊効果プラン"
+    ],
+    "可洗": [
+      "Editable",
+      "変更可能"
+    ],
+    "槽 · 最多两颗星": [
+      "slots · Up to two stars",
+      "枠・星は2つまで"
+    ],
+    "正在核对可洗槽位": [
+      "Checking editable slots…",
+      "変更できる枠を確認中…"
+    ],
+    "尚未读取槽位": [
+      "Slots not loaded",
+      "枠は未取得です"
+    ],
+    "目标星号词条（": [
+      "Target stars (",
+      "目標の星付き効果（"
+    ],
+    "魂核星号词条": [
+      "Starred Soul Core effects",
+      "魂代の星付き効果"
+    ],
+    "已选满两项，移除一项后可更换目标。": [
+      "Two targets selected. Remove one to choose another.",
+      "目標は2つまでです。変更するには1つ外してください。"
+    ],
+    "以下词条不在当前候选池，可能受魂核种类、品级、解锁进度或固定词条限制。": [
+      "These effects are unavailable due to the Soul Core type, grade, unlocks or fixed effects.",
+      "以下は候補に含まれません。魂代の種類、品級、解放状況、固定効果などによる制限があります。"
+    ],
+    "不可选": [
+      "Unavailable",
+      "選択不可"
+    ],
+    "没有匹配的魂核星号词条": [
+      "No matching starred effects",
+      "該当する星付き効果がありません"
+    ],
+    "请先选择至少一个目标星号词条。": [
+      "Choose at least one starred effect.",
+      "目標の星付き効果を1つ以上選択してください。"
+    ],
+    "重新预览": [
+      "Refresh preview",
+      "再プレビュー"
+    ],
+    "当前没有已解锁且适用的星号词条。": [
+      "No eligible starred effects are unlocked.",
+      "現在使える星付き効果が解放されていません。"
+    ],
+    "神社搜索": [
+      "Shrine search",
+      "社での検索"
+    ],
+    "搜索中": [
+      "Searching",
+      "検索中"
+    ],
+    "· 深度": [
+      "· Depth",
+      "・深さ"
+    ],
+    "状态 ·": [
+      "states ·",
+      "状態・"
+    ],
+    "搜索深度": [
+      "Search depth",
+      "検索の深さ"
+    ],
+    "正在取消…": [
+      "Cancelling…",
+      "キャンセル中…"
+    ],
+    "最短": [
+      "Shortest",
+      "最短"
+    ],
+    "步": [
+      "steps",
+      "手"
+    ],
+    "· 完整深度": [
+      "· Completed depth",
+      "・確認済みの深さ"
+    ],
+    "毫秒": [
+      "ms",
+      "ミリ秒"
+    ],
+    "刷新候选": [
+      "Refresh offers",
+      "候補を更新"
+    ],
+    "只刷新，不替换词条": [
+      "Refresh only, keep all effects",
+      "候補だけ更新し、効果は変更しない"
+    ],
+    "✦ 达成": [
+      "✦ Reached",
+      "✦ 達成"
+    ],
+    "保护槽位（固定词条会立即标明）": [
+      "Protected slots (fixed effects marked)",
+      "保護する枠（固定効果を表示）"
     ]
   },
   "game": {
