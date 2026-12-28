@@ -1101,8 +1101,10 @@ Windows 拒绝把备份移入回收站，备份没有被删除。	Windows refuse
 新装备会放进存档里的空位，按游戏自己的方式分配物品编号，并带有“新”标记。清单里的装备会一起生成一份修改计划，核对后点“写入存档”才会真正写入。	New equipment goes into free slots of the save, takes item numbers the way the game assigns them, and carries the "new" marker. Everything on the waiting list goes into one change plan; nothing is written until you review it and click "Write save".	新しい装備はセーブの空き枠に入り、ゲームと同じ方法でアイテム番号が割り当てられ、「新着」マークが付きます。追加待ちリストの装備はまとめて一つの変更計画になり、確認して「セーブに書き込む」を押すまで書き込まれません。
 游戏在读档状态下会自己保存，写入的内容会被覆盖或被拒绝。写入后进游戏重新读取这个存档即可看到。	While a save is loaded the game saves on its own, so a write would be overwritten or refused. After writing, load this save in game to see the change.	セーブを読み込んだ状態ではゲームが自動でセーブするため、書き込んだ内容が上書きされたり拒否されたりします。書き込んだ後、ゲームでこのセーブを読み込み直すと反映されます。
 功能	Features	機能
-修改已有物品	Edit what you have	所持品を編集
-装备的词条与数值、道具数量、精华与金钱	Equipment effects and values, item counts, Amrita and gold	装備の効果と数値、道具の数、アムリタとお金
+修改道具	Edit items	道具を編集
+调整道具的持有数量与仓库数量	Change quantities carried and in storage	所持数と蔵の保管数を変更
+修改已有装备	Edit equipment	装備を編集
+装备的词条与数值、精华与金钱	Equipment effects and stats, Amrita and gold	装備の効果と数値、アムリタとお金
 添加新装备	Add new equipment	新しい装備を追加
 像游戏掉落一样生成一件新装备，或自由魔改	Generate equipment as a game drop would, or mod it freely	ゲームのドロップと同じように装備を生成、または自由に改造
 添加新装备需要修改存档文件：游戏回到标题界面后写入，写入前会自动备份原存档。	Adding equipment edits the save file: write after returning the game to the title screen; the original save is backed up first.	装備の追加ではセーブファイルを編集します。ゲームをタイトル画面に戻してから書き込みます。書き込み前に元のセーブを自動でバックアップします。
@@ -1403,7 +1405,7 @@ R5 预测 · 不洗词条	R5 · No rerolls	R5 予測・入れ替えなし
 收藏	Saved	お気に入り
 收藏的装备	Saved equipment	お気に入りの装備
 移除收藏	Remove from saved	お気に入りから外す
-在“修改已有物品”里选中一件装备，点名称旁的 ☆ 即可收藏。收藏的装备可以在这里添加到任何角色。	Select a piece under “Edit what you have” and press ☆ next to its name to save it. Saved equipment can be added to any character here.	「所持品を編集」で装備を選び、名前の横の ☆ を押すとお気に入りに入ります。お気に入りの装備はここからどのキャラクターにも追加できます。
+在“修改已有装备”里选中一件装备，点名称旁的 ☆ 即可收藏。收藏的装备可以在这里添加到任何角色。	Select a piece under “Edit equipment” and press ☆ next to its name to save it. Saved equipment can be added to any character here.	「装備を編集」で装備を選び、名前の横の ☆ を押すとお気に入りに入ります。お気に入りの装備はここからどのキャラクターにも追加できます。
 取消收藏装备	Remove equipment from saved	装備をお気に入りから外す
 收藏装备	Save equipment	装備をお気に入りに追加
 已收藏。可以在“添加新装备”的“收藏”里把它添加到任何角色。	Saved. Add it to any character from “Saved” under “Add new equipment”.	お気に入りに追加しました。「新しい装備を追加」の「お気に入り」からどのキャラクターにも追加できます。
@@ -1454,7 +1456,7 @@ R5 预测 · 不洗词条	R5 · No rerolls	R5 予測・入れ替えなし
 复制这件装备的配装码	Copy this piece's loadout code	この装備のコードをコピー
 这件装备	this piece	この装備
 码	Code	コード
-在“修改已有物品”里选中一件装备，点名称旁的 ☆ 即可收藏；也可以在上面粘贴别人分享的配装码。收藏的装备可以在这里添加到任何角色。	Select a piece under "Edit owned items" and click ☆ beside its name to save it, or paste a loadout code someone shared above. Saved pieces can be added to any character here.	「所持品を編集」で装備を選び、名前の横の ☆ で保存できます。上にほかの人が共有した装備コードを貼り付けることもできます。保存した装備はここからどのキャラクターにも追加できます。
+在“修改已有装备”里选中一件装备，点名称旁的 ☆ 即可收藏；也可以在上面粘贴别人分享的配装码。收藏的装备可以在这里添加到任何角色。	Select a piece under "Edit equipment" and click ☆ beside its name to save it, or paste a loadout code someone shared above. Saved pieces can be added to any character here.	「装備を編集」で装備を選び、名前の横の ☆ で保存できます。上にほかの人が共有した装備コードを貼り付けることもできます。保存した装備はここからどのキャラクターにも追加できます。
 复制这件装备的配装码（按存档里的数值，不含右侧未应用的修改）	Copy this piece's loadout code (the values in the save, without unapplied changes on the right)	この装備のコードをコピー（セーブ内の数値。右側の未適用の変更は含みません）
 件，这个配装码有	; this code has	件までです。このコードには
 件新装备，请先移除一些收藏。	 new pieces. Remove some favorites first.	件の新しい装備があります。先にお気に入りをいくつか削除してください。

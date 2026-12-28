@@ -1,5 +1,5 @@
 html .character-page .character-sections.with-loadouts {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 html .character-page .with-loadouts > button,
 html .lo-panel :is(button, select),

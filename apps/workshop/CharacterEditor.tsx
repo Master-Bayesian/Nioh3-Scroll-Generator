@@ -2952,7 +2952,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   const blocksNavigationLocal = () => !!(dirty || dirtyCurrencies || plan || queue.length || newItem || save?.plan ||
     save?.uncertainOperationId || save?.busy || reviewLiveDraft || liveAddDraft);
   const blocksNavigation = () => blocksNavigationLocal() || pendingLiveAdd || pendingEquipmentAddition();
-  const enterSection = (next: Section) => {
+  const enterSection = (next: Section, target?: Tab) => {
     if (next === "loadout" || section === "loadout") setMessage("");
     if (plan?.gear.size) { setMessage("请先写入或放弃当前修改计划。"); return; }
     if (next === "loadout" && mode === "live") {
@@ -2964,6 +2964,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       if (prior && prior.owner === character && authority.permits(prior.revision)) setFollow(prior.enabled);
       pausedFollow.current = null;
     }
+    if (target) setTab(target);
     setSection(next);
     resetSlotEditGuards();
     setSelected(next === "add" ? NEW_SLOT : null);
@@ -2979,8 +2980,13 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     onBlocked: () => setMessage("请先处理未完成的修改或核对上次写入。"),
   };
   /** Keep pending edits and recovery ownership out of the loadout reader. */
-  const openSection = (next: Section) => {
-    if (authority.reviewRequired || next === section) return;
+  const openSection = (next: Section, target?: Tab) => {
+    if (authority.reviewRequired) return;
+    if (next === section) {
+      // Both editors share the current selection, drafts and pending save plan.
+      if (target) setTab(target);
+      return;
+    }
     if (next === "loadout") {
       if (blocksNavigationLocal()) {
         setMessage("请先处理未完成的修改或核对上次写入。");
@@ -2993,7 +2999,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     }
     const change = () => {
       loadoutCheckEpoch.current += 1;
-      enterSection(next);
+      enterSection(next, target);
     };
     if (section === "loadout") requestDeparture(["loadout"], change, setMessage);
     else if (plan) setMessage("请先写入或放弃当前修改计划。");
@@ -3389,7 +3395,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
             ))}
           </tbody>
         </table>
-        {equipmentFavorites.length === 0 && <p className="character-empty">在“修改已有物品”里选中一件装备，点名称旁的 ☆ 即可收藏；也可以在上面粘贴别人分享的配装码。收藏的装备可以在这里添加到任何角色。</p>}
+        {equipmentFavorites.length === 0 && <p className="character-empty">在“修改已有装备”里选中一件装备，点名称旁的 ☆ 即可收藏；也可以在上面粘贴别人分享的配装码。收藏的装备可以在这里添加到任何角色。</p>}
       </div>
       ) : (
       <div className="character-table-wrap" ref={tableWrap}>
@@ -4170,15 +4176,20 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
 
   const refusal = liveReceipt?.state === "rejected" && liveReceipt.detail
     ? publicError(liveReceipt.detail, "equipment") : "";
+  const activeSection = section === "edit" ? tab : section;
   const characterControls = <>
       <div className="character-sections with-loadouts" role="group" aria-label="功能">
-        <button type="button" aria-pressed={section === "edit"} className={section === "edit" ? "active" : ""}
-          onClick={() => openSection("edit")} disabled={busy}>
-          修改已有物品<small>装备的词条与数值、道具数量、精华与金钱</small>
+        <button type="button" aria-pressed={activeSection === "equipment"} className={activeSection === "equipment" ? "active" : ""}
+          onClick={() => openSection("edit", "equipment")} disabled={busy}>
+          修改已有装备<small>装备的词条与数值、精华与金钱</small>
         </button>
         <button type="button" aria-pressed={section === "add"} className={section === "add" ? "active" : ""}
           onClick={() => openSection("add")} disabled={busy}>
           添加新装备<small>像游戏掉落一样生成一件新装备，或自由魔改</small>
+        </button>
+        <button type="button" aria-pressed={activeSection === "items"} className={activeSection === "items" ? "active" : ""}
+          onClick={() => openSection("edit", "items")} disabled={busy}>
+          修改道具<small>调整道具的持有数量与仓库数量</small>
         </button>
         <button type="button" aria-pressed={section === "loadout"} className={section === "loadout" ? "active" : ""}
           onClick={() => openSection("loadout")} disabled={busy}>
@@ -4251,14 +4262,6 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       ) : character && (
         <div className="character-body">
           <section className="character-list">
-            <div className="character-tabs" role="tablist">
-              <button className={tab === "equipment" ? "active" : ""} onClick={() => setTab("equipment")}>
-                装备 <small>{character.equipment.length}</small>
-              </button>
-              <button className={tab === "items" ? "active" : ""} onClick={() => setTab("items")}>
-                道具 <small>{itemRows.length}</small>
-              </button>
-            </div>
             {tab === "equipment" ? equipmentList : itemList}
           </section>
           <aside className="character-side">

@@ -216,7 +216,7 @@ try {
         });
         await page.locator("nav.nav > button").nth(4).click();
         const tabs = page.locator(".character-sections>button");
-        await tabs.nth(2).waitFor();
+        await tabs.nth(3).waitFor();
         await page.waitForFunction(()=>window.fixtureCalls.some(c=>c.method==="save.character"));
         await page.evaluate(()=>document.fonts.ready);
         record.baseline = await rows();
@@ -235,7 +235,7 @@ try {
               color:css.color,subtitle:getComputedStyle(b.querySelector("small")).color,
               fits:b.scrollWidth<=b.clientWidth+1 && b.scrollHeight<=b.clientHeight+1};
           }));
-          assert.equal(cards.length,3);
+          assert.equal(cards.length,4);
           assert.equal(cards[index].pressed,"true");
           for(const [j,c] of cards.entries()) {
             assert.ok(c.fits,JSON.stringify(c));
@@ -245,7 +245,7 @@ try {
             assert.notEqual(c.bg,cards[index].bg);
           }
           record.cards.push(cards);
-          if(capture) await shot(id+"-"+["edit","add","loadout"][index]);
+          if(capture) await shot(id+"-"+["edit","add","items","loadout"][index]);
         };
         await card(0);
         await tabs.first().focus();
@@ -254,12 +254,14 @@ try {
           getComputedStyle(b).outlineStyle!=="none" && parseFloat(getComputedStyle(b).outlineWidth)>=2));
         await tabs.nth(1).click();
         await card(1);
+        await tabs.nth(2).click();
+        await card(2);
         await tabs.first().click();
         if (width===1280 && scale===100) {
           const input = page.locator(".character-currencies input").first();
           const value = await input.inputValue();
           await input.fill("987");
-          await tabs.nth(2).click();
+          await tabs.nth(3).click();
           assert.equal(await input.inputValue(),"987");
           assert.equal(await page.locator(".lo-panel").count(),0);
           await input.fill(value);
@@ -271,7 +273,7 @@ try {
             null,{...entry,id:"broken",rawJson:JSON.stringify(malformed)},{...entry,id:"wrapped",rawJson:JSON.stringify({package:window.importFixture})},entry,
           ]));
         });
-        await tabs.nth(2).click();
+        await tabs.nth(3).click();
         await page.locator(".lo-level-banner").waitFor();
         // Verify PR #78 3-column workspace DOM structure
         assert.equal(await page.locator(".lo-sidebar").count(),1);
@@ -296,7 +298,7 @@ try {
         assert.match(yangText, locale==="en-US" ? /Yang 1[\s\S]*Yang 2/ : locale==="ja-JP" ? /陽 1[\s\S]*陽 2/ : /阳 1[\s\S]*阳 2/);
         assert.match(yinText, locale==="en-US" ? /Yin 1[\s\S]*Yin 6/ : locale==="ja-JP" ? /陰 1[\s\S]*陰 6/ : /阴 1[\s\S]*阴 6/);
         assert.equal(await page.locator(".lo-settings").count(), 0);
-        await card(2);
+        await card(3);
         await measure(record,"active");
         if (width>=1280 && scale<=100) assert.equal(record.views.active.columns, 3);
         assert.doesNotMatch(await page.locator(".character-page").innerText(),/fixture-account|0x[0-9a-f]+/i);
@@ -959,7 +961,7 @@ try {
           assert.ok(!await follow.evaluate(b=>b.classList.contains("active")));
           await follow.click();
           await page.waitForFunction(()=>window.fixtureCalls.some(c=>c.method==="runtime.menu_selection"));
-          await tabs.nth(2).click();
+          await tabs.nth(3).click();
           await page.locator(".lo-level-banner").waitFor();
           const count = (await calls()).filter(m=>m==="runtime.menu_selection").length;
           await page.waitForTimeout(380);

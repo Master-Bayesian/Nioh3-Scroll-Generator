@@ -4412,13 +4412,21 @@
       "Features",
       "機能"
     ],
-    "修改已有物品": [
-      "Edit what you have",
-      "所持品を編集"
+    "修改道具": [
+      "Edit items",
+      "道具を編集"
     ],
-    "装备的词条与数值、道具数量、精华与金钱": [
-      "Equipment effects and values, item counts, Amrita and gold",
-      "装備の効果と数値、道具の数、アムリタとお金"
+    "调整道具的持有数量与仓库数量": [
+      "Change quantities carried and in storage",
+      "所持数と蔵の保管数を変更"
+    ],
+    "修改已有装备": [
+      "Edit equipment",
+      "装備を編集"
+    ],
+    "装备的词条与数值、精华与金钱": [
+      "Equipment effects and stats, Amrita and gold",
+      "装備の効果と数値、アムリタとお金"
     ],
     "添加新装备": [
       "Add new equipment",
@@ -5620,9 +5628,9 @@
       "Remove from saved",
       "お気に入りから外す"
     ],
-    "在“修改已有物品”里选中一件装备，点名称旁的 ☆ 即可收藏。收藏的装备可以在这里添加到任何角色。": [
-      "Select a piece under “Edit what you have” and press ☆ next to its name to save it. Saved equipment can be added to any character here.",
-      "「所持品を編集」で装備を選び、名前の横の ☆ を押すとお気に入りに入ります。お気に入りの装備はここからどのキャラクターにも追加できます。"
+    "在“修改已有装备”里选中一件装备，点名称旁的 ☆ 即可收藏。收藏的装备可以在这里添加到任何角色。": [
+      "Select a piece under “Edit equipment” and press ☆ next to its name to save it. Saved equipment can be added to any character here.",
+      "「装備を編集」で装備を選び、名前の横の ☆ を押すとお気に入りに入ります。お気に入りの装備はここからどのキャラクターにも追加できます。"
     ],
     "取消收藏装备": [
       "Remove equipment from saved",
@@ -5824,9 +5832,9 @@
       "Code",
       "コード"
     ],
-    "在“修改已有物品”里选中一件装备，点名称旁的 ☆ 即可收藏；也可以在上面粘贴别人分享的配装码。收藏的装备可以在这里添加到任何角色。": [
-      "Select a piece under \"Edit owned items\" and click ☆ beside its name to save it, or paste a loadout code someone shared above. Saved pieces can be added to any character here.",
-      "「所持品を編集」で装備を選び、名前の横の ☆ で保存できます。上にほかの人が共有した装備コードを貼り付けることもできます。保存した装備はここからどのキャラクターにも追加できます。"
+    "在“修改已有装备”里选中一件装备，点名称旁的 ☆ 即可收藏；也可以在上面粘贴别人分享的配装码。收藏的装备可以在这里添加到任何角色。": [
+      "Select a piece under \"Edit equipment\" and click ☆ beside its name to save it, or paste a loadout code someone shared above. Saved pieces can be added to any character here.",
+      "「装備を編集」で装備を選び、名前の横の ☆ で保存できます。上にほかの人が共有した装備コードを貼り付けることもできます。保存した装備はここからどのキャラクターにも追加できます。"
     ],
     "复制这件装备的配装码（按存档里的数值，不含右侧未应用的修改）": [
       "Copy this piece's loadout code (the values in the save, without unapplied changes on the right)",

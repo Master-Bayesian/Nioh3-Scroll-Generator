@@ -827,9 +827,12 @@ try {
 
       // Quantity edits share the same explicit status, while currencies remain independent.
       await page.evaluate(() => { window.__seed.cursor.menu_open = false; });
-      await page.locator('.character-tabs button').nth(1).click();
+      await page.locator('.character-sections > button').nth(2).click();
       await page.locator('[data-row="items-8001"]').click();
       await page.locator('.character-detail .character-fields input').fill('6');
+      await page.locator('.character-sections > button').first().click();
+      await page.locator('.character-sections > button').nth(2).click();
+      assert.equal(await page.locator('.character-detail .character-fields input').inputValue(), '6');
       record(locale + ': quantity edits show the localized status', await page.locator('[data-draft-state="changed"]').innerText() === w.changed);
       await itemRevert.click();
       record(locale + ': quantity revert clears the status', await page.locator('[data-draft-state="unchanged"]').innerText() === w.unchanged);

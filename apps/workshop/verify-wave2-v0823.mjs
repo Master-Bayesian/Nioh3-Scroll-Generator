@@ -701,9 +701,9 @@ try {
     const page = await openPage({ locale });
     await page.locator("nav.nav > button").nth(4).click();
     const tabs = page.locator(".character-sections > button");
-    await tabs.nth(2).waitFor();
+    await tabs.nth(3).waitFor();
     await page.waitForFunction(() => window.__wave2.calls.some(c => c.method === "save.character"));
-    await tabs.nth(2).click();
+    await tabs.nth(3).click();
     await page.locator(".lo-level-banner").waitFor();
 
     // Select Shrine Preset 6 (Dawn)
@@ -821,13 +821,13 @@ try {
     await page.waitForFunction(() => localStorage.getItem("nioh3-live-equipment-add") === null);
 
     // Check 0x6A7F Jade shortcut on 道具 tab is unblocked
-    await page.locator(".character-tabs button").nth(1).click();
+    await page.locator(".character-sections > button").nth(2).click();
     await page.locator('[data-row="items-27263"]').click();
     const jadeBtn = page.getByRole("button", { name: /修罗血玉/ });
     assert.equal(await jadeBtn.isDisabled(), false, "FB-01: Jade shortcut must be enabled after legacy verified reconciliation");
 
     // Enter 配装 cleanly
-    await page.locator(".character-sections > button").nth(2).click();
+    await page.locator(".character-sections > button").nth(3).click();
     await page.locator(".lo-level-banner").waitFor();
     await shot(page, "fb01-verified-unblocked-loadout");
     record("FB-01-positive-legacy: legacy verified localStorage reconciled read-only, cleared, unblocked 配装 & Jade shortcut");
@@ -843,7 +843,7 @@ try {
     await page.locator('[data-action="execute-equipment"]').click();
     await page.locator('[data-state="verified"]').waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem("nioh3-live-equipment-add")), null);
-    await page.locator(".character-sections > button").nth(2).click();
+    await page.locator(".character-sections > button").nth(3).click();
     await page.locator(".lo-level-banner").waitFor();
     record("FB-01-positive-immediate: entering 配装 works immediately after verified live add without clicking 准备另一件装备");
     await page.close();
@@ -859,12 +859,12 @@ try {
     await page.locator("nav.nav > button").nth(4).click();
     await page.waitForFunction(() => window.__wave2.calls.some(c => c.method === "runtime.equipment_add_status"));
     // Click 配装 -> must remain blocked and keep localStorage intact!
-    await page.locator(".character-sections > button").nth(2).click();
+    await page.locator(".character-sections > button").nth(3).click();
     await page.getByText("请先处理未完成的修改或核对上次写入。").waitFor();
     assert.equal(await page.locator(".lo-panel").count(), 0);
     assert.ok(await page.evaluate(() => localStorage.getItem("nioh3-live-equipment-add") !== null));
     // Verify Jade shortcut is also blocked
-    await page.locator(".character-tabs button").nth(1).click();
+    await page.locator(".character-sections > button").nth(2).click();
     await page.locator('[data-row="items-27263"]').click();
     assert.equal(await page.getByRole("button", { name: /修罗血玉/ }).isDisabled(), true);
     await shot(page, "fb01-unknown-blocked-loadout");
