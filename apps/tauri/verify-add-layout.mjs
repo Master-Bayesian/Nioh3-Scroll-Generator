@@ -9,7 +9,7 @@ import { closeSession, dismissBetaStartupNotice, isolatedEnvironment, pause } fr
 import { verifySectionHelp } from '../workshop/verify-section-help.mjs';
 import { addKnownEnemyVariantsToCart, verifyCollectionLayout } from '../workshop/verify-collection-layout.mjs';
 import {syntheticSave} from './synthetic-save.mjs';
-import {fillSearchSetting, openKnownId} from '../workshop/search-page-driver.mjs';
+import {closeSearchSettings, fillSearchSetting, openKnownId} from '../workshop/search-page-driver.mjs';
 
 const root = await realpath(await mkdtemp(join(tmpdir(), 'nioh3-add-layout-')));
 const output = resolve(process.env.NIOH3_UI_OUTPUT || 'deliverables/frontend-v2/add-layout-acceptance');
@@ -44,7 +44,7 @@ async function verifyNewBackup(previousIds, expectedBytes) {
 }
 async function waitInventory(page, expectedSeeds) {
   await page.waitForFunction(seeds => {
-    const actual = [...document.querySelectorAll('.inventory-list button span')]
+    const actual = [...document.querySelectorAll('.inventory-list .inventory-item button > span')]
       .map(element => Number(element.textContent.match(/\d+$/)?.[0])).sort((a, b) => a - b);
     return JSON.stringify(actual) === JSON.stringify([...seeds].sort((a, b) => a - b));
   }, expectedSeeds, { timeout: 30000 });
@@ -405,6 +405,7 @@ try {
     await page.getByRole('button', { name: '查看购物车（0）', exact: true }).isDisabled());
 
   await fillSearchSetting(page, '转手次数', '-1');
+  await closeSearchSettings(page);
   await page.getByRole('button', { name: '清空全部', exact: true }).click();
   if (process.env.NIOH3_PARITY_ALLOW_CPU === '1') {
     await page.getByRole('button', { name: '设置', exact: true }).click();
