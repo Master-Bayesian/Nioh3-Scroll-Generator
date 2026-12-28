@@ -76,8 +76,8 @@ const states = [
     const s = p.locator('.editor-work details:not(details details) > summary');
     if (i >= await s.count()) return false;
     const summary = s.nth(i);
-    await summary.click();
     const details = summary.locator('..');
+    if (await details.getAttribute('open') === null) await summary.click();
     await details.evaluate(el => new Promise(resolve => {
       if (el.hasAttribute('open')) { resolve(); return; }
       const observer = new MutationObserver(() => {

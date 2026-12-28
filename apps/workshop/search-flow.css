@@ -160,12 +160,6 @@ html .search-page .result-footer .favorite-button{margin-left:auto}
 
 /* The card shares out the height it gets, so all of it shows without scrolling. */
 html .search-page .result-deck .scroll{--row:clamp(18px,calc((100cqh - 212px)/14),26px);animation:none;min-height:100%;display:flex;flex-direction:column;box-shadow:none}
-html .search-page .result-deck .scroll>header{padding:8px 16px 6px}
-html .search-page .result-deck .scroll>header>div{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px}
-html .search-page .result-deck .scroll>header small{order:1}
-html .search-page .result-deck .scroll>header .scroll-type{order:2;margin:0}
-html .search-page .result-deck .scroll .scroll-hero p{flex-direction:row;justify-content:space-between;align-items:center;padding:4px 16px}
-html .search-page .result-deck .scroll .scroll-hero strong{font-size:1rem}
 html .search-page .result-deck .scroll h3{margin:5px 0 1px}
 html .search-page .result-deck .scroll :is(.effect-line,.scroll-rule){min-height:var(--row)}
 html .search-page .result-deck .scroll .enemy-lines{display:flex;flex-flow:row wrap;gap:0 14px;line-height:max(18px,calc(var(--row) - 4px))}
@@ -182,7 +176,6 @@ html .search-page .install-choice small{flex:1 1 100%;margin:0}
   html .search-page .result-paging button{width:28px;height:28px}
   html .search-page .result-paging input[type=number]{width:2.5rem;height:28px}
 }
-html .search-page .result-deck .scroll .enemy-lines>span{width:auto;max-width:100%;flex:0 1 auto}
 /* The dialog behind the last button removes any or all previews. */
 @media (max-width:1180px),(max-height:820px){html .search-page .result-footer .result-tools>button:not(.favorite-button):not(:nth-child(3)){display:none}}
 /* Short windows, such as 1080p at 125% scaling: spend the height on the card. */
@@ -206,7 +199,6 @@ html .search-page .result-deck .scroll .enemy-lines>span{width:auto;max-width:10
   html .search-page .result-deck .scroll>footer{margin:2px 8px 5px;padding-block:1px}
   html .search-page .result-deck .scroll>footer button{height:22px;min-height:0}
 }
-html .search-page .result-deck .scroll .enemy-preview-note{flex:1 1 100%}
 html .search-page .deck-card:not(.result-detail) .empty-line{visibility:inherit}
 @media (max-width:1180px){
   html .search-page .result-choice,html .search-page .result-browser,html .search-page .result-scroll{flex:1 0 auto}

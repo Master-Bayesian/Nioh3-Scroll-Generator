@@ -55,6 +55,7 @@ import "./theme-tokens.css";
 import "./style.css";
 import "./arc.css";
 import "./search-flow.css";
+import "./page-chrome.css";
 import "./review-departure.css";
 import { equipmentOwners, requestDeparture, useCloseReview } from "./review-departure";
 import { BackupManager } from "./BackupManager";
@@ -3377,7 +3378,8 @@ function App() {
       {page === "favorites" && (
         <main className="favorites-page">
           <div className="favorites-review">
-            <div className="favorites-toolbar">
+            <div className="page-bar favorites-toolbar">
+              <h2>收藏夹</h2>
               <p>{favorites.length} / 50 张绘卷</p>
               {favorites.length > 0 && (
                 <Finder
@@ -3387,9 +3389,9 @@ function App() {
                 />
               )}
             </div>
-            {!favorites.length && <p>点击绘卷旁的 ☆ 即可收藏。</p>}
+            {!favorites.length && <p className="empty-state">点击绘卷旁的 ☆ 即可收藏。</p>}
             {favorites.length > 0 && !visibleFavorites.length && (
-              <p className="empty-list">收藏夹中没有匹配的绘卷。</p>
+              <p className="empty-list empty-state">收藏夹中没有匹配的绘卷。</p>
             )}
             <div className="compare-grid">
               {visibleFavorites.map(({ sample: s, kind }) => (

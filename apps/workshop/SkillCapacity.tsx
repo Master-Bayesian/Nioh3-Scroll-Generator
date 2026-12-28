@@ -16,7 +16,7 @@ import "./skill-capacity.css";
 type ReadState = "reading" | "ready" | "failed" | "stale";
 
 function CapacityTitle({refresh, busy}: {refresh?: () => void; busy?: boolean}) {
-  return <header className="skill-capacity-toolbar">
+  return <header className="page-bar skill-capacity-toolbar">
     <div><h2>技能容量</h2></div>
     <div className="capacity-actions">
       <SavePicker compact refresh={false} />

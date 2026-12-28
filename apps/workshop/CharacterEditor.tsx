@@ -58,6 +58,7 @@ import {
 import { EquipmentBatchBar } from "./EquipmentBatchBar";
 import { EquipmentUnlockModal } from "./EquipmentUnlockModal";
 import type { EquipmentUnlockCounts } from "../desktop/src/operations-api";
+import { RarityMark, levelText } from "./ItemCard";
 import { LockMark, StarIcon } from "./StarIcon";
 import { pinnedFirst, togglePinned, usePinned } from "./pinned";
 import { EMPTY_EFFECT, EffectPicker, pickerLabel, pickerScope, hex, parseEffectId } from "./EffectPicker";
@@ -3266,7 +3267,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
                 </td>
                 <td className="character-kind">{[facets.type || facets.major, facets.school].filter(Boolean).join(" · ")}</td>
                 <td className="character-num">{entry.level}{entry.plus ? <small> +{entry.plus}</small> : null}</td>
-                <td className="character-num">{entry.rarity}</td>
+                <td className={"character-num item-tone rarity-" + entry.rarity}><RarityMark rarity={entry.rarity} /></td>
                 <td>{verdictCell(entry, false, true)}</td>
                 <td className="pin-column">
                   {entry.locked ? <LockMark /> : null}
@@ -3381,7 +3382,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
                   <span className="character-item-effects" title={favorite.effects.filter(effect => effect.effect_id !== EMPTY_EFFECT).map(effect => effectText(effect.effect_id)).join("、")}>{renderColoredEffectList(favorite.effects)}</span>
                 </td>
                 <td className="character-num">{favorite.level}{favorite.plus ? <small> +{favorite.plus}</small> : null}</td>
-                <td className="character-num">{favorite.rarity}</td>
+                <td className={"character-num item-tone rarity-" + favorite.rarity}><RarityMark rarity={favorite.rarity} /></td>
                 <td className="favorite-actions"><button type="button" className="loadout-copy-one" aria-label="复制配装码" title={copyHint("复制这件装备的配装码")} aria-keyshortcuts="Shift+Enter"
                   onClick={event => { event.stopPropagation(); void copyLoadout([favorite], "这件装备", event.shiftKey); }}>码</button><button type="button" className="character-queue-remove" aria-label="移除收藏"
                   onClick={event => { event.stopPropagation(); removeEquipmentFavorite(favorite.key); }}>×</button></td>
@@ -3565,10 +3566,11 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   ) : null;
 
   const equipmentDetail = (section === "add" ? mode === "live" : tab !== "equipment") ? null : adding && !newItem ? addHint : row && draft ? (
-    <div className="character-detail">
+    <div className={"character-detail item-tone rarity-" + (rarity ?? row.rarity)}>
       <div className="character-detail-head">
         <h3>
           {itemLabel(row.item_id)}
+          <span className="character-level">{levelText(row.level, row.plus)}</span>
           {adding ? <span className="character-new">新增</span> : null}
           {row.hell ? <span className="character-hell">地狱</span> : null}
           {row.worn ? <span className="character-worn" title="正在装备中，不能移除">装备中</span> : null}
@@ -3595,6 +3597,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
           <button className={!modded ? "active" : ""} onClick={() => changeEquipmentMode(false)}>{adding ? "合法" : "合法修改"}</button>
           <button className={modded ? "active" : ""} onClick={() => changeEquipmentMode(true)}>魔改</button>
         </div>
+        <RarityMark rarity={rarity ?? row.rarity} />
       </div>
       {!adding && mode === "save" && pc30001 && characterMatchesSave && character && "save_id" in character &&
         (row as GraceCharacterEquipment).grace_candidate === true && (
@@ -4086,7 +4089,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   ) : (
     <>
       {dockNoticeBanner}
-      <p className="character-empty">在左侧列表中点选一件装备，这里会显示它的词条和修改选项。</p>
+      <p className="character-empty empty-state">在左侧列表中点选一件装备，这里会显示它的词条和修改选项。</p>
     </>
   );
 
@@ -4137,7 +4140,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       </div>
     </div>
   ) : (
-    <p className="character-empty">在左侧列表中点选一件道具，这里可以修改它的持有数量和仓库数量。</p>
+    <p className="character-empty empty-state">在左侧列表中点选一件道具，这里可以修改它的持有数量和仓库数量。</p>
   );
 
   const planPanel = plan ? (
@@ -4171,16 +4174,20 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   const refusal = liveReceipt?.state === "rejected" && liveReceipt.detail
     ? publicError(liveReceipt.detail, "equipment") : "";
   const characterControls = <>
+    <div className="page-bar">
       <div className="character-sections with-loadouts" role="group" aria-label="功能">
         <button type="button" aria-pressed={section === "edit"} className={section === "edit" ? "active" : ""}
+          title="装备的词条与数值、道具数量、精华与金钱"
           onClick={() => openSection("edit")} disabled={busy}>
           修改已有物品<small>装备的词条与数值、道具数量、精华与金钱</small>
         </button>
         <button type="button" aria-pressed={section === "add"} className={section === "add" ? "active" : ""}
+          title="像游戏掉落一样生成一件新装备，或自由魔改"
           onClick={() => openSection("add")} disabled={busy}>
           添加新装备<small>像游戏掉落一样生成一件新装备，或自由魔改</small>
         </button>
         <button type="button" aria-pressed={section === "loadout"} className={section === "loadout" ? "active" : ""}
+          title="查看、导出或补齐配装物品"
           onClick={() => openSection("loadout")} disabled={busy}>
           配装<small>查看、导出或补齐配装物品</small>
         </button>
@@ -4223,6 +4230,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         {follow && followNote ? <span className="character-follow-note">{followNote}</span> : null}
       </p>}
       {mode === "save" && <SavePicker compact refresh={false} redact={section === "loadout"} />}
+    </div>
       {character?.mode === "live" && looksLikeTitlePlaceholder(character) && (
         <Notice
           tone="warning"

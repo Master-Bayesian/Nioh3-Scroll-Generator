@@ -21,6 +21,7 @@ import { saveObserver, saveSession } from "./save-workspace";
 import { errorText } from "./public-errors";
 import { readForecastEquipment, useForecastPicker, useForecastVisible } from "./forecast-session";
 import { data } from "./model";
+import { ItemCard, RarityMark } from "./ItemCard";
 import "./soul-core-forecast.css";
 
 const label = (id: number) =>
@@ -102,7 +103,7 @@ function Browser({ inv, busy }: { inv: SaveInventory; busy: boolean }) {
   return (
     <div className="ef-layout sc-layout">
       <aside className="ef-sidebar af-card">
-        <h2>我的魂核</h2>
+        <h2><span className="step" aria-hidden="true">1</span>我的魂核</h2>
         <input
           placeholder="查找魂核名称或星号词条"
           value={query}
@@ -123,7 +124,7 @@ function Browser({ inv, busy }: { inv: SaveInventory; busy: boolean }) {
           {list.map(({ row, name, stars }) => (
             <button
               key={row.slot_index}
-              className={"rarity-" + row.rarity}
+              className={"item-tile rarity-" + row.rarity}
               aria-pressed={active?.slot_index === row.slot_index}
               onClick={() => select(row.slot_index)}
             >
@@ -134,6 +135,7 @@ function Browser({ inv, busy }: { inv: SaveInventory; busy: boolean }) {
                 <span className="ef-card-lv">
                   Lv.{row.level}{row.plus ? "+" + row.plus : ""}
                 </span>
+                <RarityMark rarity={row.rarity} />
               </span>
               {stars.map((s, i) => (
                 <span className="ef-card-bot" key={i}>
@@ -387,7 +389,7 @@ function Planner({
           }}
         >
           <div className="af-bar">
-            <h2>魂核词条规划</h2>
+            <h2><span className="step" aria-hidden="true">2</span>魂核词条规划</h2>
             <span className="af-muted">
               {result ? localizeFormat("可洗 {slots} 槽 · 最多 {limit} 颗星", { slots: usable, limit: starLimit }) : pending ? "正在核对可洗槽位" : "尚未读取槽位"}
             </span>
@@ -518,7 +520,7 @@ function Planner({
           </div>
         </form>
         <section className="af-card">
-          <h3>最短路径</h3>
+          <h2><span className="step" aria-hidden="true">3</span>最短路径</h2>
           {result && !pending && result.status !== "preview" && (
             <p className="af-muted">
               {moves.length
@@ -565,16 +567,17 @@ function Planner({
           ))}
         </section>
       </div>
-      <aside className="af-card">
-        <div className="af-bar">
+      <aside>
+       <ItemCard title={title(row)} rarity={row.rarity} facts={[["等级", row.level], ["+值", row.plus ?? 0]]}>
+        <section>
+        {moves.length > 0 && <div className="af-bar item-card-steps">
           {Array.from({ length: moves.length + 1 }, (_, i) => (
             <button key={i} aria-pressed={step === i} onClick={() => focus(i)}>
               {i ? "S" + i : "当前"}
             </button>
           ))}
-        </div>
-        <h3>{title(row)}</h3>
-        <p className="af-muted">保护槽位（固定词条会立即标明）</p>
+        </div>}
+        <h3>保护槽位（固定词条会立即标明）</h3>
         {effects(row).map((e) => {
           const bit = 1 << e.index;
           const fixed = !!result && !(result.editable_mask & bit);
@@ -586,7 +589,7 @@ function Planner({
           const marked = m?.star ?? heldStar(e);
           return (
             <label
-              className={"af-matrix-row" + (badIds.has(e.effect_id) ? " is-conflict" : "")}
+              className={"effect-line" + (moves[step - 1]?.slot === e.index ? " is-changed" : "") + (badIds.has(e.effect_id) ? " is-conflict" : "")}
               data-changed={moves[step - 1]?.slot === e.index}
               key={e.index}
             >
@@ -599,17 +602,19 @@ function Planner({
                   lock(locked ^ bit);
                 }}
               />
-              <span className="af-slot-num">#{e.index + 1}</span>
-              <span className={marked ? "sc-star" : ""}>
+              <span className="slot-mark">{e.index + 1}</span>
+              <div><span className={marked ? "sc-star" : ""}>
                 {marked ? "★ " : ""}
                 {label(current)}
-              </span>
+              </span></div>
               <small>
                 {fixed ? "受保护" : locked & bit ? "已锁定" : "可洗"}
               </small>
             </label>
           );
         })}
+        </section>
+       </ItemCard>
       </aside>
     </div>
   );

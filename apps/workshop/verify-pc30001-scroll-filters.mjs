@@ -696,6 +696,7 @@ try {
     await screenshot(coop,locale+'-masterpiece-finished');
     await stageButton('first_clear').click();
     checkPayload(locale+' original green scroll after reveal',await effectIds(),[11,12,13,15,1,14]);
+    check(locale+' one switch turns every card',(await coop.locator('.result-deck article[data-scroll-stage]').evaluateAll(cards=>[...new Set(cards.map(c=>c.dataset.scrollStage))])).join(),'first_clear');
     const goal = coop.locator('.result-detail [data-masterpiece-goal="16"]').first();
     await goal.waitFor();
     check(locale+' rendered from candidate target', (await goal.innerText()).includes(locale+' effect 16'));

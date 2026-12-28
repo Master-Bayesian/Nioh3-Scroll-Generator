@@ -403,17 +403,10 @@ html .lo-dialog h3 {
 
 .lo-item-card {
   border: 1px solid var(--a-line);
-  border-left: 3.5px solid var(--a-line2);
   border-radius: .65rem;
   background: var(--a-card);
 }
 
-.lo-item-card.rarity-0 { border-left-color: var(--affix-tier-0, var(--a-line2)); }
-.lo-item-card.rarity-1 { border-left-color: var(--affix-tier-1, var(--a-line2)); }
-.lo-item-card.rarity-2 { border-left-color: var(--affix-tier-2, var(--a-line2)); }
-.lo-item-card.rarity-3 { border-left-color: var(--affix-tier-3, var(--r3)); }
-.lo-item-card.rarity-4 { border-left-color: var(--affix-tier-4, var(--r4)); }
-.lo-item-card.rarity-5 { border-left-color: var(--affix-tier-5, var(--r5)); }
 
 .lo-item-card.empty-slot {
   background: var(--a-tray);

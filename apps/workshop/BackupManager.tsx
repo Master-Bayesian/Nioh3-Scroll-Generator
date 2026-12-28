@@ -275,8 +275,10 @@ function ConnectedBackups() {
   };
   return (
     <section className="backup-page" aria-busy={readBlocked}>
-      <h2>存档管理</h2>
-      <SavePicker refresh={!!state.inventory} />
+      <div className="page-bar">
+        <h2>存档管理</h2>
+        <SavePicker refresh={!!state.inventory} />
+      </div>
       {state.selected && !state.inventory && !state.busy && <div role="status">
         <p>存档内容读取失败。仍可查看备份，恢复前需重新读取存档。</p>
         <button disabled={readBlocked || !!state.plan} onClick={() =>

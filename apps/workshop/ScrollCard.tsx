@@ -1,8 +1,10 @@
 import {installedTitle,pc30001} from "../tauri/pc30001-data";
 import React from "react";
-import { data, initialScrollStage, previewEffects, ruleValueLabel, type Sample, type ScrollPreviewStage } from "./model";
+import { data, previewEffects, ruleValueLabel, type Sample, type ScrollPreviewStage } from "./model";
 import { copyText } from "./desktop-bridge";
 import { enemyDisplayState, type EnemyDisplayState } from "./enemy-preview";
+import { RarityMark } from "./ItemCard";
+import { useScrollStage } from "./scroll-stage";
 import { scrollTypeLabel } from "./installed-catalog";
 import { localize, localizeFormat } from "./presentation";
 import { ScrollEffectLabel, scrollEffectMetadata, scrollEffectName } from "./scroll-effect-labels";
@@ -71,14 +73,11 @@ export function ScrollCard({
       ? "百境百怪绘卷 · 顿悟"
       : `${sample.playthrough} 周目战绘卷`);
   const type = scrollTypeLabel(sample);
-  const initial = initialScrollStage(sample);
-  const viewKey = [sample.seed, sample.level, sample.record_type, sample.rarity, sample.revision, initial].join("/");
-  const [choice, setChoice] = React.useState<{ key: string; stage: ScrollPreviewStage }>();
+  const [stage, chooseStage] = useScrollStage(sample);
   const upgrade = sample.masterpieceUpgrade;
   const target = (sample.rarity === 3 || sample.rarity === 4) && pc30001
     ? sample.masterpiece_grace_id : undefined;
   const revision = !upgrade ? sample.revisionPrediction : undefined;
-  const stage = choice?.key === viewKey ? choice.stage : initial;
   const effects = previewEffects(sample, stage);
   const slotCount = upgrade || revision ? effects.length : sample.record_type ? Math.max(6, effects.length) : 6;
   const revised = stage === "revision";
@@ -86,7 +85,7 @@ export function ScrollCard({
   const paintingSlot = revised ? (upgrade ?? revision)?.paintingSlot : undefined;
   const select = (event: React.MouseEvent, next: ScrollPreviewStage) => {
     event.stopPropagation();
-    setChoice({key: viewKey, stage: next});
+    chooseStage(next);
   };
   const predictionHelp = upgrade && localizeFormat("从零开始且不换词条，预计第 {finish} 次画龙点睛、第 {paint} 次添画成功。", {
     finish: upgrade.finishingAttempts, paint: upgrade.paintingAttempts,
@@ -107,7 +106,7 @@ export function ScrollCard({
           <h2 className="scroll-title" title={scrollTitle}>{scrollTitle}</h2>
           {type && <p className="scroll-type"><span>{type.type}</span>{type.tier && <span>{type.tier}</span>}</p>}
         </div>
-        <span className="rarity-mark">R{sample.rarity}</span>
+        <RarityMark rarity={sample.rarity} />
       </header>
       <div className="scroll-hero">
         <div>

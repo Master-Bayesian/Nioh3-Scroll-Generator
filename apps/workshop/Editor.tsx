@@ -30,6 +30,7 @@ import { LockMark, StarIcon } from "./StarIcon";
 import { pinnedFirst, togglePinned, usePinned } from "./pinned";
 import { SavePicker } from "./CartActions";
 import { errorText } from "./public-errors";
+import { RarityMark } from "./ItemCard";
 import type { ProtectedParams } from "../desktop/src/protected-client";
 import rawCatalog from "./editor-values.json";
 import type { CountEdit } from "../../packages/contracts/protected-responses";
@@ -1145,7 +1146,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
           ).map(({ s, slot }) => (
               <div
                 className={
-                  "inventory-item" +
+                  "inventory-item item-tone rarity-" + s.rarity +
                   (isFavorite(s) ? " is-pinned" : "") +
                   (current.saveEntry && current.saveEntry.slot_index === s.saveEntry?.slot_index ? " is-located" : "")
                 }
@@ -1183,8 +1184,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
                   onClick={() => selectEntry(s)}
                 >
                   <small>
-                    栏位 {slot} · R{s.rarity}
-                    <i className={"rarity-dot rarity-" + s.rarity} aria-hidden="true" />
+                    栏位 {slot} · <RarityMark rarity={s.rarity} />
                   </small>
                   <b>
                     {s.effects[0]?.name || "空词条绘卷"}
@@ -1308,7 +1308,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
       }}
     >
       <section className="inventory-pane">
-        <h2>我的绘卷</h2>
+        <h2><span className="step" aria-hidden="true">1</span>我的绘卷</h2>
         {desktop ? (
           <SavePicker />
         ) : (
@@ -1371,7 +1371,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
       </section>
       <section className="editor-work">
         <div className="editor-heading">
-          <h2>编辑绘卷</h2>
+          <h2><span className="step" aria-hidden="true">2</span>编辑绘卷</h2>
           <span>{changed ? "有未应用的修改" : "尚未修改"}</span>
           <button disabled={!undoStack.length} onClick={undo}>
             撤销
@@ -1463,6 +1463,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
         <details
           className="module sand editor-section editor-effects"
           name="editor-section"
+          open
         >
           <summary>主副词条</summary>
           <div className="editor-section-body">
@@ -1887,27 +1888,38 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
       </section>
       <aside className="editor-review">
         {review?.kind === "delete" && confirmation}
-        <h2>修改预览</h2>
+        <h2><span className="step" aria-hidden="true">3</span>修改预览</h2>
         <p>绘卷 ID {draft.seed}</p>
         {custom && <>
           <ChallengeSummary value={temporary.challenge} />
           <h3>{localize("原绘卷与常规修改")}</h3>
         </>}
         <div className={"scroll rarity-" + draft.rarity}>
-          <h2>{scrollTitle(current.saveEntry?.record_hex) ?? "百境百怪绘卷"}</h2>
-          <p>
-            等级 {draft.level} · 敌人等级 {draft.recommended}
-          </p>
-          {draft.slots.map((s, i) => (
-            <div className="effect-line" key={i}>
-              <span>{i + 1}</span>
-              <div>{s.id===String(EMPTY_EFFECT) ? s.name : <ScrollEffectLabel effect={{ id: s.id, name: s.name }} />}</div>
-              <strong title="原始数值">
-                {s.raw}
-                {slotRange(s) && <small className="value-range">范围 {slotRange(s)}</small>}
-              </strong>
+          <header>
+            <div>
+              <h2 className="scroll-title">{scrollTitle(current.saveEntry?.record_hex) ?? "百境百怪绘卷"}</h2>
             </div>
-          ))}
+            <RarityMark rarity={Number(draft.rarity)} />
+          </header>
+          <div className="scroll-hero">
+            <div>
+              <p>等级<strong>{draft.level}</strong></p>
+              <p>敌人等级<strong>{draft.recommended}</strong></p>
+            </div>
+          </div>
+          <section>
+            <h3>主副词条</h3>
+            {draft.slots.map((s, i) => (
+              <div className={"effect-line" + (s.id===String(EMPTY_EFFECT) ? " empty-line" : "")} key={i}>
+                <span className="slot-mark">{i + 1}</span>
+                <div>{s.id===String(EMPTY_EFFECT) ? <span>{s.name}</span> : <ScrollEffectLabel effect={{ id: s.id, name: s.name }} />}</div>
+                {s.id!==String(EMPTY_EFFECT) && <strong title="原始数值">
+                  {s.raw}
+                  {slotRange(s) && <small className="value-range">范围 {slotRange(s)}</small>}
+                </strong>}
+              </div>
+            ))}
+          </section>
           <section className="editor-review-content">
             <h3>出现敌人</h3>
             {shown.enemies.length ? (

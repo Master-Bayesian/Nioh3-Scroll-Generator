@@ -50,7 +50,6 @@
   flex: none;
   text-align: left;
   padding: 8px;
-  border-left: 3px solid var(--rarity, #60b77a);
 }
 .ef-browser button[aria-pressed="true"] {
   background: color-mix(in srgb, var(--a-pri) 12%, var(--a-card));

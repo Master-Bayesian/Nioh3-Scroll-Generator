@@ -15,6 +15,7 @@ import { scrollEffectName } from "./scroll-effect-labels";
 import { readForecastEquipment } from "./forecast-session";
 import { saveObserver } from "./save-workspace";
 import { useForecastVisible } from "./forecast-session";
+import { ItemCard, RarityMark } from "./ItemCard";
 import "./equipment-forecast.css";
 
 const OUTCOMES: Record<GraceSearch["status"], string> = {
@@ -178,6 +179,7 @@ export function Equipment({ inv, busy }: Props) {
   return (
     <div className="ef-layout">
       <aside className="af-card ef-sidebar">
+        <h2><span className="step" aria-hidden="true">1</span>选装备</h2>
         <input
           type="search"
           placeholder="查找装备名称或当前恩宠"
@@ -241,7 +243,7 @@ export function Equipment({ inv, busy }: Props) {
               {items.map(({ row, title, grace, kind: k, subType: st, stars }) => (
                 <button
                   key={row.slot_index}
-                  className={"rarity-" + row.rarity}
+                  className={"item-tile rarity-" + row.rarity}
                   aria-pressed={row === active?.row}
                   disabled={busy || loading}
                   onClick={() => pick(row.slot_index)}
@@ -253,6 +255,7 @@ export function Equipment({ inv, busy }: Props) {
                       Lv.{row.level}
                       {row.plus ? "+" + row.plus : ""}
                     </span>
+                    <RarityMark rarity={row.rarity} />
                   </span>
                   <span className="ef-card-bot">
                     <span className="ef-card-stars" title={stars.join(" · ")}>
@@ -270,6 +273,7 @@ export function Equipment({ inv, busy }: Props) {
         <Forecast
           key={active.row.slot_index}
           row={active.row}
+          title={active.title}
           inv={inv}
           busy={busy}
         />
@@ -289,9 +293,10 @@ export function Equipment({ inv, busy }: Props) {
 const shortGrace = (id?: number) => (id ? label(id).replace(/的恩宠$/, "") : "—");
 function Forecast({
   row,
+  title,
   inv,
   busy,
-}: Props & { row: GraceCharacterEquipment }) {
+}: Props & { row: GraceCharacterEquipment; title: string }) {
   const visible = useForecastVisible();
   const { save_id: saveId, source_sha256: digest } = inv;
   const [step, select] = useState(-1); // -1 = current state, 0..N-1 = after S(step+1)
@@ -485,6 +490,7 @@ function Forecast({
       <div className="ef-main">
         {/* Top: Target + Rho-shaped Grace Loop */}
         <section className="af-card ef-card-stack">
+          <h2><span className="step" aria-hidden="true">2</span>选目标恩宠</h2>
           <div className="ef-target-row">
             <span className="ef-pill ef-pill-blue" title={current ? label(current) : ""}>
               当前：{shortGrace(current)}
@@ -578,9 +584,9 @@ function Forecast({
 
         <section className="af-card ef-card-stack">
           <div className="ef-head-row">
-            <strong>
-              最短路径{path.length > 0 ? ` · ${done.length} / ${path.length}` : ""}
-            </strong>
+            <h2>
+              <span className="step" aria-hidden="true">3</span>最短路径{path.length > 0 ? ` · ${done.length} / ${path.length}` : ""}
+            </h2>
             {path.length > 0 && (
               <span className="ef-hint">点击步骤查看装备变化</span>
             )}
@@ -651,9 +657,11 @@ function Forecast({
       </div>
 
       {/* Single unified right-side equipment card (Current | S1 | S2 ...) */}
-      <aside className="af-card ef-equip-card">
+      <aside className="ef-equip-card">
+       <ItemCard title={title} rarity={row.rarity} facts={[["等级", row.level], ["+值", row.plus ?? 0]]}>
+        <section>
+        <h3>{step < 0 ? "当前词条（勾选保护）" : `S${step + 1} 后装备`}</h3>
         <div className="ef-head-row">
-          <strong>{step < 0 ? "当前词条（勾选保护）" : `S${step + 1} 后装备`}</strong>
           {step < 0 && valid && <div className="ef-step-tabs"><button type="button" disabled={pending} onClick={() => {resetRoute();setMask(editableMask);}}>全部允许</button><button type="button" disabled={pending} onClick={() => {resetRoute();setMask(0);}}>全部保护</button></div>}
           {path.length > 0 && (
             <div className="ef-step-tabs">
@@ -681,7 +689,7 @@ function Forecast({
                 return (
                   <label
                     key={index}
-                    className={`ef-affix-row ${changed ? "hl-pad" : ""}`}
+                    className={`effect-line ${changed ? "is-changed" : ""}`}
                   >
                     {step < 0 && (
                       <input
@@ -694,8 +702,8 @@ function Forecast({
                         }}
                       />
                     )}
-                    <span className="ef-slot-num">#{index + 1}</span>
-                    <span className="ef-affix-name">{stateAt(index, at)}</span>
+                    <span className="slot-mark">{index + 1}</span>
+                    <div><span>{stateAt(index, at)}</span></div>
                     {changed ? (
                       <span className="ef-badge-pad">垫刀</span>
                     ) : step < 0 && !editable ? (
@@ -705,18 +713,18 @@ function Forecast({
                 );
               })}
             <div
-              className={`ef-affix-row ef-affix-grace ${step >= 0 && move?.slot === result.grace_slot ? "hl-grace" : ""}`}
+              className={`effect-line grace-line ${step >= 0 && move?.slot === result.grace_slot ? "is-changed" : ""}`}
             >
-              <span className="ef-slot-num">✦</span>
-              <span className="ef-affix-name">
-                {stateAt(result.grace_slot, step < 0 ? 0 : step + 1)}
-              </span>
+              <span className="slot-mark">✦</span>
+              <div><span>{stateAt(result.grace_slot, step < 0 ? 0 : step + 1)}</span></div>
               {step >= 0 && move?.slot === result.grace_slot && (
                 <span className="ef-badge-grace">洗恩宠</span>
               )}
             </div>
           </div>
         )}
+        </section>
+       </ItemCard>
       </aside>
     </div>
   );

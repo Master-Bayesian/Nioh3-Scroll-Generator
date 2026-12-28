@@ -34,6 +34,7 @@ import {
   pendingEquipmentAddition,
 } from "./live-equipment-add-guard";
 import "../desktop/src/operations-api";
+import {ItemCard} from "./ItemCard";
 
 type BaseAddition = EquipmentAddition["equipment_add"];
 type Addition = BaseAddition & {
@@ -422,8 +423,8 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
         <Notice text={message} technical={messageTech} subject="equipment"/>
         <Notice text={recoveryMessage} technical={recoveryTech} subject="equipment"/>
         {result&&<div className="live-equipment-state-panel" data-state={result.state}>
-          {preview&&<div className="live-equipment-preview"><h3>游戏生成的装备</h3><p>{itemName(preview.item_id)} · {preview.level} +{preview.plus} · <span>稀有度</span> {preview.rarity}</p>{showPreviewSetPlus && preview.set_bonus_plus !== undefined &&
-            <p>{setBonusPlusStatus(preview.set_bonus_plus)}</p>}{pc30001 && previewSkill > 0 && <p><span>强化武技</span> {pc3SkillText(previewSkill)} {previewBonus && enhancedBonusShortTag(previewBonus)}</p>}<ul>{preview.effects.filter(effect=>effect.effect_id!==0xffffffff).map((effect,index)=>{const tier=scrollEffectRarity(effect.effect_id);return <li key={index}><span className="affix-rarity-ink" data-affix-tier={tier?String(tier.tier):undefined}>{tier&&<span className="scroll-effect-rarity" data-color={tier.color} aria-hidden="true"/>}{effect.star?"✦ ":""}{effectName(effect.effect_id)}</span><b>{effect.value}</b></li>;})}</ul></div>}
+          {preview&&<div className="live-equipment-preview"><h3>游戏生成的装备</h3><ItemCard title={itemName(preview.item_id)} rarity={preview.rarity} facts={[["等级",preview.level],["+值",preview.plus]]}><section>{showPreviewSetPlus && preview.set_bonus_plus !== undefined &&
+            <p>{setBonusPlusStatus(preview.set_bonus_plus)}</p>}{pc30001 && previewSkill > 0 && <p><span>强化武技</span> {pc3SkillText(previewSkill)} {previewBonus && enhancedBonusShortTag(previewBonus)}</p>}<h3>词条</h3><ul>{preview.effects.filter(effect=>effect.effect_id!==0xffffffff).map((effect,index)=>{const tier=scrollEffectRarity(effect.effect_id);return <li className="effect-line" key={index}><span className="affix-rarity-ink" data-affix-tier={tier?String(tier.tier):undefined}>{tier&&<span className="scroll-effect-rarity" data-color={tier.color} aria-hidden="true"/>}{effect.star?"✦ ":""}{effectName(effect.effect_id)}</span><b>{effect.value}</b></li>;})}</ul></section></ItemCard></div>}
           {result.state==="prepared"&&<>
             {wantedReview.kind==="known"&&wantedReview.groups.length>0&&<p className="equipment-notes"><span>本次要求的词条</span>：{wantedReview.groups.map(ids=>wantedLabel(ids,reviewRows,preview?.effects)).join("、")}</p>}
             {wantedReview.kind==="invalid"&&<Notice subject="equipment" text="无法核对已保存的词条条件。请取消本次添加，然后重新准备。"/>}

@@ -7,6 +7,7 @@ import {
   type ScrollRouteStep,
 } from "../../packages/contracts/scroll-route";
 import { SavePicker } from "./CartActions";
+import { ItemCard, RarityMark } from "./ItemCard";
 import { Equipment } from "./EquipmentForecast";
 import { Notice } from "./Notice";
 import { StarIcon, LockMark } from "./StarIcon";
@@ -25,6 +26,7 @@ import {
 } from "./scroll-route-ui";
 import type { Offer } from "./completion-forecast";
 import "./affix-forecast-hub.css";
+import "./page-chrome.css";
 
 const slots = Array.from({ length: 7 }, (_, i) => i);
 const names = (id: number) =>
@@ -46,6 +48,7 @@ export function AffixForecastHub() {
   useUiLocale();
   return (
     <main className="affix-hub">
+     <div className="page-bar">
       <nav className="af-bar">
         {tabs.map((t, i) => (
           <button key={t} aria-pressed={tab === i} onClick={() => { setTab(i); visit((v) => v.map((x, n) => x || n === i)); }}>
@@ -53,9 +56,10 @@ export function AffixForecastHub() {
           </button>
         ))}
       </nav>
+      {saveSession && pc30001 && <div className="af-save"><SavePicker /></div>}
+     </div>
       {saveSession && pc30001 ? (
         <>
-          <div className="af-save"><SavePicker /></div>
           {visited[0] && <div className="af-tab-panel" style={{ display: tab === 0 ? "contents" : "none" }}><ForecastVisibilityProvider visible={tab === 0}><Workspace equipment={false} /></ForecastVisibilityProvider></div>}
           {visited[1] && <div className="af-tab-panel" style={{ display: tab === 1 ? "contents" : "none" }}><ForecastVisibilityProvider visible={tab === 1}><Workspace equipment /></ForecastVisibilityProvider></div>}
           {visited[2] && <div className="af-tab-panel" style={{ display: tab === 2 ? "contents" : "none" }}><ForecastVisibilityProvider visible={tab === 2}><SoulCoreForecast /></ForecastVisibilityProvider></div>}
@@ -169,7 +173,7 @@ function Workspace({ equipment }: { equipment: boolean }) {
   ) : (
     <div className="af-body">
       <aside className="inventory-pane af-card">
-        <h2>我的绘卷</h2>
+        <h2><span className="step" aria-hidden="true">1</span>我的绘卷</h2>
         <input placeholder="查找绘卷 ID 或词条" value={find} onChange={(e) => search(e.target.value)} />
         <label className="pinned-filter">
           <input type="checkbox" checked={pinned} onChange={(e) => pin(e.target.checked)} />
@@ -188,11 +192,11 @@ function Workspace({ equipment }: { equipment: boolean }) {
               <button
                 key={e.slot_index}
                 disabled={busy}
-                className={!simulation && active === e ? "selected" : ""}
+                className={"item-tile rarity-" + e.header.rarity + (!simulation && active === e ? " selected" : "")}
                 onClick={() => choose(e.slot_index)}
               >
                 <small>
-                  #{e.slot_index + 1} <i className={"rarity-dot rarity-" + e.header.rarity} /> R{e.header.rarity}{" "}
+                  #{e.slot_index + 1} <RarityMark rarity={e.header.rarity} />{" "}
                   {e.locked && <LockMark />}
                   <StarIcon filled={e.favorite} />
                 </small>
@@ -259,7 +263,7 @@ function Workspace({ equipment }: { equipment: boolean }) {
         {record && parseScrollRecordSlots(record) ? (
           <Planner key={JSON.stringify([...owner, record])} record={record} seed={simulation?.seed} />
         ) : (
-          <Notice text="请选择绘卷或按种子模拟新绘卷。" />
+          <p className="empty-state">请选择绘卷或按种子模拟新绘卷。</p>
         )}
       </section>
     </div>
@@ -1066,18 +1070,15 @@ function Results({
             })}
           </div>
         </section>
-        <aside className="af-card">
-          <div className="af-section-head">
-            <strong>S{current.step} 结算后 · 7 槽对照</strong>
-            <span className="af-pill af-pill-gold">R{currentRarity}</span>
-          </div>
-          <div className="af-inspector-list">
+        <aside>
+         <ItemCard title={<>S{current.step} 结算后 · 7 槽对照</>} rarity={currentRarity}>
+          <section>
             {slots.map((i) => {
               const { row, grace, paint, swap, hl } = events(current, i);
               return (
-                <div key={i} className="af-slot" data-hl={hl || undefined}>
-                  <div className="af-slot-left">
-                    <span className="af-slot-num">#{i + 1}</span>
+                <div key={i} className={"effect-line" + (hl ? " is-changed" : "")} data-hl={hl || undefined}>
+                  <span className="slot-mark">{i + 1}</span>
+                  <div>
                     {row ? effect(row.effect_id, row.star) : <span className="af-muted">(空槽)</span>}
                   </div>
                   <div className="af-slot-right">
@@ -1092,7 +1093,8 @@ function Results({
                 </div>
               );
             })}
-          </div>
+          </section>
+         </ItemCard>
         </aside>
       </div>
     </>

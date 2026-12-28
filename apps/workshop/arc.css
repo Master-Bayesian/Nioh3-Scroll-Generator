@@ -230,7 +230,7 @@ html .search-page .known-id-context small{font-size:0.6875rem;color:var(--a-mute
 html .search-page .known-id-stale{flex:1 1 100%;margin:0;font-size:0.7188rem;line-height:1.45;color:var(--a-warn)}
 html .search-page .direct-seed label{flex:1;display:flex;flex-direction:column;gap:5px;font-size:0.75rem;font-weight:500;color:var(--a-text2)}
 html .search-page .direct-seed button{height:34px}
-.scroll .enemy-preview-note{grid-column:1/-1;margin:3px 0 0;font-size:0.6875rem;line-height:1.45;white-space:normal}
+:is(.scroll,.item-card) .enemy-preview-note{grid-column:1/-1;margin:3px 0 0;font-size:0.6875rem;line-height:1.45;white-space:normal}
 html .search-page>main>.status{font-size:0.75rem;color:var(--a-text2);padding:0 6px;min-height:20px}
 html .search-page .native-search-source{padding:12px 14px;margin:0}
 
@@ -269,47 +269,47 @@ html .search-page .result-pane>.install-mode.install-save>.save-picker-compact>:
 html .search-page .no-results{background:var(--a-card);border:1px dashed var(--a-line2);border-radius:18px;padding:24px;color:var(--a-text)}
 
 /* ---------- the scroll card ---------- */
-html .scroll{--rarity:var(--r4);background:var(--a-card);color:var(--a-text);border:1px solid var(--a-line);border-radius:18px;box-shadow:var(--a-raised);padding:0;overflow:hidden;position:relative}
-html .scroll.rarity-3{--rarity:var(--r3);--glow:var(--r3-glow)}
-html .scroll.rarity-4{--rarity:var(--r4);--glow:var(--r4-glow)}
-html .scroll.rarity-5{--rarity:var(--r5);--glow:var(--r5-glow)}
-html .scroll::before{content:"";position:absolute;inset:0 0 auto 0;height:150px;pointer-events:none;background:radial-gradient(280px 150px at 100% 0%,var(--glow,transparent),transparent 75%);opacity:.6}
-html .scroll>*{position:relative}
-html .scroll>header{display:flex;align-items:flex-start;gap:10px;padding:14px 16px 10px;border:0;margin:0}
-html .scroll>header small{font:0.75rem var(--a-num);color:var(--a-mute)}
-html .scroll>header small span{color:var(--a-mute);margin-left:6px}
-html .scroll .scroll-title{font-size:1.1875rem;font-weight:600;letter-spacing:-.01em;color:var(--a-text);margin-top:2px}
-html .scroll .rarity-mark{margin-left:auto;font:600 0.71875rem var(--a-num);color:var(--rarity);border:1px solid currentColor;background:var(--a-card);border-radius:999px;padding:1px 9px;width:auto;height:auto;line-height:1.5}
-html .scroll .scroll-hero{display:block;border-top:1px solid var(--a-line);border-bottom:1px solid var(--a-line);padding:0;margin:0;background:transparent}
-html .scroll .scroll-hero>div{display:grid;grid-template-columns:1fr 1fr}
-html .scroll .scroll-hero p{display:flex;flex-direction:column;padding:8px 16px;font-size:0.75rem;color:var(--a-mute);margin:0;border:0}
-html .scroll .scroll-hero p+p{border-left:1px solid var(--a-line)}
-html .scroll .scroll-hero strong{font:600 1.3125rem/1.25 var(--a-num);color:var(--a-text);letter-spacing:-.02em;margin:0}
-html .scroll section{padding:0 16px;margin:0;border:0}
-html .scroll h3{display:flex;justify-content:space-between;font-size:0.75rem;font-weight:600;color:var(--a-text);margin:10px 0 3px;padding:0;border:0;letter-spacing:0}
-html .scroll h3::before,html .scroll h3::after{content:none}
-html .scroll .effect-line{display:flex;align-items:center;gap:8px;min-height:27px;padding:0;border:0;color:var(--a-text);font-size:0.8125rem;background:transparent}
-html .scroll .effect-line .slot-mark{color:var(--a-mute);font-size:0.625rem;width:12px}
-html .scroll .effect-line:first-of-type .slot-mark{color:var(--rarity)}
-html .scroll .effect-line>div{flex:1;min-width:0}
-html .scroll .effect-line>div>span{font-weight:400}
-html .scroll section:first-of-type .effect-line:nth-of-type(1)>div>span{font-weight:600}
-html .scroll .effect-line small{color:var(--a-mute);font-size:0.6875rem}
-html .scroll .effect-line strong{font:500 0.78125rem var(--a-num);color:var(--a-text2);margin-left:auto;white-space:nowrap}
-html .scroll .effect-line.grace-line,html .scroll .effect-line.grace-line strong{color:var(--k-purple)}
-html .scroll .effect-line.empty-line{color:var(--a-line2)}
-html .scroll .enemy-lines{display:grid;grid-auto-flow:column;grid-template-rows:repeat(5,minmax(20px,auto));grid-auto-columns:minmax(0,1fr);gap:0 10px;font-size:0.7813rem;color:var(--a-text)}
-html .scroll .enemy-lines:not(:has(.enemy-occurrence)){display:grid;grid-auto-flow:row;grid-template-rows:none;grid-template-columns:repeat(2,minmax(0,1fr))}
-html .scroll .enemy-occurrence>span{line-height:20px;gap:4px}
-html .scroll .enemy-state-marker{color:var(--a-warn);border:1px solid currentColor;border-radius:4px;min-height:14px;padding:0 3px;font-size:0.625rem;line-height:12px}
-html .scroll .enemy-state-marker.is-unknown{width:14px;height:14px;border-radius:50%;padding:0;font-size:0.5625rem;line-height:12px;text-align:center}
-html .scroll .scroll-rule{display:flex;justify-content:space-between;gap:12px;min-height:24px;align-items:center;font-size:0.8125rem;color:var(--a-text2);margin:0;padding:0;border:0}
-html .scroll .scroll-rule strong{font:600 0.8125rem var(--a-num);color:var(--a-text)}
-html .scroll .scroll-terrain{display:flex;justify-content:space-between;align-items:center;margin:8px 16px 0;padding:8px 0 0;border-top:1px solid var(--a-line);font-size:0.8125rem;color:var(--a-text2)}
-html .scroll .scroll-terrain strong{color:var(--a-text);font-weight:500}
-html .scroll>footer,html .scroll .scroll-id{display:flex;align-items:center;gap:10px;margin:8px 12px 12px;padding:6px 6px 6px 12px;border-radius:12px;background:var(--a-fill);border:0;color:var(--a-mute);font-size:0.75rem}
-html .scroll>footer strong,html .scroll .scroll-id strong{margin-left:auto;font:600 1.0625rem var(--a-num);color:var(--a-text);letter-spacing:.01em}
-html .scroll>footer button,html .scroll .scroll-id button{height:28px;padding:0 10px;font-size:0.75rem;background:var(--a-card);color:var(--a-text);border:1px solid var(--a-line2)}
+html :is(.scroll,.item-card){--rarity:var(--r4);background:var(--a-card);color:var(--a-text);border:1px solid var(--a-line);border-radius:18px;box-shadow:var(--a-raised);padding:0;overflow:hidden;position:relative}
+html :is(.scroll,.item-card).rarity-3{--rarity:var(--r3);--glow:var(--r3-glow)}
+html :is(.scroll,.item-card).rarity-4{--rarity:var(--r4);--glow:var(--r4-glow)}
+html :is(.scroll,.item-card).rarity-5{--rarity:var(--r5);--glow:var(--r5-glow)}
+html :is(.scroll,.item-card)::before{content:"";position:absolute;inset:0 0 auto 0;height:150px;pointer-events:none;background:radial-gradient(280px 150px at 100% 0%,var(--glow,transparent),transparent 75%);opacity:.6}
+html :is(.scroll,.item-card)>*{position:relative}
+html :is(.scroll,.item-card)>header{display:flex;align-items:flex-start;gap:10px;padding:14px 16px 10px;border:0;margin:0}
+html :is(.scroll,.item-card)>header small{font:0.75rem var(--a-num);color:var(--a-mute)}
+html :is(.scroll,.item-card)>header small span{color:var(--a-mute);margin-left:6px}
+html :is(.scroll,.item-card) .scroll-title{font-size:1.1875rem;font-weight:600;letter-spacing:-.01em;color:var(--a-text);margin-top:2px}
+html :is(.scroll,.item-card) .rarity-mark{margin-left:auto;font:600 0.71875rem var(--a-num);color:var(--rarity);border:1px solid currentColor;background:var(--a-card);border-radius:999px;padding:1px 9px;width:auto;height:auto;line-height:1.5}
+html :is(.scroll,.item-card) .scroll-hero{display:block;border-top:1px solid var(--a-line);border-bottom:1px solid var(--a-line);padding:0;margin:0;background:transparent}
+html :is(.scroll,.item-card) .scroll-hero>div{display:grid;grid-template-columns:1fr 1fr}
+html :is(.scroll,.item-card) .scroll-hero p{display:flex;flex-direction:column;padding:8px 16px;font-size:0.75rem;color:var(--a-mute);margin:0;border:0}
+html :is(.scroll,.item-card) .scroll-hero p+p{border-left:1px solid var(--a-line)}
+html :is(.scroll,.item-card) .scroll-hero strong{font:600 1.3125rem/1.25 var(--a-num);color:var(--a-text);letter-spacing:-.02em;margin:0}
+html :is(.scroll,.item-card) section{padding:0 16px;margin:0;border:0}
+html :is(.scroll,.item-card) h3{display:flex;justify-content:space-between;font-size:0.75rem;font-weight:600;color:var(--a-text);margin:10px 0 3px;padding:0;border:0;letter-spacing:0}
+html :is(.scroll,.item-card) h3::before,html :is(.scroll,.item-card) h3::after{content:none}
+html :is(.scroll,.item-card) .effect-line{display:flex;align-items:center;gap:8px;min-height:27px;padding:0;border:0;color:var(--a-text);font-size:0.8125rem;background:transparent}
+html :is(.scroll,.item-card) .effect-line .slot-mark{color:var(--a-mute);font-size:0.625rem;width:12px}
+html :is(.scroll,.item-card) .effect-line:first-of-type .slot-mark{color:var(--rarity)}
+html :is(.scroll,.item-card) .effect-line>div{flex:1;min-width:0}
+html :is(.scroll,.item-card) .effect-line>div>span{font-weight:400}
+html :is(.scroll,.item-card) section:first-of-type .effect-line:nth-of-type(1)>div>span{font-weight:600}
+html :is(.scroll,.item-card) .effect-line small{color:var(--a-mute);font-size:0.6875rem}
+html :is(.scroll,.item-card) .effect-line strong{font:500 0.78125rem var(--a-num);color:var(--a-text2);margin-left:auto;white-space:nowrap}
+html :is(.scroll,.item-card) .effect-line.grace-line,html :is(.scroll,.item-card) .effect-line.grace-line strong{color:var(--k-purple)}
+html :is(.scroll,.item-card) .effect-line.empty-line{color:var(--a-line2)}
+html :is(.scroll,.item-card) .enemy-lines{display:grid;grid-auto-flow:column;grid-template-rows:repeat(5,minmax(20px,auto));grid-auto-columns:minmax(0,1fr);gap:0 10px;font-size:0.7813rem;color:var(--a-text)}
+html :is(.scroll,.item-card) .enemy-lines:not(:has(.enemy-occurrence)){display:grid;grid-auto-flow:row;grid-template-rows:none;grid-template-columns:repeat(2,minmax(0,1fr))}
+html :is(.scroll,.item-card) .enemy-occurrence>span{line-height:20px;gap:4px}
+html :is(.scroll,.item-card) .enemy-state-marker{color:var(--a-warn);border:1px solid currentColor;border-radius:4px;min-height:14px;padding:0 3px;font-size:0.625rem;line-height:12px}
+html :is(.scroll,.item-card) .enemy-state-marker.is-unknown{width:14px;height:14px;border-radius:50%;padding:0;font-size:0.5625rem;line-height:12px;text-align:center}
+html :is(.scroll,.item-card) .scroll-rule{display:flex;justify-content:space-between;gap:12px;min-height:24px;align-items:center;font-size:0.8125rem;color:var(--a-text2);margin:0;padding:0;border:0}
+html :is(.scroll,.item-card) .scroll-rule strong{font:600 0.8125rem var(--a-num);color:var(--a-text)}
+html :is(.scroll,.item-card) .scroll-terrain{display:flex;justify-content:space-between;align-items:center;margin:8px 16px 0;padding:8px 0 0;border-top:1px solid var(--a-line);font-size:0.8125rem;color:var(--a-text2)}
+html :is(.scroll,.item-card) .scroll-terrain strong{color:var(--a-text);font-weight:500}
+html :is(.scroll,.item-card)>footer,html :is(.scroll,.item-card) .scroll-id{display:flex;align-items:center;gap:10px;margin:8px 12px 12px;padding:6px 6px 6px 12px;border-radius:12px;background:var(--a-fill);border:0;color:var(--a-mute);font-size:0.75rem}
+html :is(.scroll,.item-card)>footer strong,html :is(.scroll,.item-card) .scroll-id strong{margin-left:auto;font:600 1.0625rem var(--a-num);color:var(--a-text);letter-spacing:.01em}
+html :is(.scroll,.item-card)>footer button,html :is(.scroll,.item-card) .scroll-id button{height:28px;padding:0 10px;font-size:0.75rem;background:var(--a-card);color:var(--a-text);border:1px solid var(--a-line2)}
 
 /* ---------- other pages: shared surfaces ---------- */
 html .favorites-page .compare-grid{gap:14px}
@@ -325,11 +325,11 @@ html .primary,html .primary-button{background:var(--a-pri);border-color:var(--a-
 /* ---------- overrides of the older fixed layouts ---------- */
 html .search-page .result-scroll .scroll{height:auto;display:block;grid-template-rows:none;padding:0;max-width:none;margin:0}
 html .search-page .result-scroll .scroll>section{padding:0 16px;overflow:visible}
-html .scroll>header h2{line-height:1.3}
-html .scroll .effect-line{min-height:27px;min-height:27px;padding:0}
-html .scroll .scroll-rule{min-height:24px;min-height:24px;padding:0}
-html .scroll .empty-line{visibility:visible;color:var(--a-line2)}
-html .scroll .empty-line{font-size:0.7813rem}
+html :is(.scroll,.item-card)>header h2{line-height:1.3}
+html :is(.scroll,.item-card) .effect-line{min-height:27px;min-height:27px;padding:0}
+html :is(.scroll,.item-card) .scroll-rule{min-height:24px;min-height:24px;padding:0}
+html :is(.scroll,.item-card) .empty-line{visibility:visible;color:var(--a-line2)}
+html :is(.scroll,.item-card) .empty-line{font-size:0.7813rem}
 html .search-page .search-fields label{align-items:stretch;white-space:nowrap;text-align:left;flex-wrap:nowrap}
 html .search-page .search-fields input{max-width:none;height:34px;font-size:0.8125rem}
 html .search-page .search-fields select{height:34px;font-size:0.8125rem}
@@ -379,8 +379,6 @@ html .editor-page .inventory-item:has(>button.selected){border-color:var(--a-pri
 html .editor-page .inventory-item:has(>input:checked){background:var(--a-fill)}
 html .editor-page .module{background:var(--a-card);border:1px solid var(--a-line);border-radius:14px;box-shadow:none}
 html .editor-page .module>summary,html .editor-page .module>header{font-weight:600}
-html .editor-review .scroll{padding:14px 16px 12px}
-html .editor-review .scroll .effect-line{height:auto;min-height:34px;border-bottom:1px solid var(--a-line)}
 html .editor-bottom{background:transparent;border:0}
 html .editor-notice,html .temporary-warning{border-radius:12px}
 .editor-empty .temporary-recovery{display:flex;flex-wrap:wrap;gap:8px;margin-block:12px}
@@ -396,9 +394,9 @@ html .favorites-page .collection-card-item{background:transparent;border:0;paddi
 html .favorites-page .collection-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 html .editor-page summary{background:transparent}
 html .editor-page .module>details>summary,html .editor-page details.module>summary{padding:6px 2px}
-html .scroll .effect-line>div>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-html .scroll .effect-line,html .scroll .scroll-rule,html .scroll .enemy-lines{font-size:0.8125rem}
-html .scroll>header h2.scroll-title{font-size:1.1875rem}
+html :is(.scroll,.item-card) .effect-line>div>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html :is(.scroll,.item-card) .effect-line,html :is(.scroll,.item-card) .scroll-rule,html :is(.scroll,.item-card) .enemy-lines{font-size:0.8125rem}
+html :is(.scroll,.item-card)>header h2.scroll-title{font-size:1.1875rem}
 @media (max-width:1180px){
   html .search-page .selection header p.selection-hint,html .search-page .primary-controls .drag-hint{display:none}
   html .search-page .selection header h2{margin-right:auto}
@@ -432,12 +430,9 @@ html .collection-card-item>.scroll{display:block;height:auto;min-height:0;paddin
 html .collection-card-item>.scroll>section{padding:0 16px;overflow:visible}
 html .collection-card-item>.scroll>section:first-of-type{display:block}
 html .collection-card-item>.scroll .effect-line,html .collection-card-item>.scroll .scroll-rule{min-height:26px;min-height:26px}
-html .collection-card-item>.scroll .scroll-hero p{display:flex;flex-direction:column;margin:0;font-size:0.75rem;line-height:1.4}
 html dialog .compare-grid{gap:14px}
 html .history-pages h3{font-size:0.8125rem;font-weight:600;margin:4px 0 10px}
 html .collection-actions{margin-top:8px}
-html .collection-card-item>.scroll h3{height:auto;margin:10px 0 3px;line-height:1.4}
-html .collection-card-item>.scroll .enemy-lines{display:grid;max-height:none;overflow:visible;gap:0 10px;line-height:20px}
 html .collection-card-item>.scroll .scroll-terrain{height:auto;padding:8px 0 0;overflow:visible}
 html .collection-card-item>.scroll>footer{padding:6px 6px 6px 12px;overflow:visible}
 html .search-page .capacity{flex-wrap:nowrap}
@@ -522,13 +517,9 @@ html .pin-toggle.active{color:var(--k-sand)}
 html .editor-page .inventory-item>button.pin-toggle{flex:none;border-radius:8px;padding:0}
 html .editor-page .inventory-empty{margin:6px 2px;font-size:0.75rem;color:var(--a-mute)}
 /* Preview (UI-013): the dungeon content like the search result card. */
-html .editor-review .scroll{height:auto;overflow:visible}
 html .editor-review .editor-review-content{margin-top:10px;padding-top:6px;border-top:1px solid var(--a-line)}
 html .editor-review .editor-review-content h3{margin:10px 0 6px;font-size:0.7188rem;font-weight:600;letter-spacing:1px;color:var(--a-mute)}
 html .editor-review .editor-review-content .enemy-lines{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:0.75rem;color:var(--a-text)}
-html .editor-review .editor-review-content .scroll-rule{display:flex;justify-content:space-between;gap:10px;margin:0;padding:4px 0;font-size:0.75rem;color:var(--a-text)}
-html .editor-review .editor-review-content .scroll-rule>span{min-width:0;overflow-wrap:break-word}
-html .editor-review .editor-review-content .scroll-rule>strong{flex:none;font-weight:500}
 html .editor-review .editor-review-pending{margin:0;font-size:0.75rem;color:var(--a-mute)}
 
 /* ---------- equipment page (UI-002, UI-003) ---------- */
@@ -633,16 +624,14 @@ html .favorite-card{grid-template-rows:auto auto}
 html .favorite-card>.scroll{height:auto;min-height:0;grid-template-rows:none}
 html .favorite-card>.scroll>section,html .favorite-card>.scroll>section:first-of-type{grid-template-rows:none;overflow:visible}
 html .favorite-card>.scroll .effect-line,html .favorite-card>.scroll .scroll-rule{height:auto;min-height:26px;overflow:visible;font-size:0.8125rem;line-height:1.5}
-html .favorite-card>.scroll .enemy-lines{grid-template-rows:repeat(5,auto);font-size:0.75rem;line-height:20px;overflow:visible}
 html .favorite-card>.scroll .scroll-terrain,html .favorite-card>.scroll h3,html .favorite-card>.collection-actions{height:auto}
 html .favorite-card>.scroll>footer{overflow:visible}
 /* Editor preview: long rule names wrap instead of truncating. */
-html .editor-review .editor-review-content .scroll-rule>span{white-space:normal;overflow:visible;text-overflow:clip}
 /* Narrow windows: keep the window controls inside the title bar. */
 @media (max-width:1180px){html .topbar .brand{min-width:0}html .topbar .toplinks{padding-right:4px}html .title-controls button{width:40px}}
 /* Long translations: text wraps inside its own box instead of truncating or overlapping. */
-html body .shell .scroll .effect-line,html body .shell .scroll .scroll-rule{height:auto;overflow:visible}
-html body .shell .scroll .effect-line>div>span,html body .shell .scroll .scroll-rule>span,html body .shell .scroll>header .scroll-title{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word}
+html body .shell :is(.scroll,.item-card) .effect-line,html body .shell :is(.scroll,.item-card) .scroll-rule{height:auto;overflow:visible}
+html body .shell :is(.scroll,.item-card) .effect-line>div>span,html body .shell :is(.scroll,.item-card) .scroll-rule>span,html body .shell :is(.scroll,.item-card)>header .scroll-title{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word}
 html .search-page .search-fields{align-items:end}
 html .search-page .search-fields label{white-space:normal;justify-content:flex-end}
 html .search-page .search-actions{grid-template-columns:repeat(auto-fit,minmax(min(100%,100px),1fr))}
@@ -650,7 +639,7 @@ html .search-page .search-actions button:not(.primary-button){white-space:nowrap
 html .search-page .result-pane h2 small{white-space:nowrap}
 html .editor-page .inventory-find{flex-wrap:wrap}
 html .editor-page .inventory-find>input{flex:1 1 150px}
-html body .shell .scroll>section:nth-of-type(n){grid-template-rows:none;grid-auto-rows:auto}
+html body .shell :is(.scroll,.item-card)>section:nth-of-type(n){grid-template-rows:none;grid-auto-rows:auto}
 html .search-page .search-fields{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
 @media (max-width:1180px){html .shell .nav button.coming-soon{display:none}}
 /* Scroll effects table: in a narrow editor column each slot becomes two lines (effect, then value and range). */
@@ -702,7 +691,7 @@ html .search-page .scroll-picker-row>button{min-width:30px}
   background:var(--effect-rarity,var(--a-mute));
 }
 .scroll-effect-meta{margin-inline-start:4px;font-size:0.6875rem;font-weight:500;color:var(--a-mute);white-space:nowrap}
-html .scroll .effect-line>div>.scroll-effect-label{display:inline}
+html :is(.scroll,.item-card) .effect-line>div>.scroll-effect-label{display:inline}
 html .search-page .selected-name:has(.scroll-effect-label){
   min-width:0;
   white-space:normal;
@@ -734,7 +723,7 @@ html .search-page .tier-tabs button{white-space:nowrap}
 /* Long text: tab labels, header actions, enemy names and theme choices wrap instead of escaping. */
 html .search-page .catalog-tabs .catalog-tab>span{white-space:normal;overflow-wrap:break-word}
 html .search-page .selection>header{flex-wrap:wrap}
-html .scroll .enemy-lines>span{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word}
+html :is(.scroll,.item-card) .enemy-lines>span{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word}
 html .settings-menu .theme-choice{flex-wrap:wrap}
 html .settings-menu .theme-choice>button{flex:1 1 auto;min-width:0;white-space:normal}
 /* UI-026: the save plan stays bounded and its details scroll; a short-height

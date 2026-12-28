@@ -17,6 +17,7 @@ import { LoadoutReview } from "./LoadoutReview";
 import { openLoadouts, subscribeLoadouts, needsDraftSave, type DraftState } from "./loadout-drafts";
 import guardians from "./loadout-guardians.json";
 import soulCoreOnmyo from "./soul-core-onmyo.json";
+import { RarityMark } from "./ItemCard";
 import "./loadout.css";
 
 type Props = { mode: "live" | "save"; save: SaveSessionState | null; effects: Map<number, string> };
@@ -729,7 +730,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
     const plusText = "plus" in record.fields && record.fields.plus > 0 ? ` +${record.fields.plus}` : "";
 
     return (
-      <details className={`lo-item-card rarity-${rarity}`} key={key}>
+      <details className={`lo-item-card item-tile rarity-${rarity}`} key={key}>
         <summary className="lo-item-summary">
           <div className="lo-item-top">
             <span className="lo-slot-name">{slotTitle}</span>
@@ -748,6 +749,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
           <div className="lo-item-main">
             <span className="lo-item-name" title={displayNameText}>{displayNameNode}</span>
             <span className="lo-item-lv">{record.fields.level}{plusText}</span>
+            <RarityMark rarity={rarity} />
           </div>
           {starEffects.length > 0 && (
             <div className="lo-stars">

@@ -59,6 +59,7 @@ export function PlayerEditor({ onBusy, initialSection = "prestige", jadeMode = "
   const activity=(active:boolean)=>{setBusy(active);onBusy?.(active);};
   return <main className="player-editor" aria-label="人物编辑">
     {departureError && <p role="alert">{departureError}</p>}
+    <div className="page-bar">
     <header className="player-editor-heading">
       <h2>人物编辑</h2>
     </header>
@@ -83,6 +84,7 @@ export function PlayerEditor({ onBusy, initialSection = "prestige", jadeMode = "
         onClick={()=>choose("shura_jade")} aria-controls="player-shura-jade-panel" className={section==="shura_jade"?"active":""}>
         修罗血玉<small>持有数量与累计恩惠</small>
       </button>
+    </div>
     </div>
     {section !== "prestige" && titleFence === "blocked" &&
       <p role="status">{localize("请到“称号与恩惠点数”核对上次修改。")}</p>}
