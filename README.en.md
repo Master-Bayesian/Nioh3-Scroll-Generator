@@ -19,6 +19,14 @@ WebView2 Runtime, normally already present on Windows.
 [Download the latest release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [Read the current release notes](packaging/release-notes.md)
 
+## 0.8.32 highlights
+
+[Release details](docs/product/releases/v0.8.32.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.32/Nioh3Studio-0.8.32-win-x64.exe)
+
+- **Affix Forecast.** Plan scroll, equipment and Soul Core changes in one place. Preview a scroll after reveal while preserving the original item for insertion. A required Revision now appears on the proposed route.
+- **Scroll search.** Supported PC 3.x searches can filter candidates earlier on the GPU. Speedups depend on the search and hardware.
+- **Live features and drafts.** Check compatibility by feature, including clan and Glory on PC 3.1.1.0. Studio preserves the last write result after a failed refresh and warns before discarding edits.
+
 ## 0.8.31 highlights
 
 [Release details](docs/product/releases/v0.8.31.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.31/Nioh3Studio-0.8.31-win-x64.exe)

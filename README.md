@@ -15,6 +15,14 @@
 [下载最新版本](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [查看当前发布说明](packaging/release-notes.md)
 
+## 0.8.32 更新内容
+
+[查看版本说明](docs/product/releases/v0.8.32.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.32/Nioh3Studio-0.8.32-win-x64.exe)
+
+- **词条预测。** 在「词条预测」里切换绘卷、装备和魂核。可先看绘卷揭秘后的词条，再按原样添加。指定添画时，路线会标出成功轮次，并跟踪换位后的目标词条。
+- **绘卷搜索。** 部分 PC 3.x 搜索可在显卡上提前筛选，减少等待。实际提速取决于搜索条件和显卡。
+- **实时功能与草稿。** 分项显示实时功能的可用状态，调整 PC 3.1.1.0 的武家和武功校验。刷新失败时保留写入结果，切换角色或退出前会提醒处理未提交的改动。
+
 ## 0.8.31 更新内容
 
 [查看版本说明](docs/product/releases/v0.8.31.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.31/Nioh3Studio-0.8.31-win-x64.exe)

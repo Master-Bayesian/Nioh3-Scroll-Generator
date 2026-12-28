@@ -1,9 +1,12 @@
-# Nioh 3 Studio v0.8.31
+# Nioh 3 Studio v0.8.32
 
-Download **Nioh3Studio-0.8.31-win-x64.exe** for Windows x64. Back up your save before editing.
+Download **Nioh3Studio-0.8.32-win-x64.exe** for Windows x64. Back up your save before editing.
 
-- **Look ahead on a scroll.** In Scroll Editor, open **Reroll & Revision prediction**. Preview up to five ordinary clears, then continue to ten. Compare the next round for each choice, change an earlier choice or undo it. Rounds beyond your remaining challenges are clearly marked and require your permission to simulate extra attempts. Forecasting leaves your save untouched.
-- **Import a loadout in batches.** An unrelated duplicate in the inventory could make every requested item appear unavailable. Studio now checks the items that the loadout actually uses. Select up to 16 items of one type, then refresh the review to add the rest. Scrolls awaiting their first clear are shown separately.
-- **Find newly added equipment.** On PC 3.1.1.0, Studio now checks the NEW ITEMS marker after a live equipment grant and restores it when the game clears it during insertion. Close Equipment and Inventory before adding, then reopen Inventory and select NEW ITEMS. If Studio reports that the equipment was added, look for it by name before trying again.
+- **Plan your next roll.** Open **Affix Forecast** to compare scroll, equipment and Soul Core options. Preview a scroll after its first clear while keeping the original item for insertion. If you require a Revision, the route now shows the actual successful round and tracks the effect through slot exchanges.
+- **Search for scrolls faster.** Supported PC 3.x searches can filter more candidates on the GPU. DirectCompute splits long searches into smaller batches. The CPU verifies returned matches. The speedup depends on the query and hardware.
+- **See which live features are available.** Studio checks clan rank and Glory against the PC 3.1.1.0 account data and reports compatibility by feature. If an addition is interrupted, review the outstanding item before trying again.
+- **Keep your work.** Changing characters, refreshing or closing Studio now protects unsaved edits. A failed refresh preserves the last write result. Settings remains accessible at larger text sizes, and you can check for updates if the game catalog fails to load.
 
-The new marker handling has been checked offline. In-game confirmation is still pending. This update does not address every reported live write failure.
+Clan and Glory checks passed on synthetic data. In-game confirmation is pending. If a live write still fails, include the Studio feedback package with your report.
+
+Thanks to RUAAVICTOR for #83 and #86.
