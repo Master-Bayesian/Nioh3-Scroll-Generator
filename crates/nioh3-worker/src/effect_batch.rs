@@ -1136,4 +1136,149 @@ mod tests {
         assert!(spec.accepts_mask(0b111));
         assert!(!spec.accepts_mask(0b101));
     }
+
+    /// The DirectCompute mask must equal the certified composition bit for bit.
+    ///
+    /// The mask is a necessary predicate, so one missing bit silently drops a
+    /// valid result. This compares it with the CPU composition over random
+    /// Seeds on the adapter `NIOH3_D3D11_VENDOR` selects, and then checks that
+    /// queries built from composed Seeds never reject the Seed they came from.
+    /// `NIOH3_FILTER_DIFF_COUNT` widens the Seed sample and the query set.
+    #[test]
+    fn the_forward_mask_matches_the_certified_composition() {
+        let _accelerator = crate::accelerator_test_lock();
+        let accelerator = crate::preimage::PreimageAccelerator::load(&repo_root(), None)
+            .expect("the shipped library loads");
+        let required = std::env::var("NIOH3_FILTER_DIFF_COUNT").ok();
+        if !accelerator.available() {
+            assert!(required.is_none(), "a differential run requires a GPU");
+            return;
+        }
+        // Every native call creates a device, so the default keeps few queries.
+        let queries = if required.is_some() { 24 } else { 2 };
+        let count: usize = required.map_or(2_000, |value| {
+            value.parse().expect("NIOH3_FILTER_DIFF_COUNT")
+        });
+        assert!(count > 0, "empty forward-filter sample");
+        let vendor = accelerator.configured_vendor_id();
+        let compiler = compiler();
+        let tables = compiler.effect_index();
+        let mut state = 0x4923_d487u32;
+        let seeds: Vec<u32> = (0..count)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                state & 0x0fff_ffff
+            })
+            .collect();
+        let mask_of = |spec: &EffectMaskSpec| -> Vec<u32> {
+            seeds
+                .chunks(PREDICATE_BATCH_SIZE)
+                .flat_map(|batch| {
+                    accelerator
+                        .match_effect_constraints(&spec.request(batch, vendor))
+                        .expect("the forward filter runs")
+                        .expect("a backend is available")
+                })
+                .collect()
+        };
+        for (playthrough, rarity) in [(3, 3), (4, 3), (5, 3), (3, 4), (3, 5)] {
+            let label = format!("vendor={vendor:#x} playthrough={playthrough} rarity={rarity}");
+            let mapping = match rarity {
+                4 => compiler.r4_grace(),
+                5 => compiler.r5_grace(),
+                _ => None,
+            };
+            let records: Vec<ScrollRecord> = seeds
+                .iter()
+                .map(|&seed| {
+                    compose_preview_sequence(
+                        tables,
+                        playthrough,
+                        rarity,
+                        seed,
+                        180,
+                        compiler.r4_grace(),
+                        compiler.r5_grace(),
+                    )
+                    .unwrap_or_else(|error| panic!("{label} seed {seed:#x}: {error:?}"))
+                })
+                .collect();
+            let plan = |primary: &[u32], secondaries: &[u32]| {
+                plan_effect_mask(
+                    tables,
+                    mapping,
+                    playthrough,
+                    rarity,
+                    180,
+                    primary,
+                    secondaries,
+                    &[],
+                )
+                .expect("the plan compiles")
+                .expect("the request carries effect constraints")
+            };
+
+            // Spread every ordinary effect over ten groups of each kind, so the
+            // mask describes the whole composition instead of one query.
+            let first = records[0].primary().expect("a primary").effect_id;
+            let mut spec = plan(&[first], &[]);
+            let mut ids: Vec<u32> = spec.candidates.iter().map(|row| row.effect_id).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            spec.criterion_groups = (0..30)
+                .map(|bit| {
+                    let members = ids.iter().copied().skip(bit % 10).step_by(10).collect();
+                    (bit as u32 / 10, members)
+                })
+                .collect();
+            for ((&seed, record), observed) in seeds.iter().zip(&records).zip(mask_of(&spec)) {
+                let primary = record.primary().expect("a primary").effect_id;
+                let secondaries = record.secondaries();
+                let mut expected = 0u32;
+                for (bit, (kind, members)) in spec.criterion_groups.iter().enumerate() {
+                    let in_primary = *kind != 1 && members.contains(&primary);
+                    let in_secondary = *kind != 0
+                        && secondaries
+                            .iter()
+                            .any(|effect| members.contains(&effect.effect_id));
+                    expected |= u32::from(in_primary || in_secondary) << bit;
+                }
+                assert_eq!(observed, expected, "{label} seed {seed:#x}");
+            }
+
+            // Real plans, including the merged rarity-4 N-1 rule.
+            for (index, record) in records.iter().enumerate().take(queries) {
+                let primary = [record.primary().expect("a primary").effect_id];
+                let others: Vec<u32> = record
+                    .secondaries()
+                    .iter()
+                    .map(|effect| effect.effect_id)
+                    .filter(|id| ids.contains(id))
+                    .collect();
+                for take in 1..=others.len() {
+                    let spec = plan(&primary, &others[..take]);
+                    let masks = mask_of(&spec);
+                    let required = &others[..take];
+                    let mut positives = 0;
+                    for ((&seed, record), mask) in seeds.iter().zip(&records).zip(masks) {
+                        let valid = record.primary().map(|effect| effect.effect_id)
+                            == Some(primary[0])
+                            && required.iter().all(|id| {
+                                record
+                                    .secondaries()
+                                    .iter()
+                                    .any(|effect| effect.effect_id == *id)
+                            });
+                        positives += usize::from(valid);
+                        assert!(
+                            !valid || spec.accepts_mask(mask),
+                            "{label} drops seed {seed:#x} for {primary:?} {required:?}: {mask:#x}"
+                        );
+                    }
+                    assert!(positives > 0, "{label} query {index} lost its own Seed");
+                }
+            }
+            eprintln!("{label}: {count} seeds, 0 mismatches");
+        }
+    }
 }

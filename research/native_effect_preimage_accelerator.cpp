@@ -283,15 +283,14 @@ bool groups_conflict(
 bool candidate_allowed(
     EffectCandidate candidate,
     bool promoted,
-    uint capacities[32],
+    uint accepted_categories[5],
     SpecialGroup special_group,
     uint accepted_count,
     uint accepted_group_keys[5],
     uint accepted_masks_0[5],
     uint accepted_masks_1[5]) {
     uint weight = promoted ? candidate.promoted_weight : candidate.normal_weight;
-    if (weight == 0u || candidate.category_key >= 32u ||
-        capacities[candidate.category_key] == 0u) {
+    if (weight == 0u || candidate.category_key >= 32u) {
         return false;
     }
     if (groups_conflict(
@@ -303,9 +302,17 @@ bool candidate_allowed(
             special_group.conflict_mask_1)) {
         return false;
     }
+    // Count the capacity the accepted slots use instead of decrementing a
+    // capacity array. AMD's D3D11 driver (32.0.21042.62) miscompiles a
+    // dynamically indexed read-modify-write of such an array at /O3, which
+    // changed the later slots and dropped valid Seeds.
+    uint used_capacity = 0u;
     [unroll]
     for (uint index = 0u; index < 5u; ++index) {
         if (index >= accepted_count) break;
+        if (accepted_categories[index] == candidate.category_key) {
+            used_capacity += 1u;
+        }
         if (groups_conflict(
                 candidate.group_key,
                 candidate.conflict_mask_0,
@@ -316,7 +323,7 @@ bool candidate_allowed(
             return false;
         }
     }
-    return true;
+    return used_capacity < CategoryCapacities[candidate.category_key];
 }
 
 uint mark_effect_constraints(uint effect_id, uint position, uint matched_mask) {
@@ -640,11 +647,6 @@ void main(uint3 dispatch_id : SV_DispatchThreadID) {
         }
     }
 
-    uint capacities[32];
-    [unroll]
-    for (uint index = 0u; index < 32u; ++index) {
-        capacities[index] = CategoryCapacities[index];
-    }
     uint accepted_group_keys[5] = {0u, 0u, 0u, 0u, 0u};
     uint accepted_masks_0[5] = {0u, 0u, 0u, 0u, 0u};
     uint accepted_masks_1[5] = {0u, 0u, 0u, 0u, 0u};
@@ -666,7 +668,7 @@ void main(uint3 dispatch_id : SV_DispatchThreadID) {
             if (!candidate_allowed(
                     candidate,
                     slot_promoted,
-                    capacities,
+                    source_categories,
                     special_group,
                     position,
                     accepted_group_keys,
@@ -692,7 +694,7 @@ void main(uint3 dispatch_id : SV_DispatchThreadID) {
             if (!candidate_allowed(
                     candidate,
                     slot_promoted,
-                    capacities,
+                    source_categories,
                     special_group,
                     position,
                     accepted_group_keys,
@@ -721,7 +723,6 @@ void main(uint3 dispatch_id : SV_DispatchThreadID) {
         source_candidate_indices[position] = selected_index;
         source_categories[position] = selected.category_key;
         source_effect_flags[position] = slot_promoted ? 0x04u : 0u;
-        capacities[selected.category_key] -= 1u;
         state = lcg_step(state);
         uint first_roll_u16 = state >> 16u;
         state = lcg_step(state);
