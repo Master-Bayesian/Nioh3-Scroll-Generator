@@ -1,0 +1,138 @@
+{
+  "controls": {
+    "catalog": "0b1160b98c5ff1c0523f927658afed96ecc578a28ce60cd38988623598aefe68",
+    "scenes": "f4ee84ba40ee52a07cbf5927ac07ae017bf816c0c7b8482e35b0a56571970cff",
+    "contracts": 144,
+    "ready_selections": 52,
+    "absent_ids": [
+      "katana-light-deflect",
+      "katana-light-untriggered",
+      "katana-mid-strong",
+      "katana-mid-strong-arts",
+      "katana-mid-strong-deflect",
+      "katana-mid-strong-deflect-arts",
+      "katana-mid-sword-ki",
+      "katana-mid-sword-ki-deflect",
+      "katana-mid-tsubame-gaeshi-water-deflect"
+    ]
+  },
+  "counts": {
+    "explicit_motion": 100,
+    "templates": 591,
+    "parameter_changed": 73,
+    "references_changed": 575,
+    "unselected_hits_changed": 12
+  },
+  "actions": 110,
+  "distinct_hits": 171,
+  "modes": {
+    "fixed_contacts": 117,
+    "held_reaper": 1,
+    "held_ninja_water_sword": 2,
+    "held_soryu": 1,
+    "held_uzushio": 1,
+    "held_ranretsu": 2,
+    "held_gouatsu": 1,
+    "held_mad_spinner": 2,
+    "held_water_sword": 16,
+    "held_moushin": 1
+  },
+  "classes": {
+    "samurai/0": 36,
+    "ninja/12": 10,
+    "ninja/1": 2,
+    "ninja/14": 6,
+    "ninja/17": 23,
+    "ninja/15": 2,
+    "ninja/6": 4,
+    "ninja/0": 2,
+    "ninja/13": 1,
+    "samurai/3": 4,
+    "samurai/1": 22,
+    "samurai/4": 22,
+    "samurai/5": 2,
+    "samurai/6": 3,
+    "samurai/7": 5
+  },
+  "packets": {
+    "prepared_actor": 575,
+    "unimbued_owner_projectile": 4,
+    "owner_weapon_projectile": 12
+  },
+  "fields": {
+    "0x40": 3,
+    "0x46": 1,
+    "0xee": 6,
+    "0xdc": 1
+  },
+  "changed": {
+    "0x6000000fd/25047": {
+      "0x40": [
+        231,
+        209
+      ],
+      "0x46": [
+        202,
+        207
+      ]
+    },
+    "0x600000131/25294": {
+      "0xee": [
+        65535,
+        46
+      ]
+    },
+    "0x600000131/25276": {
+      "0xee": [
+        65535,
+        100
+      ]
+    },
+    "0x600000131/25558": {
+      "0xee": [
+        65535,
+        100
+      ]
+    },
+    "0x60000019f/25338": {
+      "0xee": [
+        65535,
+        45
+      ]
+    },
+    "0x600000184/25281": {
+      "0xdc": [
+        58867,
+        23226
+      ]
+    },
+    "0x6000000c5/25599": {
+      "0xee": [
+        65535,
+        70
+      ]
+    },
+    "0x6000000c5/25600": {
+      "0xee": [
+        65535,
+        70
+      ]
+    },
+    "0x60000000d/25102": {
+      "0x40": [
+        255,
+        256
+      ]
+    },
+    "0x60000000d/25040": {
+      "0x40": [
+        255,
+        256
+      ]
+    }
+  },
+  "seal": {
+    "bytes": 341870,
+    "sha256": "88e3479cd26b5da81c7f1df35ec092566ab6e0c91ce945d8530077f0a118642a"
+  }
+}

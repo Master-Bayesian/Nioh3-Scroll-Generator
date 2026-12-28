@@ -1,5 +1,7 @@
 # Nioh 3 — Set Bonus vs. Set Bonus+ (`套装与套装+`) Reverse-Engineering Reference (PC `3.0.1.0` / `3.0.2.0`)
 
+> **PC 3.01.01 follow-up, 2026-12-27.** See the [accessory and fixed-membership check](../pc-v3.01.01/equipment-group-and-set-pipeline.md#membership-correction) before reusing the class totals below. The 336 mode-3 declarations on the later build include 327 armor pieces and nine accessories. A declared marker alone does not prove a counted member. The historical analysis remains below.
+
 > **Document Class:** RAG-ready static reverse-engineering specification for Nioh 3 Studio `v0.8.20` (paired with structured data [set-bonus-plus.json](set-bonus-plus.json)).
 > **Hygiene:** Contains zero local filesystem paths, Steam IDs, or private save data. All references use game-relative archive ordinals, RVAs, struct offsets, and hex IDs.
 >
