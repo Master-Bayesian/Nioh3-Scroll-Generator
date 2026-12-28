@@ -96,14 +96,12 @@ export function ResultDeck({ results, index, onIndex, front, children }: {
             ref={current ? front : undefined}
             style={{ "--distance": distance, zIndex: BEHIND + 2 - distance } as React.CSSProperties}
           >
-            {current ? children(sample, true) : <>
-              <div className="deck-content" inert>{children(sample, false)}</div>
-              {distance > 0 && distance <= BEHIND && (
-                <button type="button" className="deck-pick" aria-label={"选择绘卷" + (i + 1)} onClick={() => onIndex(i)}>
-                  <span aria-hidden="true">{i + 1}</span>
-                </button>
-              )}
-            </>}
+            {children(sample, current)}
+            {distance > 0 && distance <= BEHIND && (
+              <button type="button" className="deck-pick" aria-label={"选择绘卷" + (i + 1)} onClick={() => onIndex(i)}>
+                <span aria-hidden="true">{i + 1}</span>
+              </button>
+            )}
           </div>
         );
       })}

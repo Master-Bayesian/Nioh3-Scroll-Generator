@@ -143,7 +143,10 @@ html .search-page .deck-card{--p:calc(var(--distance) - var(--drag));--peek:clam
 html .search-page .deck-card.is-past{visibility:hidden;transition:transform .34s cubic-bezier(.22,.8,.24,1),opacity .34s linear,visibility 0s .34s}
 html .search-page .is-dragging .deck-card{transition:none;visibility:visible;cursor:grabbing;user-select:none}
 html .search-page .result-deck .result-detail{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;cursor:grab}
-html .search-page .deck-content{height:100%;overflow:hidden;border-radius:18px}
+/* A covered card keeps its text out of reach once the turn has ended. */
+html .search-page .deck-card{overflow:hidden}
+html .search-page .deck-card:not(.result-detail)>.scroll{visibility:hidden;transition:visibility 0s .34s}
+html .search-page .is-dragging .deck-card>.scroll{visibility:visible;transition:none}
 html .search-page .deck-card::after{content:"";position:absolute;inset:0;border-radius:18px;border:1px solid var(--a-line2);background:var(--a-card);opacity:clamp(0,var(--p),1);pointer-events:none;transition:opacity .12s ease-out}
 html .search-page .deck-card .deck-pick{position:absolute;inset:0 0 0 auto;z-index:1;width:var(--peek);height:100%;padding:0;border:0;border-radius:0 18px 18px 0;background:transparent;box-shadow:none;cursor:pointer}
 html .search-page .deck-card .deck-pick:hover{background:var(--a-fill)}
@@ -175,7 +178,6 @@ html .search-page .install-choice h3{margin:0}
 html .search-page .install-choice small{flex:1 1 100%;margin:0}
 @media (max-width:1180px){
   html .search-page .result-heading{flex-wrap:nowrap}
-  html .search-page .result-heading .result-context{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   html .search-page .result-paging{flex:none;gap:3px}
   html .search-page .result-paging button{width:28px;height:28px}
   html .search-page .result-paging input[type=number]{width:2.5rem;height:28px}
@@ -204,3 +206,4 @@ html .search-page .result-deck .scroll .enemy-lines>span{width:auto;max-width:10
   html .search-page .result-deck .scroll>footer{margin:2px 8px 5px;padding-block:1px}
   html .search-page .result-deck .scroll>footer button{height:22px;min-height:0}
 }
+html .search-page .result-deck .scroll .enemy-preview-note{flex:1 1 100%}
