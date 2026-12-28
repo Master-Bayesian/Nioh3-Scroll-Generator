@@ -19,6 +19,16 @@ WebView2 Runtime, normally already present on Windows.
 [Download the latest release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [Read the current release notes](packaging/release-notes.md)
 
+## 0.8.33 highlights
+
+[Release details](docs/product/releases/v0.8.33.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.33/Nioh3Studio-0.8.33-win-x64.exe)
+
+- **Live additions no longer lock up (#89).** On PC 3.1.1.0, equipment reached the game but Studio could not confirm it and blocked further additions. Successful additions now report normally, and checking a stuck record once after updating releases it. Records left by 0.7.x no longer send the check in circles.
+- **Scroll search, redesigned.** Pick the playthrough, tier and rarity, then the effects, then review and add, from left to right. Every condition is in one search box and results turn like cards. Other pages share the new look.
+- **Equipment categories.** The inventory, adding to a save and adding live share one list of categories with item counts.
+- **One set of playthrough names.** Calamity scrolls are labelled as playthrough 4.
+- **AMD graphics.** Fixed PC 2.x partial-effect searches that missed results and a background crash on exit.
+
 ## 0.8.32 highlights
 
 [Release details](docs/product/releases/v0.8.32.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.32/Nioh3Studio-0.8.32-win-x64.exe)

@@ -1,5 +1,14 @@
 # Product feature catalog
 
+## [v0.8.33](releases/v0.8.33.md) (candidate)
+
+- **[Live additions](../../spec/live_add/README.md) (issue #89, RUAAVICTOR).** The worker and the desktop host compile one definition of the PC 3.x reply fields, so a verified addition is accepted and a stuck record settles on the next status check. A v0.7.0-0.7.2 receipt owns only the process it names. If a settled record still blocks an addition, Studio says what to do.
+- **Scroll search.** Choose playthrough, tier and rarity, then conditions, review, results and adding, from left to right. One search box covers every kind of condition. Changing the scope names the conditions it removes and can be undone. An empty search suggests which conditions to relax.
+- **Item cards.** Scrolls, equipment and Soul Cores use one card on every page. Scroll cards switch between first clear and Revision. The round-by-round forecast lives on the Affix Forecast page.
+- **Equipment categories.** The inventory, adding to a save and adding live share one category list with counts. Items use the same list.
+- **Playthrough names.** Every page uses one set of names. Calamity scrolls are labelled as playthrough 4, as the game maps them. Stored values are unchanged.
+- **[Scroll search backends](../../spec/seed_search/README.md).** Verify matches in parallel once and record backend, route and stage times for #84. DirectCompute on AMD no longer drops valid PC 2.x partial-effect results or crashes the worker on exit.
+
 ## [v0.8.32](releases/v0.8.32.md) (published stable)
 
 - **[Affix forecasts](../../spec/scroll_forecast/README.md) (PR #86, RUAAVICTOR).** Plan scroll, equipment and Soul Core changes in one workspace. A scroll seed can preview its revealed form without changing what gets added. A locked painting must occur in the proposed route. The forecast follows the effect through any slot exchange.

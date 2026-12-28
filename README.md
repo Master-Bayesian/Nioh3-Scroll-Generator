@@ -15,6 +15,16 @@
 [下载最新版本](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [查看当前发布说明](packaging/release-notes.md)
 
+## 0.8.33 更新内容
+
+[查看版本说明](docs/product/releases/v0.8.33.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.33/Nioh3Studio-0.8.33-win-x64.exe)
+
+- **实时添加不再卡住（#89）。** PC 3.1.1.0 上装备已经加进游戏，工具却提示结果无法确认，之后也不能继续添加。现在会正常显示成功；之前卡住的记录，更新后重新核对一次即可解除。旧版 0.7.x 留下的记录也不会再让「核对添加」反复循环。
+- **搜索绘卷重新排版。** 先选周目、卷种和稀有度，再选词条、看结果、加入游戏，从左到右一步步完成。所有条件在同一个框里搜索，结果像卡片一样左右切换。其他页面也换成了同样的样式。
+- **装备分类。** 背包、添加到存档和实时添加都用同一列分类：武士、忍者、远程武器、防具、饰品、魂核、套装和道具，并显示数量。
+- **称呼统一。** 各页面统一使用同一套周目名称。战界绘卷标为四周目。
+- **搜索与 AMD 显卡。** 修复 AMD 显卡上 PC 2.x 部分词条搜索漏掉结果，以及退出时后台程序崩溃的问题。
+
 ## 0.8.32 更新内容
 
 [查看版本说明](docs/product/releases/v0.8.32.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.32/Nioh3Studio-0.8.32-win-x64.exe)
