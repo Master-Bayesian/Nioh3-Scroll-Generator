@@ -548,10 +548,10 @@ function installWave2Fixture({ locale, scale = 100, initialLiveAddStorage = null
           const rows = records.map((rec, i) => {
             const ex = exclusionsByIndex[i] ?? null;
             if (i === 9) {
-              return { ref: rec.ref, status: "ambiguous", exclusion: null, eligible: null, choices: ["d".repeat(64), "e".repeat(64)], audit: "unverified" };
+              return { ref: rec.ref, status: "ambiguous", exclusion: null, eligible: null, choices: ["d".repeat(64), "e".repeat(64)], audit: "unverified", legality: "unknown_legality", legality_reasons: [] };
             }
             if (ex === "other_family") {
-              return { ref: rec.ref, status: "missing", exclusion: "other_family", eligible: null, choices: [], audit: "replayed" };
+              return { ref: rec.ref, status: "missing", exclusion: "other_family", eligible: null, choices: [], audit: "replayed", legality: "unknown_legality", legality_reasons: [] };
             }
             if (ex !== null) {
               const status = ex === "unverified_coverage"
@@ -559,12 +559,12 @@ function installWave2Fixture({ locale, scale = 100, initialLiveAddStorage = null
                 : createExclusions.has(ex)
                   ? "missing"
                   : "unsupported";
-              return { ref: rec.ref, status, exclusion: ex, eligible: null, choices: [], audit: "unverified" };
+              return { ref: rec.ref, status, exclusion: ex, eligible: null, choices: [], audit: "unverified", legality: "unknown_legality", legality_reasons: [] };
             }
             if (i === 11 || i === 15) {
-              return { ref: rec.ref, status: "missing", exclusion: null, eligible: "equipment", choices: [], audit: "replayed" };
+              return { ref: rec.ref, status: "missing", exclusion: null, eligible: "equipment", choices: [], audit: "replayed", legality: "unknown_legality", legality_reasons: [] };
             }
-            return { ref: rec.ref, status: "equivalent_local_recipe", exclusion: null, eligible: null, choices: [], audit: "natural" };
+            return { ref: rec.ref, status: "equivalent_local_recipe", exclusion: null, eligible: null, choices: [], audit: "natural", legality: "unknown_legality", legality_reasons: [] };
           });
           return wrapJob({
             loadout_review: {
@@ -647,7 +647,7 @@ function installWave2Fixture({ locale, scale = 100, initialLiveAddStorage = null
               glory_max: "2000000000",
               glory_editable: true,
               current_clan_id: 1,
-              clans: [{ clan_id: 1, rank: 4, stored: "15000", tenure: "5000" }],
+              clans: [{ clan_id: 1, rank: 5, stored: "15000", tenure: "5000" }],
             },
           };
         case "runtime.shura_jade_status":
@@ -747,6 +747,13 @@ try {
       "scroll_modified_from_drop",
     ];
     for (const code of expectedExclusions) {
+      // Unread storage is stated in the status column, not as a second reason.
+      if (code === "unverified_coverage") {
+        const unread = dialog.locator('.lo-diff:has([data-exclusion="unverified_coverage"]) > span').nth(2);
+        const label = { "zh-CN": "仓库未读取", "en-US": "Storehouse unread", "ja-JP": "蔵を読み取れません" }[locale];
+        assert.ok((await unread.innerText()).includes(label), `${locale} missing unread storage status`);
+        continue;
+      }
       const el = dialog.locator(`.lo-exclusion-reason[data-exclusion="${code}"]`);
       assert.equal(await el.count(), 1, `${locale} missing rendered reason for ${code}`);
       const txt = (await el.innerText()).trim();

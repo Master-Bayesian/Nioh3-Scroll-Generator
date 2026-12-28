@@ -404,8 +404,15 @@ export async function verifyUniversal(openEditor, output, record) {
     assert.equal((await calls()).filter((m) => m === "save.character").length, 0);
     await fault("changed");
     await page.locator(".character-toolbar > button").first().click();
-    await page.locator(".character-queue [role=alert]").waitFor();
-    assert.ok(await page.locator(".character-queue button.primary").isDisabled());
+    // Reading the save again retires the queue, but only once the player agrees.
+    const departure = page.locator("dialog.review-departure");
+    await departure.locator('[data-action="keep-editing"]').click();
+    await departure.waitFor({ state: "detached" });
+    assert.equal(await page.locator(".character-queue li").count(), 1);
+    await page.locator(".character-toolbar > button").first().click();
+    await departure.locator('[data-action="discard-unsubmitted"]').click();
+    await departure.waitFor({ state: "detached" });
+    await page.locator(".character-queue li").waitFor({ state: "detached" });
     assert.ok(!(await calls()).includes("save.prepare_character_edit"));
     record(
       "Universal save adoption, wrong seed/mask, continuation, pre-ack cancellation and explicit queue",
@@ -418,6 +425,13 @@ export async function verifyUniversal(openEditor, output, record) {
     await live.locator(".character-modes button").first().click();
     await live.locator(".character-sections button").nth(1).click();
     const button = (name) => live.locator('[data-action="' + name + '"]');
+    /** Open the inventory section, giving up unsubmitted inputs when asked. */
+    async function leaveLive() {
+      await live.locator(".character-sections button").first().click();
+      const discard = live.locator('dialog.review-departure [data-action="discard-unsubmitted"]');
+      if (await discard.count()) await discard.click();
+      await live.locator('.character-sections button[aria-pressed="true"]').first().waitFor();
+    }
     async function chooseLive() {
       await button("universal-mode").click();
       await button("affix-catalog").click();
@@ -459,7 +473,7 @@ export async function verifyUniversal(openEditor, output, record) {
           if (problem === "truncated") delete v.version;
           localStorage.setItem(k, JSON.stringify(v));
         },problem);
-        await live.locator(".character-sections button").first().click();
+        await leaveLive();
         await live.locator(".character-sections button").nth(1).click();
         await button("confirm-equipment").waitFor();
         assert.ok(await button("confirm-equipment").isDisabled());
@@ -472,7 +486,7 @@ export async function verifyUniversal(openEditor, output, record) {
     await live.locator('[data-field="level"]').fill("190");
     assert.match(await live.locator(".live-equipment-form .seed-chip").innerText(), /体力.*或者.*技之深奥/);
     assert.ok(await button("prepare-equipment").isDisabled());
-    await live.locator(".character-sections button").first().click();
+    await leaveLive();
     const earlier = await live.evaluate(() => window.affix.calls.map(c => c.method));
     await live.evaluate(fixture, true);
     await live.locator(".character-sections button").nth(1).click();
@@ -519,7 +533,7 @@ export async function verifyUniversal(openEditor, output, record) {
       assert.ok(await button("execute-equipment").isEnabled());
     }
     async function remount(review) {
-      await live.locator(".character-sections button").first().click();
+      await leaveLive();
       if (review) await live.evaluate(([k,v]) => localStorage.setItem(k, JSON.stringify(v)), [key,review]);
       await live.locator(".character-sections button").nth(1).click();
       await button("confirm-equipment").waitFor();
