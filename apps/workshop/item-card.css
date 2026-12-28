@@ -20,8 +20,8 @@ html :is(.item-tile,.item-tone).rarity-3{--rarity:var(--r3);--glow:var(--r3-glow
 html :is(.item-tile,.item-tone).rarity-4{--rarity:var(--r4);--glow:var(--r4-glow)}
 html :is(.item-tile,.item-tone).rarity-5{--rarity:var(--r5);--glow:var(--r5-glow)}
 
-html .item-card{padding-bottom:12px}
-html .item-card>section{padding:0 16px}
+html body .item-card{padding-bottom:12px}
+html body .item-card>section{padding:0 16px}
 html .item-card>header+section>h3:first-child{margin-top:2px}
 html .item-card h3{gap:8px;align-items:center;flex-wrap:wrap}
 html .item-card .effect-line input[type=checkbox]{flex:none;width:15px;height:15px;margin:0;accent-color:var(--a-pri)}
@@ -57,3 +57,11 @@ html .lo-panel .lo-item-card[open]{background:var(--a-card)}
 html .lo-panel .lo-item-main .rarity-mark{margin-left:4px;align-self:center}
 html .lo-panel .lo-item-name{font-size:.875rem}
 html .item-tile .ef-card-top .rarity-mark{margin-left:0}
+html .character-page .character-detail-head h3{column-gap:8px}
+/* Editor preview: the same rows as a found scroll. */
+html .shell .editor-review .scroll{padding:0 0 12px}
+html .shell .editor-review .scroll>section{padding:0 16px;margin:0;border:0}
+html .shell .editor-review .scroll .effect-line{min-height:26px;padding:0;margin:0}
+html .shell .editor-review .scroll h3{margin:10px 0 3px;font-size:.75rem;font-weight:600;color:var(--a-text)}
+html .shell .editor-review .scroll .scroll-rule{margin:0;padding:0;color:var(--a-text2)}
+html .item-tile .ef-card-top small{flex:none;white-space:nowrap}

@@ -248,7 +248,7 @@ try {
       assert.ok(Math.abs(before[1] - before[3]) < 3);
     }
   }
-  const tab = (index) => p.locator(".affix-hub > nav button").nth(index).click();
+  const tab = (index) => p.locator(".affix-hub .page-bar nav button").nth(index).click();
   const save = p.locator(".af-save .save-picker");
   await tab(2);
   const field = p.locator("#sc-target-query");

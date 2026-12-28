@@ -39,3 +39,9 @@ html .affix-hub .empty-state{flex:1}
 html .editor-page .editor-heading h2>.step{color:var(--a-card);font-size:.8125rem}
 html .page-bar.skill-capacity-toolbar .save-picker>label{flex:1;min-width:0}
 html .page-bar.skill-capacity-toolbar .save-select-face small{white-space:nowrap}
+html .shell .page-bar :is(button,label,input){margin-block:0}
+html .shell .page-bar .character-currencies label{align-items:center}
+html .shell .editor-page .character-modes button.active{background:var(--a-text);border-color:var(--a-text);color:var(--a-card)}
+html .shell .editor-page .editor-info{background:var(--a-fill);border:0;border-radius:12px;color:var(--a-text2)}
+html .page-bar>.character-hint{flex:1 1 18rem}
+html .page-bar .character-currencies input{width:120px}
