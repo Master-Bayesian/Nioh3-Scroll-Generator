@@ -1618,7 +1618,8 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
           </div>
         </details>
         {desktop && current.saveEntry && <CountEditor sample={current} />}
-        {desktop && <ScrollCompletion
+        {/* PC 3.x has this on the forecast page, which older versions cannot open. */}
+        {desktop && !pc30001 && <ScrollCompletion
           recordHex={current.saveEntry?.record_hex}
           identity={JSON.stringify([saveState?.inventory?.save_id, saveState?.inventory?.source_sha256, current.saveEntry?.slot_index])}
           draftChanged={changed}

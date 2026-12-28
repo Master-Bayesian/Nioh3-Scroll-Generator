@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { pc30001 } from "../tauri/pc30001-data";
 import { CompletionForecast } from "./completion-forecast";
+import { saveObserver } from "./save-workspace";
 
 // Only one read may own the worker, even when the player switches scrolls
 // before the previous read returns. Check the new context on each action.
@@ -16,7 +17,9 @@ export function useCompletionForecast(scope: string, recordHex?: string) {
       return {
         context: JSON.stringify([scope, method, context_digest]),
         predict: async record => {
-          const read = window.operations.execute({ method, params: { record_hex: record, context_digest } });
+          const call = () => window.operations.execute({ method, params: { record_hex: record, context_digest } });
+          // The forecast page's own projection reads through the same worker.
+          const read = pc30001 && saveObserver ? saveObserver.run(call) : call();
           pending.current = read;
           try {
             const reply = await read;

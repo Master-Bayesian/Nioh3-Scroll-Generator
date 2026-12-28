@@ -4632,9 +4632,9 @@
       "Unfinished Masterpiece Grace prediction is not supported for this scroll type, revision, or rarity.",
       "この絵巻の種類・バージョン・希少度では未完の大作の恩寵予測フィルターに対応していません。"
     ],
-    "洗词条与添画预测": [
-      "Reroll & Revision prediction",
-      "特殊効果の入れ替え・補筆予測"
+    "逐轮观星": [
+      "Round-by-round forecast",
+      "ラウンドごとの予測"
     ],
     "预测下次普通通关可替换的词条，以及作出选择后的添画结果。": [
       "Preview replacement effects for your next normal clear and the Revision outcome after your choice.",
@@ -6970,15 +6970,19 @@
     ],
     "上次操作未写入或已取消。现在可以点“核对添加”继续。": [
       "The previous action did not write or was cancelled. You can now click \"Review addition\".",
-      "前回の操作は書き込まれなかったかキャンセルされました。「追加内容を確認」をクリックして続行できます。"
+      "前回の操作は書き込まれなかったかキャンセルされました。「追加を確認」をクリックして続行できます。"
     ],
     "上次有一笔实时添加尚未完成核对。请点下方“核对未确认操作”，确认后再点击“核对添加”。": [
       "A previous live addition has not been reconciled yet. Click \"Reconcile unconfirmed action\" below before preparing a new addition.",
-      "前回のリアルタイム追加の確認が完了していません。下の「未確認の操作を確認」を押してから「追加内容を確認」をクリックしてください。"
+      "前回のリアルタイム追加の確認が完了していません。下の「未確認の操作を確認」を押してから「追加を確認」をクリックしてください。"
     ],
     "仍无法确认上次那笔实时添加的结果，请检查游戏是否仍在角色存档中并重试。": [
       "Still unable to confirm the previous live addition. Check that the game is loaded into your character save and try again.",
       "前回のリアルタイム追加の結果を確認できませんでした。ゲームがキャラクターセーブを読み込んでいることを確認して再試行してください。"
+    ],
+    "上次那笔添加已经核对过，但它的记录仍拦着新的添加。请在游戏里存档，完全退出游戏再重新进入，然后点“核对添加”。如果还不行，请导出反馈文件发给我们。": [
+      "The previous addition has been checked, but its record still blocks new additions. Save in the game, quit it completely, start it again, then click \"Review addition\". If that does not help, export a feedback file and send it to us.",
+      "前回の追加は確認済みですが、その記録が新しい追加を妨げています。ゲーム内でセーブし、ゲームを完全に終了して起動し直してから「追加を確認」をクリックしてください。解決しない場合は、フィードバックファイルを書き出してお送りください。"
     ],
     "写入期间游戏背包发生了变化，本次核对已中止。请先点“核对上次实时添加”，并在游戏背包里查看绘卷状态。": [
       "Your in-game inventory changed during live verification. Click \"Check previous live addition\" and inspect the scroll in your bag first.",
@@ -6986,7 +6990,7 @@
     ],
     "已核对确认上次那张绘卷已经进入背包。现在可以点“核对添加”继续。": [
       "Confirmed that the previous scroll entered your bag. You can now click \"Review addition\".",
-      "前回の絵巻が所持品に追加されたことを確認しました。「追加内容を確認」をクリックして続行できます。"
+      "前回の絵巻が所持品に追加されたことを確認しました。「追加を確認」をクリックして続行できます。"
     ],
     "已适配版本": [
       "Adapted version",
@@ -7058,7 +7062,7 @@
     ],
     "游戏已确认接收过上次那张绘卷，但核对前背包或游戏进程已经变化。请先在游戏背包里确认那张绘卷在不在，再点“核对添加”避免重复。": [
       "The game acknowledged the previous scroll insertion, but the inventory or game process changed before verification. Check your in-game bag before clicking \"Review addition\" to avoid duplicates.",
-      "ゲーム側で前回の絵巻追加は受理されましたが、確認前に所持品またはゲームプロセスが変化しました。重複を防ぐため、ゲーム内の所持品を確認してから「追加内容を確認」を押してください。"
+      "ゲーム側で前回の絵巻追加は受理されましたが、確認前に所持品またはゲームプロセスが変化しました。重複を防ぐため、ゲーム内の所持品を確認してから「追加を確認」を押してください。"
     ],
     "游戏版本不一致": [
       "Game version mismatch",
@@ -13736,13 +13740,13 @@
       "Game process ID",
       "ゲームプロセス ID"
     ],
-    "已核实添加": [
-      "Verified",
-      "追加を確認"
+    "添加成功": [
+      "Added",
+      "追加成功"
     ],
-    "已中止，未写入": [
-      "Stopped before insertion",
-      "書き込み前に中止"
+    "没有写入": [
+      "Not added",
+      "未追加"
     ],
     "未开始": [
       "Not started",

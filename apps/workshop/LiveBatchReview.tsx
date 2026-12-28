@@ -33,8 +33,8 @@ type Callbacks = {
 };
 
 const labels: Record<ItemState, string> = {
-  verified: "已核实添加",
-  rejected: "已中止，未写入",
+  verified: "添加成功",
+  rejected: "没有写入",
   not_started: "未开始",
   unresolved: "待核对",
 };
@@ -70,11 +70,15 @@ function ReceiptSummary({
   return (
     <section className="batch-summary" data-batch={batch.batch_id} role="status">
       <div className="batch-counts">
-        {(Object.keys(labels) as ItemState[]).map((state) => (
-          <span key={state} data-item-state={state}>
-            {localize(labels[state])} <strong>{items.filter((item) => item === state).length}</strong>
-          </span>
-        ))}
+        {/* A zero beside "not written" reads as a failure, so only name what happened. */}
+        {(Object.keys(labels) as ItemState[]).map((state) => {
+          const count = items.filter((item) => item === state).length;
+          return count > 0 && (
+            <span key={state} data-item-state={state}>
+              {localize(labels[state])} <strong>{count}</strong>
+            </span>
+          );
+        })}
       </div>
       {unresolved && batch.state !== "prepared" && (
         checked.source === "owned" && checked.child.kind === "manual"

@@ -245,6 +245,29 @@ try{
   const mutant=await p.addStyleTag({content:'.current-add-review .save-picker>.uncertain-operation{grid-column:auto!important}'});const narrow=await measure();check('geometry control detects original three-column defect',narrow.ratio<.5,narrow);await mutant.evaluate(element=>element.remove());
   check('recovery state survives geometry controls without a write',await p.evaluate(()=>window.__bugfix.writes.length===0));check('recovery fixture has no unrelated compatibility failure',!(await p.locator('body').innerText()).includes('UNEXPECTED_COMPATIBILITY_RESULT'));await ctx.close();
  }
+ {
+  // A record that recovery calls settled but that still refuses new additions
+  // must end in advice, not in the same button again.
+  const operation='7b1e4d02-3c5a-4f68-8a90-6d2f1c7e5b34';
+  const ctx=await browser.newContext({viewport:{width:1440,height:1000}});await ctx.addInitScript(bridge,{origin,recovery:true});
+  await ctx.addInitScript(operation=>{
+    const execute=window.operations.execute;let serial=0;
+    const job=(kind,state,result,error)=>({job_id:(0xf000+ ++serial).toString(16).padStart(32,'0'),kind,state,sequence:1,cancellable:false,progress:null,result,error});
+    window.operations.execute=async command=>command.method==='runtime.live_add_recover'
+      ?(window.__bugfix.recovered=(window.__bugfix.recovered||0)+1,job(command.method,'completed',{live_add:{operation_id:command.params.operation_id,plan_digest:'e'.repeat(64),state:'verified',can_dispatch:false,can_cancel:false}},null))
+      :command.method==='save.operations'?job(command.method,'completed',{operations:[]},null):execute(command);
+    window.review.prepareCart=async()=>{throw Error('Uncertain insertion '+operation+'; recover its receipt before preparing another');};
+  },operation);
+  const p=await ctx.newPage();activePage=p;p.on('pageerror',error=>errors.push(String(error)));await p.goto(origin);
+  await openKnownId(p);await p.getByRole('textbox',{name:'已知绘卷ID',exact:true}).fill('10030609');await p.getByRole('button',{name:'查看',exact:true}).click();await p.waitForFunction(()=>document.querySelector('.direct-seed')?.dataset.previewState==='current');
+  await p.locator('.install-current').click();
+  const dialog=p.locator('.cart-execution'),recover=dialog.getByRole('button',{name:'核对未确认操作',exact:true}),prepare=dialog.getByRole('button',{name:'核对添加',exact:true});
+  if(!await recover.isVisible().catch(()=>false)){await p.waitForFunction(()=>[...document.querySelectorAll('.cart-execution button')].some(b=>b.textContent==='核对添加'&&!b.disabled)||document.querySelector('.cart-execution')?.innerText.includes('核对未确认操作'));if(!await recover.isVisible())await prepare.click();}
+  await recover.click();await dialog.getByText('已核对确认上次那张绘卷已经进入背包',{exact:false}).waitFor();
+  await prepare.click();await dialog.getByText('完全退出游戏再重新进入',{exact:false}).waitFor();
+  check('a settled record that still blocks ends in advice instead of a loop',await recover.count()===0&&await p.evaluate(()=>window.__bugfix.recovered===1));
+  await p.screenshot({path:join(output,'settled-record-still-blocks.png'),animations:'disabled'});report.screenshots.push('settled-record-still-blocks.png');await ctx.close();
+ }
  check('no production React errors',errors.length===0,errors);
 
  report.pass=true;

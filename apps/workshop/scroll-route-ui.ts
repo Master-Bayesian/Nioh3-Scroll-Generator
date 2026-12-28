@@ -18,14 +18,7 @@ export interface ParsedScrollRecord {
   slots: ParsedScrollSlot[];
 }
 
-export const SCROLL_ROUTE_DEFAULT_DEPTH = 5;
-export const SCROLL_ROUTE_MIN_DEPTH = 1;
 export const SCROLL_ROUTE_MAX_DEPTH = 20;
-export const SCROLL_ROUTE_DEFAULT_THRESHOLD = 0;
-export const SCROLL_ROUTE_MAX_THRESHOLD = 10000;
-export const SCROLL_ROUTE_DEFAULT_SOLUTIONS = 3;
-export const SCROLL_ROUTE_MIN_SOLUTIONS = 1;
-export const SCROLL_ROUTE_MAX_SOLUTIONS = 5;
 
 export function clampRouteInt(value: number, min: number, max: number, fallback: number): number {
   if (!Number.isFinite(value)) return fallback;

@@ -129,6 +129,25 @@
 .af-scroll > * {
   flex-shrink: 0;
 }
+html .affix-hub .af-scroll > .scroll-completion {
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  margin: 0;
+  padding: 0 16px;
+  border: 1px solid var(--a-line);
+  border-radius: 16px;
+  background: var(--a-card);
+}
+html .affix-hub .scroll-completion > summary {
+  padding: 14px 0;
+  color: var(--a-text);
+  font-weight: 650;
+  cursor: pointer;
+}
+.affix-hub .scroll-completion > .editor-section-body {
+  padding-bottom: 14px;
+}
 .af-bar {
   display: flex;
   align-items: center;

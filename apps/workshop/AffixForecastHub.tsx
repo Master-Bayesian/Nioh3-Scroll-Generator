@@ -9,6 +9,7 @@ import {
 import { SavePicker } from "./CartActions";
 import { ItemCard, RarityMark } from "./ItemCard";
 import { Equipment } from "./EquipmentForecast";
+import { ScrollCompletion } from "./ScrollCompletion";
 import { Notice } from "./Notice";
 import { StarIcon, LockMark } from "./StarIcon";
 import { data } from "./model";
@@ -261,7 +262,10 @@ function Workspace({ equipment }: { equipment: boolean }) {
       </aside>
       <section className="af-scroll">
         {record && parseScrollRecordSlots(record) ? (
-          <Planner key={JSON.stringify([...owner, record])} record={record} seed={simulation?.seed} />
+          <>
+            <Planner key={JSON.stringify([...owner, record])} record={record} seed={simulation?.seed} />
+            <ScrollCompletion identity={JSON.stringify(owner)} recordHex={record} pending={busy} />
+          </>
         ) : (
           <p className="empty-state">请选择绘卷，或按绘卷 ID 模拟新绘卷。</p>
         )}

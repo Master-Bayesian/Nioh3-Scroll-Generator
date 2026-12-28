@@ -230,6 +230,9 @@ export function SavePicker({ compact = false, refresh = true, redact = false }: 
     </div>
   );
 }
+// The last operation recovery reported settled. It outlives the dialog, so
+// reopening it cannot restart the same check.
+let reconciledOperation: string | null = null;
 export function DesktopCartActions({
   samples,
   mode,
@@ -436,8 +439,13 @@ export function DesktopCartActions({
           /Uncertain insertion ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i,
         );
         if (blocked) {
-          setBlockedOperationId(blocked[1]);
-          setMessage("上次有一笔实时添加尚未完成核对。请点下方“核对未确认操作”，确认后再点击“核对添加”。");
+          // Recovery already settled this one, so offering it again would only
+          // send the player round in circles.
+          const reconciled = reconciledOperation === blocked[1];
+          setBlockedOperationId(reconciled ? null : blocked[1]);
+          setMessage(reconciled
+            ? "上次那笔添加已经核对过，但它的记录仍拦着新的添加。请在游戏里存档，完全退出游戏再重新进入，然后点“核对添加”。如果还不行，请导出反馈文件发给我们。"
+            : "上次有一笔实时添加尚未完成核对。请点下方“核对未确认操作”，确认后再点击“核对添加”。");
         } else {
           setMessage(text);
         }
@@ -463,6 +471,7 @@ export function DesktopCartActions({
       const nextState: string = recovered.live_add.state;
       if (["verified","cancelled","rejected_before_dispatch","rejected_before_insertion",
         "rejected_after_preview","dispatched_unverified"].includes(nextState)) {
+        reconciledOperation = blockedOperationId;
         setBlockedOperationId(null);
         if (nextState === "dispatched_unverified") {
           setMessage("游戏已确认接收过上次那张绘卷，但核对前背包或游戏进程已经变化。请先在游戏背包里确认那张绘卷在不在，再点“核对添加”避免重复。");

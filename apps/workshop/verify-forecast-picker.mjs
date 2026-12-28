@@ -51,7 +51,14 @@ if(method==='save.scroll_completion_plan'){
   return {status:"found",reason_code:null,reason_detail:null,reason_effect_ids:[],solutions:[{steps}],
     metrics:{expanded_states:2,discovered_states:3,elapsed_ms:1,deepest_complete_depth:2,all_ties_enumerated:true}}
 }
-window.predict++;return {completion_prediction:{painting:{eligible:true},branches:[{choice:null,record_hex:entries[0].record_hex,painting_effect:{slot:5,effect_id:12}}]}}}};
+window.predict++;
+if(window.rounds){
+  const hex=params.record_hex,at=i=>parseInt(hex.slice(i*2,i*2+2),16),put=(h,i,v)=>h.slice(0,i*2)+v.toString(16).padStart(2,'0')+h.slice(i*2+2);
+  const counter=at(12);
+  return {completion_prediction:{ordinary_completion_only:true,attempts:at(51),counter,candidates:[],painting:{eligible:false,success:false,draw:0,threshold:0},
+    branches:[{choice:null,painting_effect:null,record_hex:put(put(hex,51,at(51)-1),12,counter+1)}]}};
+}
+return {completion_prediction:{painting:{eligible:true},branches:[{choice:null,record_hex:entries[0].record_hex,painting_effect:{slot:5,effect_id:12}}]}}}};
 `,
   "pc30001-data": `export const installedEffects=new Map(),pc30001=true,installedRollWindows=[],installedLevelCurve=[];
 ["通往畜生道的指引","通往无色界的指引","心之深奥","精髓并存（共通）","对人战术","对妖战术","负面效果持续时间缩短","道具掉落率","武之深奥","体之深奥","固定词条"].forEach((name,i)=>installedEffects.set(i+10,{name,names:{"zh-CN":name},scope:32,scroll_special:i<2,star:i===2,raw_rarity_tier:i<2?5:4,conflict_lo:[4,5,10].includes(i)?8:0}));
@@ -217,6 +224,20 @@ try {
   await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   assert.equal(await p.evaluate(() => window.simulations.at(-1).calamity_extra), true);
   assert.match(await p.locator(".af-summary-bar").innerText(), /441187179/);
+  // The round-by-round forecast lives here, folded until it is wanted.
+  const rounds = p.locator(".af-scroll .scroll-completion");
+  await scrollRows.nth(1).click();
+  assert.equal(await rounds.evaluate(el => el.open), false);
+  await rounds.locator("summary").first().click();
+  await p.evaluate(() => window.rounds = true);
+  await rounds.locator("[data-action=predict]").click();
+  await rounds.locator(".completion-round").waitFor();
+  assert.ok(await rounds.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await rounds.scrollIntoViewIfNeeded();
+  await mkdir(folder, { recursive: true });
+  await p.screenshot({ path: join(folder, "round-forecast.png") });
+  await p.evaluate(() => window.rounds = false);
+  await rounds.locator("summary").first().click();
   for (const w of [1600, 1280, 1120]) {
     await p.setViewportSize({ width: w, height: 900 });
     for (const k of [0, 1, 2]) {

@@ -1,4 +1,4 @@
-/** Production prediction & shortest-path planner component E2E; recorded PC2 predictions and scripted PC3 jobs. */
+/** Production round-by-round forecast component E2E; recorded PC2 predictions and a scripted PC3 upgrade. */
 import assert from 'node:assert/strict';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
@@ -48,102 +48,6 @@ const js=built.outputFiles.find(x=>x.path.endsWith('.js')).text;
 const css=built.outputFiles.find(x=>x.path.endsWith('.css')).text;
 
 const sampleEffectA = responses[0].response.result.completion_prediction.candidates[0];
-const sampleEffectB = responses[0].response.result.completion_prediction.candidates[1] ?? sampleEffectA;
-const mockPlans = {
-  found: {
-    status: 'found',
-    reason_code: null,
-    reason_detail: null,
-    reason_effect_ids: [],
-    solutions: [
-      {
-        steps: [
-          {
-            step: 1,
-            action: 'replace',
-            target_slot: 1,
-            replaced_effect_id: sampleEffectB.effect_id,
-            gained_effect_id: sampleEffectA.effect_id,
-            gained_value: sampleEffectA.value,
-            gained_roll: sampleEffectA.roll,
-            painting_effect_id: null,
-            painting_slot: null,
-            finishing_success: true,
-            finishing_new_rarity: 5,
-            finishing_grace_effect_id: sampleEffectA.effect_id,
-            attempt_preserved: true,
-            attempts_before: 7,
-            attempts_after: 7,
-            counter_after: 10,
-            pity_after: 0,
-            result_effects: [
-              { slot: 1, effect_id: sampleEffectA.effect_id, value: sampleEffectA.value, roll_percent: sampleEffectA.roll, star: false, is_grace: false, is_locked: false },
-            ],
-          },
-        ],
-      },
-      {
-        steps: [
-          {
-            step: 1,
-            action: 'keep',
-            target_slot: null,
-            replaced_effect_id: null,
-            gained_effect_id: null,
-            gained_value: null,
-            gained_roll: null,
-            painting_effect_id: sampleEffectA.effect_id,
-            painting_slot: 5,
-            attempt_preserved: false,
-            attempts_before: 7,
-            attempts_after: 6,
-            counter_after: 10,
-            pity_after: 0,
-            result_effects: [
-              { slot: 5, effect_id: sampleEffectA.effect_id, value: sampleEffectA.value, roll_percent: sampleEffectA.roll, star: false, is_grace: false, is_locked: false },
-            ],
-          },
-        ],
-      },
-    ],
-    metrics: {
-      expanded_states: 18,
-      discovered_states: 42,
-      elapsed_ms: 12,
-      deepest_complete_depth: 1,
-      all_ties_enumerated: true,
-    },
-  },
-  impossible: {
-    status: 'impossible',
-    reason_code: 'conflict_group',
-    reason_detail: 'mutually exclusive group',
-    reason_effect_ids: [sampleEffectA.effect_id],
-    solutions: [],
-    metrics: {
-      expanded_states: 0,
-      discovered_states: 1,
-      elapsed_ms: 1,
-      deepest_complete_depth: 0,
-      all_ties_enumerated: true,
-    },
-  },
-  depth_limit: {
-    status: 'depth_limit',
-    reason_code: null,
-    reason_detail: null,
-    reason_effect_ids: [],
-    solutions: [],
-    metrics: {
-      expanded_states: 99,
-      discovered_states: 210,
-      elapsed_ms: 85,
-      deepest_complete_depth: 3,
-      all_ties_enumerated: false,
-    },
-  },
-};
-
 // A synthetic single clear with a Grace reordered to the first position.
 const before=Buffer.alloc(232);
 before[48]=4;before[51]=1;before[52]=1;before[56]=sampleEffectA.effect_id&255;
@@ -154,19 +58,9 @@ after.writeUInt32LE(0xbfd3,56);after[66]=2;after.writeUInt32LE(sampleEffectA.eff
 const html=`<html><head><meta charset="utf-8"><style>${css}</style></head><body><div id="root"></div><script>
 window.__upgrade=${JSON.stringify(before.toString('hex'))};window.__pre=${JSON.stringify(pre)};window.__fresh=${JSON.stringify(fresh)};
 window.__responses=${JSON.stringify(responses)};window.__calls=[];window.__defer=false;
-window.__planMode='found';window.__deferPlan=false;window.__mockPlans=${JSON.stringify(mockPlans)};
 window.review={};window.__target=window.__responses[0].response.result.completion_prediction.candidates[0].effect_id;window.__cancelled=[];window.__polled=[];
 window.nioh={handshake:async()=>({context:{game_file_version:location.search==='?pc3'?'3.0.2.0':'2.0.2.0',production_authority:true,context_digest:${JSON.stringify(responses[0].request.params.context_digest)}}})};
 window.operations={
-  snapshot:async(role,jobId)=>{
-    if(role!=='save'||jobId!==window.__job.job_id)throw Error('BAD_JOB');
-    window.__polled.push(jobId);
-    return window.__deferPlan?window.__job:{...window.__job,sequence:2,state:'completed',cancellable:false,result:structuredClone(window.__mockPlans[window.__planMode])};
-  },
-  cancel:async(role,jobId)=>{
-    window.__cancelled.push([role,jobId]);
-    return {...window.__job,sequence:2,state:'failed',cancellable:false,error:{code:'CANCELLED',message:'cancelled'}};
-  },
   execute:async command=>{
     window.__calls.push(command);
     if(command.method==='save.scroll_completion_predict'&&command.params.record_hex===window.__upgrade){
@@ -179,11 +73,6 @@ window.operations={
       if(!found)throw Error('NO_RECORDED_RESULT');
       if(window.__defer){window.__defer=false;await new Promise(resolve=>window.__release=resolve)}
       return structuredClone(found.response.result);
-    }
-    if(command.method==='save.scroll_completion_plan'){
-      if(command.params.target_effect_ids.join(',')!==String(window.__target))throw Error('TARGET_MISMATCH');
-      window.__job={job_id:String(window.__calls.length).padStart(32,'0'),kind:command.method,state:'running',sequence:1,cancellable:true,result:null,error:null,progress:null};
-      return window.__job;
     }
     throw Error('WRITE_FORBIDDEN');
   }
@@ -201,7 +90,7 @@ try {
   page.on('pageerror',error=>errors.push(error.message));
   await page.addInitScript(locale=>localStorage.setItem('nioh3-ui-locale',locale),locale);
   await page.goto(`http://127.0.0.1:${server.address().port}`);
-  assert.equal(await page.locator('.scroll-completion>summary').innerText(),{'zh-CN':'洗词条与添画预测','en-US':'Reroll & Revision prediction','ja-JP':'特殊効果の入れ替え・補筆予測'}[locale]);
+  assert.equal(await page.locator('.scroll-completion>summary').innerText(),{'zh-CN':'逐轮观星','en-US':'Round-by-round forecast','ja-JP':'ラウンドごとの予測'}[locale]);
   await page.locator('.scroll-completion summary').click();
   await page.locator('[data-action=predict]').click();
   await page.locator('.completion-results').waitFor();
@@ -232,9 +121,6 @@ try {
   await page.locator('#wait').click();
   assert.equal(await page.locator('.completion-round').getAttribute('data-round'),'2');
   assert.equal(await page.evaluate(()=>window.__calls.length),reads);
-  await page.locator('[data-testid=planner-unavailable]').waitFor();
-  assert.equal(await page.locator('.scroll-route-planner').count(),0);
-  assert.match(await page.locator('[data-testid=planner-unavailable]').innerText(),/PC 3/);
   await page.locator('#dirty').click();
   await page.waitForFunction(()=>!document.querySelector('.completion-results'));
   assert.equal(await page.locator('[data-action=predict]').isDisabled(),true);
@@ -255,111 +141,17 @@ try {
 
   await page.goto('http://127.0.0.1:'+server.address().port+'/?pc3');
   await page.locator('.scroll-completion>summary').click();
-  // Shortest-Path Planner checks (found + ties switcher + impossible + depth_limit + cancel)
-  const planner = page.locator('[data-testid="scroll-route-planner"]');
-  await planner.waitFor();
-  const input=planner.locator('.effect-picker input');
-  await input.click();
-  const option=id=>planner.locator('[data-effect-id="'+id+'"]');
-  const active=()=>input.evaluate(el=>document.getElementById(el.getAttribute('aria-activedescendant'))?.dataset.effectId);
-  await input.press('Escape');
-  await input.press('ArrowUp');
-  assert.equal(await active(),String(0x2493));
-  await planner.locator('.effect-variant-toggle').click();
-  assert.equal(await active(),String(0x2493));
-  await input.press('ArrowUp');
-  await input.press('ArrowLeft');
-  assert.equal(await active(),String(0x4e5f));
-  await input.press('ArrowRight');
-  await input.press('ArrowDown');
-  assert.equal(await active(),String(0xbfa0));
-  await input.press('ArrowLeft');
-  assert.match(await option(0xf8ad).getAttribute('aria-label'),/#2/);
-  await option(0xf8ad).click();
-  assert.match(await planner.locator('.scroll-route-chip').innerText(),/#2/);
-  await input.click();
-  assert.match(await option(0xbfd3).getAttribute('aria-label'),/#1/);
-  await input.press('Escape');
-  await planner.locator('.scroll-route-chip button').click();
-  await input.click();
-  await option(sampleEffectA.effect_id).click();
-  await planner.locator('.scroll-route-chips .scroll-route-chip').first().waitFor();
-  // Found with 2 tied solutions
-  await page.evaluate(()=>window.__planMode='found');
-  await planner.locator('[data-action="plan-route"]').click();
-  await planner.locator('.scroll-route-status[data-status="found"]').waitFor();
-  assert.equal(await planner.locator('[data-solution-index]').count(), 2);
-  assert.match(await planner.locator('[data-finishing="success"]').innerText(),/R5/);
-  await planner.locator('[data-solution-index="1"]').click();
-  assert.equal(await planner.locator('[data-solution-index="1"]').getAttribute('aria-pressed'), 'true');
-  await planner.locator('[data-testid="scroll-route-steps"]').waitFor();
-  await page.locator('#wait').click();
-  assert.ok(await planner.locator('[data-action="plan-route"]').isDisabled());
-  await page.locator('#wait').click();
-  assert.equal(await planner.locator('[data-solution-index="1"]').getAttribute('aria-pressed'), 'true');
-  // Capture screenshot including planner
-  await page.screenshot({path:join(output,locale+'.png'),fullPage:true});screenshots.push(locale+'.png');
-
-  const lock=planner.locator('[data-lock-slot]:enabled').first();
-  await lock.check();
-  assert.equal(await planner.locator('.scroll-route-status').count(),0);
-  for(const [key,value] of [['depth','4'],['threshold','200'],['solutions','2']]){
-    await planner.locator('[data-action=plan-route]').click();
-    await planner.locator('[data-status=found]').waitFor();
-    const field=planner.locator('[data-route-param='+key+']');
-    if(key==='solutions')await field.selectOption(value);else await field.fill(value);
-    assert.equal(await planner.locator('.scroll-route-status').count(),0,key);
-    assert.ok(await lock.isChecked());
-  }
-  await lock.uncheck();
-  // Impossible
-  await page.evaluate(()=>window.__planMode='impossible');
-  await planner.locator('[data-action="plan-route"]').click();
-  await planner.locator('.scroll-route-status[data-status="impossible"]').waitFor();
-  assert.ok((await planner.locator('.scroll-route-reason').innerText()).trim().length > 0);
-
-  // Depth limit
-  await page.evaluate(()=>window.__planMode='depth_limit');
-  await planner.locator('[data-action="plan-route"]').click();
-  await planner.locator('.scroll-route-status[data-status="depth_limit"]').waitFor();
-
-  // Queue behind another read, then cancel before the observer can dispatch.
-  const before=await page.evaluate(()=>{
-    void window.__observer.start(()=>new Promise(resolve=>window.__finishRead=()=>resolve(null)));
-    return window.__calls.length;
-  });
-  await planner.locator('[data-action=plan-route]').click();
-  await planner.locator('[data-action=cancel-route]').click();
-  await page.evaluate(()=>window.__finishRead());
-  await page.waitForFunction(()=>window.__observer.getSnapshot().phase==='idle');
-  assert.equal(await page.evaluate(()=>window.__calls.length),before);
-
-  // Cancel a running job after a real observer poll.
-  await page.evaluate(()=>window.__deferPlan=true);
-  await planner.locator('[data-action="plan-route"]').click();
-  await page.waitForFunction(()=>window.__polled.includes(window.__job.job_id));
-  const jobId=await page.evaluate(()=>window.__job.job_id);
-  assert.equal(await planner.locator('.effect-picker input').isDisabled(),true);
-  await planner.locator('[data-action="cancel-route"]').click();
-  await planner.locator('.scroll-route-status[data-status="cancelled"]').waitFor();
-  assert.deepEqual(await page.evaluate(()=>window.__cancelled),[['save',jobId]]);
-  await planner.locator('.scroll-route-chip button').click();
-  assert.equal(await planner.locator('.scroll-route-status').count(),0);
-  await page.locator('#dirty').click();
-  assert.equal(await planner.locator('.effect-picker input').isDisabled(),true);
-  assert.equal(await planner.locator('[data-action="plan-route"]').isDisabled(),true);
-  assert.equal(await page.evaluate(()=>window.__calls.every(c=>c.method==='save.scroll_completion_plan')),true);
-  await page.locator('#dirty').click();
   await page.locator('#finishing').click();
   await page.locator('[data-action=predict]').click();
   const completed=page.locator('.completion-painting[data-finishing="finished"]');
   await completed.waitFor();
   assert.match(await completed.innerText(),/R5/);
   assert.match(await completed.innerText(),/Recovery/);
+  await page.screenshot({path:join(output,locale+'.png'),fullPage:true});screenshots.push(locale+'.png');
   assert.deepEqual(errors,[]);
-  checks.push({locale,jobId,preservedDuringBusy:true,finishingAfterExchange:true,queuedCancellation:true,pc2Unavailable:true,keyInvalidation:true,keyboardFolding:true,choices:4,branchRound:true,forecastNavigation:true,painting:true,plannerFound:true,plannerTies:true,plannerImpossible:true,plannerDepthLimit:true,plannerCancel:true,dirtyDisabled:true,staleIgnored:true,readOnly:true});
+  checks.push({locale,preservedDuringBusy:true,finishingAfterExchange:true,choices:4,branchRound:true,forecastNavigation:true,painting:true,dirtyDisabled:true,staleIgnored:true,readOnly:true});
   await page.close();
  }
- await writeFile(join(output,'completion-ui-e2e.json'),JSON.stringify({pass:true,boundary:'Chromium; no game/save writes',prediction:'PC2 recorded Rust host replies',planner:'PC3 scripted installed effects and running/completed jobs via production OperationController; cancellation by returned ID',viewport:{width:1280,height:900},checks,screenshots},null,2));
+ await writeFile(join(output,'completion-ui-e2e.json'),JSON.stringify({pass:true,boundary:'Chromium; no game/save writes',prediction:'PC2 recorded Rust host replies',viewport:{width:1280,height:900},checks,screenshots},null,2));
  console.log('Completion UI E2E passed in three locales');
 } finally {await browser.close();server.close();}
