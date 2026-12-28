@@ -83,7 +83,9 @@ export function SavePicker({ compact = false, refresh = true, redact = false }: 
   const selectionLocked = state.busy || loading || !!state.plan || !!state.pendingDiscard;
   const beforeChange = (change: () => void) => {
     if (selectionLocked) return;
-    requestDeparture(["character", "loadout", "scroll", "jade"], change, setError);
+    // Character edits exist without a save only for the running game, and choosing
+    // the first save keeps them. Nothing would be lost, so there is nothing to ask.
+    requestDeparture(state.selected ? ["character", "loadout", "scroll", "jade"] : ["loadout", "scroll", "jade"], change, setError);
   };
   async function scan(refresh = false) {
     setLoading(true);

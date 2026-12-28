@@ -293,9 +293,12 @@ export function useBatchReview(callbacks: Callbacks, externalBusy = false, inspe
     (marker.kind === "damaged" || marker.kind === "owned") &&
     !prepared &&
     (history !== null || !!message || matched);
-  const content = (pending || checked || message || history) && (
+  // The marker of an addition still running in this view is not "the last one".
+  // Ask about it only once the caller has stopped without settling it.
+  const unanswered = pending && !externalBusy;
+  const content = (unanswered || checked || message || history) && (
     <div className="batch-review">
-      {pending && !matched && (
+      {unanswered && !matched && (
         <p>
           {marker.kind === "owned"
             ? "上次实时添加的结果还没有确认。请先点“核对上次实时添加”，确认后才能继续添加，避免重复。"
@@ -303,7 +306,7 @@ export function useBatchReview(callbacks: Callbacks, externalBusy = false, inspe
         </p>
       )}
       {busy && <p role="status">正在读取添加状态…</p>}
-      {pending && (
+      {unanswered && (
         <div className="batch-actions">
           <button
             type="button"

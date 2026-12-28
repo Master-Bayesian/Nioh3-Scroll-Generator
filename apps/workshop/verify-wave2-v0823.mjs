@@ -54,7 +54,7 @@ const html =
   + js.replaceAll("</script", "<\\/script")
   + "</script></body></html>";
 
-function installWave2Fixture({ locale, scale = 100, initialLiveAddStorage = null, liveAddStates = {} }) {
+function installWave2Fixture({ locale, scale = 100, initialLiveAddStorage = null, liveAddStates = {}, secondSave = false }) {
   localStorage.clear();
   localStorage.setItem("nioh3-ui-locale", locale);
   localStorage.setItem("nioh3-font-scale", String(scale));
@@ -265,7 +265,9 @@ function installWave2Fixture({ locale, scale = 100, initialLiveAddStorage = null
       };
       switch (method) {
         case "save.discover":
-          return { saves: [structuredClone(selected)] };
+          return { saves: secondSave
+            ? [structuredClone(selected), { ...structuredClone(selected), save_id: "second-save", save_slot: 1 }]
+            : [structuredClone(selected)] };
         case "save.inventory":
           return currentInventory();
         case "save.operations":
@@ -921,6 +923,25 @@ try {
     assert.equal(await page.locator(".affix-hit").count(), 1);
     await shot(page, "fb02-live-universal-recovered");
     record("FB-02: single unified 重新读取 refreshes both live snapshot & save inventory and recovers cleanly from SOURCE_STALE");
+    await page.close();
+  }
+
+  // === 3b. The first save choice keeps the item already picked for the running game ===
+  {
+    const page = await openPage({ locale: "zh-CN", viewport: { width: 1280, height: 860 }, secondSave: true });
+    await page.locator("nav.nav > button").nth(4).click();
+    await page.locator(".character-modes button").first().click();
+    await page.locator(".character-sections > button").nth(1).click();
+    await page.locator('[data-action="pick-equipment"]').first().click();
+    const title = await page.locator(".live-equipment-form > h3").first().innerText();
+    const saves = page.locator(".live-equipment-save select");
+    await saves.selectOption({ index: 1 });
+    await page.waitForFunction(() => window.__wave2.calls.some(c => c.method === "save.inventory"));
+    assert.equal(await page.locator("dialog.review-departure").count(), 0, "first save choice must not ask to discard");
+    assert.equal(await page.locator(".live-equipment-form > h3").first().innerText(), title);
+    await saves.selectOption({ index: 2 });
+    await page.locator("dialog.review-departure").waitFor();
+    record("FIRST-SAVE: choosing the first save keeps the picked item without a question; a later switch still asks");
     await page.close();
   }
 

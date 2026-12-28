@@ -268,6 +268,30 @@ try{
   check('a settled record that still blocks ends in advice instead of a loop',await recover.count()===0&&await p.evaluate(()=>window.__bugfix.recovered===1));
   await p.screenshot({path:join(output,'settled-record-still-blocks.png'),animations:'disabled'});report.screenshots.push('settled-record-still-blocks.png');await ctx.close();
  }
+ {
+  // While this view is adding, its own record is not an earlier unanswered one.
+  const ctx=await browser.newContext({viewport:{width:1440,height:1000}});await ctx.addInitScript(bridge,{origin,recovery:true});
+  await ctx.addInitScript(()=>{
+    const execute=window.operations.execute,batch={batch_id:'5b1e4d02-3c5a-4f68-8a90-6d2f1c7e5b35',plan_digest:'e'.repeat(64),count:1};let serial=0;
+    const job=(kind,live_batch)=>({job_id:(0xe000+ ++serial).toString(16).padStart(32,'0'),kind,state:'completed',sequence:1,cancellable:false,progress:null,result:{live_batch},error:null});
+    window.review.prepareCart=async()=>job('runtime.live_batch_prepare',{...batch,state:'prepared',verified_count:0,child_operation_ids:[]});
+    window.operations.execute=async command=>{
+      if(command.method==='save.operations')return{...job(command.method),result:{operations:[]}};
+      if(command.method!=='runtime.live_batch_execute')return execute(command);
+      await new Promise(done=>{window.__finishAdding=done;});
+      return job(command.method,{...batch,state:'complete',verified_count:1,child_operation_ids:['6b1e4d02-3c5a-4f68-8a90-6d2f1c7e5b36'],item_states:['verified']});
+    };
+  });
+  const p=await ctx.newPage();activePage=p;p.on('pageerror',error=>errors.push(String(error)));await p.goto(origin);
+  await openKnownId(p);await p.getByRole('textbox',{name:'已知绘卷ID',exact:true}).fill('10030609');await p.getByRole('button',{name:'查看',exact:true}).click();await p.waitForFunction(()=>document.querySelector('.direct-seed')?.dataset.previewState==='current');
+  await p.locator('.install-current').click();
+  const dialog=p.locator('.cart-execution'),confirm=dialog.getByRole('button',{name:'确认添加所选 1 张',exact:true});
+  // Opening the dialog prepares the scroll by itself.
+  await confirm.click();await p.waitForFunction(()=>!!window.__finishAdding);
+  check('adding never claims an earlier result is unconfirmed',!(await dialog.innerText()).includes('上次实时添加'),await dialog.innerText());
+  await p.evaluate(()=>window.__finishAdding());await dialog.getByText('绘卷已加入游戏背包',{exact:false}).waitFor();
+  check('a finished addition leaves nothing to check',!(await dialog.innerText()).includes('上次实时添加'));await ctx.close();
+ }
  check('no production React errors',errors.length===0,errors);
 
  report.pass=true;
