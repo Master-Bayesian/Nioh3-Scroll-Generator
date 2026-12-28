@@ -25,6 +25,7 @@ pub struct Memory {
     pub guard_read_fault: std::cell::Cell<Option<u64>>,
     pub bad_page: std::cell::Cell<Option<u64>>,
     pub pages: RefCell<Vec<(u64, usize)>>,
+    image_checks: RefCell<Vec<(u64, usize)>>,
 }
 
 impl Memory {
@@ -52,6 +53,7 @@ impl Memory {
             guard_read_fault: std::cell::Cell::new(None),
             bad_page: std::cell::Cell::new(None),
             pages: RefCell::new(Vec::new()),
+            image_checks: RefCell::new(Vec::new()),
         };
         for &(rva, bytes) in offsets.all_sites() {
             m.put(BASE + rva, bytes);
@@ -151,6 +153,14 @@ impl InventoryMemory for Memory {
 }
 
 impl ResourceWriteView for Memory {
+    fn check_account_image_data(&self, address: u64, size: usize) -> Result<(), RuntimeError> {
+        self.image_checks.borrow_mut().push((address, size));
+        if self.bad_page.get() == Some(address) {
+            return Err(RuntimeError::RegionNotReadable { address, size });
+        }
+        Ok(())
+    }
+
     fn check_private_data(&self, address: u64, size: usize) -> Result<(), RuntimeError> {
         self.pages.borrow_mut().push((address, size));
         if self.bad_page.get() == Some(address) {
@@ -1330,6 +1340,62 @@ fn unknown_writer_exit_status_never_admits_a_write() {
         );
         assert!(writer.writes.is_empty());
     }
+}
+
+#[test]
+fn image_account_pairs_with_private_mirror_and_rechecks_before_commit() {
+    let build = PlayerBuild::Pc30101;
+    let offsets = PlayerOffsets::for_build(build);
+    let image = BASE + 0x4ef1a50;
+    let glory = image + 0x21274;
+    let mirror = OWNER + offsets.glory;
+    let fixture = || {
+        let m = Memory::for_build(build);
+        // Move only the synthetic account. Do not depend on production offsets for these rows.
+        let data = m.read(ACCOUNT + 0x21380, 60 * 32).unwrap();
+        m.put(image + 0x21380, &data);
+        for (field, width) in [(0x21220, 4), (0x21268, 8), (0x21274, 4), (0x21280, 8)] {
+            m.put(image + field, &m.read(ACCOUNT + field, width).unwrap());
+        }
+        m.put(BASE + offsets.account, &image.to_le_bytes());
+        m
+    };
+    for bad in [None, Some(glory), Some(mirror)] {
+        let m = fixture();
+        m.bad_page.set(bad);
+        let before = read_module_at(&m, NOW, build, ResourceModule::Glory).unwrap();
+        let mut writer = Writer::new(&m);
+        let outcome = apply_module_at(&m, &mut writer, &before, "glory", 0, 42, NOW);
+        if bad.is_some() {
+            assert!(matches!(outcome, LiveEditOutcome::Rejected(_)));
+            assert!(writer.writes.is_empty());
+        } else {
+            assert_eq!(outcome, LiveEditOutcome::Verified);
+            assert_eq!(writer.writes.len(), 2);
+            // Each field is checked as the counterpart once and as the destination twice.
+            assert_eq!(*m.image_checks.borrow(), [(glory, 4); 3]);
+            assert_eq!(*m.pages.borrow(), [(mirror, 4); 3]);
+        }
+    }
+    let m = fixture();
+    let before = read_module_at(&m, NOW, build, ResourceModule::Glory).unwrap();
+    let mut writer = Writer::new(&m);
+    writer.protect_after_first = Some(glory);
+    assert!(matches!(
+        apply_module_at(&m, &mut writer, &before, "glory", 0, 42, NOW),
+        LiveEditOutcome::Uncertain(_)
+    ));
+    assert_eq!(writer.writes.len(), 1);
+
+    let m = fixture();
+    let before = read_module_at(&m, NOW, build, ResourceModule::Clans).unwrap();
+    let mut writer = Writer::new(&m);
+    assert_eq!(
+        apply_module_at(&m, &mut writer, &before, "clan_rank", 3, 9, NOW),
+        LiveEditOutcome::Verified
+    );
+    assert_eq!(*m.image_checks.borrow(), [(image + 0x21390, 8); 2]);
+    assert!(m.pages.borrow().is_empty());
 }
 
 #[test]

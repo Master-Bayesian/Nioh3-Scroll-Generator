@@ -12,6 +12,11 @@ pub const INGOT_MAX: u64 = 9_999_999_999_999;
 pub const FRAGMENTS_MAX: u64 = 999_999_999;
 pub const GLORY_MAX: u64 = 2_000_000_000;
 pub const ACCOUNT_RVA: u64 = 0x45b9e70;
+const GLORY_FIELD: u64 = 0x21274;
+const CLAN_TABLE: u64 = 0x21380;
+const CLAN_SLOTS: u64 = 60;
+const CLAN_STRIDE: u64 = 32;
+const CLAN_VALUE: u64 = 0x10;
 pub const THRESHOLDS: [u64; 10] = [
     0, 1000, 3000, 6000, 10000, 15000, 21000, 30000, 42500, 60000,
 ];
@@ -1016,7 +1021,7 @@ impl GlorySnapshot {
         next.player_glory = value;
         let patches = vec![
             Patch {
-                address: self.account + 0x21274,
+                address: self.account + GLORY_FIELD,
                 before: self.value.to_le_bytes()[..4].to_vec(),
                 after: value.to_le_bytes()[..4].to_vec(),
             },
@@ -1161,7 +1166,7 @@ impl ClansSnapshot {
             return Err(RuntimeError::PlayerResource(PlayerResourceError::NoChange));
         }
         let patch = Patch {
-            address: row.node + 0x10,
+            address: row.node + CLAN_VALUE,
             before: row.stored.to_le_bytes().to_vec(),
             after: target.to_le_bytes().to_vec(),
         };
@@ -1615,7 +1620,7 @@ fn once_glory(
         m.module_base() + offsets.account,
         PlayerResourceModuleReason::AccountPointerInvalid,
     )?;
-    let value = u64::from(u32_mod(m, account + 0x21274)?);
+    let value = u64::from(u32_mod(m, account + GLORY_FIELD)?);
     if value > GLORY_MAX {
         return Err(PlayerResourceModuleReason::ValueOutOfRange);
     }
@@ -1688,8 +1693,8 @@ fn once_clans(
     }
 
     let mut raw_slots: Vec<(u32, u64, u64)> = Vec::new();
-    for i in 0..60 {
-        let node = account + 0x21380 + i * 32;
+    for i in 0..CLAN_SLOTS {
+        let node = account + CLAN_TABLE + i * CLAN_STRIDE;
         let id = u32_mod(m, node)?;
         if id == 0 {
             continue;
@@ -1697,7 +1702,7 @@ fn once_clans(
         if id > 50 || raw_slots.iter().any(|(existing, _, _)| *existing == id) {
             return Err(PlayerResourceModuleReason::CorruptedClanTable);
         }
-        let stored = u64_mod(m, node + 0x10)?;
+        let stored = u64_mod(m, node + CLAN_VALUE)?;
         raw_slots.push((id, node, stored));
     }
 
@@ -2109,10 +2114,12 @@ fn account_image_slot(
         return false;
     }
     match (module, size, address.checked_sub(account)) {
-        (ResourceModule::Glory, 4, Some(0x21274)) => true,
+        (ResourceModule::Glory, 4, Some(GLORY_FIELD)) => true,
         (ResourceModule::Clans, 8, Some(offset)) => offset
-            .checked_sub(0x21390)
-            .is_some_and(|delta| delta < 60 * 32 && delta.is_multiple_of(32)),
+            .checked_sub(CLAN_TABLE + CLAN_VALUE)
+            .is_some_and(|delta| {
+                delta < CLAN_SLOTS * CLAN_STRIDE && delta.is_multiple_of(CLAN_STRIDE)
+            }),
         _ => false,
     }
 }
@@ -2150,7 +2157,7 @@ fn guard_patch(
     if let ModuleSnapshot::Glory(s) = before {
         let other = match dispatch {
             Dispatch::NotAttempted => s.owner + offsets.glory,
-            Dispatch::Attempted => s.account + 0x21274,
+            Dispatch::Attempted => s.account + GLORY_FIELD,
         };
         writable(other, 4)?;
     }
@@ -2188,7 +2195,7 @@ fn guard_patch(
             // intermediate state on the original owner permits patch two.
             if read64(s.account + 0x21268)? != s.sequence
                 || read64(s.owner + offsets.sequence)? != s.player_sequence
-                || u64::from(read32(s.account + 0x21274)?) != expected
+                || u64::from(read32(s.account + GLORY_FIELD)?) != expected
                 || u64::from(read32(s.owner + offsets.glory)?) != s.player_glory
             {
                 return Err(stale());
@@ -2203,7 +2210,7 @@ fn guard_patch(
             if read32(s.account + 0x21220)? != s.current_clan_id
                 || read32(s.owner + offsets.clan)? != s.current_clan_id
                 || (clan == s.current_clan_id && read64(s.account + 0x21280)? != s.joined)
-                || row.node + 0x10 != patch.address
+                || row.node + CLAN_VALUE != patch.address
                 || read32(row.node)? != clan
             {
                 return Err(stale());
