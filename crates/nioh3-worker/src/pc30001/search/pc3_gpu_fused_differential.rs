@@ -559,6 +559,7 @@ fn public_collector_overflow_cancel_resume() {
         Some(nioh3_data::PC30001_VERSION),
     ));
     let scan = Scan {
+        telemetry: Default::default(),
         preference: SeedBackendPreference::from_environment().unwrap(),
         d3d11_mode: DirectComputeMode::Auto,
         backend: None,
@@ -949,6 +950,7 @@ fn projected_ordered_prefix_and_resume() {
             expected.len()
         );
         let scan = Scan {
+            telemetry: Default::default(),
             preference: SeedBackendPreference::from_environment().unwrap(),
             d3d11_mode: DirectComputeMode::Auto,
             backend: None,

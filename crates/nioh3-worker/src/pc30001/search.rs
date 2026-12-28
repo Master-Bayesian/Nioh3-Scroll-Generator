@@ -22,16 +22,20 @@ use crate::{
 use crate::{
     direct_seed::{DirectComputeMode, SeedBackendChoice, SeedBackendPreference},
     native_search::pc3,
+    telemetry::{Backend, Route, SearchTelemetry},
 };
 use std::{
+    ops::ControlFlow,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
+    time::Instant,
 };
 
 pub(crate) mod bench;
 #[cfg(test)]
 mod pc3_gpu_fused_differential;
 mod plan;
+mod verify;
 mod window;
 
 pub(crate) struct Factory {
@@ -180,6 +184,7 @@ struct Scan {
     continuation: Option<String>,
     pivot: Pivot,
     source: Arc<dyn CandidateSource>,
+    telemetry: Mutex<SearchTelemetry>,
 }
 fn failed(e: impl std::fmt::Debug) -> CollectorError {
     CollectorError::new("SEARCH_FAILED", format!("{e:?}"))
@@ -319,6 +324,7 @@ impl SearchFactory for Factory {
             continuation,
             pivot,
             source: self.source.clone(),
+            telemetry: Mutex::default(),
         }))
     }
 }
@@ -585,6 +591,37 @@ pub(super) fn compile(
 }
 
 impl Scan {
+    fn measure(&self, update: impl FnOnce(&mut SearchTelemetry)) {
+        update(&mut self.telemetry.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    /// Compose one device candidate and keep it when the query accepts it.
+    fn accept(
+        &self,
+        query: &SearchQuery,
+        hit: PivotMatch,
+    ) -> std::result::Result<Option<MaterializedCandidate>, CollectorError> {
+        let candidate = self.source.materialize(query, hit.seed, hit.trial, None)?;
+        Ok(crate::jobs::accepts(query, &candidate).then_some(candidate))
+    }
+
+    /// The legacy backend resolves its adapter per call; report the same choice.
+    fn pivot_backend(&self, preference: SeedBackendPreference) -> Backend {
+        let caps = self.backend.as_ref().map(|backend| backend.capabilities());
+        match preference.select(
+            caps.as_ref().is_some_and(|c| c.cuda_seed_acceleration),
+            caps.as_ref()
+                .is_some_and(|c| c.directcompute_seed_acceleration),
+            ExecutionPolicy::StrictGpu,
+        ) {
+            SeedBackendChoice::Cuda => Backend::Cuda,
+            SeedBackendChoice::DirectCompute => Backend::DirectCompute,
+            SeedBackendChoice::CpuOptIn
+            | SeedBackendChoice::RefusedCuda
+            | SeedBackendChoice::RefusedDirectCompute => Backend::Cpu,
+        }
+    }
+
     fn cpu(
         &self,
         start: u64,
@@ -609,6 +646,10 @@ impl Scan {
 impl SearchCollector for Scan {
     fn continuation_identity(&self) -> Option<&str> {
         self.continuation.as_deref()
+    }
+
+    fn telemetry(&self) -> Option<SearchTelemetry> {
+        Some(*self.telemetry.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     fn native_unit_trials(&self) -> Option<u64> {
@@ -645,6 +686,8 @@ impl SearchCollector for Scan {
         let policy = ExecutionPolicy::from_allow_cpu_fallback(allow_cpu_fallback);
         let no_gpu = effective_preference.select(false, false, policy);
         let mut matches = vec![];
+        let mut verified = vec![];
+        let mut backend = self.pivot_backend(effective_preference);
         let mut report = IntersectionReport {
             start_after_trial: start,
             inspected_through_trial: start,
@@ -656,6 +699,7 @@ impl SearchCollector for Scan {
         };
         while cursor < end && matches.len() < b.result_count && !cancelled() {
             let chunk = (end - cursor).min(self.pivot.max_chunk_trials());
+            let started = Instant::now();
             let page = self
                 .backend
                 .as_ref()
@@ -682,6 +726,7 @@ impl SearchCollector for Scan {
                     | NativeSearchError::PreimageUnavailable(_)),
                 ) => match no_gpu {
                     SeedBackendChoice::CpuOptIn => {
+                        backend = Backend::Cpu;
                         self.cpu(cursor, cursor + chunk, limit, cancelled)?
                     }
                     SeedBackendChoice::RefusedCuda | SeedBackendChoice::RefusedDirectCompute => {
@@ -693,6 +738,14 @@ impl SearchCollector for Scan {
                 },
                 Err(e) => return Err(failed(e)),
             };
+            self.measure(|search| {
+                search.backend = backend;
+                search.route = Route::Pivot;
+                search.dispatches += 1;
+                search.trials += next.saturating_sub(cursor);
+                search.returned += raw.len() as u64;
+                search.device += started.elapsed();
+            });
             if next <= cursor {
                 if cancelled() {
                     break;
@@ -700,25 +753,32 @@ impl SearchCollector for Scan {
                 return Err(failed("pivot page made no progress"));
             }
             cursor = next;
-            let mut interrupted = false;
-            for hit in raw {
-                if cancelled() {
-                    cursor = hit.trial - 1;
-                    interrupted = true;
-                    break;
-                }
-                report.fixed_seed_count += 1;
-                let verified = self
-                    .source
-                    .materialize(b.query, hit.seed, hit.trial, None)?;
-                if crate::jobs::accepts(b.query, &verified) {
-                    matches.push(hit);
-                    if matches.len() == b.result_count {
-                        cursor = hit.trial;
-                        break;
+            let started = Instant::now();
+            let replayed = verify::replay(
+                &raw,
+                b.result_count - matches.len(),
+                cancelled,
+                &|hit| self.accept(b.query, hit),
+                &mut |hit, candidate| {
+                    report.fixed_seed_count += 1;
+                    if let Some(candidate) = candidate {
+                        matches.push(hit);
+                        verified.push(candidate);
+                        if matches.len() == b.result_count {
+                            cursor = hit.trial;
+                            return ControlFlow::Break(());
+                        }
                     }
-                }
-            }
+                    ControlFlow::Continue(())
+                },
+            )?;
+            self.measure(|search| search.replay += started.elapsed());
+            let interrupted = if let verify::Replay::Cancelled { next } = replayed {
+                cursor = raw[next].trial - 1;
+                true
+            } else {
+                false
+            };
             report.inspected_through_trial = cursor;
             report.complete_match_count = matches.len() as u64;
             report.exhausted_family = cursor == size;
@@ -729,6 +789,7 @@ impl SearchCollector for Scan {
         }
         Ok(SearchBatch {
             matches,
+            verified,
             next_start_after_trial: Some(cursor),
             intersection_report: Some(report),
             streamed: false,
@@ -850,6 +911,7 @@ mod tests {
                 "rarity {rarity}"
             );
             let scan = Scan {
+                telemetry: Default::default(),
                 preference: SeedBackendPreference::Auto,
                 d3d11_mode: DirectComputeMode::Auto,
                 fused: None,
@@ -974,6 +1036,7 @@ mod tests {
                 let mut starred = q.clone();
                 starred.require_star_effect = true;
                 let cpu = Scan {
+                    telemetry: Default::default(),
                     preference: SeedBackendPreference::Auto,
                     d3d11_mode: DirectComputeMode::Auto,
                     fused: None,
@@ -1330,6 +1393,7 @@ mod tests {
             Some(nioh3_data::PC30001_VERSION),
         ));
         let strict_scan = Scan {
+            telemetry: Default::default(),
             preference: SeedBackendPreference::Cuda,
             d3d11_mode: DirectComputeMode::Auto,
             backend: None,

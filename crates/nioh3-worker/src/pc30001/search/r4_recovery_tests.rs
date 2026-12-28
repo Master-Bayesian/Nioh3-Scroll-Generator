@@ -62,6 +62,7 @@ impl Fixture {
         let pivot = compile(&pc.r, profile, query, pc.map(profile), true).unwrap();
         let plan = plan::Plan::compile(&pc.r, profile, query, &pivot, pc.map(profile)).unwrap();
         Scan {
+            telemetry: Default::default(),
             preference: SeedBackendPreference::Auto,
             d3d11_mode: DirectComputeMode::Auto,
             backend: None,
@@ -518,6 +519,7 @@ fn d3d11_legacy_mode_effective_preference_and_fail_closed() {
 
     // Legacy mode under Auto with unavailable backend must fail closed even with allow_cpu_fallback=true.
     let auto_unavailable = Scan {
+        telemetry: Default::default(),
         preference: SeedBackendPreference::Auto,
         d3d11_mode: DirectComputeMode::Legacy,
         backend: None,
@@ -537,6 +539,7 @@ fn d3d11_legacy_mode_effective_preference_and_fail_closed() {
 
     // Legacy mode with explicit CUDA preference must fail closed with INVALID_REQUEST.
     let cuda_conflict = Scan {
+        telemetry: Default::default(),
         preference: SeedBackendPreference::Cuda,
         d3d11_mode: DirectComputeMode::Legacy,
         backend: None,

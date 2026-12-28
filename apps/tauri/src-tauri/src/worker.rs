@@ -1365,6 +1365,32 @@ impl Binding {
 }
 
 const STDERR_TAIL_LIMIT: usize = 8192;
+/// Finished searches kept between two log writes; older ones are dropped.
+const SEARCH_RECORD_LIMIT: usize = 8;
+
+/// The closed record of `nioh3_worker::telemetry`. Any other shape is ignored.
+fn search_record(line: &str) -> Option<String> {
+    let mut tokens = line.strip_prefix("NIOH3_SEARCH_V1 ")?.split(' ');
+    let backend = tokens
+        .next()
+        .filter(|t| matches!(*t, "none" | "cuda" | "directcompute" | "cpu"))?;
+    let route = tokens
+        .next()
+        .filter(|t| matches!(*t, "none" | "fused" | "pivot" | "recovery"))?;
+    let mut record = format!("search_backend={backend} route={route}");
+    for key in [
+        "dispatches",
+        "trials",
+        "returned",
+        "device_ms",
+        "replay_ms",
+        "elapsed_ms",
+    ] {
+        let value: u64 = tokens.next()?.parse().ok()?;
+        record.push_str(&format!(" {key}={value}"));
+    }
+    tokens.next().is_none().then_some(record)
+}
 
 #[derive(Default)]
 struct StderrTail {
@@ -1373,6 +1399,7 @@ struct StderrTail {
     dropped: u64,
     partial: String,
     overlong: bool,
+    searches: VecDeque<String>,
 }
 
 impl StderrTail {
@@ -1391,14 +1418,32 @@ impl StderrTail {
                 self.partial.push_str(chunk);
             }
             if chunk.ends_with('\n') {
-                if !self.overlong && phase.is_none() {
-                    phase = StartupPhase::from_marker(self.partial.trim_end_matches(['\r', '\n']));
+                if !self.overlong {
+                    let line = self.partial.trim_end_matches(['\r', '\n']);
+                    if let Some(record) = search_record(line) {
+                        if self.searches.len() == SEARCH_RECORD_LIMIT {
+                            self.searches.pop_front();
+                        }
+                        self.searches.push_back(record);
+                    }
+                    phase = phase.or_else(|| StartupPhase::from_marker(line));
                 }
                 self.partial.clear();
                 self.overlong = false;
             }
         }
         phase
+    }
+
+    /// Everything new since the last call: finished searches, then the summary.
+    fn report(&mut self, generation: u64, outcome: &str) -> Vec<String> {
+        let mut lines: Vec<_> = self
+            .searches
+            .drain(..)
+            .map(|record| format!("generation={generation} {record}"))
+            .collect();
+        lines.push(self.summary(generation, outcome));
+        lines
     }
 
     fn summary(&mut self, generation: u64, outcome: &str) -> String {
@@ -1518,9 +1563,9 @@ impl ProcessObserver {
                         if tail.total != last_total || drained != last_drain {
                             last_total = tail.total;
                             last_drain = drained;
-                            let text = tail.summary(self.generation,drained.unwrap_or("pending"));
+                            let lines = tail.report(self.generation,drained.unwrap_or("pending"));
                             let (data, category) = (self.data.clone(), format!("{}-stderr", self.role));
-                            sink = Some(tokio::task::spawn_blocking(move || crate::storage::log(&data, &category, &text)));
+                            sink = Some(tokio::task::spawn_blocking(move || for text in lines { crate::storage::log(&data, &category, &text) }));
                         }
                     }
                 }
@@ -1548,7 +1593,7 @@ impl ProcessObserver {
             .tail
             .lock()
             .expect("stderr tail")
-            .summary(self.generation, outcome);
+            .report(self.generation, outcome);
         let category = format!("{}-stderr", self.role);
         let exit = format!(
             "role={} generation={} {detail} drain={outcome}",
@@ -1558,7 +1603,9 @@ impl ProcessObserver {
             let _ = task.await;
         }
         let _ = tokio::task::spawn_blocking(move || {
-            crate::storage::log(&self.data, &category, &tail);
+            for line in tail {
+                crate::storage::log(&self.data, &category, &line);
+            }
             crate::storage::log(&self.data, "worker-exit", &exit);
         })
         .await;
@@ -2797,6 +2844,43 @@ pub(crate) mod installed_tests {
             launch_error("RUST_WORKER_CHANGED: D:/Users/CANARY"),
             "RUST_WORKER_CHANGED: origin=host phase=binary_identity"
         );
+    }
+
+    #[test]
+    fn finished_searches_reach_the_log_only_in_the_closed_shape() {
+        let mut tail = StderrTail::default();
+        let line = "NIOH3_SEARCH_V1 cuda fused 4 262144 31 12 7 25";
+        tail.push(b"", "NIOH3_SEARCH_V1 cuda fused 4 2621");
+        tail.push(b"", "44 31 12 7 25\r\n");
+        for bad in [
+            format!("{line} C:/Users/private"),
+            line.replace("cuda", "private"),
+            line.replace(" 25", " x"),
+            line.replace(" 25", ""),
+        ] {
+            tail.push(b"", &format!("{bad}\n"));
+        }
+        let lines = tail.report(3, "pending");
+        assert_eq!(
+            lines[0],
+            "generation=3 search_backend=cuda route=fused dispatches=4 trials=262144 returned=31 device_ms=12 replay_ms=7 elapsed_ms=25"
+        );
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(
+            tail.report(3, "pending").len(),
+            1,
+            "a search is logged once"
+        );
+        for _ in 0..SEARCH_RECORD_LIMIT + 2 {
+            tail.push(b"", &format!("{line}\n"));
+        }
+        assert_eq!(tail.report(3, "pending").len(), SEARCH_RECORD_LIMIT + 1);
+
+        let root = std::env::temp_dir().join(format!("nioh3-search-record-{}", Uuid::new_v4()));
+        crate::storage::log(&root, "offline_search-stderr", &lines[0]);
+        let logged = std::fs::read_to_string(root.join("logs/desktop.log")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(logged.trim_end().ends_with(&lines[0]), "{logged}");
     }
 
     #[test]

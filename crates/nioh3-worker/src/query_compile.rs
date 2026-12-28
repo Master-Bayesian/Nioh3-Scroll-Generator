@@ -2278,6 +2278,7 @@ impl SearchCollector for NativeCollector {
         debug_assert!(page.next_cursor <= family_size || page.exhausted);
         Ok(SearchBatch {
             matches: page.matches,
+            verified: vec![],
             next_start_after_trial: Some(page.next_cursor),
             intersection_report: Some(staged),
             streamed: false,

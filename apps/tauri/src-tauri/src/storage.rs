@@ -522,8 +522,11 @@ fn field(key: &str, value: &str) -> Option<String> {
                 | "review:export-loadout"
                 | "review:reveal-exported-loadout"
         ),
-        "request" | "elapsed_ms" | "frame_bytes" | "rows" | "bytes" | "sequence" | "count"
-        | "generation" | "dropped_bytes" | "omitted" | "member" | "os_error" | "attempts" => {
+        "search_backend" => matches!(value, "none" | "cuda" | "directcompute" | "cpu"),
+        "route" => matches!(value, "none" | "fused" | "pivot" | "recovery"),
+        "dispatches" | "trials" | "returned" | "device_ms" | "replay_ms" | "request"
+        | "elapsed_ms" | "frame_bytes" | "rows" | "bytes" | "sequence" | "count" | "generation"
+        | "dropped_bytes" | "omitted" | "member" | "os_error" | "attempts" => {
             value.len() <= 20 && value.parse::<u64>().is_ok()
         }
         _ => false,

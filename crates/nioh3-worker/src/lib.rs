@@ -28,6 +28,7 @@ pub mod query_compile;
 pub mod recommended_level;
 pub mod schema;
 pub mod search_backend;
+pub mod telemetry;
 pub mod terrain;
 pub mod transport;
 #[cfg(feature = "workshop-export")]

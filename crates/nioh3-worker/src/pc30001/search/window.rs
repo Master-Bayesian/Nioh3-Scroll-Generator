@@ -1,10 +1,10 @@
 //! Only decided window prefixes can update the public job cursor.
-use super::*;
+use super::{Route as SearchRoute, *};
 use crate::direct_seed::DirectSeed;
 use crate::preimage::{PreimageAccelerator, DEFAULT_OUTPUT_CAPACITY, MAX_OUTPUT_CAPACITY};
 use std::sync::Mutex;
 
-const MAX_HITS_PER_WINDOW: u32 = 4096;
+pub(super) const MAX_HITS_PER_WINDOW: u32 = 4096;
 
 pub(super) struct Fused {
     device: Arc<pc3::Device>,
@@ -170,6 +170,8 @@ struct Decided {
     cursor: u64,
     fixed_seeds: u64,
     hits: Vec<PivotMatch>,
+    /// The composed form of each hit, in order.
+    verified: Vec<MaterializedCandidate>,
 }
 
 impl Selected {
@@ -192,10 +194,29 @@ impl Selected {
 }
 
 impl Decided {
+    /// Commit one replayed candidate; stop at the last wanted acceptance.
+    fn decide(
+        &mut self,
+        hit: PivotMatch,
+        candidate: Option<MaterializedCandidate>,
+        pending: usize,
+    ) -> ControlFlow<()> {
+        if let Some(candidate) = candidate {
+            self.hits.push(hit);
+            self.verified.push(candidate);
+            if self.hits.len() == pending {
+                self.cursor = hit.trial;
+                return ControlFlow::Break(());
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
     fn publish(
         self,
         cursor: &mut u64,
         hits: &mut Vec<PivotMatch>,
+        verified: &mut Vec<MaterializedCandidate>,
         report: &mut IntersectionReport,
     ) {
         *cursor = self.cursor;
@@ -203,6 +224,7 @@ impl Decided {
         report.exhausted_family = self.cursor == report.family_size;
         report.fixed_seed_count += self.fixed_seeds;
         hits.extend(self.hits);
+        verified.extend(self.verified);
         report.complete_match_count = hits.len() as u64;
     }
 }
@@ -220,6 +242,11 @@ impl Scan {
         let end = start.saturating_add(b.max_trials_per_batch).min(size);
         let mut cursor = start;
         let mut matches = Vec::new();
+        let mut verified = Vec::new();
+        let backend = match fused.device.backend() {
+            pc3::Backend::Cuda => Backend::Cuda,
+            pc3::Backend::DirectCompute => Backend::DirectCompute,
+        };
         let mut report = IntersectionReport {
             start_after_trial: start,
             inspected_through_trial: start,
@@ -253,13 +280,22 @@ impl Scan {
                 else {
                     break;
                 };
-                decided.publish(&mut cursor, &mut matches, &mut report);
+                decided.publish(&mut cursor, &mut matches, &mut verified, &mut report);
                 progress(&report);
                 continue;
             }
             let mut capacity = Capacity::Initial(MAX_HITS_PER_WINDOW);
             let (window, raw, info) = loop {
-                match selected.dispatch(&fused.device, &fused.plan, capacity.limit(), cancelled) {
+                let started = Instant::now();
+                let page =
+                    selected.dispatch(&fused.device, &fused.plan, capacity.limit(), cancelled);
+                self.measure(|search| {
+                    search.backend = backend;
+                    search.route = SearchRoute::Fused;
+                    search.dispatches += 1;
+                    search.device += started.elapsed();
+                });
+                match page {
                     Dispatched::Complete(window, hits, info) => {
                         capacity.validate_completion(&hits, &info)?;
                         break (window, hits, info);
@@ -276,7 +312,7 @@ impl Scan {
                             break 'collect;
                         };
                         *route = Route::DirectComputeLegacyFallback(legacy);
-                        decided.publish(&mut cursor, &mut matches, &mut report);
+                        decided.publish(&mut cursor, &mut matches, &mut verified, &mut report);
                         progress(&report);
                         continue 'collect;
                     }
@@ -286,40 +322,42 @@ impl Scan {
                 cursor: window.end,
                 fixed_seeds: 0,
                 hits: Vec::new(),
+                verified: Vec::new(),
             };
-            for hit in raw {
-                if cancelled() {
-                    break 'collect;
-                }
+            let started = Instant::now();
+            let check = |hit: PivotMatch| {
                 if pivot_seed(&self.pivot, hit.trial)? != Some(hit.seed) {
                     return Err(failed(format!(
                         "PC3 pivot replay mismatch at {}",
                         hit.trial
                     )));
                 }
-                let verified = self
-                    .source
-                    .materialize(b.query, hit.seed, hit.trial, None)?;
-                if !crate::jobs::accepts(b.query, &verified) {
+                let accepted = self.accept(b.query, hit)?;
+                if accepted.is_none() {
                     if let Some(relaxed) = &fused.relaxed_query {
-                        let relaxed_verified = self
-                            .source
-                            .materialize(relaxed, hit.seed, hit.trial, None)?;
-                        if !crate::jobs::accepts(relaxed, &relaxed_verified) {
+                        if self.accept(relaxed, hit)?.is_none() {
                             return Err(failed(format!(
                                 "PC3 acceptance mismatch at {} (compiled superset)",
                                 hit.trial
                             )));
                         }
-                        continue;
+                        return Ok(None);
                     }
                     return Err(failed(format!("PC3 acceptance mismatch at {}", hit.trial)));
                 }
-                decided.hits.push(hit);
-                if decided.hits.len() == pending {
-                    decided.cursor = hit.trial;
-                    break;
-                }
+                Ok(accepted)
+            };
+            let replayed =
+                verify::replay(&raw, pending, cancelled, &check, &mut |hit, candidate| {
+                    decided.decide(hit, candidate, pending)
+                })?;
+            self.measure(|search| {
+                search.trials += window.end - window.start;
+                search.returned += raw.len() as u64;
+                search.replay += started.elapsed();
+            });
+            if let verify::Replay::Cancelled { .. } = replayed {
+                break;
             }
             decided.fixed_seeds = if decided.cursor == window.end
                 && (fused.device.supports_full_projection()
@@ -339,11 +377,12 @@ impl Scan {
             if let Route::Fused(size) = &mut *route {
                 *size = size.next(window.end - window.start, info.total_hits);
             }
-            decided.publish(&mut cursor, &mut matches, &mut report);
+            decided.publish(&mut cursor, &mut matches, &mut verified, &mut report);
             progress(&report);
         }
         Ok(SearchBatch {
             matches,
+            verified,
             next_start_after_trial: Some(cursor),
             intersection_report: Some(report),
             streamed: false,
@@ -647,22 +686,31 @@ impl Scan {
             cursor: window.end,
             fixed_seeds: 0,
             hits: Vec::new(),
+            verified: Vec::new(),
         };
-        for hit in raw {
-            if cancelled() {
-                return Ok(None);
-            }
-            let candidate = self.source.materialize(query, hit.seed, hit.trial, None)?;
-            decided.fixed_seeds += 1;
-            if crate::jobs::accepts(query, &candidate) {
-                decided.hits.push(hit);
-                if decided.hits.len() == pending {
-                    decided.cursor = hit.trial;
-                    break;
-                }
-            }
-        }
-        Ok((!cancelled()).then_some((decided, vendor_id)))
+        let started = Instant::now();
+        let replayed = verify::replay(
+            &raw,
+            pending,
+            cancelled,
+            &|hit| self.accept(query, hit),
+            &mut |hit, candidate| {
+                decided.fixed_seeds += 1;
+                decided.decide(hit, candidate, pending)
+            },
+        )?;
+        self.measure(|search| {
+            search.backend = Backend::DirectCompute;
+            search.route = SearchRoute::Recovery;
+            search.dispatches += 1;
+            search.trials += window.end - window.start;
+            search.returned += raw.len() as u64;
+            search.replay += started.elapsed();
+        });
+        Ok(
+            (!matches!(replayed, verify::Replay::Cancelled { .. }) && !cancelled())
+                .then_some((decided, vendor_id)),
+        )
     }
 }
 

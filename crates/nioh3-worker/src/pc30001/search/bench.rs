@@ -228,7 +228,20 @@ pub(crate) fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
             return Err("The selected fused GPU lacks Calamity Path reveal support".into());
         }
         let pivot = compile(&pc.r, p, &q, pc.map(p), true)?;
-        let plan = plan::Plan::compile(&pc.r, p, &q, &pivot, pc.map(p))?;
+        let plan = plan::Plan::compile_for_device(
+            &pc.r,
+            p,
+            &q,
+            &pivot,
+            pc.map(p),
+            pc.masterpiece_map(p),
+            device
+                .as_ref()
+                .is_none_or(|gpu| gpu.supports_full_projection()),
+        )?;
+        let window = device
+            .as_ref()
+            .map_or(4096, |gpu| gpu.backend().window_trials());
         let compile_ms = elapsed_ms(compile_start);
         let plan_hash = plan.identity();
         let start = case["start"].as_u64().ok_or("missing start")?;
@@ -250,9 +263,9 @@ pub(crate) fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
             let mut first = None;
             let mut twenty = None;
             while cursor < stop {
-                let end = (cursor + 4096).min(stop);
+                let end = (cursor + window).min(stop);
                 let raw = if let Some(device) = &device {
-                    let mut capacity = 128;
+                    let mut capacity = window::MAX_HITS_PER_WINDOW;
                     loop {
                         native_calls += 1;
                         match device

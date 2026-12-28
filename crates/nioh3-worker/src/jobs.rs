@@ -534,6 +534,9 @@ impl JobStore {
     ) {
         let started = Instant::now();
         let outcome = self.search(&query, &params, started, collector.as_ref());
+        if let Some(telemetry) = collector.as_ref().and_then(|c| c.telemetry()) {
+            eprintln!("{}", telemetry.line(started.elapsed()));
+        }
         {
             let mut inner = self.inner.lock().expect("job store");
             if let Some(job) = inner.job.as_mut() {
@@ -670,10 +673,29 @@ impl JobStore {
             // job-level filters the solver prefilters cannot express.
             let mut payloads = Vec::new();
             let mut accepted = Vec::new();
+            // The collector never sees a registered map, so its composed
+            // candidates stand in for this job's only when there is none.
+            let mut verified =
+                if cached_grace.is_none() && batch.verified.len() == batch.matches.len() {
+                    batch.verified
+                } else {
+                    vec![]
+                }
+                .into_iter();
             for pivot in &batch.matches {
-                let materialized = self
-                    .source
-                    .materialize(query, pivot.seed, pivot.trial, cached_grace.as_ref())
+                let materialized = verified
+                    .next()
+                    .map_or_else(
+                        || {
+                            self.source.materialize(
+                                query,
+                                pivot.seed,
+                                pivot.trial,
+                                cached_grace.as_ref(),
+                            )
+                        },
+                        Ok,
+                    )
                     .map_err(|error| {
                         // Name the exact match that could not be composed so a
                         // bounded port limit is reproducible from the job error
@@ -1204,6 +1226,7 @@ mod tests {
 
     fn page(next: u64, matches: Vec<PivotMatch>, exhausted: bool) -> SearchBatch {
         SearchBatch {
+            verified: vec![],
             matches,
             next_start_after_trial: Some(next),
             intersection_report: Some(report(exhausted, 0, next, 1 << 32)),
@@ -1311,6 +1334,7 @@ mod tests {
             let next = request.start_after_trial + 16;
             if cancelled() {
                 return Ok(SearchBatch {
+                    verified: vec![],
                     matches: Vec::new(),
                     next_start_after_trial: Some(next),
                     intersection_report: Some(report(
@@ -1323,6 +1347,7 @@ mod tests {
                 });
             }
             Ok(SearchBatch {
+                verified: vec![],
                 matches: vec![PivotMatch {
                     seed: 42,
                     trial: next,
@@ -1729,6 +1754,7 @@ mod tests {
             (0..count)
                 .map(|index| {
                     Ok(SearchBatch {
+                        verified: vec![],
                         matches: Vec::new(),
                         next_start_after_trial: Some((index + 1) * step),
                         intersection_report: Some(report(

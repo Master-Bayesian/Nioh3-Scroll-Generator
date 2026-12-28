@@ -88,6 +88,7 @@ impl Plan {
         }
     }
 
+    #[cfg(test)]
     pub fn compile(
         r: &Resources,
         p: Profile,

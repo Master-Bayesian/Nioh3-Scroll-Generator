@@ -7,10 +7,10 @@
 //! the checkpoint, the private candidate records and the resume token).
 //!
 //! The bounded collector is supplied by the native-search component
-//! (`native_search.rs` / `search_backend.rs`); it returns verified matches only
-//! and never materializes a candidate or a full preview. This crate materializes
-//! the accepted matches alone, so a page that inspects 100M trials still builds
-//! at most `result_count` candidates.
+//! (`native_search.rs` / `search_backend.rs`) and returns verified matches only.
+//! The PC 3.x collector composes each device hit to verify it and returns the
+//! accepted ones in `SearchBatch::verified`; the job composes the matches of any
+//! other collector itself.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -45,6 +45,9 @@ pub struct IntersectionReport {
 #[derive(Debug, Clone, Default)]
 pub struct SearchBatch {
     pub matches: Vec<PivotMatch>,
+    /// The composed form of each match, in order, when the collector already
+    /// replayed them exactly. Empty when the job has to compose them.
+    pub verified: Vec<MaterializedCandidate>,
     pub next_start_after_trial: Option<u64>,
     pub intersection_report: Option<IntersectionReport>,
     /// Whether the page streamed matches into materialization as it scanned.
@@ -123,6 +126,11 @@ pub trait SearchCollector: Send + Sync {
     /// of once per (much larger) requested page; the scanned trials, their
     /// order and the checkpoint semantics are unchanged.
     fn native_unit_trials(&self) -> Option<u64> {
+        None
+    }
+
+    /// Backend, route and stage times of this job so far.
+    fn telemetry(&self) -> Option<crate::telemetry::SearchTelemetry> {
         None
     }
 }
