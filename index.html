@@ -1,0 +1,849 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>《仁王3》防御力减伤计算器（PC 3.1.1.0）</title>
+<style>
+  :root {
+    --bg: #0d1017;
+    --card: #151a24;
+    --card-2: #1d2433;
+    --border: #2a3347;
+    --text: #e8edf7;
+    --muted: #8f9db6;
+    --primary: #4f8cff;
+    --warn: #f59e0b;
+    --good: #22c55e;
+    --bad: #ef4444;
+    --radius: 12px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f3f5fa;
+      --card: #ffffff;
+      --card-2: #f1f4fa;
+      --border: #dce3f0;
+      --text: #162032;
+      --muted: #5c6a82;
+      --primary: #2563eb;
+      --warn: #d97706;
+      --good: #16a34a;
+      --bad: #dc2626;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.5;
+    padding: 18px 14px 48px;
+  }
+  .container {
+    max-width: 1180px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  header h1 { margin: 0; font-size: 20px; font-weight: 800; }
+  .badge {
+    font-size: 12px; color: var(--muted);
+    background: var(--card); border: 1px solid var(--border);
+    padding: 3px 10px; border-radius: 999px;
+  }
+
+  /* 3-column workbench */
+  .cols-3 {
+    display: grid;
+    grid-template-columns: 1.05fr 1.05fr 0.95fr;
+    gap: 14px;
+    align-items: stretch;
+  }
+  @media (max-width: 960px) {
+    .cols-3 { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+  }
+  .col-title {
+    font-size: 14.5px;
+    font-weight: 700;
+    margin: 0 0 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .col-title span.sub { font-size: 11.5px; font-weight: 400; color: var(--muted); }
+
+  .field { margin-bottom: 12px; }
+  .field:last-child { margin-bottom: 0; }
+  .field label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .field label strong { color: var(--text); font-family: var(--mono); }
+
+  input[type="text"], input[type="number"], select {
+    width: 100%;
+    background: var(--card-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 13px;
+  }
+  input[type="number"] { font-family: var(--mono); }
+  input[type="range"] { width: 100%; accent-color: var(--warn); cursor: pointer; }
+
+  .seg {
+    display: flex;
+    background: var(--card-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 3px;
+    gap: 3px;
+  }
+  .seg button {
+    flex: 1;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    padding: 6px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .seg button.active { background: var(--primary); color: #fff; }
+
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .chip {
+    background: var(--card-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .chip:hover, .chip.active { border-color: var(--primary); color: var(--primary); }
+
+  .stat-strip {
+    margin-top: auto;
+    background: var(--card-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .stat-strip b { font-family: var(--mono); font-size: 15px; color: var(--bad); }
+
+  /* Right column output */
+  .big-dmg {
+    background: var(--card-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    text-align: center;
+    margin-bottom: 12px;
+  }
+  .big-dmg .lbl { font-size: 12px; color: var(--muted); }
+  .big-dmg .val {
+    font-family: var(--mono);
+    font-size: 36px;
+    font-weight: 800;
+    color: var(--bad);
+    line-height: 1.15;
+    margin: 4px 0;
+  }
+  .big-dmg .note { font-size: 12px; color: var(--muted); }
+
+  .out-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 12.5px;
+  }
+  .out-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: var(--card-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 11px;
+  }
+  .out-row b { font-family: var(--mono); font-size: 14px; }
+  .c-warn { color: var(--warn); }
+  .c-good { color: var(--good); }
+  .c-bad { color: var(--bad); }
+  .c-primary { color: var(--primary); }
+
+  .verdict-box {
+    margin-top: auto;
+    padding: 9px 11px;
+    border-radius: 8px;
+    background: var(--card-2);
+    border-left: 3px solid var(--warn);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  /* Bottom charts & process */
+  .charts-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+  @media (max-width: 860px) {
+    .charts-2 { grid-template-columns: 1fr; }
+  }
+  svg { display: block; width: 100%; overflow: visible; }
+
+  .proc-grid {
+    display: grid;
+    grid-template-columns: 1.1fr 1fr;
+    gap: 14px;
+  }
+  @media (max-width: 860px) {
+    .proc-grid { grid-template-columns: 1fr; }
+  }
+  .trace-box {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    max-height: 185px;
+    overflow-y: auto;
+  }
+  .explain-box {
+    font-size: 12.5px;
+    color: var(--muted);
+    background: var(--card-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+  }
+  .explain-box strong { color: var(--text); }
+  footer {
+    text-align: center;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>《仁王3》防御力减伤计算器</h1>
+    <span class="badge">PC 3.1.1.0 静态逆向 · 内置 133 个 Boss/强敌模板 · 单文件离线版</span>
+  </header>
+
+  <!-- 3-Column Workbench -->
+  <div class="cols-3">
+    <!-- Left: Monster -->
+    <div class="card">
+      <div class="col-title">① 设定怪物 <span class="sub">决定攻击力 A</span></div>
+
+      <div class="field">
+        <label><span>选择 Boss / 强敌（可输入关键词筛选）</span></label>
+        <input type="text" id="boss-search" placeholder="搜索 Boss 名称，如：由井正雪、草薙、两面宿傩..." style="margin-bottom:6px" />
+        <select id="boss-select" size="1"></select>
+      </div>
+
+      <div class="field">
+        <label><span>场景模式</span></label>
+        <div class="seg" id="mode-seg">
+          <button type="button" data-mode="ng" class="active">周目 + 提高建议等级</button>
+          <button type="button" data-mode="abyss">修罗战场深处</button>
+        </div>
+      </div>
+
+      <div id="ng-panel">
+        <div class="field">
+          <label><span>周目难度</span></label>
+          <div class="seg" id="ng-seg">
+            <button type="button" data-lvl="190">一周目</button>
+            <button type="button" data-lvl="340">二周目</button>
+            <button type="button" data-lvl="560">三周目</button>
+            <button type="button" data-lvl="1000" class="active">四周目</button>
+          </div>
+        </div>
+        <div class="field">
+          <label><span>神社「提高建议等级」（仅四周目）</span><strong id="lbl-inc">+1600</strong></label>
+          <input type="range" id="ng-inc" min="0" max="1600" step="25" value="1600" />
+        </div>
+      </div>
+
+      <div id="abyss-panel" style="display:none">
+        <div class="field">
+          <label><span>修罗战场深处层数</span><strong id="lbl-floor">深处 80 层</strong></label>
+          <input type="range" id="abyss-floor" min="1" max="80" step="1" value="80" />
+        </div>
+      </div>
+
+      <div class="field">
+        <label><span>真实招式档位（按动作值 × 曲线自动算 B）</span><strong id="lbl-base">-</strong></label>
+        <div class="chips" id="base-chips"></div>
+      </div>
+
+      <div class="stat-strip">
+        <span>推算等级：<strong id="out-lvl" style="font-family:var(--mono)">2600</strong></span>
+        <span>敌人攻击力 A：<b id="out-atk">10900</b></span>
+      </div>
+    </div>
+
+    <!-- Middle: Player Defense & Reduction -->
+    <div class="card">
+      <div class="col-title">② 设定你的防御与减伤 <span class="sub">拖动看非线性变化</span></div>
+
+      <div class="field">
+        <label><span>面板防御力 D</span><strong id="lbl-def" class="c-warn">6000</strong></label>
+        <input type="number" id="def-num" value="6000" min="0" max="25000" step="50" style="margin-bottom:6px" />
+        <input type="range" id="def-slider" min="2000" max="16000" step="100" value="6000" />
+        <div class="chips">
+          <button class="chip" type="button" onclick="setDefRel(-2000)">A − 2000</button>
+          <button class="chip" type="button" onclick="setDefRel(0)">等于攻击力 A</button>
+          <button class="chip" type="button" onclick="setDefRel(1000)">A + 1000</button>
+          <button class="chip" type="button" onclick="setDefRel(2000)">A + 2000</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label><span>防具「对物理」减伤 %（5 部位混搭自动累加）</span><strong id="lbl-phys">15.0%</strong></label>
+        <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-bottom:6px" id="armor-slots">
+          <button class="chip" type="button" data-slot="0" data-cls="1" title="点击切换 轻/中/重">头:中<br><small>2.3%</small></button>
+          <button class="chip" type="button" data-slot="1" data-cls="1" title="点击切换 轻/中/重">胸:中<br><small>4.6%</small></button>
+          <button class="chip" type="button" data-slot="2" data-cls="1" title="点击切换 轻/中/重">手:中<br><small>2.3%</small></button>
+          <button class="chip" type="button" data-slot="3" data-cls="1" title="点击切换 轻/中/重">腰:中<br><small>3.5%</small></button>
+          <button class="chip" type="button" data-slot="4" data-cls="1" title="点击切换 轻/中/重">腿:中<br><small>2.3%</small></button>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center">
+          <input type="number" id="phys-pct" value="15.0" min="0" max="80" step="0.1" style="width:90px;flex-shrink:0" />
+          <div class="chips" style="margin-top:0">
+            <button class="chip" type="button" onclick="setAllArmor(0)">全轻 7.8%</button>
+            <button class="chip" type="button" onclick="setAllArmor(1)">全中 15.0%</button>
+            <button class="chip" type="button" onclick="setAllArmor(2)">全重 24.7%</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label><span>面板属性抗性（对火/水/雷/风，走 0xA988 曲线）</span><strong id="lbl-elem">0 → 0.0%</strong></label>
+        <div style="display:flex;gap:6px;align-items:center">
+          <input type="number" id="elem-pct" value="0" min="0" max="1000" step="5" style="width:90px;flex-shrink:0" />
+          <div class="chips" style="margin-top:0">
+            <button class="chip" type="button" onclick="setElem(0)">0</button>
+            <button class="chip" type="button" onclick="setElem(50)">50 (25%)</button>
+            <button class="chip" type="button" onclick="setElem(100)">100 (45%)</button>
+            <button class="chip" type="button" onclick="setElem(250)">250 (80%)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label><span>通用百分比减伤 %（如承受伤害降低）</span><strong id="lbl-extra">0%</strong></label>
+        <div style="display:flex;gap:6px;align-items:center">
+          <input type="number" id="extra-pct" value="0" min="0" max="90" step="1" style="width:90px;flex-shrink:0" />
+          <div class="chips" style="margin-top:0">
+            <button class="chip" type="button" onclick="setExtra(0)">0%</button>
+            <button class="chip" type="button" onclick="setExtra(10)">10%</button>
+            <button class="chip" type="button" onclick="setExtra(20)">20%</button>
+            <button class="chip" type="button" onclick="setExtra(30)">30%</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="verdict-box" id="mid-verdict">-</div>
+    </div>
+
+    <!-- Right: Final Damage Output -->
+    <div class="card">
+      <div class="col-title">③ 最终受到伤害 <span class="sub">实时结算</span></div>
+
+      <div class="big-dmg">
+        <div class="lbl">最终实际扣血</div>
+        <div class="val" id="out-final">-</div>
+        <div class="note" id="out-final-note">-</div>
+      </div>
+
+      <div class="out-list">
+        <div class="out-row">
+          <span>物理扣血 / 属性扣血</span>
+          <b id="out-split">-</b>
+        </div>
+        <div class="out-row">
+          <span>攻防折算后总伤害（扣减伤前）</span>
+          <b id="out-after-def">-</b>
+        </div>
+        <div class="out-row">
+          <span>仅防御力带来的减/增伤</span>
+          <b id="out-def-pct">-</b>
+        </div>
+        <div class="out-row">
+          <span>再 +1000 防御 = 等效减伤</span>
+          <b class="c-warn" id="out-plus1k">-</b>
+        </div>
+        <div class="out-row">
+          <span>轻招(500) / 重招(2000) 再+1000</span>
+          <b class="c-good" id="out-lh">-</b>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom: Charts -->
+  <div class="charts-2">
+    <div class="card">
+      <div class="col-title">非线性核心：当前防御再 +1000 = 多少 % 减伤？（倒 U 型峰）</div>
+      <svg id="svg-gain" viewBox="0 0 540 200" height="200"></svg>
+    </div>
+    <div class="card">
+      <div class="col-title">实际掉血曲线（S 型滑梯：中间最陡，两头平缓）</div>
+      <svg id="svg-hp" viewBox="0 0 540 200" height="200"></svg>
+    </div>
+  </div>
+
+  <!-- Bottom: Calculation Process & Plain Explanation -->
+  <div class="card">
+    <div class="col-title">④ 逐轮计算过程 & 机制说明</div>
+    <div class="proc-grid">
+      <div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px">
+          当前设置下的攻防分段折算明细（单精度浮点对齐 PC 3.1.1.0）：
+        </div>
+        <div class="trace-box" id="trace-box"></div>
+      </div>
+      <div class="explain-box">
+        <strong>为什么有两大反直觉？</strong><br />
+        1. <strong>防御低时堆防御反而不值钱</strong>：敌人超出你防御的那一大截攻击早就被公式按档打折（每超一档剩余 ×0.8）打废了，低防时加防御只能先削掉最外层“不疼的边角料”；只有逼近敌人攻击力 A 时，才进入 1:1 不打折的核心区，收益突然飙升。<br />
+        2. <strong>轻招比大招的防御减伤比例更高</strong>：因为攻防折算出的数值最后是<strong>直接从伤害 B 里做加减法</strong>，不是按固定百分比乘上去的——所以厚甲能把小招压成刮痧，但吃大招依然会痛。
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    单文件离线网页 · 基于 PC 3.1.1.0 静态代码逆向与参数表推算（对物理与其他减伤按独立乘区模拟，不含难行石及部分词条特殊乘区，欢迎实机测试验证）
+  </footer>
+</div>
+
+<script>
+  const BOSSES = {"由井正雪": [100, 1300], "草薙": [100, 1300], "一目连": [100, 1300], "两面宿傩": [100, 1300], "中根正盛": [100, 1300], "丸桥忠弥": [100, 1300], "乌鸦天狗": [100, 1300], "亡骸武者": [100, 1300], "亲鸾": [100, 1300], "人鱼": [100, 1300], "以津真天": [100, 1300], "伊东一刀斋": [100, 1300], "传林坊赖庆": [100, 1300], "傲岸鬼": [100, 1300], "内藤昌丰": [100, 1300], "冒疾鬼": [100, 1300], "冰柱女": [100, 1300], "冲田总司": [100, 1300], "前田光高": [100, 1300], "千眼方术士": [100, 1300], "叛军浪士": [100, 1300], "古笼火": [100, 1300], "土方岁三": [100, 1300], "外道兵": [100, 1300], "夜叉": [100, 1300], "夜行兵": [100, 1300], "大天狗": [100, 1300], "大蛤蟆": [100, 1300], "太原雪斋": [100, 1300], "女郎蜘蛛": [100, 1300], "妖蟹": [100, 1300], "妖鬼": [100, 1300], "姑获鸟": [100, 1300], "子泣爷爷": [100, 1300], "山县昌景（人形）": [100, 1300], "山县昌景（妖怪形态）": [100, 1300], "山姥": [100, 1300], "山彦": [100, 1300], "山狗": [100, 1300], "山田真龙轩": [100, 1300], "巴御前": [100, 1300], "幕府兵": [100, 1300], "异想的贝伦加莉亚": [100, 1300], "德川国松": [100, 1300], "德川庆喜": [100, 1300], "忍者妖鬼": [100, 1300], "怨嗟武人": [100, 1300], "怨灵鬼": [100, 1300], "惧鬼": [100, 1300], "执心鬼": [100, 1300], "撒沙婆婆": [100, 1300], "敷次郎": [100, 1300], "斋藤一": [100, 1300], "斩鬼武士": [100, 1300], "新选组·服部武雄": [100, 1300], "新选组队士": [100, 1300], "旗本武士": [100, 1300], "服部半藏（先代／父（鬼半藏））": [100, 1300], "本多忠胜": [100, 1300], "朱盆": [100, 1300], "杉谷善住坊": [100, 1300], "柳生十兵卫": [100, 1300], "梶原景时": [100, 1300], "棘饿鬼": [100, 1300], "武田信玄（人形）": [100, 1300], "武田信玄（妖怪形态）": [100, 1300], "武田士兵": [100, 1300], "比留呼（人形）": [100, 1300], "比留呼（古代妖怪形态）": [100, 1300], "比留呼（江户妖怪形态）": [100, 1300], "毛利玄达": [100, 1300], "永仓新八": [100, 1300], "河原十郎兵卫": [100, 1300], "河童": [100, 1300], "泽村保佑": [100, 1300], "涂佛": [100, 1300], "源赖朝": [100, 1300], "濡女": [100, 1300], "火车": [100, 1300], "灵窟修验者": [100, 1300], "炼造武士": [100, 1300], "炼金术师": [100, 1300], "烟烟罗": [100, 1300], "熊谷直义": [100, 1300], "牛头鬼": [100, 1300], "狂骨": [100, 1300], "独眼鬼": [100, 1300], "独脚踏鞴": [100, 1300], "狱卒鬼": [100, 1300], "猥裸": [100, 1300], "猿鬼": [100, 1300], "田鹤夫人": [100, 1300], "盗贼": [100, 1300], "石川五右卫门": [100, 1300], "碓井贞光": [100, 1300], "祸津武士": [100, 1300], "穴山信君": [100, 1300], "穴泽盛秀": [100, 1300], "绿影剑鬼": [100, 1300], "肉户景俊": [100, 1300], "肉瘤怪": [100, 1300], "茨木童子": [100, 1300], "荒木又右卫门": [100, 1300], "蛇骨婆": [100, 1300], "血刀修罗": [100, 1300], "血烟阿银": [100, 1300], "见越入道": [100, 1300], "赤河童": [100, 1300], "轮入道": [100, 1300], "近藤勇": [100, 1300], "那须与一": [100, 1300], "邪马台国兵": [100, 1300], "野槌": [100, 1300], "野武士": [100, 1300], "金井半兵卫（人形）": [100, 1300], "金井半兵卫（妖怪形态）": [100, 1300], "铁鼠": [100, 1300], "镰仓武士": [100, 1300], "镰鼬": [100, 1300], "阴摩罗鬼": [100, 1300], "阴阳师": [100, 1300], "雪入道": [100, 1300], "雷兽": [100, 1300], "风魔小太郎": [100, 1300], "飞缘魔": [100, 1300], "饿鬼": [100, 1300], "饿鬼大将": [100, 1300], "马场信春": [100, 1300], "马头鬼": [100, 1300], "高坂昌信": [100, 1300], "高岛秋帆": [100, 1300], "高杉晋作": [100, 1300], "高桥泥舟": [100, 1300]};
+  const CURVE = [[1, 65], [26, 273], [51, 473], [76, 670], [101, 862], [126, 1114], [151, 1386], [176, 1495], [201, 1570], [226, 1662], [251, 1737], [276, 1829], [301, 1903], [326, 1953], [351, 2003], [376, 2078], [401, 2166], [426, 2253], [451, 2341], [476, 2420], [501, 2495], [526, 2595], [551, 2682], [576, 2770], [601, 2885], [626, 3035], [651, 3185], [676, 3335], [701, 3467], [726, 3580], [751, 3692], [776, 3805], [801, 3917], [826, 4030], [851, 4142], [876, 4255], [901, 4367], [926, 4480], [951, 4592], [976, 4705], [999, 4808], [1000, 5108], [1001, 5110], [1026, 5160], [1051, 5210], [1076, 5260], [1101, 5310], [1105, 5318], [1126, 5360], [1151, 5410], [1176, 5460], [1201, 5510], [1226, 5560], [1251, 5610], [1276, 5660], [1301, 5710], [1326, 5760], [1351, 5810], [1376, 5860], [1401, 5910], [1426, 5960], [1451, 6010], [1476, 6060], [1501, 6110], [1526, 6160], [1551, 6210], [1576, 6260], [1601, 6310], [1626, 6360], [1651, 6410], [1676, 6460], [1701, 6510], [1726, 6560], [1751, 6610], [1776, 6660], [1801, 6710], [1826, 6760], [1851, 6810], [1876, 6860], [1901, 6910], [1926, 6960], [1951, 7010], [1976, 7060], [2001, 7110], [2026, 7160], [2051, 7210], [2076, 7260], [2101, 7310], [2126, 7360], [2151, 7410], [2176, 7460], [2201, 7510], [2226, 7560], [2251, 7610], [2276, 7660], [2301, 7710], [2326, 7760], [2351, 7810], [2376, 7860], [2401, 7910], [2426, 7960], [2451, 8010], [2476, 8060], [2501, 8110], [2526, 8160], [2551, 8210], [2576, 8260], [2600, 8308], [2601, 8310], [2626, 8360], [2651, 8410], [2676, 8460], [2701, 8510], [2726, 8560], [2751, 8610], [2776, 8660], [3533, 10174]];
+  const f = v => Math.fround(v);
+  // Exact Curve_0x7982 from archive_03[228] (PC 3.1.1.0)
+  const CURVE_7982 = [
+    [0,0.9],[100,1.0],[200,1.225],[300,1.425],[500,1.825],[700,2.2],[900,2.55],
+    [1100,2.85],[1300,3.1],[1500,3.3],[1700,3.5],[1900,3.7],[2100,3.9],[2300,4.1],
+    [3000,4.8],[4100,5.9],[7800,9.6],[11000,11.0],[909300,911.1]
+  ];
+  function curve7982(atk) {
+    if (atk <= 0) return 0.9;
+    for (let i = 0; i < CURVE_7982.length - 1; i++) {
+      const [x0, y0] = CURVE_7982[i], [x1, y1] = CURVE_7982[i + 1];
+      if (atk <= x1) return f(y0 + (y1 - y0) * ((atk - x0) / (x1 - x0)));
+    }
+    return 911.1;
+  }
+  // Exact Curve_0xA988 from archive_03[228] (PC 3.1.1.0 elemental resist -> reduction %)
+  const CURVE_A988 = [[0,0],[50,25],[100,45],[250,80],[350,95],[1000,100]];
+  function elemResistToPct(x) {
+    x = Math.trunc(x);
+    if (x <= 0) return 0;
+    if (x >= 1000) return 100;
+    for (let i = 0; i < CURVE_A988.length - 1; i++) {
+      const [x0, y0] = CURVE_A988[i], [x1, y1] = CURVE_A988[i + 1];
+      if (x <= x1) return f(y0 + (y1 - y0) * ((x - x0) / (x1 - x0)));
+    }
+    return 100;
+  }
+  function mvToBase(mv, atk) {
+    if (mv <= 0) return 0;
+    return f(f(f(mv * f(0.01)) * 500) * curve7982(atk));
+  }
+  // Real Boss MV presets extracted from PC 3.1.1.0 archive_01
+  const BOSS_MOVES = {"由井正雪": [{"name": "轻招", "pmv": 29, "emv": 0}, {"name": "附魔中招", "pmv": 40, "emv": 40}, {"name": "重招/投技", "pmv": 100, "emv": 0}, {"name": "红光纯属", "pmv": 0, "emv": 90}], "草薙": [{"name": "轻连斩", "pmv": 35, "emv": 0}, {"name": "中招+火/水", "pmv": 45, "emv": 15}, {"name": "重斩", "pmv": 90, "emv": 0}, {"name": "红光大招", "pmv": 120, "emv": 0}, {"name": "纯属AOE", "pmv": 0, "emv": 60}], "一目连": [{"name": "轻招", "pmv": 30, "emv": 0}, {"name": "中招", "pmv": 43, "emv": 0}, {"name": "重招", "pmv": 55, "emv": 0}, {"name": "高伤大招", "pmv": 68, "emv": 0}, {"name": "附雷招", "pmv": 30, "emv": 100}], "两面宿傩": [{"name": "火/水轻连", "pmv": 14, "emv": 6}, {"name": "火面中招", "pmv": 26, "emv": 12}, {"name": "火面重斩", "pmv": 41, "emv": 16}, {"name": "红光大招", "pmv": 54, "emv": 18}], "乌鸦天狗": [{"name": "轻招", "pmv": 44, "emv": 0}, {"name": "中招", "pmv": 50, "emv": 0}, {"name": "重招", "pmv": 72, "emv": 0}, {"name": "高伤大招", "pmv": 80, "emv": 0}, {"name": "水属性招", "pmv": 0, "emv": 25}], "亡骸武者": [{"name": "轻招", "pmv": 21, "emv": 0}, {"name": "中招", "pmv": 30, "emv": 0}, {"name": "重招", "pmv": 39, "emv": 0}, {"name": "高伤大招", "pmv": 60, "emv": 0}], "人鱼": [{"name": "轻招", "pmv": 10, "emv": 0}, {"name": "中招", "pmv": 45, "emv": 0}, {"name": "重招", "pmv": 60, "emv": 0}, {"name": "水属性招", "pmv": 0, "emv": 35}], "以津真天": [{"name": "轻招", "pmv": 22, "emv": 0}, {"name": "中招", "pmv": 30, "emv": 0}, {"name": "重招", "pmv": 44, "emv": 0}, {"name": "高伤大招", "pmv": 80, "emv": 0}, {"name": "风属性招", "pmv": 0, "emv": 50}], "傲岸鬼": [{"name": "轻招", "pmv": 25, "emv": 0}, {"name": "中招", "pmv": 34, "emv": 0}, {"name": "重招", "pmv": 58, "emv": 0}, {"name": "高伤大招", "pmv": 120, "emv": 0}, {"name": "水属性招", "pmv": 0, "emv": 60}], "冒疾鬼": [{"name": "轻招", "pmv": 7, "emv": 0}, {"name": "中招", "pmv": 35, "emv": 0}, {"name": "重招", "pmv": 60, "emv": 0}, {"name": "高伤大招", "pmv": 107, "emv": 0}, {"name": "火属性招", "pmv": 0, "emv": 70}], "冰柱女": [{"name": "轻招", "pmv": 9, "emv": 0}, {"name": "中招", "pmv": 21, "emv": 0}, {"name": "重招", "pmv": 34, "emv": 0}, {"name": "高伤大招", "pmv": 40, "emv": 0}, {"name": "附水招", "pmv": 10, "emv": 60}], "冲田总司": [{"name": "轻招", "pmv": 13, "emv": 0}, {"name": "中招", "pmv": 25, "emv": 0}, {"name": "重招", "pmv": 40, "emv": 0}, {"name": "高伤大招", "pmv": 60, "emv": 0}], "叛军浪士": [{"name": "轻招", "pmv": 25, "emv": 0}, {"name": "中招", "pmv": 34, "emv": 0}, {"name": "重招", "pmv": 45, "emv": 0}, {"name": "高伤大招", "pmv": 56, "emv": 0}], "古笼火": [{"name": "轻招", "pmv": 23, "emv": 0}, {"name": "中招", "pmv": 25, "emv": 0}, {"name": "重招", "pmv": 65, "emv": 0}, {"name": "风属性招", "pmv": 0, "emv": 28}], "外道兵": [{"name": "轻招", "pmv": 9, "emv": 0}, {"name": "中招", "pmv": 25, "emv": 0}, {"name": "重招", "pmv": 28, "emv": 0}, {"name": "高伤大招", "pmv": 29, "emv": 0}, {"name": "附火招", "pmv": 12, "emv": 33}], "夜叉": [{"name": "轻招", "pmv": 25, "emv": 0}, {"name": "中招", "pmv": 30, "emv": 0}, {"name": "重招", "pmv": 35, "emv": 0}, {"name": "高伤大招", "pmv": 42, "emv": 0}, {"name": "水属性招", "pmv": 0, "emv": 45}], "夜行兵": [{"name": "轻招", "pmv": 35, "emv": 0}, {"name": "中招", "pmv": 45, "emv": 0}, {"name": "重招", "pmv": 58, "emv": 0}, {"name": "高伤大招", "pmv": 70, "emv": 0}], "大天狗": [{"name": "轻招", "pmv": 30, "emv": 0}, {"name": "中招", "pmv": 40, "emv": 0}, {"name": "重招", "pmv": 80, "emv": 0}, {"name": "高伤大招", "pmv": 100, "emv": 0}, {"name": "雷属性招", "pmv": 0, "emv": 90}], "大蛤蟆": [{"name": "轻招", "pmv": 25, "emv": 0}, {"name": "中招", "pmv": 50, "emv": 0}, {"name": "重招", "pmv": 65, "emv": 0}, {"name": "高伤大招", "pmv": 130, "emv": 0}, {"name": "附雷招", "pmv": 24, "emv": 80}], "女郎蜘蛛": [{"name": "轻招", "pmv": 18, "emv": 0}, {"name": "中招", "pmv": 45, "emv": 0}, {"name": "重招", "pmv": 68, "emv": 0}, {"name": "高伤大招", "pmv": 100, "emv": 0}], "妖蟹": [{"name": "轻招", "pmv": 26, "emv": 0}, {"name": "中招", "pmv": 30, "emv": 0}, {"name": "重招", "pmv": 36, "emv": 0}, {"name": "高伤大招", "pmv": 43, "emv": 0}, {"name": "附水招", "pmv": 17, "emv": 12}], "妖鬼": [{"name": "轻招", "pmv": 24, "emv": 0}, {"name": "中招", "pmv": 34, "emv": 0}, {"name": "重招", "pmv": 54, "emv": 0}, {"name": "高伤大招", "pmv": 70, "emv": 0}], "姑获鸟": [{"name": "轻招", "pmv": 20, "emv": 0}, {"name": "中招", "pmv": 26, "emv": 0}, {"name": "重招", "pmv": 38, "emv": 0}, {"name": "高伤大招", "pmv": 100, "emv": 0}], "子泣爷爷": [{"name": "轻招", "pmv": 27, "emv": 0}, {"name": "中招", "pmv": 38, "emv": 0}, {"name": "重招", "pmv": 47, "emv": 0}, {"name": "高伤大招", "pmv": 58, "emv": 0}], "山县昌景（人形）": [{"name": "轻招", "pmv": 34, "emv": 0}, {"name": "中招", "pmv": 45, "emv": 0}, {"name": "重招", "pmv": 70, "emv": 0}, {"name": "高伤大招", "pmv": 110, "emv": 0}], "山县昌景（妖怪形态）": [{"name": "轻招", "pmv": 32, "emv": 0}, {"name": "中招", "pmv": 46, "emv": 0}, {"name": "重招", "pmv": 55, "emv": 0}, {"name": "高伤大招", "pmv": 101, "emv": 0}, {"name": "附火招", "pmv": 9, "emv": 18}], "山姥": [{"name": "轻招", "pmv": 15, "emv": 0}, {"name": "中招", "pmv": 31, "emv": 0}, {"name": "重招", "pmv": 41, "emv": 0}, {"name": "高伤大招", "pmv": 60, "emv": 0}], "山彦": [{"name": "轻招", "pmv": 7, "emv": 0}, {"name": "中招", "pmv": 27, "emv": 0}, {"name": "重招", "pmv": 41, "emv": 0}, {"name": "高伤大招", "pmv": 45, "emv": 0}], "山狗": [{"name": "轻招", "pmv": 17, "emv": 0}, {"name": "中招", "pmv": 29, "emv": 0}, {"name": "重招", "pmv": 42, "emv": 0}, {"name": "高伤大招", "pmv": 53, "emv": 0}], "幕府兵": [{"name": "轻招", "pmv": 25, "emv": 0}, {"name": "中招", "pmv": 34, "emv": 0}, {"name": "重招", "pmv": 45, "emv": 0}, {"name": "高伤大招", "pmv": 56, "emv": 0}], "异想的贝伦加莉亚": [{"name": "轻招", "pmv": 25, "emv": 0}, {"name": "风属性招", "pmv": 0, "emv": 38}], "德川国松": [{"name": "轻招", "pmv": 5000, "emv": 0}, {"name": "雷属性招", "pmv": 0, "emv": 97}], "德川庆喜": [{"name": "轻招", "pmv": 32, "emv": 0}, {"name": "中招", "pmv": 40, "emv": 0}, {"name": "重招", "pmv": 53, "emv": 0}, {"name": "高伤大招", "pmv": 83, "emv": 0}, {"name": "水属性招", "pmv": 0, "emv": 70}], "忍者妖鬼": [{"name": "轻招", "pmv": 20, "emv": 0}, {"name": "中招", "pmv": 34, "emv": 0}, {"name": "重招", "pmv": 37, "emv": 0}, {"name": "高伤大招", "pmv": 40, "emv": 0}], "怨灵鬼": [{"name": "轻招", "pmv": 42, "emv": 0}, {"name": "中招", "pmv": 60, "emv": 0}, {"name": "重招", "pmv": 68, "emv": 0}, {"name": "高伤大招", "pmv": 93, "emv": 0}], "惧鬼": [{"name": "轻招", "pmv": 17, "emv": 0}, {"name": "中招", "pmv": 43, "emv": 0}, {"name": "重招", "pmv": 60, "emv": 0}, {"name": "高伤大招", "pmv": 105, "emv": 0}, {"name": "附水招", "pmv": 50, "emv": 25}], "执心鬼": [{"name": "轻招", "pmv": 16, "emv": 0}, {"name": "中招", "pmv": 55, "emv": 0}, {"name": "重招", "pmv": 85, "emv": 0}, {"name": "高伤大招", "pmv": 115, "emv": 0}, {"name": "火属性招", "pmv": 0, "emv": 50}], "撒沙婆婆": [{"name": "轻招", "pmv": 28, "emv": 0}, {"name": "中招", "pmv": 34, "emv": 0}, {"name": "重招", "pmv": 60, "emv": 0}, {"name": "高伤大招", "pmv": 85, "emv": 0}], "敷次郎": [{"name": "轻招", "pmv": 24, "emv": 0}, {"name": "中招", "pmv": 30, "emv": 0}, {"name": "重招", "pmv": 42, "emv": 0}, {"name": "高伤大招", "pmv": 54, "emv": 0}, {"name": "附火招", "pmv": 42, "emv": 36}], "新选组队士": [{"name": "轻招", "pmv": 25, "emv": 0}, {"name": "中招", "pmv": 34, "emv": 0}, {"name": "重招", "pmv": 45, "emv": 0}, {"name": "高伤大招", "pmv": 56, "emv": 0}], "旗本武士": [{"name": "轻招", "pmv": 25, "emv": 0}, {"name": "中招", "pmv": 34, "emv": 0}, {"name": "重招", "pmv": 45, "emv": 0}, {"name": "高伤大招", "pmv": 56, "emv": 0}], "本多忠胜": [{"name": "轻招", "pmv": 18, "emv": 0}, {"name": "中招", "pmv": 25, "emv": 0}, {"name": "重招", "pmv": 40, "emv": 0}, {"name": "高伤大招", "pmv": 65, "emv": 0}, {"name": "雷属性招", "pmv": 0, "emv": 50}], "朱盆": [{"name": "轻招", "pmv": 16, "emv": 0}, {"name": "中招", "pmv": 24, "emv": 0}, {"name": "重招", "pmv": 40, "emv": 0}, {"name": "高伤大招", "pmv": 50, "emv": 0}], "柳生十兵卫": [{"name": "轻招", "pmv": 20, "emv": 0}, {"name": "中招", "pmv": 30, "emv": 0}, {"name": "重招", "pmv": 50, "emv": 0}, {"name": "高伤大招", "pmv": 95, "emv": 0}, {"name": "附风招", "pmv": 50, "emv": 30}], "梶原景时": [{"name": "轻招", "pmv": 11, "emv": 0}, {"name": "中招", "pmv": 21, "emv": 0}, {"name": "重招", "pmv": 34, "emv": 0}, {"name": "高伤大招", "pmv": 70, "emv": 0}], "棘饿鬼": [{"name": "轻招", "pmv": 16, "emv": 0}, {"name": "中招", "pmv": 21, "emv": 0}, {"name": "重招", "pmv": 43, "emv": 0}, {"name": "高伤大招", "pmv": 200, "emv": 0}], "武田信玄（人形）": [{"name": "轻招", "pmv": 28, "emv": 0}, {"name": "中招", "pmv": 37, "emv": 0}, {"name": "重招", "pmv": 50, "emv": 0}, {"name": "高伤大招", "pmv": 55, "emv": 0}, {"name": "风属性招", "pmv": 0, "emv": 42}], "武田信玄（妖怪形态）": [{"name": "轻招", "pmv": 17, "emv": 0}, {"name": "中招", "pmv": 40, "emv": 0}, {"name": "重招", "pmv": 50, "emv": 0}, {"name": "高伤大招", "pmv": 80, "emv": 0}, {"name": "火属性招", "pmv": 0, "emv": 70}], "武田士兵": [{"name": "轻招", "pmv": 25, "emv": 0}, {"name": "中招", "pmv": 34, "emv": 0}, {"name": "重招", "pmv": 45, "emv": 0}, {"name": "高伤大招", "pmv": 56, "emv": 0}], "比留呼（人形）": [{"name": "轻招", "pmv": 80, "emv": 0}, {"name": "火属性招", "pmv": 0, "emv": 75}], "比留呼（古代妖怪形态）": [{"name": "轻招", "pmv": 30, "emv": 0}, {"name": "中招", "pmv": 55, "emv": 0}, {"name": "重招", "pmv": 70, "emv": 0}, {"name": "高伤大招", "pmv": 100, "emv": 0}, {"name": "火属性招", "pmv": 0, "emv": 1000}], "比留呼（江户妖怪形态）": [{"name": "轻招", "pmv": 19, "emv": 0}, {"name": "中招", "pmv": 33, "emv": 0}, {"name": "重招", "pmv": 47, "emv": 0}, {"name": "高伤大招", "pmv": 75, "emv": 0}, {"name": "雷属性招", "pmv": 0, "emv": 90}], "河童": [{"name": "轻招", "pmv": 1, "emv": 0}, {"name": "中招", "pmv": 24, "emv": 0}, {"name": "重招", "pmv": 26, "emv": 0}], "涂佛": [{"name": "轻招", "pmv": 25, "emv": 0}, {"name": "中招", "pmv": 50, "emv": 0}, {"name": "重招", "pmv": 75, "emv": 0}, {"name": "高伤大招", "pmv": 100, "emv": 0}, {"name": "火属性招", "pmv": 0, "emv": 60}], "源赖朝": [{"name": "轻招", "pmv": 28, "emv": 0}, {"name": "中招", "pmv": 40, "emv": 0}, {"name": "重招", "pmv": 49, "emv": 0}, {"name": "高伤大招", "pmv": 55, "emv": 0}, {"name": "风属性招", "pmv": 0, "emv": 90}], "濡女": [{"name": "轻招", "pmv": 13, "emv": 0}, {"name": "中招", "pmv": 28, "emv": 0}, {"name": "重招", "pmv": 67, "emv": 0}, {"name": "高伤大招", "pmv": 75, "emv": 0}], "火车": [{"name": "轻招", "pmv": 7, "emv": 0}, {"name": "中招", "pmv": 21, "emv": 0}, {"name": "重招", "pmv": 32, "emv": 0}, {"name": "高伤大招", "pmv": 37, "emv": 0}, {"name": "火属性招", "pmv": 0, "emv": 50}], "炼造武士": [{"name": "轻招", "pmv": 13, "emv": 0}, {"name": "中招", "pmv": 26, "emv": 0}, {"name": "重招", "pmv": 41, "emv": 0}, {"name": "高伤大招", "pmv": 75, "emv": 0}], "炼金术师": [{"name": "轻招", "pmv": 20, "emv": 0}, {"name": "中招", "pmv": 25, "emv": 0}, {"name": "重招", "pmv": 27, "emv": 0}, {"name": "高伤大招", "pmv": 30, "emv": 0}, {"name": "附风招", "pmv": 100, "emv": 60}], "烟烟罗": [{"name": "轻招", "pmv": 15, "emv": 0}, {"name": "中招", "pmv": 36, "emv": 0}, {"name": "重招", "pmv": 42, "emv": 0}, {"name": "高伤大招", "pmv": 57, "emv": 0}, {"name": "附火招", "pmv": 55, "emv": 25}], "牛头鬼": [{"name": "轻招", "pmv": 20, "emv": 0}, {"name": "中招", "pmv": 39, "emv": 0}, {"name": "重招", "pmv": 59, "emv": 0}, {"name": "高伤大招", "pmv": 76, "emv": 0}, {"name": "附火招", "pmv": 35, "emv": 4}], "狂骨": [{"name": "轻招", "pmv": 10, "emv": 0}, {"name": "中招", "pmv": 37, "emv": 0}, {"name": "重招", "pmv": 50, "emv": 0}, {"name": "高伤大招", "pmv": 70, "emv": 0}], "独眼鬼": [{"name": "轻招", "pmv": 32, "emv": 0}, {"name": "中招", "pmv": 62, "emv": 0}, {"name": "重招", "pmv": 82, "emv": 0}, {"name": "高伤大招", "pmv": 108, "emv": 0}], "独脚踏鞴": [{"name": "轻招", "pmv": 30, "emv": 0}, {"name": "中招", "pmv": 55, "emv": 0}, {"name": "重招", "pmv": 68, "emv": 0}, {"name": "高伤大招", "pmv": 86, "emv": 0}, {"name": "雷属性招", "pmv": 0, "emv": 30}], "狱卒鬼": [{"name": "轻招", "pmv": 20, "emv": 0}, {"name": "中招", "pmv": 28, "emv": 0}, {"name": "重招", "pmv": 40, "emv": 0}, {"name": "高伤大招", "pmv": 60, "emv": 0}, {"name": "水属性招", "pmv": 0, "emv": 50}], "猥裸": [{"name": "轻招", "pmv": 18, "emv": 0}, {"name": "中招", "pmv": 36, "emv": 0}, {"name": "重招", "pmv": 55, "emv": 0}, {"name": "高伤大招", "pmv": 82, "emv": 0}], "猿鬼": [{"name": "轻招", "pmv": 28, "emv": 0}, {"name": "中招", "pmv": 37, "emv": 0}, {"name": "重招", "pmv": 52, "emv": 0}, {"name": "高伤大招", "pmv": 88, "emv": 0}], "盗贼": [{"name": "轻招", "pmv": 25, "emv": 0}, {"name": "中招", "pmv": 34, "emv": 0}, {"name": "重招", "pmv": 45, "emv": 0}, {"name": "高伤大招", "pmv": 56, "emv": 0}], "祸津武士": [{"name": "轻招", "pmv": 8, "emv": 0}, {"name": "中招", "pmv": 16, "emv": 0}, {"name": "重招", "pmv": 24, "emv": 0}, {"name": "高伤大招", "pmv": 29, "emv": 0}], "肉瘤怪": [{"name": "轻招", "pmv": 9, "emv": 0}, {"name": "中招", "pmv": 18, "emv": 0}, {"name": "重招", "pmv": 28, "emv": 0}, {"name": "高伤大招", "pmv": 45, "emv": 0}], "茨木童子": [{"name": "轻招", "pmv": 20, "emv": 0}, {"name": "中招", "pmv": 31, "emv": 0}, {"name": "重招", "pmv": 50, "emv": 0}, {"name": "高伤大招", "pmv": 74, "emv": 0}, {"name": "雷属性招", "pmv": 0, "emv": 106}], "蛇骨婆": [{"name": "轻招", "pmv": 21, "emv": 0}, {"name": "中招", "pmv": 30, "emv": 0}, {"name": "重招", "pmv": 60, "emv": 0}, {"name": "高伤大招", "pmv": 90, "emv": 0}, {"name": "火属性招", "pmv": 0, "emv": 50}], "血刀修罗": [{"name": "轻招", "pmv": 10, "emv": 0}, {"name": "中招", "pmv": 20, "emv": 0}, {"name": "重招", "pmv": 60, "emv": 0}, {"name": "高伤大招", "pmv": 72, "emv": 0}, {"name": "风属性招", "pmv": 0, "emv": 60}], "见越入道": [{"name": "轻招", "pmv": 30, "emv": 0}, {"name": "中招", "pmv": 60, "emv": 0}, {"name": "重招", "pmv": 74, "emv": 0}, {"name": "高伤大招", "pmv": 100, "emv": 0}, {"name": "雷属性招", "pmv": 0, "emv": 80}], "赤河童": [{"name": "轻招", "pmv": 17, "emv": 0}, {"name": "中招", "pmv": 23, "emv": 0}, {"name": "重招", "pmv": 24, "emv": 0}, {"name": "高伤大招", "pmv": 32, "emv": 0}], "轮入道": [{"name": "火属性招", "pmv": 0, "emv": 48}], "那须与一": [{"name": "附火招", "pmv": 50, "emv": 5}], "邪马台国兵": [{"name": "轻招", "pmv": 25, "emv": 0}, {"name": "中招", "pmv": 34, "emv": 0}, {"name": "重招", "pmv": 45, "emv": 0}, {"name": "高伤大招", "pmv": 56, "emv": 0}], "野槌": [{"name": "轻招", "pmv": 24, "emv": 0}, {"name": "中招", "pmv": 45, "emv": 0}, {"name": "重招", "pmv": 65, "emv": 0}, {"name": "高伤大招", "pmv": 80, "emv": 0}], "野武士": [{"name": "轻招", "pmv": 25, "emv": 0}, {"name": "中招", "pmv": 34, "emv": 0}, {"name": "重招", "pmv": 45, "emv": 0}, {"name": "高伤大招", "pmv": 56, "emv": 0}], "金井半兵卫（妖怪形态）": [{"name": "轻招", "pmv": 12, "emv": 0}, {"name": "中招", "pmv": 40, "emv": 0}, {"name": "重招", "pmv": 65, "emv": 0}, {"name": "雷属性招", "pmv": 0, "emv": 65}], "铁鼠": [{"name": "轻招", "pmv": 14, "emv": 0}, {"name": "中招", "pmv": 20, "emv": 0}, {"name": "重招", "pmv": 42, "emv": 0}, {"name": "高伤大招", "pmv": 100, "emv": 0}], "镰仓武士": [{"name": "轻招", "pmv": 25, "emv": 0}, {"name": "中招", "pmv": 34, "emv": 0}, {"name": "重招", "pmv": 45, "emv": 0}, {"name": "高伤大招", "pmv": 56, "emv": 0}], "镰鼬": [{"name": "轻招", "pmv": 36, "emv": 0}, {"name": "中招", "pmv": 44, "emv": 0}, {"name": "重招", "pmv": 55, "emv": 0}, {"name": "高伤大招", "pmv": 70, "emv": 0}], "阴摩罗鬼": [{"name": "轻招", "pmv": 34, "emv": 0}, {"name": "中招", "pmv": 60, "emv": 0}, {"name": "重招", "pmv": 95, "emv": 0}, {"name": "高伤大招", "pmv": 130, "emv": 0}, {"name": "风属性招", "pmv": 0, "emv": 42}], "阴阳师": [{"name": "轻招", "pmv": 18, "emv": 0}, {"name": "中招", "pmv": 24, "emv": 0}, {"name": "重招", "pmv": 27, "emv": 0}], "雪入道": [{"name": "轻招", "pmv": 45, "emv": 0}, {"name": "附水招", "pmv": 70, "emv": 22}], "雷兽": [{"name": "轻招", "pmv": 17, "emv": 0}, {"name": "中招", "pmv": 29, "emv": 0}, {"name": "重招", "pmv": 37, "emv": 0}, {"name": "高伤大招", "pmv": 53, "emv": 0}, {"name": "雷属性招", "pmv": 0, "emv": 90}], "飞缘魔": [{"name": "轻招", "pmv": 23, "emv": 0}, {"name": "中招", "pmv": 31, "emv": 0}, {"name": "重招", "pmv": 38, "emv": 0}, {"name": "高伤大招", "pmv": 60, "emv": 0}], "饿鬼": [{"name": "轻招", "pmv": 16, "emv": 0}, {"name": "中招", "pmv": 20, "emv": 0}, {"name": "重招", "pmv": 45, "emv": 0}, {"name": "高伤大招", "pmv": 200, "emv": 0}], "饿鬼大将": [{"name": "轻招", "pmv": 15, "emv": 0}, {"name": "中招", "pmv": 40, "emv": 0}, {"name": "重招", "pmv": 83, "emv": 0}, {"name": "高伤大招", "pmv": 102, "emv": 0}, {"name": "水属性招", "pmv": 0, "emv": 50}], "马场信春": [{"name": "轻招", "pmv": 25, "emv": 0}, {"name": "中招", "pmv": 45, "emv": 0}, {"name": "重招", "pmv": 60, "emv": 0}, {"name": "高伤大招", "pmv": 105, "emv": 0}, {"name": "水属性招", "pmv": 0, "emv": 65}], "马头鬼": [{"name": "轻招", "pmv": 20, "emv": 0}, {"name": "中招", "pmv": 50, "emv": 0}, {"name": "重招", "pmv": 59, "emv": 0}, {"name": "高伤大招", "pmv": 84, "emv": 0}], "高杉晋作": [{"name": "轻招", "pmv": 17, "emv": 0}, {"name": "中招", "pmv": 32, "emv": 0}, {"name": "重招", "pmv": 55, "emv": 0}, {"name": "高伤大招", "pmv": 100, "emv": 0}]};
+  const DEFAULT_MOVES = [
+    { name: '轻招', pmv: 30, emv: 0 },
+    { name: '中招', pmv: 50, emv: 0 },
+    { name: '重招', pmv: 90, emv: 0 },
+    { name: '大招', pmv: 120, emv: 0 }
+  ];
+
+  function curveVal(lvl) {
+    if (lvl <= CURVE[0][0]) return CURVE[0][1];
+    if (lvl >= CURVE[CURVE.length - 1][0]) return CURVE[CURVE.length - 1][1];
+    for (let i = 0; i < CURVE.length - 1; i++) {
+      const [l0, v0] = CURVE[i], [l1, v1] = CURVE[i + 1];
+      if (lvl === l0) return v0;
+      if (lvl === l1) return v1;
+      if (lvl > l0 && lvl < l1) {
+        return Math.round(v0 + (v1 - v0) * ((lvl - l0) / (l1 - l0)));
+      }
+    }
+    return CURVE[CURVE.length - 1][1];
+  }
+
+  function calcBossAtk(name, lvl) {
+    const [ab, ag] = BOSSES[name] || [100, 1300];
+    const c = curveVal(lvl);
+    return Math.max(0, ab + Math.trunc(f(f(f(c) * f(0.001)) * f(ag))));
+  }
+
+  function calcDefStep(base, atk, def) {
+    base = f(base); atk = f(atk); def = f(def);
+    const ahead = atk > def;
+    const repeat = f(base * f(5 * f(0.01)));
+    let width = ahead ? f(base * f(0.1)) : repeat;
+    const rate = f((ahead ? 8 : 7) * f(0.1));
+    let rem = Math.abs(f(atk - def)), corr = 0;
+    const trace = [];
+    let round = 1;
+    while (rem >= 1 && round <= 100) {
+      if (rem <= width) {
+        corr = f(corr + rem);
+        trace.push(`第 ${round} 轮：剩余 ${rem.toFixed(1)} ≤ 单档 ${width.toFixed(1)} → 全额计入，累计 ${corr.toFixed(1)}`);
+        break;
+      }
+      corr = f(corr + width);
+      const nxt = f(f(rem - width) * rate);
+      trace.push(`第 ${round} 轮：计入 ${width.toFixed(1)}（累计 ${corr.toFixed(1)}），剩余 ${(rem - width).toFixed(1)} × ${rate.toFixed(1)} → ${nxt.toFixed(1)}`);
+      rem = nxt;
+      width = repeat;
+      round++;
+    }
+    if (!trace.length) trace.push('攻防差值 < 1，无攻防修正。');
+    const val = Math.max(0, f(base + (ahead ? corr : -corr)));
+    return { val, ahead, corr: ahead ? corr : -corr, trace };
+  }
+
+  function finalDual(pmv, emv, atk, def, physPct, elemPct, extraPct) {
+    const bp = mvToBase(pmv, atk);
+    const be = mvToBase(emv, atk);
+    const rp = bp > 0 ? calcDefStep(bp, atk, def) : { val: 0, ahead: atk > def, trace: [] };
+    const re = be > 0 ? calcDefStep(be, atk, def) : { val: 0, ahead: atk > def, trace: [] };
+    const mp = f(f(1 - physPct / 100) * f(1 - extraPct / 100));
+    const me = f(f(1 - elemPct / 100) * f(1 - extraPct / 100));
+    const hpP = Math.trunc(Math.max(0, f(rp.val * mp)));
+    const hpE = Math.trunc(Math.max(0, f(re.val * me)));
+    return {
+      hp: hpP + hpE, hpP, hpE, bp, be,
+      valSum: rp.val + re.val,
+      ahead: atk > def,
+      trace: bp > 0 ? rp.trace : re.trace
+    };
+  }
+
+  function gain1kDual(pmv, emv, atk, def, physPct, elemPct, extraPct) {
+    const a = finalDual(pmv, emv, atk, def, physPct, elemPct, extraPct).hp;
+    const b = finalDual(pmv, emv, atk, def + 1000, physPct, elemPct, extraPct).hp;
+    return a > 0 ? (1 - b / a) * 100 : 0;
+  }
+
+  // State
+  let mode = 'ng';
+  let ngBaseLvl = 1000;
+  let moveIdx = 1;
+  let currentAtk = 10900;
+
+  // Populate boss select
+  const bossSelect = document.getElementById('boss-select');
+  const allBossNames = Object.keys(BOSSES);
+  function populateBosses(filter = '') {
+    const cur = bossSelect.value || '由井正雪';
+    const list = allBossNames.filter(n => n.includes(filter.trim()));
+    bossSelect.innerHTML = list.map(n => `<option value="${n}">${n}</option>`).join('');
+    if (list.includes(cur)) bossSelect.value = cur;
+    else if (list.length) bossSelect.value = list[0];
+  }
+  populateBosses();
+
+  document.getElementById('boss-search').addEventListener('input', e => {
+    populateBosses(e.target.value);
+    render();
+  });
+  bossSelect.addEventListener('change', render);
+
+  document.querySelectorAll('#mode-seg button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#mode-seg button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      mode = btn.dataset.mode;
+      document.getElementById('ng-panel').style.display = mode === 'ng' ? '' : 'none';
+      document.getElementById('abyss-panel').style.display = mode === 'abyss' ? '' : 'none';
+      render();
+    });
+  });
+
+  document.querySelectorAll('#ng-seg button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#ng-seg button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      ngBaseLvl = Number(btn.dataset.lvl);
+      const incEl = document.getElementById('ng-inc');
+      incEl.disabled = ngBaseLvl < 1000;
+      if (ngBaseLvl < 1000) incEl.value = 0;
+      render();
+    });
+  });
+
+  document.getElementById('ng-inc').addEventListener('input', render);
+  document.getElementById('abyss-floor').addEventListener('input', render);
+
+  function renderMoveChips(boss) {
+    const moves = BOSS_MOVES[boss] || DEFAULT_MOVES;
+    if (moveIdx >= moves.length) moveIdx = 0;
+    const box = document.getElementById('base-chips');
+    box.innerHTML = moves.map((m, i) =>
+      `<button class="chip ${i === moveIdx ? 'active' : ''}" type="button" data-i="${i}">${m.name} (${m.pmv}${m.emv ? '+' + m.emv + '属' : ''})</button>`
+    ).join('');
+    box.querySelectorAll('button').forEach(btn => {
+      btn.addEventListener('click', () => { moveIdx = Number(btn.dataset.i); render(); });
+    });
+    return moves[moveIdx];
+  }
+
+  const defNum = document.getElementById('def-num');
+  const defSlider = document.getElementById('def-slider');
+  defNum.addEventListener('input', () => { defSlider.value = defNum.value; render(); });
+  defSlider.addEventListener('input', () => { defNum.value = defSlider.value; render(); });
+  document.getElementById('phys-pct').addEventListener('input', render);
+  document.getElementById('extra-pct').addEventListener('input', render);
+
+  function setDefRel(delta) {
+    const v = Math.max(0, currentAtk + delta);
+    defNum.value = v; defSlider.value = Math.min(16000, Math.max(2000, v));
+    render();
+  }
+  // 5-slot armor vs-physical table (PC 3.1.1.0 table 282 exact values)
+  const SLOT_NAMES = ['头', '胸', '手', '腰', '腿'];
+  const CLS_NAMES = ['轻', '中', '重'];
+  const SLOT_PHYS = [
+    [1.2, 2.3, 3.8], // 头
+    [2.4, 4.6, 7.6], // 胸
+    [1.2, 2.3, 3.8], // 手
+    [1.8, 3.5, 5.7], // 腰
+    [1.2, 2.3, 3.8], // 腿
+  ];
+  let armorCls = [1, 1, 1, 1, 1];
+  function syncArmorUI() {
+    let sum = 0;
+    document.querySelectorAll('#armor-slots button').forEach((btn, i) => {
+      const c = armorCls[i];
+      const v = SLOT_PHYS[i][c];
+      sum += v;
+      btn.innerHTML = `${SLOT_NAMES[i]}:${CLS_NAMES[c]}<br><small>${v.toFixed(1)}%</small>`;
+    });
+    document.getElementById('phys-pct').value = sum.toFixed(1);
+    render();
+  }
+  document.querySelectorAll('#armor-slots button').forEach((btn, i) => {
+    btn.addEventListener('click', () => {
+      armorCls[i] = (armorCls[i] + 1) % 3;
+      syncArmorUI();
+    });
+  });
+  function setAllArmor(c) { armorCls = [c, c, c, c, c]; syncArmorUI(); }
+  document.getElementById('elem-pct').addEventListener('input', render);
+  function setElem(v) { document.getElementById('elem-pct').value = v; render(); }
+  function setExtra(v) { document.getElementById('extra-pct').value = v; render(); }
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs = {}, text = null) => {
+    const n = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    if (text !== null) n.textContent = text;
+    return n;
+  };
+
+  function render() {
+    const boss = bossSelect.value || '由井正雪';
+    let lvl = 2600;
+    if (mode === 'ng') {
+      const inc = ngBaseLvl >= 1000 ? Number(document.getElementById('ng-inc').value) : 0;
+      document.getElementById('lbl-inc').textContent = `+${inc}`;
+      lvl = ngBaseLvl + inc;
+    } else {
+      const fl = Number(document.getElementById('abyss-floor').value);
+      document.getElementById('lbl-floor').textContent = `深处 ${fl} 层`;
+      lvl = fl === 80 ? 2600 : 1000 + 25 + 20 * (fl - 1);
+    }
+
+    const atk = calcBossAtk(boss, lvl);
+    currentAtk = atk;
+
+    const mv = renderMoveChips(boss);
+    const def = Math.max(0, Number(defNum.value) || 0);
+    const phys = Math.min(80, Math.max(0, Number(document.getElementById('phys-pct').value) || 0));
+    const elemStat = Math.max(0, Number(document.getElementById('elem-pct').value) || 0);
+    const elem = elemResistToPct(elemStat);
+    const extra = Math.min(90, Math.max(0, Number(document.getElementById('extra-pct').value) || 0));
+
+    const r = finalDual(mv.pmv, mv.emv, atk, def, phys, elem, extra);
+    const eqHp = finalDual(mv.pmv, mv.emv, atk, atk, phys, elem, extra).hp;
+    const baseSum = r.bp + r.be;
+    const defOnlyPct = baseSum > 0 ? (1 - r.valSum / baseSum) * 100 : 0;
+    const gCur = gain1kDual(mv.pmv, mv.emv, atk, def, phys, elem, extra);
+    const gL = gain1kDual(30, 0, atk, def, phys, elem, extra);
+    const gH = gain1kDual(100, 0, atk, def, phys, elem, extra);
+
+    document.getElementById('out-lvl').textContent = lvl;
+    document.getElementById('out-atk').textContent = atk;
+    document.getElementById('lbl-base').textContent = `物 ${Math.round(r.bp)}` + (r.be > 0 ? ` + 属 ${Math.round(r.be)}` : '');
+    document.getElementById('lbl-def').textContent = def;
+    document.getElementById('lbl-phys').textContent = phys.toFixed(1) + '%';
+    document.getElementById('lbl-elem').textContent = `${elemStat} → ${elem.toFixed(1)}%`;
+    document.getElementById('lbl-extra').textContent = extra + '%';
+
+    document.getElementById('out-final').textContent = r.hp;
+    document.getElementById('out-final-note').textContent = `攻防相等时掉血 ${eqHp} · 攻防差 ${def - atk >= 0 ? '+' : ''}${def - atk}`;
+    document.getElementById('out-split').textContent = `${r.hpP} 物 / ${r.hpE} 属`;
+    document.getElementById('out-after-def').textContent = Math.trunc(r.valSum);
+    const defPctEl = document.getElementById('out-def-pct');
+    defPctEl.textContent = (defOnlyPct >= 0 ? '减伤 ' : '增伤 ') + Math.abs(defOnlyPct).toFixed(1) + '%';
+    defPctEl.className = defOnlyPct >= 0 ? 'c-good' : 'c-bad';
+    document.getElementById('out-plus1k').textContent = `${gCur.toFixed(1)}%`;
+    document.getElementById('out-lh').textContent = `${gL.toFixed(0)}% / ${gH.toFixed(0)}%`;
+
+    const vBox = document.getElementById('mid-verdict');
+    if (def < atk - 1800) {
+      vBox.textContent = `⚠️ 低收益平缓区（差攻击力 ${atk - def}）：堆防御不如堆百分比减伤`;
+      vBox.style.borderLeftColor = 'var(--bad)';
+    } else if (def <= atk + 1200) {
+      vBox.textContent = `🔥 黄金陡坡区（接近攻击力 ${atk}）：此时堆防御性价比最高！`;
+      vBox.style.borderLeftColor = 'var(--warn)';
+    } else {
+      vBox.textContent = `📉 过饱和递减区（超出攻击力 ${def - atk}）：核心已吃满，转堆减伤`;
+      vBox.style.borderLeftColor = 'var(--good)';
+    }
+
+    const headLine = `[${boss} Lv.${lvl} 攻击 ${atk}] ${mv.name}(动作值 ${mv.pmv}${mv.emv ? '+' + mv.emv + '属' : ''}) vs [防御 ${def}]`;
+    const tailLine = `→ 最终：物理 ${r.hpP} + 属性 ${r.hpE} = ${r.hp} 血（属性与物理共用防御力 D，分别套用各自减伤乘区）`;
+    document.getElementById('trace-box').innerHTML =
+      `<div style="color:var(--text);font-weight:600;margin-bottom:4px">${headLine}</div>` +
+      r.trace.map(t => `<div>${t}</div>`).join('') +
+      `<div style="color:var(--warn);font-weight:600;margin-top:4px">${tailLine}</div>`;
+
+    drawCharts(atk, def, mv, phys, elem, extra);
+  }
+
+  function drawCharts(atk, def, mv, phys, elem, extra) {
+    const minD = Math.max(0, Math.min(def - 1000, atk - 5500));
+    const maxD = Math.max(def + 1500, atk + 4500);
+    const spanD = Math.max(2000, maxD - minD);
+
+    // Chart 1: Marginal +1000 gain %
+    {
+      const svg = document.getElementById('svg-gain');
+      svg.innerHTML = '';
+      const pad = { l: 42, r: 16, t: 18, b: 26 };
+      const W = 540 - pad.l - pad.r, H = 200 - pad.t - pad.b;
+      const x = v => pad.l + ((v - minD) / spanD) * W;
+      const y = v => pad.t + H - (Math.min(50, v) / 50) * H;
+
+      const z1 = Math.max(minD, atk - 1500), z2 = Math.min(maxD, atk + 1200);
+      svg.appendChild(el('rect', { x: x(z1), y: pad.t, width: Math.max(0, x(z2) - x(z1)), height: H, fill: 'var(--warn)', opacity: '0.12', rx: 4 }));
+
+      for (const v of [0, 10, 20, 30, 40, 50]) {
+        svg.appendChild(el('line', { x1: pad.l, y1: y(v), x2: pad.l + W, y2: y(v), stroke: 'var(--border)', 'stroke-dasharray': '3 3' }));
+        svg.appendChild(el('text', { x: pad.l - 6, y: y(v) + 4, 'text-anchor': 'end', fill: 'var(--muted)', 'font-size': '10', 'font-family': 'var(--mono)' }, `${v}%`));
+      }
+      for (let i = 0; i <= 4; i++) {
+        const v = Math.round(minD + (spanD * i) / 4);
+        svg.appendChild(el('text', { x: x(v), y: pad.t + H + 17, 'text-anchor': 'middle', fill: 'var(--muted)', 'font-size': '10', 'font-family': 'var(--mono)' }, String(v)));
+      }
+
+      const drawLine = (b, col, w, dash = '') => {
+        const pts = [];
+        for (let i = 0; i <= 60; i++) {
+          const dv = minD + (spanD * i) / 60;
+          pts.push(`${i === 0 ? 'M' : 'L'} ${x(dv).toFixed(1)} ${y(gain1kDual(b[0], b[1], atk, dv, phys, elem, extra)).toFixed(1)}`);
+        }
+        const a = { d: pts.join(' '), fill: 'none', stroke: col, 'stroke-width': w };
+        if (dash) a['stroke-dasharray'] = dash;
+        svg.appendChild(el('path', a));
+      };
+      drawLine([30, 0], 'var(--good)', 1.3, '4 3');
+      drawLine([100, 0], 'var(--primary)', 1.3, '4 3');
+      drawLine([mv.pmv, mv.emv], 'var(--warn)', 2.5);
+
+      svg.appendChild(el('line', { x1: x(atk), y1: pad.t, x2: x(atk), y2: pad.t + H, stroke: 'var(--bad)', 'stroke-width': 1.4, 'stroke-dasharray': '4 3' }));
+      svg.appendChild(el('text', { x: x(atk), y: pad.t - 4, 'text-anchor': 'middle', fill: 'var(--bad)', 'font-size': '10', 'font-weight': '700' }, `攻击 ${atk}`));
+
+      const gCur = gain1kDual(mv.pmv, mv.emv, atk, def, phys, elem, extra);
+      svg.appendChild(el('line', { x1: x(def), y1: pad.t, x2: x(def), y2: pad.t + H, stroke: 'var(--text)', opacity: '0.45' }));
+      svg.appendChild(el('circle', { cx: x(def), cy: y(gCur), r: 5, fill: 'var(--warn)', stroke: 'var(--card)', 'stroke-width': 2 }));
+      svg.appendChild(el('text', { x: x(def), y: y(gCur) - 9, 'text-anchor': 'middle', fill: 'var(--warn)', 'font-size': '11', 'font-weight': '800', 'font-family': 'var(--mono)' }, `${gCur.toFixed(1)}%`));
+    }
+
+    // Chart 2: S-curve final HP
+    {
+      const svg = document.getElementById('svg-hp');
+      svg.innerHTML = '';
+      const pad = { l: 46, r: 16, t: 18, b: 26 };
+      const W = 540 - pad.l - pad.r, H = 200 - pad.t - pad.b;
+      const x = v => pad.l + ((v - minD) / spanD) * W;
+
+      const samples = [];
+      let maxHp = 100;
+      for (let i = 0; i <= 60; i++) {
+        const dv = minD + (spanD * i) / 60;
+        const hp = finalDual(mv.pmv, mv.emv, atk, dv, phys, elem, extra).hp;
+        if (hp > maxHp) maxHp = hp;
+        samples.push([dv, hp]);
+      }
+      maxHp = Math.ceil(maxHp / 200) * 200;
+      const y = v => pad.t + H - (v / maxHp) * H;
+
+      const z1 = Math.max(minD, atk - 1500), z2 = Math.min(maxD, atk + 1200);
+      svg.appendChild(el('rect', { x: x(z1), y: pad.t, width: Math.max(0, x(z2) - x(z1)), height: H, fill: 'var(--warn)', opacity: '0.12', rx: 4 }));
+
+      for (let i = 0; i <= 4; i++) {
+        const v = Math.round((maxHp * i) / 4);
+        svg.appendChild(el('line', { x1: pad.l, y1: y(v), x2: pad.l + W, y2: y(v), stroke: 'var(--border)', 'stroke-dasharray': '3 3' }));
+        svg.appendChild(el('text', { x: pad.l - 6, y: y(v) + 4, 'text-anchor': 'end', fill: 'var(--muted)', 'font-size': '10', 'font-family': 'var(--mono)' }, String(v)));
+      }
+      for (let i = 0; i <= 4; i++) {
+        const v = Math.round(minD + (spanD * i) / 4);
+        svg.appendChild(el('text', { x: x(v), y: pad.t + H + 17, 'text-anchor': 'middle', fill: 'var(--muted)', 'font-size': '10', 'font-family': 'var(--mono)' }, String(v)));
+      }
+
+      const dStr = samples.map(([dv, hp], i) => `${i === 0 ? 'M' : 'L'} ${x(dv).toFixed(1)} ${y(hp).toFixed(1)}`).join(' ');
+      svg.appendChild(el('path', { d: dStr, fill: 'none', stroke: 'var(--primary)', 'stroke-width': 2.5 }));
+      svg.appendChild(el('line', { x1: x(atk), y1: pad.t, x2: x(atk), y2: pad.t + H, stroke: 'var(--bad)', 'stroke-width': 1.4, 'stroke-dasharray': '4 3' }));
+
+      const curHp = finalDual(mv.pmv, mv.emv, atk, def, phys, elem, extra).hp;
+      svg.appendChild(el('line', { x1: x(def), y1: pad.t, x2: x(def), y2: pad.t + H, stroke: 'var(--text)', opacity: '0.45' }));
+      svg.appendChild(el('circle', { cx: x(def), cy: y(curHp), r: 5, fill: 'var(--primary)', stroke: 'var(--card)', 'stroke-width': 2 }));
+      svg.appendChild(el('text', { x: x(def), y: y(curHp) - 9, 'text-anchor': 'middle', fill: 'var(--primary)', 'font-size': '11', 'font-weight': '800', 'font-family': 'var(--mono)' }, `${curHp}血`));
+    }
+  }
+
+  render();
+</script>
+</body>
+</html>
