@@ -3658,3 +3658,4 @@ R5 首通	R5 First clear	R5 初回クリア
 绘卷已发送给游戏，无法自动核实。请在背包里核对待确认的绘卷，切勿重复添加。	The scroll was sent to the game, but could not be verified automatically. Check the pending scroll in your inventory. Do not add it again.	ゲームに絵巻を送信しましたが、自動で確認できません。所持品で未確認の絵巻を確認し、重複して追加しないでください。
 没有取得一致的单张回执。请重新核对批次，并查看游戏背包，不要重复添加。	The individual receipt could not be confirmed. Check the batch and your inventory again before adding any more scrolls.	個別の記録を確認できませんでした。一括追加の記録とゲームの所持品を再確認し、重複して追加しないでください。
 这次没有开始添加，已保留所选装备和种子。	This addition did not start. Your equipment selection and seed are preserved.	今回の追加は開始されていません。選択した装備とシードは保持されています。
+后台任务还没结束，暂时无法安装更新。安装包已保留，请稍后再点“安全退出并安装更新”。	A task is still finishing. Your verified update is saved. Try closing and installing again in a moment.	バックグラウンド処理が続いているため、更新を見送りました。更新ファイルは保存済みです。しばらくしてからもう一度インストールしてください。

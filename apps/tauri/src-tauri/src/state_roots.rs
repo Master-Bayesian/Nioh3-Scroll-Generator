@@ -44,6 +44,22 @@ impl StateRoots {
     }
 }
 
+/// Match normal startup without creating the destination or changing the
+/// launch profile. A broken primary must not be masked by a legacy pointer.
+pub(crate) fn configured_data_root<'a>(
+    profile: &Path,
+    legacy: impl FnOnce() -> Option<&'a Path>,
+) -> io::Result<PathBuf> {
+    read_data_root(profile).or_else(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            if let Some(older) = legacy() {
+                return read_data_root(older);
+            }
+        }
+        Err(error)
+    })
+}
+
 pub(crate) fn resolve(
     default_profile: impl FnOnce() -> io::Result<PathBuf>,
     legacy_settings: Option<&Path>,
@@ -63,10 +79,7 @@ pub(crate) fn resolve(
     // A portable profile must not depend on Windows resolving the roaming folder.
     let default = default_profile()?;
     fs::create_dir_all(&default)?;
-    let configured = read_data_root(&default).or_else(|error| match legacy_settings {
-        Some(legacy) if error.kind() == io::ErrorKind::NotFound => read_data_root(legacy),
-        _ => Err(error),
-    });
+    let configured = configured_data_root(&default, || legacy_settings);
     let data = match configured.and_then(|path| {
         fs::create_dir_all(&path)?;
         Ok(path)

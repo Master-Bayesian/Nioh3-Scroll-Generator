@@ -209,6 +209,7 @@ fn real_update_helper_preserves_rollback_until_acknowledgement() {
         cache.clone(),
         crate::state_roots::ProfileMode::Isolated,
         true,
+        || None,
     );
     std::fs::write(previous.join("user-save.bin"), "User file").unwrap();
     assert!(updater.cleanup(&target).unwrap_err().contains("USER_FILES"));

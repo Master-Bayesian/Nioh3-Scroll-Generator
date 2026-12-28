@@ -1013,6 +1013,7 @@ function legacyMessage(message: string, subject: ErrorSubject, namesCtx?: ErrorN
     ],
     [/os error 112\b|not enough space on the disk/i, "磁盘空间不足。请清理磁盘后再试。"],
     [/os error 2\b|No such file or directory/i, "找不到需要的文件。请点“重新检测”或重新选择存档后再试。"],
+    [/\bUPDATE_CLOSE_BUSY\b/, "后台任务还没结束，暂时无法安装更新。安装包已保留，请稍后再点“安全退出并安装更新”。"],
     [
       /UPDATE_(?:CHANNEL_MISMATCH|NOT_READY|ORIGIN_INVALID|PREVIOUS_HAS_USER_FILES|PREVIOUS_INVALID|PREVIOUS_MISMATCH|PROFILE_INVALID|RECEIPT_INVALID|RECEIPT_MISMATCH|STAGE_CHANGED|STAGE_EXISTS|STAGE_INVALID|STARTUP_PENDING|TARGET_INVALID|UNINSTALLER_MISMATCH|VERSION_MISMATCH)/,
       "更新没有完成，当前版本不受影响。请稍后再试，或到 GitHub 下载最新版本。",

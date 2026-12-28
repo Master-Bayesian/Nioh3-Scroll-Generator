@@ -77,6 +77,7 @@ pub(super) enum Phase {
     Available(Manifest),
     Downloading { manifest: Manifest, downloaded: u64 },
     Ready(Staged),
+    RetryClose(Staged),
     Applying(Staged),
     Failed(String),
 }
@@ -98,6 +99,9 @@ impl Phase {
                 "downloaded":downloaded,"total":manifest.asset.size,
             }),
             Self::Ready(stage) => json!({"phase":"ready","version":stage.manifest.version}),
+            Self::RetryClose(stage) => json!({
+                "phase":"ready","version":stage.manifest.version,"error":"UPDATE_CLOSE_BUSY"
+            }),
             Self::Applying(stage) => json!({"phase":"applying","version":stage.manifest.version}),
             Self::Failed(error) => json!({"phase":"failed","error":error}),
         }
@@ -108,6 +112,13 @@ impl Phase {
 pub(super) struct Owner {
     pub(super) channel: Channel,
     generation: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CloseOutcome {
+    Exit,
+    Launch,
+    Resume,
 }
 
 pub(super) enum Effect {
@@ -200,7 +211,9 @@ impl Session {
                 return Ok(Effect::Observe);
             }
             let effect = match &self.phase {
-                Phase::Ready(stage) => Effect::Retire(stage.stage.clone()),
+                Phase::Ready(stage) | Phase::RetryClose(stage) => {
+                    Effect::Retire(stage.stage.clone())
+                }
                 _ => Effect::Observe,
             };
             self.selected_at = self.advance(channel, Phase::Idle)?.generation;
@@ -223,7 +236,9 @@ impl Session {
                 self.advance(channel, Phase::Checking).map(Effect::Check)
             }
             (Action::Check, Phase::Checking) => Ok(Effect::Observe),
-            (Action::Check, Phase::Ready(_)) => Err("UPDATE_ALREADY_READY".into()),
+            (Action::Check, Phase::Ready(_) | Phase::RetryClose(_)) => {
+                Err("UPDATE_ALREADY_READY".into())
+            }
             (Action::Download, _) if !self.startup.can_stage() => {
                 Err("UPDATE_STARTUP_PENDING".into())
             }
@@ -239,9 +254,13 @@ impl Session {
                 )?;
                 Ok(Effect::Download(owner, manifest))
             }
-            (Action::Apply, Phase::Ready(stage)) if self.startup == Startup::Acknowledged => {
+            (Action::Apply, Phase::Ready(stage) | Phase::RetryClose(stage))
+                if self.startup == Startup::Acknowledged =>
+            {
                 self.confirm(request, &stage.manifest)?;
-                self.phase = Phase::Applying(stage.clone());
+                // Consume the observed generation even if the host later refuses
+                // to close. A queued duplicate must not restart an installation.
+                self.advance(channel, Phase::Applying(stage.clone()))?;
                 Ok(Effect::Close)
             }
             (Action::Apply, _) => Err("UPDATE_NOT_READY".into()),
@@ -290,7 +309,7 @@ impl Session {
 
     fn unused_stage(phase: Phase) -> Option<PathBuf> {
         match phase {
-            Phase::Ready(staged) => Some(staged.stage),
+            Phase::Ready(staged) | Phase::RetryClose(staged) => Some(staged.stage),
             _ => None,
         }
     }
@@ -300,6 +319,17 @@ impl Session {
             Phase::Applying(stage) => Some(stage),
             _ => None,
         }
+    }
+
+    pub(super) fn finish_close(&mut self, clean: bool) -> CloseOutcome {
+        let Some(staged) = self.applying() else {
+            return CloseOutcome::Exit;
+        };
+        if clean {
+            return CloseOutcome::Launch;
+        }
+        self.phase = Phase::RetryClose(staged.clone());
+        CloseOutcome::Resume
     }
 
     pub(super) fn release_install(&mut self) {
@@ -443,6 +473,7 @@ mod tests {
         let mut changed = request(&s, Beta, Action::Apply);
         changed.version = Some("1.0.8".into());
         assert!(s.dispatch(&changed).is_err());
+        let earlier = request(&s, Beta, Action::Apply);
         let mut missing = request(&s, Beta, Action::Apply);
         missing.generation = None;
         assert!(s.dispatch(&missing).is_err());
@@ -455,10 +486,54 @@ mod tests {
         assert_eq!(s.applying().unwrap().manifest.channel, "stable");
         s.release_install();
         assert_eq!(s.published(Beta)["phase"], "ready");
+        assert!(
+            s.dispatch(&earlier).is_err(),
+            "a repeated request must not relaunch the installer"
+        );
         assert!(matches!(
             command(&mut s, Beta, Action::Apply),
             Effect::Close
         ));
+    }
+
+    #[test]
+    fn a_busy_close_preserves_the_reviewed_stage_and_requires_a_new_confirmation() {
+        use Channel::{Beta, Stable};
+        for retry in [true, false] {
+            let mut s = Session::new(true);
+            assert_eq!(s.finish_close(false), CloseOutcome::Exit);
+            s.startup = Startup::Acknowledged;
+            let (owner, m) = download(&mut s, Stable, Stable);
+            s.settle(owner, Ok(staged(m)));
+            let exact = request(&s, Stable, Action::Apply);
+            assert!(matches!(s.dispatch(&exact), Ok(Effect::Close)));
+            assert_eq!(s.finish_close(false), CloseOutcome::Resume);
+            let state = s.published(Stable);
+            assert_eq!(state["phase"], "ready");
+            assert_eq!(state["version"], "1.0.0");
+            assert_eq!(state["error"], "UPDATE_CLOSE_BUSY");
+            assert_eq!(state["canApply"], true);
+            assert!(s.applying().is_none());
+            assert!(s.dispatch(&exact).is_err());
+            assert!(s.dispatch(&request(&s, Stable, Action::Check)).is_err());
+            assert_eq!(s.finish_close(true), CloseOutcome::Exit);
+            if retry {
+                assert!(matches!(
+                    command(&mut s, Stable, Action::Apply),
+                    Effect::Close
+                ));
+                assert_eq!(s.finish_close(true), CloseOutcome::Launch);
+                assert!(s.published(Stable).get("error").is_none());
+                assert_eq!(
+                    s.applying().unwrap().stage,
+                    PathBuf::from("disposable/package")
+                );
+            } else {
+                assert!(matches!(command(&mut s, Beta, Action::Select),
+                    Effect::Retire(path) if path == std::path::Path::new("disposable/package")));
+                assert_eq!(s.published(Beta)["phase"], "idle");
+            }
+        }
     }
 
     #[test]
@@ -491,7 +566,7 @@ mod tests {
             "WORKER_NOT_READY",
             "SAVE_NEGOTIATION_FAILED",
         ] {
-            let updater = Updater::new("unused".into(), ProfileMode::System, true);
+            let updater = Updater::new("unused".into(), ProfileMode::System, true, || None);
             let failed = updater
                 .acknowledge(async { Err(failure.to_string()) }, || panic!("no cleanup"))
                 .await;

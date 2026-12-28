@@ -802,7 +802,13 @@ fn main() {
             if std::env::var_os("NIOH3_ONEFILE_EXE").is_some() {
                 storage::log(&data, "onefile-runtime", "status=ok");
             }
-            let updater = update::Updater::new(profile_root.join("updates"), roots.mode, packaged);
+            let updater = update::Updater::new(
+                profile_root.join("updates"), roots.mode, packaged, || {
+                    let older = legacy_settings.as_deref()?;
+                    let default = app.path().app_data_dir().ok()?;
+                    (profile_root == default).then_some(older)
+                },
+            );
             let telemetry = telemetry::Telemetry::new(profile_root.clone());
             let webview_data = profile_root.join("webview");
             app.manage(State {
@@ -882,21 +888,30 @@ fn main() {
                             );
                         }
                     }
-                    if clean && state.updater.installing().await {
-                        let target = std::env::current_exe()
-                            .ok()
-                            .and_then(|p| p.parent().map(std::path::Path::to_path_buf));
-                        let result = match target {
-                            Some(target) => state.updater.launch(&target).await,
-                            None => Err("UPDATE_TARGET_INVALID".into()),
-                        };
-                        if let Err(error) = result {
-                            state.updater.release_install().await;
-                            state.closing.store(false, Ordering::SeqCst);
+                    match state.updater.finish_close(clean).await {
+                        update::CloseOutcome::Exit => {}
+                        update::CloseOutcome::Resume => {
                             visual_addon::reopen();
+                            state.closing.store(false, Ordering::SeqCst);
                             let _ = window.show();
-                            app.dialog().message(error).blocking_show();
                             return;
+                        }
+                        update::CloseOutcome::Launch => {
+                            let target = std::env::current_exe()
+                                .ok()
+                                .and_then(|p| p.parent().map(std::path::Path::to_path_buf));
+                            let result = match target {
+                                Some(target) => state.updater.launch(&target).await,
+                                None => Err("UPDATE_TARGET_INVALID".into()),
+                            };
+                            if let Err(error) = result {
+                                state.updater.release_install().await;
+                                visual_addon::reopen();
+                                state.closing.store(false, Ordering::SeqCst);
+                                let _ = window.show();
+                                app.dialog().message(error).blocking_show();
+                                return;
+                            }
                         }
                     }
                     state.quitting.store(true, Ordering::SeqCst);

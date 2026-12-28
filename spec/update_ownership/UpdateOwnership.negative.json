@@ -6,6 +6,7 @@
   {"name":"offer-beta-to-stable","overrides":{"CheckEligibility":false},"expected":"Invariant EligibleRelease is violated"},
   {"name":"select-on-status","overrides":{"ReadOnlyStatus":false},"expected":"Invariant NoImplicitSelection is violated"},
   {"name":"accept-obsolete-consent","overrides":{"ExactConsent":false},"expected":"Invariant ReviewedOnly is violated"},
+  {"name":"reusable-application-request","overrides":{"ConsumeRequest":false},"expected":"Invariant FreshRequest is violated"},
   {"name":"switch-after-consent","overrides":{"ReserveStage":false},"expected":"Invariant InstallReserved is violated"},
   {"name":"launch-with-busy-or-changed-stage","overrides":{"CleanAndVerified":false},"expected":"Invariant VerifiedClose is violated"},
   {"name":"force-isolation","overrides":{"KeepProfile":false},"expected":"Invariant Continuity is violated"}

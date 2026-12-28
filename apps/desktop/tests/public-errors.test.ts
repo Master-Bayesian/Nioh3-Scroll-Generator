@@ -239,6 +239,7 @@ test("rarer Rust refusals keep the explanations the Python backend gave", () => 
     ["OPERATION_FAILED: the restore bundle is missing role main", /备份文件不完整/],
     ["OPERATION_FAILED: the recycle-bin move was cancelled", /已取消删除备份/],
     ["WORKER_TIMEOUT: outcome unknown; do not replay writes", /先核对结果/],
+    ["UPDATE_CLOSE_BUSY", /安装包已保留/],
     ["UPDATE_HASH_MISMATCH: x", /没有通过校验/],
     ["GAME_EXECUTABLE_NOT_FOUND: no candidate", /没有找到《仁王3》的游戏程序/],
   ];

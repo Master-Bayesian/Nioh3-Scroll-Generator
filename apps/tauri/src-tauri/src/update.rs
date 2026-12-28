@@ -133,13 +133,17 @@ fn version(value: &str) -> Option<(u32, u32, u32, u8, u32)> {
     ))
 }
 mod session;
-pub(crate) use session::{Action, Request};
+pub(crate) use session::{Action, CloseOutcome, Request};
 use session::{Channel, Effect, Owner, Phase, Session, Staged, Startup};
 
 /// Older helpers supplied the same explicit path for normal and isolated
 /// startup. There is no safe way to infer consent to merge or switch roots.
 /// Capture a hint before cleanup acknowledges the previous receipt.
-fn legacy_profile_hint(cache: &Path, mode: ProfileMode) -> bool {
+fn legacy_profile_hint<'a>(
+    cache: &Path,
+    mode: ProfileMode,
+    legacy: impl FnOnce() -> Option<&'a Path>,
+) -> bool {
     if mode != ProfileMode::Isolated {
         return false;
     }
@@ -158,7 +162,8 @@ fn legacy_profile_hint(cache: &Path, mode: ProfileMode) -> bool {
     };
     report["status"] == "awaiting-startup"
         && report.get("profileMode").is_none()
-        && nioh3_data::state_settings::read_data_root(profile).is_ok_and(|path| path != profile)
+        && crate::state_roots::configured_data_root(profile, legacy)
+            .is_ok_and(|path| path != profile)
 }
 
 pub struct Updater {
@@ -169,9 +174,14 @@ pub struct Updater {
     acknowledgement: tokio::sync::OnceCell<()>,
 }
 impl Updater {
-    pub fn new(root: PathBuf, profile_mode: ProfileMode, packaged: bool) -> Arc<Self> {
+    pub fn new<'a>(
+        root: PathBuf,
+        profile_mode: ProfileMode,
+        packaged: bool,
+        legacy: impl FnOnce() -> Option<&'a Path>,
+    ) -> Arc<Self> {
         Arc::new(Self {
-            legacy_profile_hint: packaged && legacy_profile_hint(&root, profile_mode),
+            legacy_profile_hint: packaged && legacy_profile_hint(&root, profile_mode, legacy),
             root,
             profile_mode,
             session: Mutex::new(Session::new(packaged)),
@@ -212,8 +222,8 @@ impl Updater {
         value
     }
 
-    pub async fn installing(&self) -> bool {
-        self.session.lock().await.applying().is_some()
+    pub async fn finish_close(&self, clean: bool) -> CloseOutcome {
+        self.session.lock().await.finish_close(clean)
     }
 
     pub async fn release_install(&self) {
@@ -626,7 +636,7 @@ mod tests {
         std::fs::create_dir_all(&cache).unwrap();
         let report = cache.join("last-update-result.json");
         let moved = profile.join("other");
-        let isolated = || super::legacy_profile_hint(&cache, ProfileMode::Isolated);
+        let isolated = || super::legacy_profile_hint(&cache, ProfileMode::Isolated, || None);
         let write = |value: serde_json::Value| std::fs::write(&report, value.to_string()).unwrap();
         write(serde_json::json!({"status":"awaiting-startup"}));
         assert!(!isolated());
@@ -636,7 +646,11 @@ mod tests {
         )
         .unwrap();
         assert!(isolated());
-        assert!(!super::legacy_profile_hint(&cache, ProfileMode::System));
+        assert!(!super::legacy_profile_hint(
+            &cache,
+            ProfileMode::System,
+            || panic!("system startup does not need a hint")
+        ));
         write(serde_json::json!({"status":"awaiting-startup","profileMode":"isolated"}));
         assert!(!isolated());
         write(serde_json::json!({"status":"completed"}));
@@ -646,10 +660,59 @@ mod tests {
     }
 
     #[test]
+    fn older_pointer_only_informs_an_unqualified_restart_with_a_missing_primary() {
+        use std::fs;
+        let profile = std::env::temp_dir().join(format!("nioh3-pointer-{}", uuid::Uuid::new_v4()));
+        let cache = profile.join("updates");
+        let legacy = profile.join("old");
+        let moved = profile.join("relocated");
+        fs::create_dir_all(&cache).unwrap();
+        fs::create_dir_all(&legacy).unwrap();
+        let candidate = serde_json::json!({"data_root":moved}).to_string();
+        fs::write(legacy.join("settings.json"), candidate).unwrap();
+        let receipt = cache.join("last-update-result.json");
+        let primary = profile.join("settings.json");
+        let hint = |allowed: bool| {
+            super::legacy_profile_hint(&cache, ProfileMode::Isolated, || {
+                assert!(allowed, "must not consult older settings");
+                Some(legacy.as_path())
+            })
+        };
+        assert!(!hint(false));
+        fs::write(
+            &receipt,
+            r#"{"status":"awaiting-startup","profileMode":"isolated"}"#,
+        )
+        .unwrap();
+        assert!(!hint(false));
+        fs::write(&receipt, r#"{"status":"awaiting-startup"}"#).unwrap();
+        assert!(hint(true));
+        assert!(!super::legacy_profile_hint(
+            &cache,
+            ProfileMode::Isolated,
+            || None
+        ));
+        assert!(
+            !Updater::new(cache.clone(), ProfileMode::Isolated, false, || panic!())
+                .legacy_profile_hint
+        );
+        fs::write(&primary, b"{").unwrap();
+        assert!(!hint(false));
+        fs::write(
+            &primary,
+            serde_json::json!({"data_root":profile}).to_string(),
+        )
+        .unwrap();
+        assert!(!hint(false));
+        assert!(!moved.exists());
+        fs::remove_dir_all(profile).unwrap();
+    }
+
+    #[test]
     fn relaunch_uses_launch_intent_even_when_the_two_paths_coincide() {
         let dir = std::path::PathBuf::from("same profile");
         for mode in [ProfileMode::Isolated, ProfileMode::System] {
-            let updater = Updater::new(dir.join("updates"), mode, true);
+            let updater = Updater::new(dir.join("updates"), mode, true, || None);
             let mut command = std::process::Command::new("powershell");
             updater.relaunch_arguments(&mut command).unwrap();
             let mut expected = vec!["-Profile", "same profile"];

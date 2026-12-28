@@ -1,4 +1,5 @@
 import { Notice } from "./Notice";
+import { parseBackendError } from "../desktop/src/invoke-with-diagnostics";
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { UpdateAction, UpdateChannel, UpdateState } from "../desktop/src/update-state";
 import { localize } from "./presentation";
@@ -94,7 +95,7 @@ export function Updates({ onClose, beforeApply }: {
         }
         setState(next);
       } catch (e) {
-        if (!stopped && owner === sequence.current) {
+        if (!stopped && owner === sequence.current && parseBackendError(e).code !== "APPLICATION_CLOSING") {
           setState(idle);
           setError(String(e));
         }
