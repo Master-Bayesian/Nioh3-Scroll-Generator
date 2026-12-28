@@ -1331,3 +1331,89 @@ fn unknown_writer_exit_status_never_admits_a_write() {
         assert!(writer.writes.is_empty());
     }
 }
+
+#[test]
+fn account_image_policy_is_build_field_and_width_bound() {
+    let account = BASE + 0x4ef1a50;
+    let build = PlayerBuild::Pc30101;
+    let glory = ResourceModule::Glory;
+    let clans = ResourceModule::Clans;
+    let allowed = |module, offset, size| {
+        account_image_slot(build, module, BASE, account, account + offset, size)
+    };
+    assert!(allowed(glory, 0x21274, 4));
+    assert!(!allowed(glory, 0x21274, 8));
+    assert!(!allowed(glory, 0x634c, 4));
+    assert!(!allowed(clans, 0x21274, 4));
+    for i in 0..60 {
+        let offset = 0x21390 + i * 32;
+        assert!(allowed(clans, offset, 8));
+        assert!(!allowed(clans, offset, 4));
+        assert!(!allowed(clans, offset + 1, 8));
+        assert!(!allowed(glory, offset, 8));
+    }
+    assert!(!allowed(clans, 0x21390 + 60 * 32, 8));
+    assert!(!account_image_slot(
+        PlayerBuild::Pc30002,
+        glory,
+        BASE,
+        account,
+        account + 0x21274,
+        4
+    ));
+    assert!(!account_image_slot(
+        build,
+        glory,
+        BASE,
+        account + 8,
+        account + 8 + 0x21274,
+        4
+    ));
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a loaded PC 3.1.1.0 character with editable glory and clan rows"]
+fn live_account_preflight_read_only() {
+    let pid = std::env::var("NIOH3_READ_ONLY_PID")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let m = crate::ReadOnlyProcess::open(pid, "Nioh3.exe", None).unwrap();
+    let build = PlayerBuild::Pc30101;
+    let ModuleSnapshot::Clans(table) = read_module(&m, build, ResourceModule::Clans).unwrap()
+    else {
+        unreachable!()
+    };
+    let mut checked = 0;
+    for row in table.clans.iter().filter(|row| row.editable) {
+        let before = read_for_edit(&m, build, ResourceModule::Clans, row.id).unwrap();
+        let (value, patches) = (0..=9)
+            .find_map(|v| {
+                before
+                    .plan("clan_rank", row.id, v)
+                    .ok()
+                    .map(|(_, p)| (v, p))
+            })
+            .unwrap();
+        assert!(m.check_private_data(patches[0].address, 8).is_err());
+        guard_patch(
+            &m,
+            &before,
+            &patches[0],
+            row.id,
+            value,
+            Dispatch::NotAttempted,
+        )
+        .unwrap();
+        checked += 1;
+    }
+    assert!(checked > 0);
+    let before = read_for_edit(&m, build, ResourceModule::Glory, 0).unwrap();
+    let (value, patches) = (0..=1)
+        .find_map(|v| before.plan("glory", 0, v).ok().map(|(_, p)| (v, p)))
+        .unwrap();
+    assert!(m.check_private_data(patches[0].address, 4).is_err());
+    guard_patch(&m, &before, &patches[0], 0, value, Dispatch::NotAttempted).unwrap();
+    println!("Checked {checked} clan slots and both glory pages without a writer");
+}
