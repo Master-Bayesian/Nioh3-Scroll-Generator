@@ -264,7 +264,7 @@ impl GoalCheck {
             target_groups.to_vec()
         };
         for &k in keeps {
-            if !groups.iter().any(|g| g.contains(&k)) {
+            if !groups.iter().any(|g| g.as_slice() == [k]) {
                 groups.push(vec![k]);
             }
         }
@@ -720,7 +720,8 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
         &req.target_effect_groups,
         &req.keep_effect_ids,
     );
-    if goal.satisfied_by(&req.record) {
+    let require_paint = req.lock_default_painting && !header.painted;
+    if !require_paint && goal.satisfied_by(&req.record) {
         return build_plan_json(
             RouteStatus::AlreadySatisfied,
             None,
@@ -827,27 +828,70 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
     // The default paint is the first one on the unmodified keep-only path.
     // Comparing against each node's keep branch would allow earlier swaps
     // to change the very effect the user chose to protect.
-    let mut default_paint = None;
-    if req.lock_default_painting && !header.painted {
+    let default_paint = if require_paint {
+        let no_route = |status, reason, detail| {
+            build_plan_json(
+                status,
+                reason,
+                detail,
+                Vec::new(),
+                Vec::new(),
+                RouteMetrics {
+                    expanded_states: 0,
+                    discovered_states: 1,
+                    elapsed_ms: elapsed_ms(),
+                    deepest_complete_depth: 0,
+                    all_ties_enumerated: false,
+                },
+            )
+        };
         let mut baseline = req.record;
+        let mut expected = None;
         for _ in 0..req.max_depth {
-            if cancel.load(Ordering::Relaxed) || started.elapsed().as_millis() >= time_budget_ms {
-                break;
+            if cancel.load(Ordering::Relaxed) {
+                return no_route(RouteStatus::Cancelled, None, None);
             }
-            let Ok(step) = evaluate_checked_step(r, None, &baseline, req.preservation_threshold)
-            else {
-                break;
+            if started.elapsed().as_millis() >= time_budget_ms {
+                return no_route(RouteStatus::TimeLimit, None, None);
+            }
+            if baseline[51] == 0 || word(&baseline, 12) == u16::MAX {
+                let reason = if baseline[51] == 0 {
+                    "no_attempts_remaining"
+                } else {
+                    "counter_limit_reached"
+                };
+                return no_route(RouteStatus::Exhausted, Some(reason), None);
+            }
+            let step = match evaluate_checked_step(r, None, &baseline, req.preservation_threshold) {
+                Ok(step) => step,
+                Err(error) => {
+                    let (reason, detail) = match error {
+                        StepError::Residual(detail) => ("painting_residual_invalid", detail),
+                        StepError::Transition(detail) => ("transition_unavailable", detail),
+                    };
+                    return no_route(RouteStatus::InsufficientData, Some(reason), Some(detail));
+                }
             };
             let Some(keep) = step.branches.iter().find(|branch| branch.choice.is_none()) else {
-                break;
+                return no_route(
+                    RouteStatus::InsufficientData,
+                    Some("transition_unavailable"),
+                    None,
+                );
             };
             if let Some(paint) = keep.painting {
-                default_paint = Some(paint.effect_id);
+                expected = Some(paint.effect_id);
                 break;
             }
             baseline = keep.record;
         }
-    }
+        if expected.is_none() {
+            return no_route(RouteStatus::DepthLimit, None, None);
+        }
+        expected
+    } else {
+        None
+    };
 
     let mut nodes: Vec<Node> = vec![Node {
         record: req.record,
@@ -956,13 +1000,11 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
                 }
             }
             let mut child_locked = remap_locked_mask(node_locked, &branch.origins);
-            if req.lock_default_painting {
-                if let Some(paint) = branch.painting {
-                    if default_paint != Some(paint.effect_id) {
-                        continue;
-                    }
-                    child_locked |= 1 << paint.slot;
+            if let (Some(expected), Some(paint)) = (default_paint, branch.painting) {
+                if paint.effect_id != expected {
+                    continue;
                 }
+                child_locked |= 1 << paint.slot;
             }
             generated = true;
             let key = (branch.record, child_locked);
@@ -1001,7 +1043,10 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
             });
             visited.insert(key, child_idx);
 
-            if goal.satisfied_by(&branch.record) {
+            // The painted bit can only be set on the verified transition
+            // above. After exchange its slot stays locked on every descendant.
+            let paint_resolved = default_paint.is_none() || branch.record[27] & 32 != 0;
+            if paint_resolved && goal.satisfied_by(&branch.record) {
                 winning_depth = Some(child_depth);
                 goal_indices.push(child_idx);
             } else if winning_depth.is_none()
@@ -1467,6 +1512,17 @@ mod tests {
         assert_eq!(unknown["status"], "impossible");
         assert_eq!(unknown["reason_code"], "unknown_target_effect");
         Ok(())
+    }
+
+    #[test]
+    fn equivalent_target_does_not_relax_an_exact_keep() {
+        let goal = GoalCheck::new(&[1], &[vec![1, 2]], &[2]);
+        let mut bytes = [0; 232];
+        bytes[52] = 1;
+        bytes[56] = 1;
+        assert!(!goal.satisfied_by(&bytes));
+        bytes[56] = 2;
+        assert!(goal.satisfied_by(&bytes));
     }
 
     #[test]

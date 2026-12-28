@@ -1186,6 +1186,51 @@ mod tests {
         assert_eq!(steps[2]["target_slot"], 1);
         assert_eq!(steps[2]["gained_effect_id"], 49694);
         assert_eq!(steps[2]["painting_effect_id"], 40610);
+
+        // Finishing already grants the target on round one. A locked
+        // Revision must also occur, and be checked at its exchanged slot.
+        let keep_two = step2
+            .branches
+            .iter()
+            .find(|b| b.choice.is_none())
+            .ok_or("keep two")?;
+        let keep_three = evaluate_step(r, None, &keep_two.record, 0)?;
+        let baseline = keep_three
+            .branches
+            .iter()
+            .find(|b| b.choice.is_none())
+            .and_then(|b| b.painting)
+            .ok_or("third clear must add an effect")?;
+        let mut locked = req;
+        locked.target_effect_ids = vec![52840];
+        let free = crate::scroll_route::plan_scroll_route(r, &locked, &cancel);
+        assert_eq!(
+            free["solutions"][0]["steps"].as_array().map(Vec::len),
+            Some(1)
+        );
+        locked.lock_default_painting = true;
+        let proof = crate::scroll_route::plan_scroll_route(r, &locked, &cancel);
+        assert_eq!(proof["status"], "found");
+        let locked_steps = proof["solutions"][0]["steps"]
+            .as_array()
+            .ok_or("missing locked path")?;
+        assert_eq!(
+            locked_steps.len(),
+            3,
+            "the lock must be resolved before success"
+        );
+        let last = &locked_steps[2];
+        assert_eq!(last["painting_effect_id"], baseline.effect_id);
+        let slot = last["painting_slot"].as_u64().ok_or("missing slot")? as usize;
+        assert_eq!(last["result_effects"][slot]["is_locked"], true);
+        assert_eq!(
+            last["result_effects"][slot]["effect_id"],
+            baseline.effect_id
+        );
+        locked.max_depth = 2;
+        let short = crate::scroll_route::plan_scroll_route(r, &locked, &cancel);
+        assert_eq!(short["status"], "depth_limit");
+        assert_eq!(short["solutions"], json!([]));
         Ok(())
     }
 }
