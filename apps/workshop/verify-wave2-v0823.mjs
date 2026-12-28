@@ -821,7 +821,7 @@ try {
     await page.waitForFunction(() => localStorage.getItem("nioh3-live-equipment-add") === null);
 
     // Check 0x6A7F Jade shortcut on 道具 tab is unblocked
-    await page.locator(".character-tabs button").nth(1).click();
+    await page.locator("[data-rail=items]").click();
     await page.locator('[data-row="items-27263"]').click();
     const jadeBtn = page.getByRole("button", { name: /修罗血玉/ });
     assert.equal(await jadeBtn.isDisabled(), false, "FB-01: Jade shortcut must be enabled after legacy verified reconciliation");
@@ -864,7 +864,7 @@ try {
     assert.equal(await page.locator(".lo-panel").count(), 0);
     assert.ok(await page.evaluate(() => localStorage.getItem("nioh3-live-equipment-add") !== null));
     // Verify Jade shortcut is also blocked
-    await page.locator(".character-tabs button").nth(1).click();
+    await page.locator("[data-rail=items]").click();
     await page.locator('[data-row="items-27263"]').click();
     assert.equal(await page.getByRole("button", { name: /修罗血玉/ }).isDisabled(), true);
     await shot(page, "fb01-unknown-blocked-loadout");

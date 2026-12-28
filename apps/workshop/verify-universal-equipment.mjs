@@ -328,7 +328,7 @@ export async function verifyUniversal(openEditor, output, record) {
       const byId = new Map(options);
       assert.equal(byId.size,options.length);
       for (const [i,id] of ["42913","44682","24986"].entries())
-        assert.equal(byId.get(id),setLabels[locale][i]+" ("+(i===2?11:7)+")");
+        assert.equal(byId.get(id),setLabels[locale][i]+" ("+(i===2?6:7)+")");
       const set = page.locator('[data-field="affix-set"]');
       const itemLabels = {
         "zh-CN":["凶王之剑","大般若长光·刨切","万两义贼手甲钩"],

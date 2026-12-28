@@ -827,7 +827,7 @@ try {
 
       // Quantity edits share the same explicit status, while currencies remain independent.
       await page.evaluate(() => { window.__seed.cursor.menu_open = false; });
-      await page.locator('.character-tabs button').nth(1).click();
+      await page.locator('[data-rail=items]').click();
       await page.locator('[data-row="items-8001"]').click();
       await page.locator('.character-detail .character-fields input').fill('6');
       record(locale + ': quantity edits show the localized status', await page.locator('[data-draft-state="changed"]').innerText() === w.changed);
@@ -891,7 +891,7 @@ try {
     await page.locator('[data-row="equipment-48"]').click();
     await page.locator('.character-detail .equipment-favorite').click();
     await page.locator('.character-sections button').nth(1).click();
-    await page.locator('.character-filters button').filter({ hasText: /^收藏/ }).click();
+    await page.locator('[data-rail="收藏"]').click();
     await page.evaluate(() => { window.review.copyText = async code => { window.__seed.code = code; }; });
     await page.locator('.favorite-actions .loadout-copy-one').first().click();
     const original = await page.evaluate(() => window.__seed.code);

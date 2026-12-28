@@ -459,7 +459,7 @@ try{
     const receiptPage=await browser.newPage();
     await receiptPage.addInitScript(locale=>{localStorage.clear();localStorage.setItem('nioh3-ui-locale',locale);},locale);
     await receiptPage.goto('http://127.0.0.1:'+server.address().port+'/?pc3');
-    const heading=await receiptPage.locator('.live-equipment-add > .equipment-notes').first().innerText();
+    const heading=await receiptPage.locator('.live-equipment-heading > p').first().innerText();
     check(locale+' closes inventory before insertion',heading.includes(({'zh-CN':'关闭「持有物品」','en-US':'close Inventory','ja-JP':'「所持品」と「装備」を閉じて'})[locale]));
     await receiptPage.evaluate(mark=>{
       window.__mark=mark;

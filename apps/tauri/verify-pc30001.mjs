@@ -328,7 +328,7 @@ try {
   await nav('装备与道具').click()
   const gear=el('tr[data-row^="equipment-"]').first()
   await gear.waitFor()
-  const tabs=el('.character-tabs button')
+  const tabs=el('.category-rail .rail-row')
   report.tabs=await tabs.allInnerTexts()
   check('new catalog named',!/(?:\^[\da-fA-F]{2}~|~BUFF~|~DEBUFF~)/.test(await el('.character-list').innerText()))
   check('character live mode enabled',await el('.character-toolbar .character-modes button').first().isEnabled())

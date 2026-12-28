@@ -1414,3 +1414,38 @@ html .shell>.topbar[data-layout=stacked]>.nav{order:1;margin-inline:auto;justify
 html .shell>.topbar[data-layout=stacked]::after{content:"";order:0;flex:0 0 100%;height:0}
 html .shell>.topbar[data-layout=stacked]>.title-controls{height:52px}
 @media (max-width:1099px){html .shell .topbar .brand{min-width:0}}
+
+/* ---------- equipment categories beside every equipment list ---------- */
+html .category-rail{display:flex;flex-direction:column;gap:2px;min-width:0;min-height:0;margin:0;padding:12px 8px;border:1px solid var(--a-line);border-radius:var(--a-radius);background:var(--a-card);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+html .category-rail>h3{margin:0 0 4px;padding:0 8px;font-size:0.8125rem;font-weight:650;color:var(--a-text)}
+html .category-rail>.rail-row~h3{margin-top:10px;padding-top:12px;border-top:1px solid var(--a-line)}
+html .shell .category-rail>.rail-row{display:flex;flex:none;align-items:center;gap:8px;width:100%;min-height:30px;margin:0;padding:4px 8px;border:0;border-radius:8px;background:transparent;box-shadow:none;color:var(--a-text);font-size:0.8125rem;font-weight:500;text-align:start}
+html .shell .category-rail>.rail-row>span{flex:1;min-width:0;overflow-wrap:anywhere}
+html .shell .category-rail>.rail-row>small{flex:none;font-size:0.6875rem;font-weight:400;color:var(--a-mute);font-variant-numeric:tabular-nums}
+html .shell .category-rail>.rail-row::after{content:"";flex:none;width:6px;height:6px}
+html .shell .category-rail>.rail-row[aria-expanded]::after{border:solid var(--a-mute);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
+html .shell .category-rail>.rail-row[aria-expanded=true]::after{transform:rotate(45deg)}
+html .shell .category-rail>.rail-row.sub{min-height:26px;padding-inline-start:20px;font-size:0.75rem;color:var(--a-text2)}
+html .shell .category-rail>.rail-row:hover:not(:disabled){background:var(--a-fill)}
+html .shell .category-rail>.rail-row[aria-pressed=true]{background:var(--a-accent-soft);color:var(--a-text);font-weight:650}
+html .shell .category-rail>.rail-row:focus-visible{outline:2px solid var(--a-accent-ring);outline-offset:-2px}
+html :is(.character-page,.character-controls)>.character-body:has(>.category-rail),html .live-equipment-add .live-equipment-layout{grid-template-columns:176px minmax(0,1fr) minmax(360px,1.1fr);gap:12px}
+/* The affix search picks its own categories. */
+html .character-body:has(.affix-search)>.category-rail{display:none}
+html :is(.character-page,.character-controls)>.character-body:has(.affix-search){grid-template-columns:minmax(0,1fr) minmax(360px,1fr)}
+@media (max-width:1180px){html :is(.character-page,.character-controls)>.character-body:has(>.category-rail):not(:has(.affix-search)),html .live-equipment-add .live-equipment-layout{grid-template-columns:148px minmax(0,1fr) minmax(350px,1.1fr);gap:10px}}
+/* The rail already names the type, so a narrow list drops that column first. */
+html .character-list>.character-table-wrap{container-type:inline-size}
+@container (max-width:580px){html .character-table:has(th.pin-column) :is(.character-kind,th:nth-child(2)){display:none}}
+
+/* Adding live uses the same three columns as adding to a save. */
+html .live-equipment-add{padding:0;gap:10px;overflow:auto}
+html .live-equipment-add .live-equipment-layout{display:grid;grid-template-rows:minmax(0,1fr);align-items:stretch;flex:1 0 420px;min-height:420px;height:0}
+html .live-equipment-add :is(.live-equipment-picker,.live-equipment-form){display:flex;flex-direction:column;gap:10px;min-height:0;padding:14px;border:1px solid var(--a-line);border-radius:var(--a-radius);background:var(--a-card)}
+html .live-equipment-add .live-equipment-form{overflow:auto;padding-bottom:0}
+html .live-equipment-add .live-equipment-fields{grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:8px 10px}
+html .live-equipment-add .live-equipment-items{flex:1;min-height:0;max-height:none;margin:0;border-top:1px solid var(--a-line)}
+html .shell .live-equipment-add .live-equipment-items li>button{min-height:30px;margin:0;padding:4px 8px;border:0;border-bottom:1px solid var(--a-line);border-radius:0;background:transparent;box-shadow:none;font-size:0.8125rem;font-weight:600}
+html .shell .live-equipment-add .live-equipment-items li>button:hover:not(:disabled){background:var(--a-fill)}
+html .shell .live-equipment-add .live-equipment-items li>button.active{background:var(--a-accent-soft);color:var(--a-text)}
+html .live-equipment-add .live-equipment-items small{color:var(--a-text2);font-weight:400}

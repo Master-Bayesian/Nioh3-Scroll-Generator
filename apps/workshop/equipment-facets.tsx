@@ -36,15 +36,6 @@ for (const row of data.editorEffects as { id: string; name: string }[])
 export function setName(set: number): string {
   return SET_NAMES.get(set) || "套装 " + set;
 }
-/** Whether an item passes the class/type filter; under 套装 the type is a set id. */
-export function matchesClass(id: number, facets: Facets, major: string, type: string): boolean {
-  if (major === SET_MAJOR) {
-    const set = setOf(id);
-    return set != null && (!type || String(set) === type);
-  }
-  return (!major || facets.major === major) && (!type || facets.type === type);
-}
-
 /** Coarse item group from the shipped item table's type class. */
 export function kindOf(typeClass: number | null | undefined): string {
   if (typeClass == null) return "其他";
@@ -118,62 +109,121 @@ export function localizedAddSets() {
     return translated ? [{ id, count, name: translated }] : [];
   });
 }
-/** Types present in each class of the add catalog, in menu order. */
-export const ADD_TYPES = new Map(MAJOR_ORDER.map(major => [
-  major,
-  [...new Set(ADD_CATALOG.filter(item => item.major === major && item.type).map(item => item.type))].sort(byOrder(TYPE_ORDER)),
-]));
-
-/**
- * Class chips, then the weapon types / armor slots / accessory kinds of the
- * chosen class, and for armor a samurai/ninja choice.
- */
-export function FacetFilter({ majors, major, onMajor, types, type, onType, school, onSchool }: {
-  majors: [string, number | null][];
-  major: string;
-  onMajor: (value: string) => void;
-  types: [string, number | null][];
+/** Rows of the category rail: the game's own split by school, then what no split covers. */
+export const CATEGORIES = [
+  "武士武器", "忍者武器", "远程武器", "武士防具", "忍者防具", "武士饰品", "忍者饰品", "通用饰品", "魂核", "其他装备",
+];
+const OTHER_CATEGORY = "其他装备";
+/** The one rail row an item belongs to; anything without a known split stays reachable under 其他装备. */
+export function categoryOf({ major, type, school }: Facets): string {
+  if (major === "武器") {
+    const rank = TYPE_ORDER.indexOf(type);
+    return rank < 0 ? OTHER_CATEGORY : rank < 8 ? "武士武器" : rank < 16 ? "忍者武器" : "远程武器";
+  }
+  if (major === "防具") return school ? school + "防具" : OTHER_CATEGORY;
+  if (major === "饰品") return CATEGORIES.includes(type) ? type : OTHER_CATEGORY;
+  return major === "魂核" ? major : OTHER_CATEGORY;
+}
+/** What a list shows: a rail row ("" for everything) and, inside it, a type or a set id. */
+export interface Pick {
+  category: string;
   type: string;
-  onType: (value: string) => void;
-  school: string;
-  onSchool: ((value: string) => void) | null;
+}
+export const EVERYTHING: Pick = { category: "", type: "" };
+export function matchesPick(id: number, facets: Facets, { category, type }: Pick): boolean {
+  if (category === SET_MAJOR) {
+    const set = setOf(id);
+    return set != null && (!type || String(set) === type);
+  }
+  return (!category || categoryOf(facets) === category) && (!type || facets.type === type);
+}
+
+export interface CategoryCounts {
+  total: number;
+  rows: { category: string; count: number; types: [string, number][] }[];
+}
+/** Rail rows with their item counts, in menu order; rows without items are left out. */
+export function countCategories(items: Iterable<{ id: number; facets: Facets }>): CategoryCounts {
+  const counts = new Map<string, { count: number; types: Map<string, number> }>();
+  const add = (category: string, type: string) => {
+    const row = counts.get(category) ?? { count: 0, types: new Map<string, number>() };
+    row.count++;
+    if (type) row.types.set(type, (row.types.get(type) ?? 0) + 1);
+    counts.set(category, row);
+  };
+  let total = 0;
+  for (const { id, facets } of items) {
+    total++;
+    add(categoryOf(facets), facets.type);
+    const set = setOf(id);
+    if (set != null) add(SET_MAJOR, String(set));
+  }
+  const bySetName = ([left]: [string, number], [right]: [string, number]) =>
+    setName(Number(left)).localeCompare(setName(Number(right)), "zh-CN");
+  const byType = ([left]: [string, number], [right]: [string, number]) => byOrder(TYPE_ORDER)(left, right);
+  return {
+    total,
+    rows: [...CATEGORIES, SET_MAJOR].flatMap(category => {
+      const row = counts.get(category);
+      return row
+        ? [{ category, count: row.count, types: [...row.types].sort(category === SET_MAJOR ? bySetName : byType) }]
+        : [];
+    }),
+  };
+}
+export const ADD_COUNTS = countCategories(ADD_CATALOG.map(item => ({ id: item.id, facets: item })));
+
+/** One row of a rail; rows with an `expanded` state show a chevron. */
+export function RailRow({ id, label, count, active, expanded, sub = false, onClick }: {
+  /** Locale-independent name for checks. */
+  id: string;
+  label: React.ReactNode;
+  count: number;
+  active: boolean;
+  expanded?: boolean;
+  sub?: boolean;
+  onClick: () => void;
 }) {
-  const chip = (label: string, count: number | null, active: boolean, onClick: () => void) => (
-    <button key={label} className={active ? "active" : ""} onClick={onClick}>
-      {label}{count != null ? <small>{count}</small> : null}
+  return (
+    <button type="button" data-rail={id} className={"rail-row" + (sub ? " sub" : "")} aria-pressed={active} aria-expanded={expanded} onClick={onClick}>
+      <span>{label}</span>
+      <small>{count}</small>
     </button>
   );
+}
+/**
+ * The equipment categories beside every equipment list. Choosing a row shows
+ * all of it and opens its types; choosing the open row again shows all of it.
+ */
+export function CategoryRail({ counts, pick, onPick, active = true, disabled = false, children }: {
+  counts: CategoryCounts;
+  pick: Pick;
+  onPick: (pick: Pick) => void;
+  /** False while the list shows something the rail's own rows do not cover. */
+  active?: boolean;
+  disabled?: boolean;
+  /** Further rows below the equipment ones. */
+  children?: React.ReactNode;
+}) {
   return (
-    <>
-      <div className="character-chips">
-        {chip("全部", null, !major, () => onMajor(""))}
-        {majors.map(([value, count]) => chip(value, count, major === value, () => onMajor(value)))}
-      </div>
-      {major === SET_MAJOR && (
-        <div className="character-chips small">
-          <select className="character-set-select" value={type} onChange={event => onType(event.target.value)} aria-label="套装">
-            <option value="">全部套装（{types.length}）</option>
-            {types.map(([value, count]) => (
-              <option key={value} value={value}>{setName(Number(value))}{count != null ? "（" + count + "）" : ""}</option>
+    <fieldset className="category-rail" disabled={disabled} aria-label="分类">
+      <h3>装备</h3>
+      <RailRow id="equipment" label="全部装备" count={counts.total} active={active && !pick.category} onClick={() => onPick(EVERYTHING)} />
+      {counts.rows.map(({ category, count, types }) => {
+        const splits = types.length > 1 || category === SET_MAJOR;
+        const open = active && pick.category === category;
+        return (
+          <React.Fragment key={category}>
+            <RailRow id={category} label={category} count={count} active={open && !pick.type} expanded={splits ? open : undefined}
+              onClick={() => onPick({ category, type: "" })} />
+            {splits && open && types.map(([type, amount]) => (
+              <RailRow key={type} id={category + "/" + type} sub label={category === SET_MAJOR ? setName(Number(type)) : type} count={amount}
+                active={pick.type === type} onClick={() => onPick({ category, type })} />
             ))}
-          </select>
-        </div>
-      )}
-      {major && major !== SET_MAJOR && (types.length > 1 || onSchool) && (
-        <div className="character-chips small">
-          {types.length > 1 && chip("全部", null, !type, () => onType(""))}
-          {types.length > 1 && types.map(([value, count]) => chip(value, count, type === value, () => onType(value)))}
-          {onSchool && (
-            <span className="character-school" role="group" aria-label="流派">
-              {["", ...SCHOOLS].map(value => (
-                <button key={value || "all"} className={school === value ? "active" : ""} onClick={() => onSchool(value)}>
-                  {value || "全部流派"}
-                </button>
-              ))}
-            </span>
-          )}
-        </div>
-      )}
-    </>
+          </React.Fragment>
+        );
+      })}
+      {children}
+    </fieldset>
   );
 }

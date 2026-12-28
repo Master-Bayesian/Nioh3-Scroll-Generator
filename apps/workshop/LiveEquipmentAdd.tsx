@@ -13,7 +13,7 @@ import { PC3_LEVEL_CAP, PC3_RANGE_LABELS, PC3_RARITY_CAP, pc3PlusCap, setBonusPl
   type Pc3EquipmentRulesFields, type Pc3SetBonusPlusField } from "./pc3-equipment-edit";
 import React, {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import type {EquipmentAddition} from "../../packages/contracts/protected-responses";
-import {ADD_CATALOG,ADD_SETS,ADD_TYPES,FacetFilter,MAJOR_ORDER,SET_MAJOR,matchesClass,nameLabel} from "./equipment-facets";
+import {ADD_CATALOG,ADD_COUNTS,CategoryRail,EVERYTHING,matchesPick,nameLabel} from "./equipment-facets";
 import {data} from "./model";
 import {fillTemplateSlots,plainGameText} from "./game-text";
 import {Notice} from "./Notice";
@@ -125,7 +125,7 @@ function integer(value:string,min:number,max:number):number|null {
 export {pendingEquipmentAddition};
 
 export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,refreshEpoch=0}:{onBusy?:(busy:boolean)=>void;onAdded?:()=>void;onDraft?:(dirty:boolean)=>void;hasPageRefresh?:boolean;refreshEpoch?:number}) {
-  const [query,setQuery]=useState(""),[kind,setKind]=useState(""),[type,setType]=useState(""),[school,setSchool]=useState("");
+  const [query,setQuery]=useState(""),[pick,setPick]=useState(EVERYTHING);
   const [item,setItem]=useState<number|null>(null);
   const [enhancedRules, setEnhancedRules] = useState<{item: number; rarity: number; skills: EnhancedSkillEntry[]; setBonusPlusEligible?: boolean} | null>(null);
   type WeaponIntent = { kind: "seeded_auto" } | { kind: "explicit_none" } | { kind: "chosen_skill"; skill: number };
@@ -159,7 +159,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
   const mounted=useRef(false),running=useRef(false),current=useRef<string|null>(null);
   const statusCardRef = useRef<HTMLDivElement>(null);
   const callbacks=useRef({onBusy,onAdded});callbacks.current={onBusy,onAdded};
-  const rows=useMemo(()=>catalog.filter(row=>matchesClass(row.id,row,kind,type)&&(!school||row.school===school)&&(!query||(`${row.name} ${row.id} ${row.major} ${row.type}`).toLowerCase().includes(query.toLowerCase()))),[query,kind,type,school]);
+  const rows=useMemo(()=>catalog.filter(row=>matchesPick(row.id,row,pick)&&(!query||(`${row.name} ${row.id} ${row.major} ${row.type}`).toLowerCase().includes(query.toLowerCase()))),[query,pick]);
   const selectedSave = save?.selected ?? null;
   const selectedInventory = save?.inventory?.save_id === selectedSave?.save_id ? save?.inventory : null;
   const context = useMemo<LiveEquipmentSearchContext>(() => {
@@ -401,9 +401,9 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
   return <section className={"live-equipment-add" + (operation ? " has-operation" : "")}>
     <header className="live-equipment-heading">
       <h2>实时添加装备</h2>
+      <p>请先读档进入角色，关闭「持有物品」和「装备」画面，停在游戏菜单再添加。添加后到神社存档即可保存。</p>
       <p>先由游戏按种子生成预览，确认后再加入背包。周目、进度和已习得信息由当前游戏角色决定。</p>
     </header>
-    <p className="equipment-notes">请先读档进入角色，关闭「持有物品」和「装备」画面，停在游戏菜单再添加。添加后到神社存档即可保存。</p>
     {showStatusCard && (
       <section className="live-equipment-status-card" ref={statusCardRef} aria-live="polite">
         {pendingAction && (
@@ -466,9 +466,9 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
     )}
     <UniversalEquipmentSearch target="live" locked={locked} hasPageRefresh={hasPageRefresh} refreshEpoch={refreshEpoch} onAdopt={adoptAffix}>
     <div className="live-equipment-layout">
+      <CategoryRail counts={ADD_COUNTS} pick={pick} onPick={setPick} disabled={locked}/>
       <div className="live-equipment-picker">
-        <label><span>搜索装备</span><input value={query} onChange={event=>setQuery(event.target.value)} disabled={locked}/></label>
-        <fieldset className="live-equipment-filters" disabled={locked}><FacetFilter majors={[...MAJOR_ORDER,SET_MAJOR].map(value=>[value,null])} major={kind} onMajor={value=>{setKind(value);setType("");setSchool("");}} types={kind===SET_MAJOR?ADD_SETS:(ADD_TYPES.get(kind)??[]).map(value=>[value,null])} type={type} onType={setType} school={school} onSchool={kind==="防具"?setSchool:null}/></fieldset>
+        <label><input value={query} aria-label="搜索装备" placeholder="搜索装备名称，例如 八尺琼勾玉" onChange={event=>setQuery(event.target.value)} disabled={locked}/><span className="equipment-range">{rows.length} 件</span></label>
         <ul className="live-equipment-items">{rows.map(row=><li key={row.id}><button type="button" data-action="pick-equipment" aria-pressed={item===row.id} className={item===row.id?"active":""} disabled={locked} onClick={()=>{if(item!==row.id)setWeaponIntent({kind:"seeded_auto"});setItem(row.id);}}>{itemName(row.id)}<small>{[row.type||row.major,row.school].filter(Boolean).join(" · ")}</small></button></li>)}</ul>
       </div>
       <div className="live-equipment-form">

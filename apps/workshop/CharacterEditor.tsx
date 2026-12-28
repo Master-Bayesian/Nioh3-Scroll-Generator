@@ -65,7 +65,7 @@ import { pinnedFirst, togglePinned, usePinned } from "./pinned";
 import { EMPTY_EFFECT, EffectPicker, pickerLabel, pickerScope, hex, parseEffectId } from "./EffectPicker";
 import { favoriteKey, importEquipmentFavorites, removeEquipmentFavorite, toggleEquipmentFavorite, useEquipmentFavorites, type EquipmentFavorite } from "./equipment-favorites";
 import { decodeLoadout, encodeLoadout, type LoadoutPiece } from "./loadout-code";
-import { ADD_CATALOG, ADD_SETS, ADD_TYPES, FacetFilter, MAJOR_ORDER, SET_MAJOR, TYPE_ORDER, byOrder, facetsOf, itemCatalog, kindOf, matchesClass, nameLabel, setName, setOf } from "./equipment-facets";
+import { ADD_CATALOG, ADD_COUNTS, CategoryRail, EVERYTHING, RailRow, categoryOf, countCategories, facetsOf, itemCatalog, kindOf, matchesPick, nameLabel } from "./equipment-facets";
 import { errorText, FAILURE_ADVICE, publicError, stripErrorPrefix } from "./public-errors";
 import { findHigherTierHint, PickerUnlockHint, TierGuidanceStrip } from "./equipment-tier-guidance";
 import {
@@ -572,9 +572,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   };
   const [currencyDraft, setCurrencyDraft] = useState<Record<Currency, string>>({ amrita: "", gold: "" });
   const [query, setQuery] = useState("");
-  const [major, setMajor] = useState("");
-  const [type, setType] = useState("");
-  const [school, setSchool] = useState("");
+  const [pick, setPick] = useState(EVERYTHING);
   const [selected, setSelected] = useState<number | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [enhancedClearReason, setEnhancedClearReason] = useState<"hell" | "rarity" | null>(null);
@@ -642,9 +640,8 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     if (!desktop || !pendingLiveAdd || (section === "add" && mode === "live")) return;
     void reconcilePendingEquipmentAddition(queryLiveAddStatus);
   }, [pendingLiveAdd, section, mode, queryLiveAddStatus]);
-  const [addKind, setAddKind] = useState("");
-  const [addType, setAddType] = useState("");
-  const [addSchool, setAddSchool] = useState("");
+  const [addPick, setAddPick] = useState(EVERYTHING);
+  const showsFavorites = addPick.category === FAVORITES_MAJOR;
   const equipmentFavorites = useEquipmentFavorites();
   /** Items waiting to be added together in one plan. */
   const [queue, setQueue] = useState<{ key: number; owner?: AffixOwner; request: NewEquipmentRequest; modded: boolean; candidate?: EquipmentSeeds["outcomes"][number] }[]>([]);
@@ -725,30 +722,13 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     const needle = addQuery.trim().toLowerCase();
     if (section !== "add" || mode !== "save") return [];
     return ADD_CATALOG
-      .filter(item => matchesClass(item.id, item, addKind, addType) && (!addSchool || item.school === addSchool))
+      .filter(item => matchesPick(item.id, item, addPick))
       .filter(item => !needle || searchable(item.name + " " + item.major + " " + item.type + " " + hex(item.id)).toLowerCase().includes(needle));
-  }, [section, mode, addQuery, addKind, addType, addSchool]);
-  /** Counts per class and per type within each class, for the filter chips. */
-  const groups = useMemo(() => {
-    const tree = new Map<string, { total: number; types: Map<string, number> }>();
-    for (const entry of character?.equipment ?? []) {
-      const facets = facetsOf(entry.item_id, entry.type_class);
-      if (!tree.has(facets.major)) tree.set(facets.major, { total: 0, types: new Map() });
-      const group = tree.get(facets.major)!;
-      group.total++;
-      if (facets.type) group.types.set(facets.type, (group.types.get(facets.type) ?? 0) + 1);
-    }
-    return tree;
-  }, [character]);
-  /** Owned set pieces per set id, for the 套装 filter. */
-  const ownedSets = useMemo(() => {
-    const sets = new Map<string, number>();
-    for (const entry of character?.equipment ?? []) {
-      const set = setOf(entry.item_id);
-      if (set != null) sets.set(String(set), (sets.get(String(set)) ?? 0) + 1);
-    }
-    return sets;
-  }, [character]);
+  }, [section, mode, addQuery, addPick]);
+  /** Owned equipment per category, for the rail. */
+  const ownedCounts = useMemo(() => countCategories((character?.equipment ?? []).map(entry => ({
+    id: entry.item_id, facets: facetsOf(entry.item_id, entry.type_class),
+  }))), [character]);
   const [verdictFilter, setVerdictFilter] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; descending: boolean } | null>(null);
   const verdictCounts = useMemo(() => {
@@ -763,7 +743,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     const needle = query.trim().toLowerCase();
     const matches = (character?.equipment ?? []).filter(entry => {
       const facets = facetsOf(entry.item_id, entry.type_class);
-      if (!matchesClass(entry.item_id, facets, major, type) || (school && facets.school !== school)) return false;
+      if (!matchesPick(entry.item_id, facets, pick)) return false;
       if (verdictFilter && verdictOf(entry) !== verdictFilter) return false;
       if (equipmentPinnedOnly && !equipmentFavorite(entry)) return false;
       if (!needle) return true;
@@ -776,7 +756,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     const sign = sort.descending ? -1 : 1;
     const key = (entry: CharacterEquipment) => sort.key === "level" ? entry.level * 100 + (entry.plus ?? 0) : entry.rarity;
     return pinnedFirst([...matches].sort((left, right) => sign * (key(left) - key(right))), pinned);
-  }, [character, query, major, type, school, verdictFilter, sort, showIds, equipmentPinnedOnly]);
+  }, [character, query, pick, verdictFilter, sort, showIds, equipmentPinnedOnly]);
   // Descending first, then ascending, then back to the game's order.
   const toggleSort = (key: SortKey) =>
     setSort(current => current?.key !== key ? { key, descending: true } : current.descending ? { key, descending: false } : null);
@@ -795,7 +775,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   const tableWrap = useRef<HTMLDivElement>(null);
   // WebView2's scrollTo returns a promise, which an effect must not return.
   useEffect(() => { tableWrap.current?.scrollTo({ top: 0 }); },
-    [query, major, type, school, verdictFilter, sort, itemQuery, itemMajor, addQuery, addKind, addType, addSchool, tab, section]);
+    [query, pick, verdictFilter, sort, itemQuery, itemMajor, addQuery, addPick, tab, section]);
 
   // Items: one row per item id, held and stored stacks side by side.
   const itemRows = useMemo(() => {
@@ -812,10 +792,14 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         (entry.held?.quantity != null || entry.storage?.quantity != null),
     );
   }, [character]);
-  const itemMajors = useMemo(
-    () => [...new Set(itemRows.map(entry => itemGroups(entry.item_id, null)[0]))],
-    [itemRows],
-  );
+  const itemMajors = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const entry of itemRows) {
+      const [group] = itemGroups(entry.item_id, null);
+      counts.set(group, (counts.get(group) ?? 0) + 1);
+    }
+    return [...counts];
+  }, [itemRows]);
   const filteredItems = useMemo(() => {
     const needle = itemQuery.trim().toLowerCase();
     const pinned = (entry: ItemRow) => pinnedItems.has(String(entry.item_id));
@@ -1001,9 +985,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         setTab("equipment");
         if (!now.filtered.some(item => item.slot_index === entry.slot_index)) {
           setQuery("");
-          setMajor(facetsOf(entry.item_id, entry.type_class).major);
-          setType("");
-          setSchool("");
+          setPick({ category: categoryOf(facetsOf(entry.item_id, entry.type_class)), type: "" });
         }
         revealRef.current = { tab: "equipment", key: entry.slot_index };
         const pending = staged(entry.slot_index);
@@ -3175,15 +3157,6 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   const equipmentList = section === "edit" && tab === "equipment" && (
     <>
       <div className="character-filters">
-        <FacetFilter
-          majors={[...[...groups.keys()].sort(byOrder(MAJOR_ORDER)).map((value): [string, number] => [value, groups.get(value)!.total]), ...(ownedSets.size ? [[SET_MAJOR, [...ownedSets.values()].reduce((sum, count) => sum + count, 0)] as [string, number]] : [])]}
-          major={major} onMajor={value => { setMajor(value); setType(""); setSchool(""); }}
-          types={major === SET_MAJOR
-            ? [...ownedSets.entries()].sort(([left], [right]) => setName(Number(left)).localeCompare(setName(Number(right)), "zh-CN"))
-            : [...(groups.get(major)?.types.entries() ?? [])].sort(([left], [right]) => byOrder(TYPE_ORDER)(left, right))}
-          type={type} onType={setType}
-          school={school} onSchool={major === "防具" ? setSchool : null}
-        />
         <div className="character-search">
           <input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索物品名称或词条" />
           <select value={verdictFilter} onChange={event => setVerdictFilter(event.target.value)} aria-label="判定">
@@ -3296,12 +3269,6 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   ) : (
     <>
       <div className="character-filters">
-        <div className="character-chips">
-          <button className={!itemMajor ? "active" : ""} onClick={() => setItemMajor("")}>全部</button>
-          {itemMajors.map(value => (
-            <button key={value} className={itemMajor === value ? "active" : ""} onClick={() => setItemMajor(value)}>{value}</button>
-          ))}
-        </div>
         <div className="character-search">
           <input value={itemQuery} onChange={event => setItemQuery(event.target.value)} placeholder="搜索道具名称" />
           <label className="pinned-filter">
@@ -3341,19 +3308,12 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   const addList = section === "add" && mode === "save" && (
     <>
       <div className="character-filters">
-        <FacetFilter
-          majors={[...[...MAJOR_ORDER, SET_MAJOR].map((value): [string, number | null] => [value, null]), [FAVORITES_MAJOR, equipmentFavorites.length]]}
-          major={addKind} onMajor={value => { setAddKind(value); setAddType(""); setAddSchool(""); }}
-          types={addKind === SET_MAJOR ? ADD_SETS : (ADD_TYPES.get(addKind) ?? []).map(value => [value, null])}
-          type={addType} onType={setAddType}
-          school={addSchool} onSchool={addKind === "防具" ? setAddSchool : null}
-        />
         <div className="character-search">
           <input value={addQuery} onChange={event => setAddQuery(event.target.value)} placeholder="搜索装备名称，例如 八尺琼勾玉" />
-          <span className="equipment-range">{addKind === FAVORITES_MAJOR ? shownFavorites.length : addCandidates.length} 件</span>
+          <span className="equipment-range">{showsFavorites ? shownFavorites.length : addCandidates.length} 件</span>
         </div>
       </div>
-      {addKind === FAVORITES_MAJOR && (
+      {showsFavorites && (
         <div className="loadout-import">
           <input value={loadoutCode} onChange={event => setLoadoutCode(event.target.value)} data-field="loadout-code"
             onKeyDown={event => {
@@ -3369,7 +3329,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
             onClick={() => queueFavorites(shownFavorites)}>全部加入清单</button>
         </div>
       )}
-      {addKind === FAVORITES_MAJOR ? (
+      {showsFavorites ? (
       <div className="character-table-wrap" ref={tableWrap}>
         <table className="equipment-table character-table">
           <thead>
@@ -4247,6 +4207,10 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         <LiveEquipmentAdd hasPageRefresh refreshEpoch={liveAddRefreshEpoch} onBusy={setBusy} onDraft={setLiveAddDraft} />
       ) : character && section === "add" ? (
         <div className="character-body">
+          <CategoryRail counts={ADD_COUNTS} pick={addPick} onPick={setAddPick}>
+            <RailRow id={FAVORITES_MAJOR} label={FAVORITES_MAJOR} count={equipmentFavorites.length} active={showsFavorites}
+              onClick={() => setAddPick({ category: FAVORITES_MAJOR, type: "" })} />
+          </CategoryRail>
           <section className="character-list">
             <UniversalEquipmentSearch target="save" difficulty={generation?.difficulty} locked={busy||!!plan||!!save?.uncertainOperationId}
               onAdopt={adoptAffix}>{addList}</UniversalEquipmentSearch>
@@ -4259,15 +4223,17 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         </div>
       ) : character && (
         <div className="character-body">
+          <CategoryRail counts={ownedCounts} pick={pick} active={tab === "equipment"}
+            onPick={next => { setTab("equipment"); setPick(next); }}>
+            <h3>道具</h3>
+            <RailRow id="items" label="全部道具" count={itemRows.length} active={tab === "items" && !itemMajor}
+              onClick={() => { setTab("items"); setItemMajor(""); }} />
+            {itemMajors.map(([group, count]) => (
+              <RailRow key={group} id={"items/" + group} label={group} count={count} active={tab === "items" && itemMajor === group}
+                onClick={() => { setTab("items"); setItemMajor(group); }} />
+            ))}
+          </CategoryRail>
           <section className="character-list">
-            <div className="character-tabs" role="tablist">
-              <button className={tab === "equipment" ? "active" : ""} onClick={() => setTab("equipment")}>
-                装备 <small>{character.equipment.length}</small>
-              </button>
-              <button className={tab === "items" ? "active" : ""} onClick={() => setTab("items")}>
-                道具 <small>{itemRows.length}</small>
-              </button>
-            </div>
             {tab === "equipment" ? equipmentList : itemList}
           </section>
           <aside className="character-side">
