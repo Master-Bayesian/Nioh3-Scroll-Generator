@@ -540,6 +540,21 @@ async function runExpanded(page, matrix, locale, theme) {
     await page.waitForFunction(() => document.querySelectorAll('.result-detail .scroll').length > 0, null, { timeout: 10000 });
     const resultCards = page.locator(".result-detail .scroll");
     check(`${locale}/${theme}/${matrix.label}: search returned fixture candidates`, await resultCards.count() >= 1, await resultCards.count());
+    // Every list must answer the wheel where the pointer is.
+    await page.locator(".catalog-tab").first().click();
+    await page.locator(".effects-list .catalog-row").nth(1).hover();
+    await page.mouse.wheel(0, 200);
+    await page.waitForFunction(() => document.querySelector(".catalog-scroll").scrollTop > 0, null, { timeout: 3000 }).catch(() => {});
+    check(`${locale}/${theme}/${matrix.label}: wheel scrolls the combined condition list`, await page.locator(".catalog-scroll").evaluate(list => list.scrollTop > 0));
+    // Rows passing under the opaque sticky heading would read as overlapping text.
+    await page.locator(".catalog-scroll").evaluate(list => { list.scrollTop = 0; });
+    if (await page.locator(".number-rail button").count() > 1) {
+      await page.locator(".number-rail button").first().hover();
+      await page.mouse.wheel(0, 100);
+      await page.locator(".number-rail button.active").filter({ hasText: "02" }).waitFor({ timeout: 3000 }).catch(() => {});
+      check(`${locale}/${theme}/${matrix.label}: wheel over the numbers changes the scroll`, (await page.locator(".number-rail button.active").innerText()).trim() === "02");
+      await page.locator(".number-rail button").first().click();
+    } else check(`${locale}/${theme}/${matrix.label}: several numbered results`, false);
     // Reuse the existing pseudo-locale pressure idea without changing the
     // detector: non-select failures remain actionable, while native-select
     // truncation is recorded as the known stress boundary.

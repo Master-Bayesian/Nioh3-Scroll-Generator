@@ -214,9 +214,8 @@ function ToggleSwitch({
     </label>
   );
 }
-/** The picker shows one category, or a short preview of every category. */
+/** The picker shows one category, or every category in one list. */
 type CatalogTab = "全部" | "主副词条" | "恩宠" | "敌人" | "特殊规则" | "地形影响与挑战次数";
-const PREVIEW_ROWS = 5;
 const catalogFinder: Record<CatalogTab, string> = {
   "全部": "搜词条、恩宠、敌人、规则",
   "主副词条": "搜索词条名称或 ID",
@@ -324,11 +323,10 @@ const graceMatches = (row: GraceRow, find: string) =>
   [row.name,localize(row.name),graceId(row)].join(" ").toLowerCase().includes(find.toLowerCase());
 type GraceDirectoryScope = "all" | "targets";
 
-function GraceDirectory({current, rows, selected, find, showIds, onToggle, sharing, rarity, elsewhere, onSwitch, limit}: {
+function GraceDirectory({current, rows, selected, find, showIds, onToggle, sharing, rarity, elsewhere, onSwitch}: {
   current: Scope;
   elsewhere: Elsewhere<"graces">[];
   onSwitch: (choice: Elsewhere) => void;
-  limit?: number;
   rarity: number;
   rows: GraceRow[];
   selected: string[];
@@ -344,11 +342,10 @@ function GraceDirectory({current, rows, selected, find, showIds, onToggle, shari
   const explain = hasTargets && (targetsOnly || selected.some(target));
   const matching = rows.filter(row => (!targetsOnly || target(row.id)) && graceMatches(row, find));
   // What can be picked now comes first; the rest says which setting it needs.
-  const visible = [...matching.filter(row => !row.disabledReason), ...matching.filter(row => row.disabledReason)]
-    .slice(0, limit);
+  const visible = [...matching.filter(row => !row.disabledReason), ...matching.filter(row => row.disabledReason)];
   const firstRestricted = visible.find(row => row.disabledReason)?.id;
   return <>
-    {hasTargets && limit === undefined && <label className="grace-scope">
+    {hasTargets && <label className="grace-scope">
       <input type="checkbox" checked={targetsOnly} data-upgrade-only
         onChange={event => setScope(event.target.checked ? "targets" : "all")} />
       只看升级目标
@@ -835,14 +832,18 @@ function App() {
   const [matchedCount, setMatchedCount] = useState(0);
   const shellMenu = useShellMenu(resetState === "busy");
   const { popup } = shellMenu;
-  const resultScroll = useRef<HTMLDivElement>(null);
+  const resultBrowser = useRef<HTMLDivElement>(null);
+  const resultDetail = useRef<HTMLDivElement>(null);
   const wheelTime = useRef(0);
   useEffect(() => {
-    const area = resultScroll.current;
+    const area = resultBrowser.current;
     if (!area) return;
     const wheel = (e: Event) => {
       const event = e as WheelEvent;
-      if ((event.target as HTMLElement).closest(".number-rail")) return;
+      // The wheel reads a scroll that is taller than its frame. Over the numbers,
+      // or when the whole scroll is visible, it changes scrolls.
+      const detail = (event.target as HTMLElement).closest(".result-detail");
+      if (detail && detail.scrollHeight > detail.clientHeight + 1) return;
       event.preventDefault();
       if (Math.abs(event.deltaY) > 4 && Date.now() - wheelTime.current > 120) {
         wheelTime.current = Date.now();
@@ -857,6 +858,15 @@ function App() {
     area.addEventListener("wheel", wheel, { passive: false });
     return () => area.removeEventListener("wheel", wheel);
   }, [results.length]);
+  useEffect(() => {
+    resultDetail.current?.scrollTo({ top: 0 });
+    const rail = resultBrowser.current?.querySelector<HTMLElement>(".result-navigation");
+    const active = rail?.querySelector<HTMLElement>("button.active");
+    if (!rail || !active) return;
+    const frame = rail.getBoundingClientRect(), button = active.getBoundingClientRect();
+    if (button.top < frame.top) rail.scrollTop -= frame.top - button.top;
+    else if (button.bottom > frame.bottom) rail.scrollTop += button.bottom - frame.bottom;
+  }, [index, results.length]);
 
   function stepResult(delta: number) {
     setIndex((i) => Math.max(0, Math.min(results.length - 1, i + delta)));
@@ -1647,13 +1657,11 @@ function App() {
   const selectableGraces = graceRoster.filter((row) => !row.disabledReason).length;
   const terrainMatches = (pool ? exactTerrainGroups : catalog.terrains.map((t) => ({ name: t.name, ids: [t.option_id] })))
     .filter(({ name }) => `${name} ${localizeTerrainGroup(name)}`.toLowerCase().includes(find.trim().toLowerCase()));
-  // "全部" previews each category until the player types something.
-  const preview = catalogTab === "全部" && !find.trim() ? PREVIEW_ROWS : undefined;
   const elsewhereMatches = (kind: "effects" | "enemies" | "rules"): Elsewhere[] =>
     (elsewhere[kind] as Elsewhere[]).filter((choice) =>
       `${choice.name} ${elsewhereName(choice)} ${choice.kind === "rules" ? "" : hex(choice.item.id)}`
         .toLowerCase().includes(find.trim().toLowerCase()));
-  const elsewhereRows = (kind: "effects" | "enemies" | "rules") => preview === undefined &&
+  const elsewhereRows = (kind: "effects" | "enemies" | "rules") =>
     <ElsewhereRows current={scope} rows={elsewhereMatches(kind)} nameOf={elsewhereName} onSwitch={switchScope} />;
   const foundAnywhere = !!(effectRows.length + enemyRows.length + ruleRows.length + terrainMatches.length +
     elsewhereMatches("effects").length + elsewhereMatches("enemies").length + elsewhereMatches("rules").length) ||
@@ -2026,7 +2034,7 @@ function App() {
                   }
                 >
                   <div className="catalog-list effects-list">
-                    {effectRows.slice(0, preview).map((e) => {
+                    {effectRows.map((e) => {
                       const detail = effectMetadata.get(Number(e.id));
                       const journey = scrollEffectJourney(Number(e.id));
                       const guidanceBlocked = !effectChosen(e.id) && !q.unrestricted && q.effects.length < q.primaryCount && !canBePrimary(e);
@@ -2090,7 +2098,7 @@ function App() {
                   <GraceDirectory
                     rarity={q.rarity}
                     rows={graceRoster}
-                    current={scope} elsewhere={elsewhere.graces} onSwitch={switchScope} limit={preview}
+                    current={scope} elsewhere={elsewhere.graces} onSwitch={switchScope}
                     selected={q.graces} find={find.trim()} showIds={showIds}
                     sharing={showSharingAdvice && q.rarity === 5 ? (r4Targets ? "r5-with-route" : "r5") : "local"}
                     onToggle={id => change("graces", q.graces.includes(id)
@@ -2127,7 +2135,7 @@ function App() {
                   </div>
                   <div className="enemy-list-frame">
                     <div className="catalog-list enemy-list">
-                      {enemyRows.slice(0, preview).map((e) => (
+                      {enemyRows.map((e) => (
                         <div
                           className={"catalog-row " + (enemyChosen(e.id) ? "chosen" : "")}
                           key={e.id}
@@ -2180,7 +2188,7 @@ function App() {
                   extra={<span className="count">{catalog.rules.length} 组</span>}
                 >
                   <div className="rule-tree">
-                    {categories.slice(0, preview).map((category) => (
+                    {categories.map((category) => (
                       <div key={category}>
                         <button
                           className="rule-category"
@@ -2348,7 +2356,7 @@ function App() {
                   help="地形条件之间取任一；精确项代表完整结果，不是地图场景。挑战次数筛选种子决定的初始上限，不是剩余次数。"
                 >
                   <div className="terrain-options">
-                    {(pool ? terrainMatches : []).slice(0, preview).map(({name,ids}) => {
+                    {(pool ? terrainMatches : []).map(({name,ids}) => {
                       const selected=ids.every(id=>q.terrains.includes(id));
                       return <button key={ids[0]} aria-pressed={selected} className={selected ? 'selected' : ''}
                         onClick={()=>change('terrains',selected ? q.terrains.filter(id=>!ids.includes(id)) : [...new Set([...q.terrains,...ids])])}><>{localizeTerrainGroup(name)}</></button>;
@@ -2895,7 +2903,7 @@ function App() {
                       {revision:requested.revision,calamity_extra:requested.calamityExtra,record_type:requested.record_type},
                     )
                       .then((sample) => {
-                        resultScroll.current?.scrollTo({ top: 0 });
+                        resultDetail.current?.scrollTo({ top: 0 });
                         setResults([sample]);
                         setSubmitted(requested);
                         setResultOrigin("known_id");
@@ -2978,6 +2986,7 @@ function App() {
                     {" · R" + submitted.rarity} <span>{colors[submitted.rarity]}</span>
                   </> : `${resultSource} · ${submitted.ng} 周目 · R${submitted.rarity} ${colors[submitted.rarity]}`}
           </div>
+          <div className="result-browser" ref={resultBrowser}>
           {results.length > 0 && (
             <div className="result-paging">
               <button
@@ -3012,13 +3021,12 @@ function App() {
               </button>
             </div>
           )}
-          <div className="result-scroll" ref={resultScroll}>
+          <div className="result-scroll">
             {results.length > 0 && (
               <div
                 className="result-navigation"
                 style={
                   {
-                    height: `calc(var(--result-row-height, 1.4375rem) * ${Math.max(1, results.length)})`,
                     "--result-count": Math.max(1, results.length),
                   } as React.CSSProperties
                 }
@@ -3047,7 +3055,7 @@ function App() {
               </div>
             )}
             {selected ? (
-              <div className="result-detail">
+              <div className="result-detail" ref={resultDetail}>
                 <ScrollCard
                   sample={selected}
                   metadata={resultMetadata}
@@ -3126,31 +3134,35 @@ function App() {
               <p className="results-empty">选好条件后点“开始搜索”，找到的绘卷会显示在这里。</p>
             ) : null}
           </div>
+          </div>
           <section className={"install-mode" + (desktop && installMode === "save" ? " install-save" : "")}>
             <div className="install-choice">
             <h3><span className="step" aria-hidden="true">5</span>加进游戏</h3>
+            <div className="install-options">
             <label>
               <input
                 type="radio"
                 name="install-mode"
-                aria-describedby="install-live-help"
+                aria-describedby="install-help"
                 checked={installMode === "live"}
                 onChange={() => {explicitDestination.current=true;setInstallMode("live")}}
               />
               直接加进正在运行的游戏
             </label>
-            <small id="install-live-help">先读档进入游戏。加完到神社存档，才会保留。</small>
             <label>
               <input
                 type="radio"
                 name="install-mode"
-                aria-describedby="install-save-help"
+                aria-describedby="install-help"
                 checked={installMode === "save"}
                 onChange={() => {explicitDestination.current=true;setInstallMode("save")}}
               />
               写进存档文件
             </label>
-            <small id="install-save-help">先让游戏回到标题界面。写入前会自动备份。</small>
+            </div>
+            <small id="install-help">{installMode === "live"
+              ? "先读档进入游戏。加完到神社存档，才会保留。"
+              : "先让游戏回到标题界面。写入前会自动备份。"}</small>
             </div>
             {desktop && installMode === "save" && <SavePicker compact />}
             <button

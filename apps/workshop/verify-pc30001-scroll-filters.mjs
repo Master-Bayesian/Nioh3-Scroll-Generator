@@ -542,7 +542,7 @@ try {
         await direct.fill('897778371');
         await summary.getByText(deep, { exact: true }).waitFor();
         await summary.getByText(t('层级由 ID 指定，其他设置沿用上方选择'), { exact: true }).waitFor();
-        await page.locator('.result-scroll').evaluate(el => {el.scrollTop = el.scrollHeight;});
+        await page.locator('.result-detail').evaluate(el => {el.scrollTop = el.scrollHeight;});
         await preview.click();
         const full = await lastRequest(page, 'candidate.preview', from);
         checkPayload(id + ' encoded deep ID request', [full.seed, full.calamity_extra], [897778371, true]);
@@ -550,7 +550,7 @@ try {
         await card.locator('.scroll-type').getByText(deep, { exact: true }).waitFor();
         check(id + ' encoded tier matches result', await context.getByText(deep, { exact: true }).count(), 1);
         check(id + ' encoded ID keeps search tier', await tier.inputValue(), '0');
-        check(id + ' new ID reveals card header', await page.locator('.result-scroll').evaluate(el => el.scrollTop), 0);
+        check(id + ' new ID reveals card header', await page.locator('.result-detail').evaluate(el => el.scrollTop), 0);
         await direct.fill('42');
         await summary.getByText(t(tierLabel), { exact: true }).waitFor();
         await page.locator('.direct-seed[data-preview-state=stale]').waitFor();

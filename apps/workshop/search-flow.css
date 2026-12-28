@@ -28,10 +28,10 @@ html .search-page .catalog-tabs .catalog-tab{min-height:30px;padding:0 11px;bord
 html .search-page .catalog-tabs .catalog-tab[aria-selected=true]{background:var(--a-text);border-color:var(--a-text);color:var(--a-card);box-shadow:none}
 html .search-page .catalog-scroll{display:flex;flex-direction:column;flex:1;min-height:0}
 html .search-page .catalog-scroll.is-all{overflow:auto;overscroll-behavior:contain;display:block}
-html .search-page .catalog-scroll.is-all :is(.catalog-column,.module:not([hidden]),.panel-body,.enemy-list-frame){display:block;overflow:visible;height:auto}
-html .search-page .catalog-scroll.is-all :is(.catalog-list,.rule-tree){overflow:visible;height:auto;max-height:none}
+html .search-page .catalog-scroll.is-all :is(.catalog-column,.module:not([hidden]),.panel-body,.enemy-list-frame){display:block;overflow:visible!important;overscroll-behavior:auto;height:auto}
+html .search-page .catalog-scroll.is-all :is(.catalog-list,.rule-tree){overflow:visible!important;overscroll-behavior:auto;height:auto;max-height:none}
 html .search-page .catalog-scroll.is-all .module{padding-block:12px;border-bottom:1px solid var(--a-line)}
-html .search-page .catalog-scroll.is-all .module>header{display:flex;align-items:center}
+html .search-page .catalog-scroll.is-all .module>header{display:flex;align-items:center;position:sticky;top:0;z-index:2;background:var(--a-card)}
 html .search-page .catalog-scroll.is-all .panel-title{margin-right:auto}
 html .search-page .tier-tabs[hidden]{display:none}
 html .search-page .catalog-row{height:auto;min-height:36px}
@@ -95,9 +95,19 @@ html .search-page .search-more{flex:0 1 auto;margin-left:auto}
   html .search-page .selected-row .row-actions{order:1}
   html .search-page .selected-row :is(select,.cross){order:2}
 }
-@media (max-height:820px){html .search-page .install-choice label:has(input:not(:checked))+small{display:none}}
 html .search-page .search-actions{align-items:center}
 html .search-page .search-actions>button.next-batch,html .search-page .search-actions>button.primary-button{height:44px;min-height:44px;margin:0}
 html .search-page .search-actions>button.next-batch{background:var(--a-card);color:var(--a-text);border:1px solid var(--a-line2);box-shadow:none}
 html .search-page .search-actions>button.next-batch:hover{background:var(--a-fill)}
 html .search-page .selected-body .grace-group{max-width:none;justify-content:flex-start}
+html .search-page .install-options{display:flex;flex-wrap:wrap;gap:4px 20px}
+html .search-page .install-choice small{margin:2px 0 4px}
+html .search-page .result-browser{display:flex;flex-direction:column;flex:1;min-height:0;gap:inherit}
+html .search-page .result-scroll{align-items:stretch;overflow:hidden}
+html .search-page .result-scroll:not(:has(.result-detail)){overflow:auto}
+html .search-page .result-detail{overflow:auto;overscroll-behavior:contain;padding-right:4px}
+html .search-page .result-navigation{align-self:stretch;height:auto;max-height:none;min-height:0;overflow:auto;scrollbar-width:none}
+html .search-page .number-rail{display:flex;flex-direction:column;gap:3px;height:auto;overflow:visible}
+html .search-page .number-rail button{flex:none;height:1.3125rem}
+html .search-page .result-paging input[type=number]{width:3.5rem;padding-inline:6px;text-align:center;appearance:textfield}
+html .search-page .result-paging input[type=number]::-webkit-inner-spin-button{display:none}
