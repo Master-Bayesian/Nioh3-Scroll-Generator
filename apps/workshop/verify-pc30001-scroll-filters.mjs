@@ -223,6 +223,12 @@ function mockDesktop({ current, oldFavorite, progress, locale, installed, capabi
     resolveRecommendedLevel: async () => ({ canonical_internal_levels: [200] }),
   });
   window.review = readOnly({
+    // Search has no draft. Only the clean native close hint is expected here.
+    setCloseReview: async params => {
+      if (params?.dirty !== false || params.locale !== locale || Object.keys(params).length !== 2)
+        return forbidden('setCloseReview')(params);
+      state.closeHint = params;
+    },
     preview: async params => {
       log('candidate.preview', params);
       if (oldFavorite && !window.scrollFilters.retried) {
@@ -309,6 +315,8 @@ async function open(locale, viewport, options = {}) {
   await activePage.goto(origin);
   await activePage.locator('.search-dock').waitFor();
   await dismissBetaNotice(activePage);
+  check(locale + ' search reports a clean close hint',
+    await activePage.evaluate(() => window.scrollFilters.closeHint?.dirty), false);
   return activePage;
 }
 async function close(page, name) {

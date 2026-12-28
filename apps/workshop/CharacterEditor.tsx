@@ -328,6 +328,8 @@ function verdictOf(entry: Pick<CharacterEquipment, "audit">): string | null {
 }
 
 interface DraftEffect {
+  /** New equipment also receives slots and default values from the rules. */
+  editedForAddition?: boolean;
   defaultToken?: number;
   id: string;
   value: string;
@@ -866,7 +868,19 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   const missingRef = useRef<string | null>(null);
   const baselineDraft = draft && row ? staged(row.slot_index)?.draft ?? draftOf(row) : null;
   const changedFields = draft && baselineDraft
-    ? (Object.keys(draft) as (keyof Draft)[]).filter(key => JSON.stringify(draft[key]) !== JSON.stringify(baselineDraft[key])).length
+    ? (Object.keys(draft) as (keyof Draft)[]).filter(key => {
+      if (adding && key === "effects") {
+        // Expanding an untouched template into its natural slots is not an edit.
+        return draft.effects.some((effect, index) => {
+          if (!effect.editedForAddition) return false;
+          const original = baselineDraft.effects[index];
+          if (!original) return !!(effect.id || effect.value);
+          return effect.id !== original.id || effect.value !== original.value ||
+            effect.roll !== original.roll || effect.star_intent !== original.star_intent;
+        });
+      }
+      return JSON.stringify(draft[key]) !== JSON.stringify(baselineDraft[key]);
+    }).length
     : 0;
   // The queued request already owns this form. Only later edits would be
   // lost when leaving the form. The queue itself has a separate leave guard.
@@ -1215,7 +1229,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       return parseEffectId(kept.id) === fixed ? kept : { id: hex(fixed), value: "", roll: null, star: null };
     });
     if (JSON.stringify(effects) !== JSON.stringify(draft.effects)) setDraft({ ...draft, effects });
-  }, [adding, newItem, rolesKey, rules]);
+  }, [adding, newItem, rolesKey, rules, draft?.effects.length]);
 
   // Legal values of every chosen effect (discriminated state per slot with retry & stale guard).
   const effectKey = draft?.effects.map((effect, index) => effect.id + (slotFamiliarityActive(index) ? ":f" : "")).join(",") ?? "";
@@ -1700,7 +1714,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   function setEffect(index: number, next: Partial<DraftEffect>) {
     if (!draft) return;
     const effects = draft.effects.slice();
-    effects[index] = { ...effects[index], ...next };
+    effects[index] = { ...effects[index], ...next, ...(adding ? { editedForAddition: true } : {}) };
     setDraft({ ...draft, effects });
   }
 
@@ -1803,7 +1817,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       if (!top || !policy.allowMaximize || !canUseMaxValue(slotValueStates[index])) return effect;
       pendingDefaultRef.current.delete(index);
       manualEditedRef.current.add(index);
-      return { ...effect, ...valueFields(index, String(top.value)) };
+      return { ...effect, ...valueFields(index, String(top.value)), ...(adding ? { editedForAddition: true } : {}) };
     });
     setDraft({ ...draft, effects });
   }
@@ -2255,6 +2269,33 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       }
     });
   }
+
+  // Only a confirmed refresh or an actual save switch retires local edits.
+  // A failed read can still display the last snapshot without reviving its queue.
+  function retireSaveEdits(reason: "switch" | "refresh") {
+    resetSlotEditGuards();
+    pendingSelect.current = null;
+    setQueue([]);
+    setQueuedDraft(null);
+    setTitleConfirmed(false);
+    setWeaponPending(null);
+    if (reason === "switch" && !adding) setSelected(null);
+    setDraft(row && (adding || reason === "refresh") ? draftOf(row) : null);
+    if (reason === "switch") setSelectedItem(null);
+    setItemDraft(itemDraftOf(reason === "switch" ? null : itemRow));
+    if (character?.mode === "save") setCurrencyDraft({
+      amrita: String(character.currencies.amrita ?? ""),
+      gold: String(character.currencies.gold ?? ""),
+    });
+    clearDockNotice();
+  }
+
+  const previousSaveId = useRef(saveId);
+  React.useLayoutEffect(() => {
+    const previous = previousSaveId.current;
+    previousSaveId.current = saveId;
+    if (previous && saveId && previous !== saveId) retireSaveEdits("switch");
+  }, [saveId]);
 
   function discardAndReloadLiveDraft() {
     authority.discardDraft();
@@ -4150,6 +4191,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
           <button className={mode === "save" ? "active" : ""} onClick={() => switchMode("save")} disabled={busy}>修改存档文件</button>
         </div>
         <button onClick={() => requestDeparture(equipmentOwners, () => {
+          if (mode === "save" && (dirty || dirtyCurrencies || queue.length || plan)) retireSaveEdits("refresh");
           if (section === "add" && mode === "live") void refreshLiveAddSources();
           else if (section !== "loadout") void load();
           else if (mode === "live") reloadLoadout();

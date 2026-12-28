@@ -14,6 +14,15 @@ plan. An interrupted submission is a question for the operation journal.
 | Choose, Leave | requestDeparture, requestReplacement, useReviewDraft and the retained editor banner. The scroll editor stays mounted. Clean views leave immediately. Unmounting a review requires successful withdrawal. The native CloseReview covers system close. Exit or update consent does not clear work if the host refuses. | ReviewReachable, DraftProtected |
 | Submit, Receive, Replay | SaveSession.commit consumes before transport. Only a matching receipt or a proven pre-intent refusal can settle the operation. Submitted work is outside all draft cleanup. | ConsumptionFinal, UnresolvedFence |
 
+For equipment, staying on the current save preserves the form and queued additions.
+After an approved save switch, CharacterEditor retires those edits when the
+selected save ID changes. An explicitly confirmed manual refresh retires them
+before the read. A failed read can display the cached snapshot, with search
+disabled. Retry must not ask to discard the same work again. Natural slot
+initialization alone leaves an addition clean. Explicit effect input and
+queued requests participate in DraftProtected. The three-language equipment
+seed scenario checks these boundaries, including a late reply.
+
 The finite model uses two plan IDs and six owners. IDs stand for distinct
 snapshot-bound leases. A retained scroll editor remains accessible. A cart
 closed during an asynchronous prepare retains a cleanup owner until that

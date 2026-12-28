@@ -386,11 +386,25 @@ async function runLocale(page, locale) {
       await panel(page).locator('[aria-selected="true"]').getAttribute("data-candidate-digest") === selected &&
       !(await page.locator("body").textContent()).includes("LATE_SYNTHETIC_SEARCH_FAILURE"));
   }
+  await panel(page).locator('[data-action="queue-equipment-seed"]').click();
+  await editor(page).locator(".character-queue li[data-equipment-request]").waitFor();
   await search(page, "hold");
   await page.evaluate(() => { window.__hell.failCharacterReads = true; });
-  await editor(page).locator(".save-picker select").selectOption("hell-second-save");
+  const savePicker = editor(page).locator(".save-picker select");
+  const departure = page.locator("dialog.review-departure[open]");
+  await savePicker.selectOption("hell-second-save");
+  await departure.locator('[data-action="keep-editing"]').click();
+  await departure.waitFor({ state: "detached" });
+  check(`${locale}: staying preserves the save and edited generation inputs`,
+    await savePicker.inputValue() === "arc-synthetic-save" && await field(page, 1).inputValue() === "13" &&
+    (await queueSnapshot(page)).length === 1);
+  await savePicker.selectOption("hell-second-save");
+  await departure.locator('[data-action="discard-unsubmitted"]').click();
+  await departure.waitFor({ state: "detached" });
   await assertInvalidated(page, `${locale}: changing the selected save invalidates the pending search`);
   const failedSaveSwitch = await verifyFailedSourceRead(page, locale, "save-switch-read-failed", 123456);
+  check(`${locale}: the new save never inherits the previous addition or its edited plus value`,
+    (await queueSnapshot(page)).length === 0 && await field(page, 1).inputValue() === "0");
   await page.evaluate(() => window.__hell.release());
   await assertInvalidated(page, `${locale}: a prior-save success remains invalid`);
   await page.evaluate(() => { window.__hell.failCharacterReads = false; });
@@ -445,7 +459,13 @@ async function runLocale(page, locale) {
   const manualPicker = editor(page).locator('.character-effects .effect-picker input').first();
   await manualPicker.fill('0x000F');
   await editor(page).locator('.character-effects .effect-picker-list button').nth(1).click();
-  await editor(page).locator('.character-value input').first().fill('123');
+  const manualValue = editor(page).locator('.character-value input').first();
+  await manualValue.fill('123');
+  await savePicker.selectOption("arc-synthetic-save");
+  await departure.locator('[data-action="keep-editing"]').click();
+  await departure.waitFor({ state: "detached" });
+  check(locale + ': a manually entered effect stays protected on the original save',
+    await savePicker.inputValue() === 'hell-second-save' && await manualValue.inputValue() === '123');
   await manual.click();
   await editor(page).locator('.character-queue button.primary').click();
   await editor(page).locator('[data-action="discard-character-plan"]').waitFor();
