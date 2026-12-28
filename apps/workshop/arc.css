@@ -1383,3 +1383,34 @@ html .search-page .grace-list .grace-hint p {
 html .search-page .module>header .back-top {
   position:static; flex:none; transform:none; margin-inline-start:auto; width:22px; height:22px;
 }
+
+/* A menu belongs to its current trigger, including after a header reflow. */
+html .side-popup {
+  max-height: calc(100dvh - var(--popup-top, 64px) - 12px);
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+html .side-popup.settings-menu { width: max(300px, 19rem); }
+html .side-popup.settings-menu .menu-item { white-space: normal; }
+html .side-popup.settings-menu .menu-item > span { min-width: 0; }
+html .side-popup:focus { outline: none; }
+html [data-startup-recovery] {
+  display: flex;
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: clamp(16px, 4vw, 56px);
+}
+html [data-startup-recovery] > div {
+  margin: auto;
+  max-width: 40rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html [data-startup-recovery] h2 { margin: 0; font-size: 1.45rem; }
+html [data-startup-recovery] p { line-height: 1.65; margin: 12px 0 18px; }
+html .startup-recovery-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+html .startup-recovery-actions button { white-space: normal; min-height: 2.4rem; }
+html [data-startup-recovery] [role=alert] { color: var(--a-danger); }

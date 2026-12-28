@@ -1,0 +1,51 @@
+[
+  {
+    "name": "without-OneLevel",
+    "overrides": {
+      "OneLevel": false
+    },
+    "expected": "Invariant OneBack is violated"
+  },
+  {
+    "name": "without-ReturnFocus",
+    "overrides": {
+      "ReturnFocus": false
+    },
+    "expected": "Invariant FocusRestored is violated"
+  },
+  {
+    "name": "without-KeepCaller",
+    "overrides": {
+      "KeepCaller": false
+    },
+    "expected": "Invariant CallerRetained is violated"
+  },
+  {
+    "name": "without-SameDecision",
+    "overrides": {
+      "SameDecision": false
+    },
+    "expected": "Invariant CurrentDecision is violated"
+  },
+  {
+    "name": "without-WaitForPrepare",
+    "overrides": {
+      "WaitForPrepare": false
+    },
+    "expected": "Invariant CurrentDecision is violated"
+  },
+  {
+    "name": "without-KeepOnFailure",
+    "overrides": {
+      "KeepOnFailure": false
+    },
+    "expected": "Invariant CallerRetained is violated"
+  },
+  {
+    "name": "without-OfferRecovery",
+    "overrides": {
+      "OfferRecovery": false
+    },
+    "expected": "Invariant Actionable is violated"
+  }
+]

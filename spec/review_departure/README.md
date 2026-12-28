@@ -27,3 +27,13 @@ and eleven failed-invariant controls. See `save-session.test.ts`,
 implementation checks. Exercise failed and delayed withdrawals, expiry,
 focus restoration, update confirmation, and the receipt-only path together
 with a clean navigation control. No synthetic receipt establishes game acceptance.
+
+## Shell and session controls
+
+| Model step | Product transition | Check |
+| --- | --- | --- |
+| Open, Child, Back, ShowDialog | `useShellMenu` owns a single Escape listener. A child opened from Settings returns to its command. Direct installation details return to the invoking button. Native dialogs take precedence. | OneBack, FocusRestored, CallerRetained |
+| Edit, Request, Drift, Decide | `requestDeparture` rechecks pending preparation, owner, snapshot, plan, draft revisions and unsaved loadout identity. Compatibility exit and session reload participate. A declined host action retains the session. | CurrentDecision, CallerRetained |
+| Decide on retry | `StartupRecovery` reloads the current selection. Failed catalog startup keeps details, backup access, local feedback export and retry available. No editor is mounted for missing resources. Installation changes take effect on restart. | Actionable |
+
+`ShellRecovery` abstracts an identity change as drift. The model covers both an ordinary dialog and a refused host action. Use the positive configuration and seven fault controls with `tools/check_models.ps1 -Model ShellRecovery,ReviewDeparture`. Check actual menu focus, resize, the last command, startup retry and draft retention in an isolated desktop profile. A new installation selection never silently retargets an open editor.

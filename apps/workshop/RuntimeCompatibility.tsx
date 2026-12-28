@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from "react";
 import {Notice} from "./Notice";
+import { requestDeparture } from "./review-departure";
 import {errorText} from "./public-errors";
 import {desktop} from "./desktop-bridge";
 import {useUiLocale} from "./presentation";
@@ -151,8 +152,11 @@ export function RuntimeCompatibility({hideMismatchBanner=false}:{hideMismatchBan
   if(!referenceMatched||exiting.current)return;
   visible.current=false;setOpen(false);action("cancel");
  }
- async function closeTool(){
-  if(exiting.current)return;
+ function closeTool(){
+  requestDeparture("exit", () => void confirmClose(), setMessage);
+ }
+ async function confirmClose(){
+  if(!mounted.current||!visible.current||exiting.current)return;
   exiting.current=true;setClosing(true);setRisk(false);setBacked(false);setMessage("");
   try{
    // Use the title-bar close path: the native shell owns worker shutdown and recovery.

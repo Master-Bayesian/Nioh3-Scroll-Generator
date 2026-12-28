@@ -63,6 +63,8 @@ import { SkillCapacity } from "./SkillCapacity";
 import { RuntimeCompatibility } from "./RuntimeCompatibility";
 import { VisualAddonPanel } from "./VisualAddonPanel";
 import { GameInstallation, GameVersionHint } from "./GameInstallation";
+import { StartupRecovery } from "./StartupRecovery";
+import { useShellMenu } from "./use-shell-menu";
 import type { GameInstallationInspection, TelemetryStatus } from "../desktop/src/review-api";
 import {
   loadTelemetryStatus,
@@ -778,7 +780,8 @@ function App() {
   }
 
   const [matchedCount, setMatchedCount] = useState(0);
-  const [popupPosition, setPopupPosition] = useState({ top: 64, right: 16 });
+  const shellMenu = useShellMenu(resetState === "busy");
+  const { popup } = shellMenu;
   const resultScroll = useRef<HTMLDivElement>(null);
   const wheelTime = useRef(0);
   useEffect(() => {
@@ -807,8 +810,7 @@ function App() {
   }
   const [legacyProfileHint, setLegacyProfileHint] = useState(false);
   const [page, showPage] = useState(pc30001Problem ? "editor" : "search"),
-    [sortMode, setSortMode] = useState("primary"),
-    [popup, setPopup] = useState("");
+    [sortMode, setSortMode] = useState("primary");
   const searching = page === "search";
   useLayoutEffect(() => {
     searchVisible.current = searching;
@@ -818,7 +820,13 @@ function App() {
       resume();
     }
   },[searching]);
-  useEffect(() => setFeedbackState(""), [popup]);
+  useEffect(() => {
+    setFeedbackState("");
+    if (!popup) {
+      setResetState(state => state === "busy" ? state : "");
+      setResetError("");
+    }
+  }, [popup]);
   const [appVersion, setAppVersion] = useState("");
   const [betaNoticeOpen, setBetaNoticeOpen] = useState(false);
   const betaNoticeShown = useRef(false);
@@ -887,13 +895,6 @@ function App() {
       new Date().toISOString() + " " + status.slice(0, 2000),
     ].slice(-500);
   }, [status]);
-  useEffect(() => {
-    const close = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPopup("");
-    };
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, []);
   function sortResults(mode: string) {
     sorting.current = mode;
     const seed = results[index]?.seed;
@@ -913,6 +914,11 @@ function App() {
   const qqUrl =
     "https://qm.qq.com/cgi-bin/qm/qr?k=0qS7eJtELBBcN8_ne4B7qG-c63Ze6pIo&jump_from=webapi&authKey=OMNXRYe8Ns3exbv9xiDr6HOQca3C/F+f5dVguJS7d2NFCf5URf308buzPfPXaf2G";
   const [toast, setToast] = useState("");
+  function openBackupFolder() {
+    setToast("");
+    void window.review.openBackupFolder().catch(() =>
+      setToast(localize("无法打开备份目录，请检查数据目录是否可用。")));
+  }
   function setPage(next: string) {
     if (next === page) return;
     // The scroll editor stays mounted. Its review can be resumed in place.
@@ -1705,14 +1711,8 @@ function App() {
             className="icon-button language-button"
             aria-label="切换语言"
             title="切换语言"
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              setPopupPosition({
-                top: r.bottom + 8,
-                right: window.innerWidth - r.right,
-              });
-              setPopup(popup === "language" ? "" : "language");
-            }}
+            aria-expanded={shellMenu.root === "language"}
+            onClick={e => shellMenu.toggle("language", e.currentTarget)}
           >
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7">
               <circle cx="12" cy="12" r="8.5" />
@@ -1723,14 +1723,8 @@ function App() {
             className="icon-button settings"
             aria-label="设置"
             title="设置"
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              setPopupPosition({
-                top: r.bottom + 8,
-                right: window.innerWidth - r.right,
-              });
-              setPopup(popup === "settings" || popup === "game" || popup === "about" ? "" : "settings");
-            }}
+            aria-expanded={shellMenu.root === "settings"}
+            onClick={e => shellMenu.toggle("settings", e.currentTarget)}
           >
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
               <path d="M10.3 3.5h3.4l.5 2.6a7.4 7.4 0 0 1 1.9 1.1l2.5-.9 1.7 2.9-2 1.7a7.6 7.6 0 0 1 0 2.2l2 1.7-1.7 2.9-2.5-.9a7.4 7.4 0 0 1-1.9 1.1l-.5 2.6h-3.4l-.5-2.6a7.4 7.4 0 0 1-1.9-1.1l-2.5.9-1.7-2.9 2-1.7a7.6 7.6 0 0 1 0-2.2l-2-1.7 1.7-2.9 2.5.9a7.4 7.4 0 0 1 1.9-1.1Z" />
@@ -1789,8 +1783,8 @@ function App() {
           <aside className="version-mismatch-banner" role="status" data-version-mismatch={installInfo?.file_version || "mismatch"}>
             <span className="version-mismatch-text">{localize(unsupportedExecutable)}</span>
             <div className="version-mismatch-actions">
-              <button type="button" onClick={() => setPopup("game")}>查看版本详情</button>
-              <button type="button" onClick={() => void window.review.openBackupFolder().catch(() => {})}>打开备份目录</button>
+              <button type="button" onClick={e => shellMenu.toggle("installation", e.currentTarget)}>查看版本详情</button>
+              <button type="button" onClick={openBackupFolder}>打开备份目录</button>
             </div>
           </aside>
         )}
@@ -3073,35 +3067,35 @@ function App() {
         </>} />
       </div>
       <div className="editor-host" hidden={page !== "editor"}>
-        {!pc30001Problem && <Editor active={page === "editor"} cart={cart} showIds={showIds} />}
+        {pc30001Problem
+          ? <StartupRecovery backup={openBackupFolder} inspect={e => shellMenu.toggle("installation", e.currentTarget)} />
+          : <Editor active={page === "editor"} cart={cart} showIds={showIds} />}
       </div>
       {popup && (
         <>
           <button
             className="popup-dismiss"
             aria-label="关闭侧边菜单"
-            onClick={() => setPopup("")}
+            tabIndex={-1}
+            onClick={shellMenu.dismiss}
           />
           <section
             className={"side-popup" + (popup === "game" || popup === "about" ? " side-popup-wide" : popup === "settings" ? " settings-menu" : "")}
-            style={
-              {
-                "--popup-top": popupPosition.top + "px",
-                "--popup-right": popupPosition.right + "px",
-              } as React.CSSProperties
-            }
+            ref={shellMenu.panel}
+            tabIndex={-1}
             aria-label={popup === "settings" ? "设置菜单" : popup === "game" ? "游戏版本" : popup === "about" ? "关于与安全" : "语言菜单"}
-            onKeyDown={(event) => { if (event.key === "Escape") setPopup(popup === "game" || popup === "about" ? "settings" : ""); }}
           >
             {popup === "game" ? (
               <>
-                <button className="menu-back" onClick={() => setPopup("settings")}>‹ 设置</button>
+                <button className="menu-back" onClick={shellMenu.back}>
+                  {shellMenu.root === "installation" ? "关闭" : "‹ 设置"}
+                </button>
                 <h2>游戏版本</h2>
                 <GameInstallation />
               </>
             ) : popup === "about" ? (
               <>
-                <button className="menu-back" onClick={() => setPopup("settings")}>‹ 设置</button>
+                <button className="menu-back" onClick={shellMenu.back}>‹ 设置</button>
                 <h2>关于与安全</h2>
                 <div className="about-safety">
                   <h3>完全免费</h3>
@@ -3166,7 +3160,7 @@ function App() {
                 )}
                 <hr />
                 {desktop && (
-                  <button className="menu-item" data-action="open-game-installation" onClick={() => setPopup("game")}>
+                  <button className="menu-item" data-action="open-game-installation" onClick={() => shellMenu.inspect("game")}>
                     <span>游戏版本</span>
                     <GameVersionHint />
                     <i aria-hidden="true">›</i>
@@ -3207,7 +3201,7 @@ function App() {
                     <p>工具卡住、按钮没反应或一直提示先处理上一次操作时使用。请先关闭游戏。重置会把以前留下的操作记录移到数据目录的 reset-archive 文件夹，然后重新打开界面；存档备份、收藏和设置都会保留。</p>
                     <div>
                       <button className="primary" data-action="confirm-reset-tool" disabled={resetState === "busy"}
-                        onClick={() => {
+                        onClick={() => requestDeparture("reload", () => {
                           setResetState("busy");
                           setResetError("");
                           void window.support.resetTool!()
@@ -3220,17 +3214,17 @@ function App() {
                               location.reload();
                             })
                             .catch((error) => { setResetState("confirm"); setResetError(errorText(error)); });
-                        }}>确认重置</button>
+                        }, setResetError)}>确认重置</button>
                       <button disabled={resetState === "busy"} onClick={() => setResetState("")}>取消</button>
                     </div>
                     <Notice text={resetError} />
                   </div>
                 )}
                 <button
-                  className="menu-item"
+                  className="menu-item" data-action="open-update-check"
                   onClick={() => {
                     if (desktop) {
-                      setPopup("");
+                      shellMenu.dismiss();
                       open("检查更新");
                     } else
                       window.open(
@@ -3242,7 +3236,7 @@ function App() {
                 >
                   <span>检查更新</span>
                 </button>
-                <button className="menu-item" data-action="open-about" onClick={() => setPopup("about")}>
+                <button className="menu-item" data-action="open-about" onClick={() => shellMenu.inspect("about")}>
                   <span>关于与安全</span>
                   <i aria-hidden="true">›</i>
                 </button>
@@ -3262,7 +3256,7 @@ function App() {
                     className={locale === value ? "current-language" : ""}
                     onClick={() => {
                       setUiLocale(value);
-                      setPopup("");
+                      shellMenu.dismiss();
                     }}
                   >
                     {label}

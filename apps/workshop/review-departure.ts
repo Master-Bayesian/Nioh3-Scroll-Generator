@@ -44,7 +44,7 @@ export function useCloseReview() {
   }, [dirty, locale]);
 }
 
-type LeaveScope = readonly ReviewOwner[] | "exit";
+type LeaveScope = readonly ReviewOwner[] | "exit" | "reload";
 type Reason = "page" | "exit" | "replace";
 let deciding = false;
 
@@ -101,9 +101,13 @@ export function requestReplacement(dirty: boolean, proceed: () => void) {
 
 export function requestDeparture(scope: LeaveScope, proceed: () => void, report: (message: string) => void) {
   if (deciding) return;
-  const owners = scope === "exit" ? allOwners : scope;
-  const pending = saveSession?.getSnapshot().preparing;
-  if (pending && owners.includes(pending)) {
+  const endsSession = scope === "exit" || scope === "reload";
+  const owners = endsSession ? allOwners : scope;
+  const preparing = () => {
+    const pending = saveSession?.getSnapshot().preparing;
+    return pending && owners.includes(pending);
+  };
+  if (preparing()) {
     report(localize("正在准备修改，请稍后再试。"));
     return;
   }
@@ -113,25 +117,30 @@ export function requestDeparture(scope: LeaveScope, proceed: () => void, report:
   };
   const review = active();
   const tokens = owners.map(owner => drafts.get(owner));
-  // Local drafts survive a page change. Only exiting loses their in-memory copy.
-  const localDraft = scope === "exit" ? unsavedLoadouts() : undefined;
+  // Local drafts survive a page change. Both reload and exit lose the in-memory copy.
+  const localDraft = endsSession ? unsavedLoadouts() : undefined;
   if (!review && !localDraft && !tokens.some(Boolean)) { proceed(); return; }
   deciding = true;
   void (async () => {
     try {
       if (!await ask(scope === "exit" ? "exit" : "page")) return;
       const current = active();
-      if ((scope === "exit" && unsavedLoadouts() !== localDraft) ||
+      if (preparing()) {
+        report(localize("正在准备修改，请稍后再试。"));
+        return;
+      }
+      if ((endsSession && unsavedLoadouts() !== localDraft) ||
           current?.owner !== review?.owner || current?.planId !== review?.planId ||
           current?.snapshotId !== review?.snapshotId ||
           owners.some((owner,i) => drafts.get(owner) !== tokens[i])) {
         report(localize("修改内容已变化，请重新核对。"));
         return;
       }
-      // Closing may be refused by the host. Keep everything until it actually
-      // shuts down. For page changes withdraw this exact unsubmitted plan first.
-      if (scope !== "exit" && review &&
+      // Reset and close can be refused. Preserve drafts until the session ends.
+      // On page changes, withdraw only the reviewed, unsubmitted plan.
+      if (!endsSession && review &&
           (!await saveSession!.discardIfOwned(review.planId, review.snapshotId) ||
+            preparing() || active() ||
             owners.some((owner,i) => drafts.has(owner) && drafts.get(owner) !== tokens[i]))) {
         report(localize("修改内容已变化，请重新核对。"));
         return;

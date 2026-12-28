@@ -14611,6 +14611,22 @@
     "实时技能容量标记": [
       "Live skill capacity markers",
       "スキル容量のリアルタイムマーカー"
+    ],
+    "绘卷编辑需要游戏资源": [
+      "Scroll editing needs game files",
+      "絵巻の編集にはゲームデータが必要です"
+    ],
+    "请核对游戏目录和版本。修复文件后可重新加载。更换游戏目录后，请重新启动工作室。": [
+      "Check the game folder and version. Reload after repairing the files. If you change the game folder, restart Studio.",
+      "ゲームのフォルダーとバージョンを確認してください。ファイルの修復後に再読み込みできます。フォルダーを変更した場合はスタジオを再起動してください。"
+    ],
+    "重新加载资源": [
+      "Reload game files",
+      "ゲームデータを再読み込み"
+    ],
+    "无法打开备份目录，请检查数据目录是否可用。": [
+      "Could not open the backup folder. Check that the data folder is accessible.",
+      "バックアップフォルダーを開けません。データフォルダーにアクセスできるか確認してください。"
     ]
   },
   "game": {

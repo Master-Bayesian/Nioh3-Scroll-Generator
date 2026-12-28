@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { publicError, startupProblems, unsupportedExecutable } from "../../workshop/public-errors";
 import resources from "../../workshop/ui-locales.json";
+import { fitShellMenu, backFromMenu } from "../../workshop/use-shell-menu";
 
 for (const [locale, index] of [
   ["zh-CN", -1],
@@ -109,4 +110,29 @@ test("transport guidance never promises that an uncertain operation did not run"
   }
   const invalid = startupProblems("PC30001_INVALID_DATA: archive 03 member 4294967296 origin=host phase=archive_member", false);
   assert.doesNotMatch(invalid.resource, /4294967296/);
+});
+
+test("settings children return one level, direct installation details leave the menu", () => {
+  for (const page of ["game", "about"] as const) {
+    const parent = backFromMenu({ root: "settings", page });
+    assert.deepEqual(parent, { root: "settings", page: "settings" });
+    assert.ok(parent);
+    assert.equal(backFromMenu(parent), null);
+  }
+  assert.equal(backFromMenu({ root: "installation", page: "game" }), null);
+  assert.equal(backFromMenu({ root: "language", page: "language" }), null);
+});
+
+test("a menu stays in view after the header wraps or a non-header action invokes details", () => {
+  for (const width of [320, 804, 1100, 1600]) {
+    for (const height of [240, 706, 740, 900]) {
+      for (const right of [20, 114, 745, width]) {
+        const menuWidth = Math.min(440, width - 24);
+        const placed = fitShellMenu(width, height, menuWidth, { right, bottom: height - 14 });
+        assert.ok(placed.top >= 12 && placed.top <= height - 12 - Math.min(height - 24, 300));
+        assert.ok(placed.right >= 12 && width - placed.right - menuWidth >= 12);
+      }
+    }
+  }
+  assert.deepEqual(fitShellMenu(1280, 740, 300, { right: 1030, bottom: 64 }), { right: 250, top: 72 });
 });
