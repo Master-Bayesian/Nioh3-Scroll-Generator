@@ -398,7 +398,7 @@ try {
     const tier = page.getByRole('combobox', name('战界层级'));
     const start = page.getByRole('button', name('⌕ 开始搜索'));
     const selectedCount = page.locator('.selection > header h2 span');
-    const card = page.locator('.result-scroll article.scroll').first();
+    const card = page.locator('.result-detail article.scroll').first();
     const star = card.getByRole('img', name('星号词条'));
     const clear = page.locator('.selection').getByRole('button', name('清空全部'));
     const preview = page.locator('.direct-seed button');
@@ -682,7 +682,7 @@ try {
     await submit.click();
     const mixed = await lastRequest(coop,'search.start',mixedBefore);
     checkPayload(locale+' ordinary and upgraded IDs coexist',[mixed.query.grace_effect_ids,mixed.query.masterpiece_grace_ids],[[16],[16]]);
-    const article = coop.locator('.result-scroll article').first();
+    const article = coop.locator('.result-detail article').first();
     const stageButton = stage => article.locator('button[data-stage="'+stage+'"]');
     const effectIds = () => article.locator('[data-effect-id]').evaluateAll(rows=>rows.map(row=>Number(row.dataset.effectId)));
     await stageButton('finishing_touches').waitFor();
@@ -696,7 +696,7 @@ try {
     await screenshot(coop,locale+'-masterpiece-finished');
     await stageButton('first_clear').click();
     checkPayload(locale+' original green scroll after reveal',await effectIds(),[11,12,13,15,1,14]);
-    const goal = coop.locator('.result-scroll [data-masterpiece-goal="16"]').first();
+    const goal = coop.locator('.result-detail [data-masterpiece-goal="16"]').first();
     await goal.waitFor();
     check(locale+' rendered from candidate target', (await goal.innerText()).includes(locale+' effect 16'));
     check(locale+' goal label localized', (await goal.innerText()).includes(t('画龙点睛目标')));
@@ -767,7 +767,7 @@ try {
     const ordinary = await lastRequest(coop,'search.start',r5start);
     check(locale+' local R5 search remains available',ordinary.query.rarity,5);
     check(locale+' R5 never inherits target filter',Object.hasOwn(ordinary.query,'masterpiece_grace_ids'),false);
-    await coop.locator('.result-scroll article.rarity-5').first().waitFor();
+    await coop.locator('.result-detail article.rarity-5').first().waitFor();
     checkPayload(locale+' R5 painted view uses reveal',await effectIds(),[11,12,14,15,17,18,16]);
     const revealMark = article.locator('[data-first-clear-slot="3"]');
     check(locale+' replacement explains the initial effect',(await revealMark.getAttribute('title')).includes(locale+' effect 13'));

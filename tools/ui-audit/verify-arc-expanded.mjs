@@ -548,18 +548,28 @@ async function runExpanded(page, matrix, locale, theme) {
     check(`${locale}/${theme}/${matrix.label}: wheel scrolls the combined condition list`, await page.locator(".catalog-scroll").evaluate(list => list.scrollTop > 0));
     // Rows passing under the opaque sticky heading would read as overlapping text.
     await page.locator(".catalog-scroll").evaluate(list => { list.scrollTop = 0; });
-    if (await page.locator(".number-rail button").count() > 1) {
-      await page.locator(".number-rail button").first().hover();
-      await page.mouse.wheel(0, 100);
-      await page.locator(".number-rail button.active").filter({ hasText: "02" }).waitFor({ timeout: 3000 }).catch(() => {});
-      check(`${locale}/${theme}/${matrix.label}: wheel over the numbers changes the scroll`, (await page.locator(".number-rail button.active").innerText()).trim() === "02");
-      await page.locator(".number-rail button").last().click();
-      check(`${locale}/${theme}/${matrix.label}: the current number stays in view`, await page.locator(".number-rail button.active").evaluate(button => {
-        const box = button.getBoundingClientRect();
-        return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
-      }));
-      await page.locator(".number-rail button").first().click();
-    } else check(`${locale}/${theme}/${matrix.label}: several numbered results`, false);
+    // The front card is whole; wheel, drag and the cards behind turn the stack.
+    const position = page.locator(".result-paging input");
+    const deckCheck = async (label, expected) => {
+      const reached = await page.waitForFunction(value => document.querySelector(".result-paging input")?.value === value, expected, { timeout: 3000 }).then(() => true, () => false);
+      check(`${locale}/${theme}/${matrix.label}: ${label}`, reached, await position.inputValue());
+      await page.waitForTimeout(400);
+    };
+    await page.locator(".result-heading").hover();
+    await page.mouse.wheel(0, 100);
+    await deckCheck("wheel turns to the next scroll", "2");
+    const deck = await page.locator(".result-deck").boundingBox();
+    const middle = deck.y + deck.height / 2;
+    await page.mouse.move(deck.x + 40, middle);
+    await page.mouse.down();
+    await page.mouse.move(deck.x + 180, middle, { steps: 5 });
+    await page.mouse.up();
+    await deckCheck("dragging right returns to the previous scroll", "1");
+    await page.locator(".deck-pick").first().click();
+    await deckCheck("a card behind comes to the front", "2");
+    await page.locator(".result-pane").focus();
+    await page.keyboard.press("ArrowLeft");
+    await deckCheck("arrow keys turn the stack", "1");
     // Reuse the existing pseudo-locale pressure idea without changing the
     // detector: non-select failures remain actionable, while native-select
     // truncation is recorded as the known stress boundary.

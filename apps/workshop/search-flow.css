@@ -102,13 +102,8 @@ html .search-page .search-actions>button.next-batch:hover{background:var(--a-fil
 html .search-page .selected-body .grace-group{max-width:none;justify-content:flex-start}
 html .search-page .install-options{display:flex;flex-wrap:wrap;gap:4px 20px}
 html .search-page .install-choice small{margin:2px 0 4px}
-html .search-page .result-browser{display:flex;flex-direction:column;flex:1;min-height:0;gap:inherit}
 html .search-page .result-scroll{align-items:stretch;overflow:hidden}
 html .search-page .result-scroll:not(:has(.result-detail)){overflow:auto}
-html .search-page .result-detail{overflow:auto;overscroll-behavior:contain;padding-right:4px}
-html .search-page .result-navigation{align-self:stretch;height:auto;max-height:none;min-height:0;overflow:auto;scrollbar-width:none}
-html .search-page .number-rail{position:static;max-height:none;display:flex;flex-direction:column;gap:3px;height:auto;overflow:visible}
-html .search-page .number-rail button{flex:none;height:1.3125rem}
 html .search-page .result-paging input[type=number]{width:3.5rem;padding-inline:6px;text-align:center;appearance:textfield}
 html .search-page .result-paging input[type=number]::-webkit-inner-spin-button{display:none}
 
@@ -130,4 +125,82 @@ html .search-page .category-toggle:hover{background:var(--a-fill)}
 @container (min-width:30rem){
   html .search-page .catalog-scroll.is-all .catalog-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;column-gap:8px}
   html .search-page .catalog-scroll.is-all .catalog-list>:not(.catalog-row){grid-column:1/-1}
+}
+
+/* Results: one whole card in front, the next ones peeking out behind it. */
+html .search-page .result-choice{display:flex;flex-direction:column;flex:1;min-height:0;gap:8px}
+html .search-page .result-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;flex:none}
+html .search-page .result-heading .result-context{margin:0}
+html .search-page .result-paging{margin-left:auto}
+html .search-page .result-paging button{width:36px;height:36px;font-size:1.125rem}
+html .search-page .result-browser{display:flex;flex-direction:column;flex:1;min-height:0}
+html .search-page .result-scroll{flex-direction:column;gap:8px;padding:0}
+html .search-page .result-deck{--drag:0;--peek:clamp(18px,8cqw,56px);position:relative;flex:1;min-height:0;align-self:stretch;container-type:size;overflow:clip;overflow-clip-margin:14px;touch-action:pan-y}
+html .search-page .deck-card{--p:calc(var(--distance) - var(--drag));--peek:clamp(18px,8cqw,56px);position:absolute;inset:0 calc(var(--behind)*var(--peek)) 0 0;border-radius:18px;transform-origin:right center;
+  transform:translateX(calc(max(var(--p),0)*var(--peek) + min(var(--p),0)*106%)) scale(calc(1 - max(var(--p),0)*.045));
+  box-shadow:4px 0 14px rgb(0 0 0 / .07);opacity:calc(min(1,1 + min(var(--p),0)*.8)*clamp(0,4 - var(--p),1));
+  transition:transform .34s cubic-bezier(.22,.8,.24,1),opacity .34s linear,visibility 0s}
+html .search-page .deck-card.is-past{visibility:hidden;transition:transform .34s cubic-bezier(.22,.8,.24,1),opacity .34s linear,visibility 0s .34s}
+html .search-page .is-dragging .deck-card{transition:none;visibility:visible;cursor:grabbing;user-select:none}
+html .search-page .result-deck .result-detail{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;cursor:grab}
+html .search-page .deck-content{height:100%;overflow:hidden;border-radius:18px}
+html .search-page .deck-card::after{content:"";position:absolute;inset:0;border-radius:18px;border:1px solid var(--a-line2);background:var(--a-card);opacity:clamp(0,var(--p),1);pointer-events:none;transition:opacity .12s ease-out}
+html .search-page .deck-card .deck-pick{position:absolute;inset:0 0 0 auto;z-index:1;width:var(--peek);height:100%;padding:0;border:0;border-radius:0 18px 18px 0;background:transparent;box-shadow:none;cursor:pointer}
+html .search-page .deck-card .deck-pick:hover{background:var(--a-fill)}
+html .search-page .deck-pick span{font:600 1rem var(--a-num);color:var(--a-text2)}
+html .search-page .deck-pick:hover span{color:var(--a-pri)}
+html .search-page .result-footer{display:flex;flex-wrap:wrap;gap:6px;flex:none}
+html .search-page .result-footer>div{display:contents}
+html .search-page .result-footer .result-cart-actions>*{order:-1}
+html .search-page .result-footer .favorite-button{margin-left:auto}
+@media (prefers-reduced-motion:reduce){html .search-page .deck-card,html .search-page .deck-card::after{transition:none!important}}
+
+/* The card shares out the height it gets, so all of it shows without scrolling. */
+html .search-page .result-deck .scroll{--row:clamp(18px,calc((100cqh - 212px)/14),26px);animation:none;min-height:100%;display:flex;flex-direction:column;box-shadow:none}
+html .search-page .result-deck .scroll>header{padding:8px 16px 6px}
+html .search-page .result-deck .scroll>header>div{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px}
+html .search-page .result-deck .scroll>header small{order:1}
+html .search-page .result-deck .scroll>header .scroll-type{order:2;margin:0}
+html .search-page .result-deck .scroll .scroll-hero p{flex-direction:row;justify-content:space-between;align-items:center;padding:4px 16px}
+html .search-page .result-deck .scroll .scroll-hero strong{font-size:1rem}
+html .search-page .result-deck .scroll h3{margin:5px 0 1px}
+html .search-page .result-deck .scroll :is(.effect-line,.scroll-rule){min-height:var(--row)}
+html .search-page .result-deck .scroll .enemy-lines{display:flex;flex-flow:row wrap;gap:0 14px;line-height:max(18px,calc(var(--row) - 4px))}
+html .search-page .result-deck .scroll .scroll-terrain{align-self:stretch;margin-top:auto;padding-top:3px;min-height:var(--row)}
+html .search-page .result-deck .scroll>footer{margin:4px 10px 8px;padding:3px 4px 3px 12px}
+
+/* Adding: the two ways sit beside the heading. */
+html .search-page .install-choice{display:flex;flex-wrap:wrap;align-items:center;gap:2px 18px}
+html .search-page .install-choice h3{margin:0}
+html .search-page .install-choice small{flex:1 1 100%;margin:0}
+@media (max-width:1180px){
+  html .search-page .result-heading{flex-wrap:nowrap}
+  html .search-page .result-heading .result-context{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  html .search-page .result-paging{flex:none;gap:3px}
+  html .search-page .result-paging button{width:28px;height:28px}
+  html .search-page .result-paging input[type=number]{width:2.5rem;height:28px}
+}
+html .search-page .result-deck .scroll .enemy-lines>span{width:auto;max-width:100%;flex:0 1 auto}
+/* The dialog behind the last button removes any or all previews. */
+@media (max-width:1180px),(max-height:820px){html .search-page .result-footer .result-tools>button:not(.favorite-button):not(:nth-child(3)){display:none}}
+/* Short windows, such as 1080p at 125% scaling: spend the height on the card. */
+@media (max-height:900px) and (min-width:1181px){
+  html .search-page .search-scope{padding-block:7px}
+  html .search-page .scope-summary{flex:0 1 auto;justify-content:flex-start;text-align:left}
+  html .search-page .result-pane{gap:6px}
+  html .search-page .result-choice,html .search-page .result-scroll{gap:5px}
+  html .search-page .result-paging button{width:30px;height:30px}
+  html .search-page .result-pane>.install-mode{padding-block:8px;gap:6px}
+  html .search-page .install-current{height:36px;min-height:36px}
+}
+@container (max-height:470px){
+  html .search-page .result-deck .scroll{--row:clamp(17px,calc((100cqh - 150px)/14),22px)}
+  html .search-page .result-deck .scroll :is(.effect-line,.scroll-rule,.enemy-lines){font-size:.75rem}
+  html .search-page .result-deck .scroll>header{padding:4px 14px 2px}
+  html .search-page .result-deck .scroll .scroll-hero p{padding-block:1px}
+  html .search-page .result-deck .scroll>section~section{display:grid;grid-template-columns:4.6em minmax(0,1fr);padding-top:3px}
+  html .search-page .result-deck .scroll>section~section>h3{grid-row:1/9;margin:0;line-height:var(--row)}
+  html .search-page .result-deck .scroll>section~section>:not(h3){grid-column:2}
+  html .search-page .result-deck .scroll>footer{margin:2px 8px 5px;padding-block:1px}
+  html .search-page .result-deck .scroll>footer button{height:22px;min-height:0}
 }

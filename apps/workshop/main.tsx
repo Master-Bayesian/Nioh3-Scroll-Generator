@@ -7,6 +7,7 @@ import { calamityScroll, deepShura, installedPool, normalShura, scrollTypeLabel,
 import { installedTitle, pc30001, pc30001Problem } from "../tauri/pc30001-data";
 import { useUiLocale, setUiLocale, currentLocale, localizeFormat, localize, localizeTerrainGroup } from "./presentation";
 import { ScrollCard } from "./ScrollCard";
+import { ResultDeck } from "./ResultDeck";
 import {
   decideUpdatePrompt,
   useDialogBackdropDismiss,
@@ -863,12 +864,12 @@ function App() {
     const stepsOf = wheelSteps();
     const wheel = (e: Event) => {
       const event = e as WheelEvent;
-      // The wheel reads a scroll that is taller than its frame. Over the numbers,
-      // or when the whole scroll is visible, it changes scrolls.
+      // The wheel turns the cards. Only a card taller than its frame is read first.
       const detail = (event.target as HTMLElement).closest(".result-detail");
-      if (detail && detail.scrollHeight > detail.clientHeight + 1) return;
+      const sideways = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+      if (!results.length || (!sideways && detail && detail.scrollHeight > detail.clientHeight + 1)) return;
       event.preventDefault();
-      const steps = stepsOf(event.deltaY, event.timeStamp);
+      const steps = stepsOf(sideways ? event.deltaX : event.deltaY, event.timeStamp);
       if (steps) setIndex((i) => Math.max(0, Math.min(results.length - 1, i + steps)));
     };
     area.addEventListener("wheel", wheel, { passive: false });
@@ -876,12 +877,6 @@ function App() {
   }, [results.length]);
   useEffect(() => {
     resultDetail.current?.scrollTo({ top: 0 });
-    const rail = resultBrowser.current?.querySelector<HTMLElement>(".result-navigation");
-    const active = rail?.querySelector<HTMLElement>("button.active");
-    if (!rail || !active) return;
-    const frame = rail.getBoundingClientRect(), button = active.getBoundingClientRect();
-    if (button.top < frame.top) rail.scrollTop -= frame.top - button.top;
-    else if (button.bottom > frame.bottom) rail.scrollTop += button.bottom - frame.bottom;
   }, [index, results.length]);
 
   function stepResult(delta: number) {
@@ -2966,9 +2961,10 @@ function App() {
           onKeyDown={(e) => {
             if ((e.target as HTMLElement).matches("input,select,textarea"))
               return;
-            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            const next = e.key === "ArrowRight" || e.key === "ArrowDown";
+            if (next || e.key === "ArrowLeft" || e.key === "ArrowUp") {
               e.preventDefault();
-              stepResult(e.key === "ArrowDown" ? 1 : -1);
+              stepResult(next ? 1 : -1);
             }
           }}
         >
@@ -2994,6 +2990,8 @@ function App() {
               onChange={sortResults}
             />
           </header>
+          <div className="result-choice" ref={resultBrowser}>
+          <div className="result-heading">
           <div className="result-context">
             {!resultSource
               ? ""
@@ -3009,7 +3007,6 @@ function App() {
                     {" · R" + submitted.rarity} <span>{colors[submitted.rarity]}</span>
                   </> : `${resultSource} · ${submitted.ng} 周目 · R${submitted.rarity} ${colors[submitted.rarity]}`}
           </div>
-          <div className="result-browser" ref={resultBrowser}>
           {results.length > 0 && (
             <div className="result-paging">
               <button
@@ -3044,48 +3041,21 @@ function App() {
               </button>
             </div>
           )}
+          </div>
+          <div className="result-browser">
           <div className="result-scroll">
-            {results.length > 0 && (
-              <div
-                className="result-navigation"
-                style={
-                  {
-                    "--result-count": Math.max(1, results.length),
-                  } as React.CSSProperties
-                }
-              >
-                <div className="number-rail">
-                  {results.map((s, i) => (
-                    <button
-                      className={i === index ? "active" : ""}
-                      key={s.seed}
-                      aria-label={"选择绘卷" + (i + 1)}
-                      onClick={() => setIndex(i)}
-                    >
-                      {String(i + 1).padStart(2, "0")}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  className="result-slider"
-                  aria-label="滑动切换绘卷"
-                  type="range"
-                  min="1"
-                  max={results.length || 1}
-                  value={index + 1}
-                  onChange={(e) => setIndex(Number(e.target.value) - 1)}
-                />
-              </div>
-            )}
             {selected ? (
-              <div className="result-detail" ref={resultDetail}>
-                <ScrollCard
-                  sample={selected}
-                  metadata={resultMetadata}
-                  wanted={isKnownIdPreview(resultOrigin) ? undefined : wanted}
-                  level={submitted.recommended}
-                  showIds={showIds}
-                />
+              <>
+                <ResultDeck results={results} index={index} onIndex={setIndex} front={resultDetail}>
+                  {(sample, current) => <ScrollCard
+                    sample={sample}
+                    metadata={current ? resultMetadata : undefined}
+                    wanted={isKnownIdPreview(resultOrigin) ? undefined : wanted}
+                    level={submitted.recommended}
+                    showIds={showIds}
+                  />}
+                </ResultDeck>
+                <div className="result-footer">
                 <div className="result-tools">
                   <button
                     onClick={() => {
@@ -3145,7 +3115,8 @@ function App() {
                   查看购物车（{cart.length}）
                 </button>
                 </div>
-              </div>
+                </div>
+              </>
             ) : resultSource && !busy ? (
               <NoResults
                 steps={dirty ? [] : relaxations(q, graceName)}
@@ -3156,6 +3127,7 @@ function App() {
             ) : !busy ? (
               <p className="results-empty">选好条件后点“开始搜索”，找到的绘卷会显示在这里。</p>
             ) : null}
+          </div>
           </div>
           </div>
           <section className={"install-mode" + (desktop && installMode === "save" ? " install-save" : "")}>

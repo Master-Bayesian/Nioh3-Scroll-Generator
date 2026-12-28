@@ -347,7 +347,7 @@ try {
   assert(focusedSwitch && focusedSwitch.name.includes('显示词条') &&
     focusedSwitch.style.outlineStyle !== 'none' && parseFloat(focusedSwitch.style.outlineWidth) >= 1.5,
     'Focused Settings switch has a visible focus ring');
-  previewLineSpacing = await page.locator('.result-scroll .effect-line').evaluateAll(rows => rows.map((row, index) => {
+  previewLineSpacing = await page.locator('.result-detail .effect-line').evaluateAll(rows => rows.map((row, index) => {
     const rectangle = element => {
       const value = element?.getBoundingClientRect();
       return value ? { top: value.top, bottom: value.bottom, height: value.height } : null;
@@ -416,7 +416,7 @@ try {
     await page.getByRole('button', { name: '关闭侧边菜单', exact: true }).click({ position: { x: 16, y: 16 } });
   }
   await page.locator('.primary-button').click();
-  await page.waitForFunction(() => document.querySelectorAll('.number-rail button').length === 25 &&
+  await page.waitForFunction(() => document.querySelector('.result-paging input')?.max === '25' &&
     document.querySelector('.primary-button')?.disabled === false, null, { timeout: 60000 });
   const firstCartSeed = Number(await page.locator('.result-detail .scroll footer strong').innerText());
   await page.getByRole('button', { name: '加入购物车', exact: true }).click();
