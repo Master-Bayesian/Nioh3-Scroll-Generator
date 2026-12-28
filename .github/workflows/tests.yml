@@ -2,8 +2,11 @@
 name: Tests
 'on':
   push:
+    # Push a release commit to candidate/<version> first and fast-forward main to
+    # it once green: publication accepts a complete run of the exact commit.
     branches:
     - main
+    - candidate/**
   pull_request: null
   merge_group:
     types:

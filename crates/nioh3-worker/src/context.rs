@@ -357,6 +357,26 @@ pub fn capture_resolved_context_from_bundle(
     accelerator: Option<AcceleratorIdentity>,
     bundle: &SelectedGenerationBundle,
 ) -> Result<ResolvedGenerationContext, ContextError> {
+    resolve_for_product(
+        PRODUCT_VERSION,
+        game_profile,
+        data_root,
+        file_version,
+        accelerator,
+        bundle,
+    )
+}
+
+/// The product version is an explicit digest input, so a test can pin the
+/// identity bytes of a fixed version instead of the one being released.
+pub(crate) fn resolve_for_product(
+    product_version: &str,
+    game_profile: &str,
+    data_root: &Path,
+    file_version: GameFileVersion,
+    accelerator: Option<AcceleratorIdentity>,
+    bundle: &SelectedGenerationBundle,
+) -> Result<ResolvedGenerationContext, ContextError> {
     let game_profile = match file_version {
         GameFileVersion(3, 0, 1, 0) => "pc-v3.00.01-installed",
         GameFileVersion(3, 0, 2, 0) => "pc-v3.00.02-installed",
@@ -380,7 +400,7 @@ pub fn capture_resolved_context_from_bundle(
     let seed_accelerator_build_id = accelerator.map(|identity| identity.build_id);
 
     let legacy_canonical = legacy_identity_payload(
-        PRODUCT_VERSION,
+        product_version,
         game_profile,
         &resources_digest,
         GENERATION_ALGORITHM_VERSION,
@@ -391,7 +411,7 @@ pub fn capture_resolved_context_from_bundle(
     let legacy_context_digest = hex_lower(&Sha256::digest(legacy_canonical.as_bytes()));
 
     let canonical = resolved_identity_payload(
-        PRODUCT_VERSION,
+        product_version,
         game_profile,
         file_version,
         bundle.versioned_resource_dir,
@@ -406,7 +426,7 @@ pub fn capture_resolved_context_from_bundle(
     let context_digest = hex_lower(&Sha256::digest(canonical.as_bytes()));
 
     Ok(ResolvedGenerationContext {
-        product_version: PRODUCT_VERSION.to_string(),
+        product_version: product_version.to_string(),
         game_profile: game_profile.to_string(),
         game_file_version: file_version,
         versioned_resource_dir: bundle.versioned_resource_dir.to_string(),

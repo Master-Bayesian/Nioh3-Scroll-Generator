@@ -1423,20 +1423,41 @@ mod tests {
     #[test]
     fn selected_versions_do_not_share_production_authority() {
         let data_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-        let v2_00_02 = capture_resolved_context(
-            crate::context::SUPPORTED_GAME_PROFILE,
-            &data_root,
-            GameFileVersion(2, 0, 0, 2),
-            None,
-        )
-        .expect("the shipped v2.00.02 bundle resolves");
-        let v2_02 = capture_resolved_context(
+        // Pinned at one past product version, so a release bump alone never
+        // changes the expected digests below.
+        let resolve = |version: GameFileVersion| {
+            let GameFileVersion(major, minor, patch, build) = version;
+            let bundle = nioh3_data::resolve_selected_generation_bundle(
+                &data_root,
+                (major, minor, patch, build),
+            )
+            .expect("the shipped bundle resolves");
+            crate::context::resolve_for_product(
+                "0.8.32",
+                crate::context::SUPPORTED_GAME_PROFILE,
+                &data_root,
+                version,
+                None,
+                &bundle,
+            )
+        };
+        let v2_00_02 =
+            resolve(GameFileVersion(2, 0, 0, 2)).expect("the shipped v2.00.02 bundle resolves");
+        let v2_02 =
+            resolve(GameFileVersion(2, 0, 2, 0)).expect("the shipped v2.02 bundle resolves");
+        let current = capture_resolved_context(
             crate::context::SUPPORTED_GAME_PROFILE,
             &data_root,
             GameFileVersion(2, 0, 2, 0),
             None,
         )
-        .expect("the shipped v2.02 bundle resolves");
+        .expect("the current product identity resolves");
+        assert_eq!(current.product_version, crate::context::PRODUCT_VERSION);
+        assert_eq!(
+            current.context_digest == v2_02.context_digest,
+            crate::context::PRODUCT_VERSION == "0.8.32",
+            "the product version is part of the identity"
+        );
 
         // Both identities are pinned to the shipped selected-bundle digests.
         assert_eq!(v2_00_02.versioned_resource_dir, nioh3_data::R4_RESOURCE_DIR);
