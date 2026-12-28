@@ -1350,8 +1350,9 @@ impl ReceiptStore {
     ///
     /// A receipt dispatched into another process lifetime cannot own this one:
     /// its memory, debugger session and allocation ended with that process, and
-    /// the durable record stays here for recovery either way. A receipt that
-    /// does not name its instance is still treated as an owner.
+    /// the durable record stays here for recovery either way. Receipts written
+    /// by v0.7.0 to v0.7.2 name only a pid: another pid is another process, and
+    /// the same pid without a creation time is still treated as an owner.
     pub fn unresolved_owner_of(
         &self,
         pid: u32,
@@ -1364,13 +1365,16 @@ impl ReceiptStore {
             if self.authoritative_state(&value)?.is_some() {
                 continue;
             }
-            let recorded_pid = value.get("pid").and_then(Value::as_u64);
-            let recorded_creation = value.get("process_creation_time").and_then(Value::as_str);
-            if let (Some(recorded_pid), Some(recorded_creation)) = (recorded_pid, recorded_creation)
-            {
-                if (recorded_pid, recorded_creation) != (u64::from(pid), creation) {
-                    continue;
-                }
+            let other_pid = value
+                .get("pid")
+                .and_then(Value::as_u64)
+                .is_some_and(|recorded| recorded != u64::from(pid));
+            let other_lifetime = value
+                .get("process_creation_time")
+                .and_then(Value::as_str)
+                .is_some_and(|recorded| recorded != creation);
+            if other_pid || other_lifetime {
+                continue;
             }
             return Ok(Some(
                 value
@@ -5145,6 +5149,47 @@ pub(super) mod windows_transport {
                 store.unresolved_owner().expect("owner"),
                 Some(child.to_string()),
                 "the record stays for recovery"
+            );
+        }
+
+        /// v0.7.0 to v0.7.2 receipts carry neither a creation time nor a business
+        /// outcome, so they never read as settled. They must not own every later
+        /// game process: recovery reports the operation verified, which left the
+        /// player looping between recovery and a refused prepare.
+        #[test]
+        fn a_receipt_without_a_creation_time_owns_only_its_own_pid() {
+            let directory = scratch("legacy-receipt-owner");
+            let operation = "7b1e4d02-3c5a-4f68-8a90-6d2f1c7e5b34";
+            let store = ReceiptStore::new(&directory).expect("receipt store");
+            store
+                .save(&json!({
+                    "operation_id": operation,
+                    "pid": FIXTURE_PID,
+                    "phase": "completed",
+                    "active": false,
+                    "released": true,
+                    "redirect_count": 1,
+                    "breakpoint_count": 0,
+                    "executor": "windows-native",
+                    "mode": "single_native_insertion",
+                    "slot": 5,
+                    "error": null,
+                }))
+                .expect("durable receipt");
+            let bytes = std::fs::read(store.path(operation)).expect("receipt bytes");
+            let busy = |pid: u32| {
+                let mut transport =
+                    NativeDebugTransport::new(pid, PC_V201_LIVE_ADD, "Nioh3.exe", &directory)
+                        .expect("transport");
+                transport.instance_probe = |_| Ok(Some(FIXTURE_CREATION.to_string()));
+                transport.ping().expect("ping")["busy"].clone()
+            };
+            assert_eq!(busy(FIXTURE_PID + 4), false, "another process is free");
+            assert_eq!(busy(FIXTURE_PID), true, "the same pid stays ambiguous");
+            assert_eq!(
+                std::fs::read(store.path(operation)).expect("receipt bytes"),
+                bytes,
+                "the old receipt is kept unchanged"
             );
         }
 
