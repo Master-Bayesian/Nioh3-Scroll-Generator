@@ -89,6 +89,7 @@ impl RequestSchema {
                 fields["level"]["maximum"] = json!(200);
             }
             if method == "candidate.preview" {
+                fields["forecast"] = json!({"type":"boolean"});
                 for (key, max) in [
                     ("counter", 65535),
                     ("pity", 255),

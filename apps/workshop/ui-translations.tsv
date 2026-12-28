@@ -3508,14 +3508,11 @@ R5 首通	R5 First clear	R5 初回クリア
 正在核对锁定的添画，完成后即可计算。	Checking the locked Revision effect…	固定する補筆の効果を確認中…
 当前条件下无法锁定添画，请允许动态添画或调整次数和步数。	This Revision cannot be locked with these settings. Allow changes or adjust the attempts and step limit.	現在の条件では補筆を固定できません。変更を許可するか、残り回数と最大手数を調整してください。
 已取消搜索。	Search cancelled.	検索をキャンセルしました。
-次	attempts	回
 想要的词条（	Target effects (	目標の効果（
 已选满 7 项，移除一项后可继续添加。	All seven targets are selected. Remove one to add another.	目標は7件までです。変更するには1つ外してください。
 绘卷词条	Scroll effects	絵巻の特殊効果
 没有匹配的绘卷词条	No matching scroll effects	該当する絵巻の効果がありません
 正在推演当前条件下的默认添画…	Predicting Revision without swaps…	変更なしでの補筆を予測中…
-✎ 若不换词条，预计 S	✎ With no swaps, step	✎ 変更なしの場合、手順
-添画至 #	adds an effect to slot #	で補筆される枠 #
 中途换词条会改变添画结果	Swapping effects can change the result	途中で付け替えると補筆の結果が変わります
 剩余次数不足以触发添画，允许百夜香续次后可查看。	Not enough attempts to reach Revision. Enable Hundred Night Incense to preview it.	補筆までの回数が不足しています。百夜の香を許可すると確認できます。
 槽位已满，无法继续添画	All slots are full. Revision cannot add an effect.	空き枠がないため補筆できません
@@ -3524,15 +3521,12 @@ R5 首通	R5 First clear	R5 初回クリア
 当前词条（勾选锁定不换）	Current effects (check to lock)	現在の効果（チェックで固定）
 共	Total	合計
 / 7 槽	/ 7 slots	/ 7 枠
-若不换词条，预计将添画到此空槽；可点击左侧“锁定此添画”固定	Expected position after reordering. Lock this Revision to preserve the effect.	並べ替え後の予測位置です。補筆を固定するとこの効果を保持できます。
-✎ 预计添画 S	✎ Revision at step	✎ 補筆の手順
 空槽不能锁定	Empty slots cannot be locked	空き枠は固定できません
 固定词条不能替换	Fixed effects cannot be replaced	固定効果は変更できません
 正在计算最短路径…	Finding the shortest route…	最短経路を検索中…
 正在读取下一轮候选…	Reading next offers…	次の候補を取得中…
 点睛 R	Finishing Touches R	画竜点睛 R
 香	Incense	香
-步 · 替换	steps · Swaps	手 · 変更
 点睛 → R	Finishing Touches → R	画竜点睛 → R
 添画：	Revision:	補筆：
 需百夜香	Needs incense	百夜の香が必要
@@ -3625,3 +3619,14 @@ R5 首通	R5 First clear	R5 初回クリア
 只刷新，不替换词条	Refresh only, keep all effects	候補だけ更新し、効果は変更しない
 ✦ 达成	✦ Reached	✦ 達成
 保护槽位（固定词条会立即标明）	Protected slots (fixed effects marked)	保護する枠（固定効果を表示）
+五周目 · 战界绘卷 · 首通后	NG5 · Calamity Scroll after first clear	5周目・戦界の絵巻（初回クリア後）
+自动识别（无标记按深层）	Auto (untagged seeds use Deep Shura)	自動判定（指定がない場合は深層修羅）
+种子与所选战界层级不符，请使用自动识别。	This seed specifies a different tier. Select Auto.	シードと戦界の階層が異なります。自動判定を選択してください。
+按首通揭示后的词条模拟，不会添加绘卷。	Simulates the revealed effects after the first clear. No scroll will be added.	初回クリアで判明した効果を使って予測します。絵巻は追加されません。
+已保留次数	Attempt preserved	挑戦回数を維持
+预测的是交换后的位置，当前词条保持原样。	Shows the position after reordering. Current effects stay in place.	並べ替え後の位置を表示します。現在の効果は変更されません。
+✎ 第 {step} 轮添画 → #{slot}	✎ Revision on step {step} → #{slot}	✎ {step}回目の補筆 → #{slot}
+剩余 {count} 次	{count} attempts left	残り{count}回
+共 {steps} 步 · 替换 {swaps} 次	{steps} steps · {swaps} swaps	全{steps}手・変更{swaps}回
+保留当前词条，预计第 {step} 轮添画至 #{slot}	Keep all effects for Revision on step {step} in slot #{slot}	変更なしの場合は{step}回目に枠#{slot}に補筆
+已选定战界种子 {seed}	Calamity seed {seed}	戦界のシード {seed}

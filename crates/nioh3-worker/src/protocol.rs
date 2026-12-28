@@ -245,6 +245,7 @@ pub fn parse_request(payload: &Value, schema: &RequestSchema) -> Result<Request,
         "pity",
         "preservation_threshold",
         "reroll_slot",
+        "forecast",
     ]
     .iter()
     .any(|key| params.get(key).is_some());

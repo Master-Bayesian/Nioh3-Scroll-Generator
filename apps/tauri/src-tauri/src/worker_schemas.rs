@@ -1416,6 +1416,17 @@ fn installed_star_search_schema_preserves_raw_digest() -> Result<(), String> {
     assert!(!legacy.response.is_valid(&preview));
     assert!(installed.response.is_valid(&job_snapshot), "{job_snapshot}");
     assert!(!legacy.response.is_valid(&job_snapshot));
+    let mut simulation = preview.clone();
+    simulation["result"]["candidate"]["forecast_record"] = json!("ab".repeat(232));
+    assert!(installed.response.is_valid(&simulation));
+    simulation["result"]["candidate"]["forecast_record"] = json!("ab".repeat(231));
+    assert!(!installed.response.is_valid(&simulation));
+    let mut bad_transfer = preview.clone();
+    bad_transfer["result"]["transfer"]["forecast_record"] = json!("ab".repeat(232));
+    assert!(!installed.response.is_valid(&bad_transfer));
+    let mut bad_job = job_snapshot.clone();
+    bad_job["result"]["candidates"][0]["forecast_record"] = json!("ab".repeat(232));
+    assert!(!installed.response.is_valid(&bad_job));
     let mut projected = job_snapshot.clone();
     let selected = &mut projected["result"]["candidates"][0];
     selected["search_stage"] = json!("finishing_touches");
@@ -1531,6 +1542,23 @@ fn installed_search_worker_catalog_and_masterpiece_preview_match_schema() -> Res
         .as_str()
         .ok_or("missing context_digest")?
         .to_owned();
+
+    let forecast = send(
+        "candidate.preview",
+        json!({
+            "playthrough":5, "revision":2, "level":190, "seed":441187179,
+            "rarity":4, "forecast":true, "calamity_extra":false
+        }),
+    )?;
+    let projection = forecast["result"]["candidate"]["forecast_record"]
+        .as_str()
+        .ok_or("missing simulation")?;
+    assert_eq!(&projection[64..72], "6bfb4b1a");
+    assert_eq!(&projection[96..100], "0404");
+    assert_eq!(forecast["result"]["transfer"]["record_hex"], "");
+    assert!(forecast["result"]["transfer"]
+        .get("forecast_record")
+        .is_none());
 
     let mut non_empty_masterpiece_catalogs = 0usize;
     for ng in [4u8, 5u8] {
@@ -1827,6 +1855,7 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
             fields["level"]["maximum"] = json!(200);
         }
         if method == "candidate.preview" {
+            fields["forecast"] = json!({"type":"boolean"});
             for (key, max) in [
                 ("counter", 65535),
                 ("pity", 255),
@@ -1932,6 +1961,10 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
         })
         .ok_or("missing preview schema")?;
     preview["properties"]["candidate"] = schema;
+    // Only an explicit preview may return this simulation. Neither a job
+    // candidate nor a transfer is allowed to contain a projected record.
+    preview["properties"]["candidate"]["properties"]["forecast_record"] =
+        json!({"type":"string","pattern":"^[0-9a-f]{464}$"});
     Ok(())
 }
 

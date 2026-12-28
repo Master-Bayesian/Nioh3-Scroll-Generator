@@ -12,7 +12,7 @@ import { Notice } from "./Notice";
 import { StarIcon, LockMark } from "./StarIcon";
 import { data } from "./model";
 import { errorText } from "./public-errors";
-import { localize, useUiLocale } from "./presentation";
+import { localize, localizeFormat, useUiLocale } from "./presentation";
 import { saveSession, saveObserver } from "./save-workspace";
 import { useForecastPicker, ForecastVisibilityProvider, useForecastVisible } from "./forecast-session";
 import { ScrollEffectLabel, scrollEffectName } from "./scroll-effect-labels";
@@ -73,13 +73,16 @@ function Workspace({ equipment }: { equipment: boolean }) {
   const [find, search] = useState("");
   const [pinned, pin] = useState(false);
   const [selected, select] = useState<number>();
-  const [simulation, simulate] = useState<string>();
+  const [simulation, simulate] = useState<{ record: string; seed: number }>();
+  const intent = useRef(0);
   const [message, report] = useState("");
   const [pending, setPending] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const entries = inv?.entries ?? [];
   const active = entries.find((e) => e.slot_index === selected) ?? entries[0];
-  const record = simulation ?? active?.record_hex;
+  const record = simulation?.record ?? active?.record_hex;
+  const owner = simulation ? ["simulation", simulation.seed] :
+    [inv?.save_id, inv?.source_sha256, active?.slot_index];
   const busy = !!state.busy || pending;
   function choose(index: number) {
     select(index);
@@ -87,10 +90,11 @@ function Workspace({ equipment }: { equipment: boolean }) {
     report("");
   }
   async function locate() {
+    const current = ++intent.current;
     setPending(true);
     try {
       const r = await window.operations.execute({ method: "runtime.menu_selection", params: {} });
-      if (saveSession!.getSnapshot().inventory !== inv) return;
+      if (intent.current !== current || saveSession!.getSnapshot().inventory !== inv) return;
       if (r && "menu_open" in r && r.menu_open && r.container === "scroll") {
         const e = entries.find((e) => e.slot_index === r.slot_index);
         const hex = e?.record_hex;
@@ -106,37 +110,55 @@ function Workspace({ equipment }: { equipment: boolean }) {
       }
       report("请在游戏背包中选中已保存的绘卷，然后重新读取。");
     } catch (e) {
-      report(errorText(e));
+      if (intent.current === current) report(errorText(e));
     } finally {
-      setPending(false);
+      if (intent.current === current) setPending(false);
     }
   }
   async function preview(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const seed = Number(form.get("seed"));
+    const tier = String(form.get("tier"));
+    const tag = (seed >>> 28) & 3;
+    const deep = tier === "auto" ? tag !== 1 : tier === "deep";
+    if (tag !== 0 && deep !== !!(tag & 2)) {
+      report("种子与所选战界层级不符，请使用自动识别。");
+      return;
+    }
+    const current = ++intent.current;
     setPending(true);
     try {
       const r = await window.review.preview({
-        seed: Number(form.get("seed")),
+        seed,
         rarity: Number(form.get("rarity")) as 3 | 4 | 5,
         level: Number(form.get("level")),
         revision: 2,
         playthrough: 5,
-        calamity_extra: true,
+        calamity_extra: deep,
         retain: false,
         forecast: true,
       });
-      if (!r.forecast_record || !parseScrollRecordSlots(r.forecast_record)) throw Error("INVALID_RECORD");
-      simulate(r.forecast_record);
+      if (intent.current !== current) return;
+      if (!r.forecast_record || !parseScrollRecordSlots(r.forecast_record) || r.reference_id != null)
+        throw Error("AFFIX_PREVIEW");
+      simulate({ record: r.forecast_record, seed: r.candidate.seed });
       report("");
       dialog.current?.close();
     } catch (e) {
-      report(errorText(e));
+      if (intent.current === current) report(errorText(e));
     } finally {
-      setPending(false);
+      if (intent.current === current) setPending(false);
     }
   }
-  useEffect(() => { if (!visible) { setPending(false); } }, [visible]);
+  function cancelPending() {
+    ++intent.current;
+    setPending(false);
+  }
+  useEffect(() => {
+    if (!visible) cancelPending();
+    return () => { ++intent.current; };
+  }, [visible]);
   return equipment ? (
     inv ? (
       <Equipment key={JSON.stringify([inv.save_id, inv.source_sha256, inv.snapshot_id])} inv={inv} busy={busy} />
@@ -193,10 +215,19 @@ function Workspace({ equipment }: { equipment: boolean }) {
             + 按种子模拟新绘卷
           </button>
         </footer>
-        <dialog ref={dialog} className="af-card">
+        <dialog ref={dialog} className="af-card" onCancel={cancelPending} aria-labelledby="af-simulation-title">
           <form onSubmit={preview}>
-            <h3>按种子模拟新绘卷</h3>
-            <p>五周目·战界深层 · Rev 2</p>
+            <h3 id="af-simulation-title">按种子模拟新绘卷</h3>
+            <strong>五周目 · 战界绘卷 · 首通后</strong>
+            <p>按首通揭示后的词条模拟，不会添加绘卷。</p>
+            <label>
+              战界层级
+              <select name="tier" defaultValue="auto">
+                <option value="auto">自动识别（无标记按深层）</option>
+                <option value="normal">普通修罗（≤20）</option>
+                <option value="deep">{"深层修罗（>20）"}</option>
+              </select>
+            </label>
             <label>
               种子
               <input name="seed" type="number" required min={0} max={4294967295} />
@@ -213,11 +244,11 @@ function Workspace({ equipment }: { equipment: boolean }) {
             </label>
             <label>
               等级
-              <input name="level" type="number" required min={1} defaultValue={200} />
+              <input name="level" type="number" required min={1} max={200} defaultValue={200} />
             </label>
             {message && <Notice text={message} />}
             <button disabled={pending}>模拟</button>
-            <button type="button" disabled={pending} onClick={() => dialog.current?.close()}>
+            <button type="button" onClick={() => {cancelPending(); dialog.current?.close();}}>
               取消
             </button>
           </form>
@@ -225,7 +256,7 @@ function Workspace({ equipment }: { equipment: boolean }) {
       </aside>
       <section className="af-scroll">
         {record && parseScrollRecordSlots(record) ? (
-          <Planner key={[inv?.snapshot_id, selected, record].join(":")} record={record} simulated={!!simulation} />
+          <Planner key={JSON.stringify([...owner, record])} record={record} seed={simulation?.seed} />
         ) : (
           <Notice text="请选择绘卷或按种子模拟新绘卷。" />
         )}
@@ -234,7 +265,7 @@ function Workspace({ equipment }: { equipment: boolean }) {
   );
 }
 
-function Planner({ record, simulated }: { record: string; simulated: boolean }) {
+function Planner({ record, seed }: { record: string; seed?: number }) {
   const visible = useForecastVisible();
   const root = parseScrollRecordSlots(record)!;
   const rarity = parseInt(record.slice(96, 98), 16);
@@ -284,7 +315,7 @@ function Planner({ record, simulated }: { record: string; simulated: boolean }) 
       return;
     }
     let cancelled = false;
-    setBaseline(previous => ({ ...previous, loading: true }));
+    setBaseline({ loading: true });
     void (async () => {
       try {
         const { context } = await window.nioh.handshake();
@@ -312,10 +343,12 @@ function Planner({ record, simulated }: { record: string; simulated: boolean }) 
           // Ensure at least 1 attempt on the read-only copy so 0-attempt scrolls still project.
           const probeHex =
             curParsed.attempts > 0 ? cur : cur.slice(0, 102) + "01" + cur.slice(104);
-          const r = await window.operations.execute({
+          // Share the observer with the planners. A cancelled job can still
+          // be releasing the save worker when a different tab becomes active.
+          const r = await saveObserver!.run(async () => cancelled ? null : window.operations.execute({
             method: "save.scroll_completion_predict",
             params: { record_hex: probeHex, context_digest: context.context_digest, preservation_threshold: threshold },
-          });
+          }));
           if (cancelled) return;
           if (!r || !("completion_prediction" in r)) throw Error("INVALID_PREDICTION");
           const cp = r.completion_prediction;
@@ -351,8 +384,8 @@ function Planner({ record, simulated }: { record: string; simulated: boolean }) 
           cur = keep.record_hex;
         }
         if (!cancelled) setBaseline({ loading: false, ft, paint, firstExtra });
-      } catch {
-        if (!cancelled) setBaseline({ loading: false, reason: "未能读取预测数据，请重新读取绘卷。" });
+      } catch (error) {
+        if (!cancelled) setBaseline({ loading: false, reason: errorText(error, "未能读取预测数据，请重新读取绘卷。") });
       }
     })();
     return () => {
@@ -484,7 +517,9 @@ function Planner({ record, simulated }: { record: string; simulated: boolean }) 
           : record;
       const base = { record_hex, context_digest: context.context_digest };
       if (next) {
-        const r = await window.operations.execute({ method: "save.scroll_completion_predict", params: { ...base, preservation_threshold: threshold } });
+        const r = await saveObserver!.run(async () => signal.aborted ? null : window.operations.execute({
+          method: "save.scroll_completion_predict", params: { ...base, preservation_threshold: threshold },
+        }));
         if (!r || !("completion_prediction" in r)) throw Error("COMPLETION_RESULT_EXPECTED");
         if (!signal.aborted) setOffers(r.completion_prediction.candidates);
       } else {
@@ -539,10 +574,10 @@ function Planner({ record, simulated }: { record: string; simulated: boolean }) 
         <div className="af-bar af-summary-bar">
           <div className="af-bar">
             <strong>
-              {simulated ? "模拟" : "我的绘卷"}
+              {seed === undefined ? "我的绘卷" : localizeFormat("已选定战界种子 {seed}", {seed: String(seed)})}
             </strong>
             <span className="af-pill af-pill-gold">R{rarity}</span>
-            <span className="af-pill">剩余 {root.attempts} 次</span>
+            <span className="af-pill">{localizeFormat("剩余 {count} 次", {count: root.attempts})}</span>
             <span className={`af-pill ${painted ? "" : "af-pill-green"}`}>{painted ? "已添画" : "未添画"}</span>
             {collapsed && (
               <>
@@ -627,7 +662,7 @@ function Planner({ record, simulated }: { record: string; simulated: boolean }) 
                     ) : baseline.paint ? (
                       <>
                         <span className="af-pill af-pill-green">
-                          ✎ 若不换词条，预计 S{baseline.paint.step} 添画至 #{baseline.paint.slot + 1}：
+                          ✎ {localizeFormat("保留当前词条，预计第 {step} 轮添画至 #{slot}", {step: baseline.paint.step, slot: baseline.paint.slot + 1})} ·{" "}
                           {effect(baseline.paint.effectId)}
                         </span>
                         <span className="af-muted af-paint-hint">中途换词条会改变添画结果</span>
@@ -684,7 +719,7 @@ function Planner({ record, simulated }: { record: string; simulated: boolean }) 
                     min={0}
                     max={10000}
                     value={threshold}
-                    onChange={(e) => setThreshold(Math.min(10000, Math.max(0, Math.trunc(+e.target.value) || 0)))}
+                    onChange={(e) => {reset(); setThreshold(Math.min(10000, Math.max(0, Math.trunc(+e.target.value) || 0)));}}
                   />
                 </label>
                 <label>
@@ -718,24 +753,6 @@ function Planner({ record, simulated }: { record: string; simulated: boolean }) 
                 {slots.map((i) => {
                   const s = root.slots.find((x) => x.slot === i);
                   const isMp = s?.effect_id === 1;
-                  const isPaintPreview = !s && !painted && baseline.paint && i === root.slots.length;
-                  if (isPaintPreview && baseline.paint) {
-                    return (
-                      <div
-                        key={i}
-                        className="af-matrix-row af-matrix-paint-preview"
-                        data-linked={paintHover || fixedPaint || undefined}
-                        onMouseEnter={() => setPaintHover(true)}
-                        onMouseLeave={() => setPaintHover(false)}
-                        title="若不换词条，预计将添画到此空槽；可点击左侧“锁定此添画”固定"
-                      >
-                        <span className="af-slot-num">#{i + 1}</span>
-                        <span className="af-pill af-pill-green">✎ 预计添画 S{baseline.paint.step}</span>
-                        {effect(baseline.paint.effectId)}
-                        {fixedPaint && <LockMark />}
-                      </div>
-                    );
-                  }
                   return (
                     <label key={i} className={"af-matrix-row" + (s && (s.fixed || mask & (1 << i)) && conflictIds.has(s.effect_id) ? " is-conflict" : "")}
                       title={!s ? "空槽不能锁定" : s.fixed ? "固定词条不能替换" : undefined}>
@@ -761,6 +778,20 @@ function Planner({ record, simulated }: { record: string; simulated: boolean }) 
                     </label>
                   );
                 })}
+                {!painted && projection.paint && (
+                  <div className="af-matrix-row af-matrix-paint-preview"
+                    data-linked={paintHover || fixedPaint || undefined}
+                    onMouseEnter={() => setPaintHover(true)}
+                    onMouseLeave={() => setPaintHover(false)}
+                    title="预测的是交换后的位置，当前词条保持原样。">
+                    {needsRefill && <span className="af-pill af-pill-red">需百夜香</span>}
+                    <span className="af-pill af-pill-green">{localizeFormat("✎ 第 {step} 轮添画 → #{slot}", {
+                      step: projection.paint.step, slot: projection.paint.slot + 1,
+                    })}</span>
+                    {effect(projection.paint.effectId)}
+                    {fixedPaint && <LockMark />}
+                  </div>
+                )}
               </div>
             </div>
           </fieldset>
@@ -794,6 +825,16 @@ function Planner({ record, simulated }: { record: string; simulated: boolean }) 
   );
 }
 
+// The search may project extra attempts to explore a longer route. Mark the
+// first actual refill instead of guessing from the synthetic attempt count.
+function firstRefill(steps: ScrollRouteStep[], attempts: number) {
+  for (const step of steps) {
+    if (attempts === 0) return step.step;
+    if (!step.attempt_preserved) attempts--;
+  }
+  return undefined;
+}
+
 function Results({
   plan,
   rootSlots,
@@ -810,6 +851,7 @@ function Results({
   const [checks, check] = useState<Record<string, boolean>>({});
   const steps = plan.solutions[choice].steps;
   const current = steps[focus];
+  const refill = firstRefill(steps, attempts);
   const page = Math.floor(focus / 10);
   const visible = steps.slice(page * 10, page * 10 + 10);
   const doneCount = steps.filter((s) => checks[choice + "-" + s.step]).length;
@@ -840,7 +882,8 @@ function Results({
           ✎{!short && <> 添画 {effect(s.painting_effect_id)}</>}
         </span>
       )}
-      {s.step > attempts && <span className="af-pill af-pill-red">{short ? "香" : "百夜香"}</span>}
+      {s.attempt_preserved && !short && <span className="af-pill af-pill-blue">已保留次数</span>}
+      {s.step === refill && <span className="af-pill af-pill-red">{short ? "香" : "百夜香"}</span>}
     </>
   );
 
@@ -860,7 +903,7 @@ function Results({
           const swaps = sol.steps.filter((s) => s.action === "replace").length;
           const ftStep = sol.steps.find((s) => s.finishing_success);
           const paintStep = sol.steps.find((s) => s.painting_effect_id);
-          const needsIncense = sol.steps.length > attempts;
+          const needsIncense = firstRefill(sol.steps, attempts) !== undefined;
           return (
             <button
               key={i}
@@ -874,7 +917,7 @@ function Results({
               <div className="af-plan-head">
                 <strong>方案 {i + 1}</strong>
                 <span className="af-pill af-pill-blue">
-                  共 {sol.steps.length} 步 · 替换 {swaps} 次
+                  {localizeFormat("共 {steps} 步 · 替换 {swaps} 次", {steps: sol.steps.length, swaps})}
                 </span>
               </div>
               <div className="af-plan-tags">

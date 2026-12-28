@@ -11,13 +11,19 @@ import { chromium } from "playwright";
 import assert from "node:assert/strict";
 const mocks = {
   "save-workspace": `
-const entries=[32,0,0].map((val,k)=>{const bytes=new Uint8Array(232);bytes[27]=val;bytes[48]=5;bytes[51]=k===2?0:3;for(let i=0;i<6;i++){bytes[52+24*i]=1;bytes[56+24*i]=20+i};return {slot_index:k,header:{seed:123+k,rarity:5},effects:[],record_hex:Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')}});
+const entries=[32,0,0].map((val,k)=>{const bytes=new Uint8Array(232);bytes[27]=val;bytes[48]=5;bytes[51]=k===2?0:k===0?1:3;for(let i=0;i<6;i++){bytes[52+24*i]=1;bytes[56+24*i]=20+i};return {slot_index:k,header:{seed:123+k,rarity:5},effects:[],record_hex:Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')}});
 const selected={save_id:'a',save_slot:0,summary:{play_time_seconds:3600,saved_at_unix:1798400000,playthrough:4,character_level:536}};
 window.scans=0;
 export const discoverSaves=async()=>{window.scans++;return [selected]},selectSave=async()=>{},runtimeObserver=null;
 const state={selected,inventory:{save_id:'a',source_sha256:'b',entries},busy:false};
 export const saveSession={subscribe:()=>()=>{},getSnapshot:()=>state},saveObserver={getSnapshot:()=>({}),run:async f=>f()};
-window.plans=[];window.predict=0;
+window.plans=[];window.predict=0;window.simulations=[];
+window.review={preview:async params=>{
+  window.simulations.push(params);
+  const seed=params.seed;
+  if(window.delaySimulation)await new Promise(done=>window.releaseSimulation=done);
+  return {candidate:{seed},forecast_record:entries[1].record_hex,reference_id:null};
+}};
 window.nioh={handshake:async()=>({context:{production_authority:true,game_file_version:'3.1.1.0',context_digest:'a'.repeat(64)}})};
 window.operations={execute:async({method,params})=>{
 const row={level:180,plus:15,rarity:5,slot_index:0,item_id:1,effects:[{index:0,effect_id:100},{index:1,effect_id:101}]};
@@ -31,8 +37,18 @@ if(method==='save.soul_core_search'){
 }
 if(method==='save.grace_search')return {grace_slot:0,sequence:[201,202],cycle_start:0,targets:[202],editable_mask:3,status:params.target?'found':'preview',
   moves:params.target?[{slot:1,effect:101,value:0,next:202},{slot:0,effect:202,value:0,next:0}]:[]};
-if(method==='save.scroll_completion_plan'){window.plans.push(params);return {status:"depth_limit",reason_code:null,reason_detail:null,reason_effect_ids:[],solutions:[],metrics:{expanded_states:1,discovered_states:1,elapsed_ms:1,deepest_complete_depth:1,all_ties_enumerated:false}}}
-window.predict++;return {completion_prediction:{painting:{eligible:true},branches:[{choice:null,record_hex:entries[0].record_hex,painting_effect:{slot:6,effect_id:12}}]}}}};
+if(method==='save.scroll_completion_plan'){
+  window.plans.push(params);
+  const steps=[1,2].map(step=>({
+    step,action:"keep",target_slot:null,replaced_effect_id:null,gained_effect_id:null,gained_value:null,gained_roll:null,
+    painting_slot:null,painting_effect_id:null,attempt_preserved:params.preservation_threshold===10000,
+    attempts_before:1,attempts_after:params.preservation_threshold===10000?1:0,counter_after:step,pity_after:step,
+    result_effects:[{slot:0,effect_id:20,value:1,roll_percent:80,star:false,is_grace:false,is_locked:true}]
+  }));
+  return {status:"found",reason_code:null,reason_detail:null,reason_effect_ids:[],solutions:[{steps}],
+    metrics:{expanded_states:2,discovered_states:3,elapsed_ms:1,deepest_complete_depth:2,all_ties_enumerated:true}}
+}
+window.predict++;return {completion_prediction:{painting:{eligible:true},branches:[{choice:null,record_hex:entries[0].record_hex,painting_effect:{slot:5,effect_id:12}}]}}}};
 `,
   "pc30001-data": `export const installedEffects=new Map(),pc30001=true,installedRollWindows=[],installedLevelCurve=[];
 ["通往畜生道的指引","通往无色界的指引","心之深奥","精髓并存（共通）","对人战术","对妖战术","负面效果持续时间缩短","道具掉落率","武之深奥","体之深奥","固定词条"].forEach((name,i)=>installedEffects.set(i+10,{name,names:{"zh-CN":name},scope:32,scroll_special:i<2,star:i===2,raw_rarity_tier:i<2?5:4,conflict_lo:[4,5,10].includes(i)?8:0}));
@@ -44,7 +60,7 @@ for(const [id,name] of [[100,'中段武技精力伤害'],[101,'残心精力恢�
   collections: "export const collectionKey=()=>null;",
   "prepared-live-batch": "export class PreparedLiveBatchOwner {}",
   presentation:
-    "export const localizeName=x=>x,localizeFormat=(x,v)=>x.replace('{slot}',v.slot),localize=x=>x,currentLocale=()=> 'zh-CN',useUiLocale=currentLocale;",
+    "export const localizeName=x=>x,localizeFormat=(x,v)=>Object.entries(v).reduce((s,[k,w])=>s.replace('{'+k+'}',w),x),localize=x=>x,currentLocale=()=> 'zh-CN',useUiLocale=currentLocale;",
   StarIcon: "export const StarIcon=()=>null,LockMark=()=>null;",
   model: "export const toRecordTransferCount=()=>1,data={editorIdentities:{}};",
   Notice: "export const Notice=({text})=>text;",
@@ -131,9 +147,61 @@ try {
   await p.locator(".af-matrix-row input").first().check();
   assert.equal(await p.locator(".is-conflict").count(), 2);
   await p.locator(".af-matrix-row input").first().uncheck();
+  const scrollRows = p.locator(".af-body .inventory-list button");
+  const expand = p.getByText("展开修改条件", { exact: false });
+  const step = p.locator(".af-step input").first();
+  // The selected default row and its explicit selection must be the same owner.
   await btn.click();
-  await p.getByText("展开修改条件", { exact: false }).click();
+  await step.check();
+  await scrollRows.first().click();
+  assert.ok(await step.isChecked());
+  assert.equal(await p.getByText("需百夜香", {exact: true}).count(), 1);
+  assert.equal(await p.locator(".af-step").nth(1).getByText("百夜香", {exact:true}).count(), 1);
+  await expand.click();
   assert.equal(await p.evaluate(() => window.plans.length), 1);
+  await p.locator(".af-params-bar input[type=checkbox]").uncheck();
+  await p.locator(".af-params-bar input[type=number]").last().fill("10000");
+  await btn.click();
+  await step.waitFor();
+  assert.equal(await p.getByText("需百夜香", {exact:true}).count(), 0);
+  assert.equal(await p.locator(".af-step .af-pill-red").count(), 0);
+  await expand.click();
+  await scrollRows.nth(1).click();
+  assert.equal(await p.locator(".af-target-chip").count(), 0);
+  const revision = p.locator(".af-matrix-paint-preview");
+  await revision.waitFor();
+  assert.match(await revision.innerText(), /#6/);
+  assert.match(await p.locator(".af-paint-info").innerText(), /#6/);
+  assert.equal(await p.locator(".af-matrix-row input").count(), 7);
+  await p.getByRole("button", {name:/锁定此添画/}).click();
+  await pick("心之深奥");
+  await btn.click();
+  await step.waitFor();
+  assert.equal(await p.evaluate(() => window.plans.at(-1).lock_default_painting), true);
+  await expand.click();
+  const simulate = p.getByRole("button", {name:/按种子模拟新绘卷/});
+  const dialog = p.locator(".af-body dialog");
+  const submit = dialog.getByRole("button", {name:"模拟", exact:true});
+  await simulate.click();
+  await dialog.locator("input[name=seed]").fill("441187179");
+  await dialog.locator("input[name=level]").fill("190");
+  await submit.click();
+  await dialog.waitFor({state:"hidden"});
+  assert.match(await p.locator(".af-summary-bar").innerText(), /441187179/);
+  const params = await p.evaluate(() => window.simulations.at(-1));
+  assert.deepEqual(params, {seed:441187179, level:190, rarity:4, revision:2,playthrough:5,
+    calamity_extra:false, forecast:true, retain:false});
+  await simulate.click();
+  await dialog.locator("input[name=seed]").fill("897778359");
+  await p.evaluate(() => window.delaySimulation = true);
+  await submit.click();
+  await p.waitForFunction(() => !!window.releaseSimulation);
+  await p.keyboard.press("Escape");
+  await dialog.waitFor({state:"hidden"});
+  await p.evaluate(() => {window.releaseSimulation();window.delaySimulation=false;});
+  await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  assert.equal(await p.evaluate(() => window.simulations.at(-1).calamity_extra), true);
+  assert.match(await p.locator(".af-summary-bar").innerText(), /441187179/);
   for (const w of [1600, 1280, 1120]) {
     await p.setViewportSize({ width: w, height: 900 });
     for (const k of [0, 1, 2]) {
@@ -222,6 +290,7 @@ try {
   await mkdir(folder, { recursive: true });
   await writeFile(join(folder, "forecast-picker.json"), JSON.stringify({
     pass: true, widths, source: "fixture", sharedPicker: true, tabs: 3, pageErrors,
+    seedModes: ["normal","deep"], lateReplyIgnored:true, retainedChecklist:true, revisionSlot:6, attemptPreservation:true,
   }, null, 2) + "\n");
   console.log("PASS");
 } catch (e) {

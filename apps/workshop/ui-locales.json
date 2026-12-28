@@ -14040,10 +14040,6 @@
       "Search cancelled.",
       "検索をキャンセルしました。"
     ],
-    "次": [
-      "attempts",
-      "回"
-    ],
     "想要的词条（": [
       "Target effects (",
       "目標の効果（"
@@ -14063,14 +14059,6 @@
     "正在推演当前条件下的默认添画…": [
       "Predicting Revision without swaps…",
       "変更なしでの補筆を予測中…"
-    ],
-    "✎ 若不换词条，预计 S": [
-      "✎ With no swaps, step",
-      "✎ 変更なしの場合、手順"
-    ],
-    "添画至 #": [
-      "adds an effect to slot #",
-      "で補筆される枠 #"
     ],
     "中途换词条会改变添画结果": [
       "Swapping effects can change the result",
@@ -14104,14 +14092,6 @@
       "/ 7 slots",
       "/ 7 枠"
     ],
-    "若不换词条，预计将添画到此空槽；可点击左侧“锁定此添画”固定": [
-      "Expected position after reordering. Lock this Revision to preserve the effect.",
-      "並べ替え後の予測位置です。補筆を固定するとこの効果を保持できます。"
-    ],
-    "✎ 预计添画 S": [
-      "✎ Revision at step",
-      "✎ 補筆の手順"
-    ],
     "空槽不能锁定": [
       "Empty slots cannot be locked",
       "空き枠は固定できません"
@@ -14135,10 +14115,6 @@
     "香": [
       "Incense",
       "香"
-    ],
-    "步 · 替换": [
-      "steps · Swaps",
-      "手 · 変更"
     ],
     "点睛 → R": [
       "Finishing Touches → R",
@@ -14507,6 +14483,50 @@
     "保护槽位（固定词条会立即标明）": [
       "Protected slots (fixed effects marked)",
       "保護する枠（固定効果を表示）"
+    ],
+    "五周目 · 战界绘卷 · 首通后": [
+      "NG5 · Calamity Scroll after first clear",
+      "5周目・戦界の絵巻（初回クリア後）"
+    ],
+    "自动识别（无标记按深层）": [
+      "Auto (untagged seeds use Deep Shura)",
+      "自動判定（指定がない場合は深層修羅）"
+    ],
+    "种子与所选战界层级不符，请使用自动识别。": [
+      "This seed specifies a different tier. Select Auto.",
+      "シードと戦界の階層が異なります。自動判定を選択してください。"
+    ],
+    "按首通揭示后的词条模拟，不会添加绘卷。": [
+      "Simulates the revealed effects after the first clear. No scroll will be added.",
+      "初回クリアで判明した効果を使って予測します。絵巻は追加されません。"
+    ],
+    "已保留次数": [
+      "Attempt preserved",
+      "挑戦回数を維持"
+    ],
+    "预测的是交换后的位置，当前词条保持原样。": [
+      "Shows the position after reordering. Current effects stay in place.",
+      "並べ替え後の位置を表示します。現在の効果は変更されません。"
+    ],
+    "✎ 第 {step} 轮添画 → #{slot}": [
+      "✎ Revision on step {step} → #{slot}",
+      "✎ {step}回目の補筆 → #{slot}"
+    ],
+    "剩余 {count} 次": [
+      "{count} attempts left",
+      "残り{count}回"
+    ],
+    "共 {steps} 步 · 替换 {swaps} 次": [
+      "{steps} steps · {swaps} swaps",
+      "全{steps}手・変更{swaps}回"
+    ],
+    "保留当前词条，预计第 {step} 轮添画至 #{slot}": [
+      "Keep all effects for Revision on step {step} in slot #{slot}",
+      "変更なしの場合は{step}回目に枠#{slot}に補筆"
+    ],
+    "已选定战界种子 {seed}": [
+      "Calamity seed {seed}",
+      "戦界のシード {seed}"
     ]
   },
   "game": {

@@ -145,6 +145,41 @@ impl Profile {
             level,
         })
     }
+    /// Input for the read-only completion evaluator after reveal. Only the
+    /// header fields it consumes and the seven physical slots are populated.
+    /// Reserved bytes, ownership, counters, flags and pity start at zero. No
+    /// serial, installation template or transfer is created from this view.
+    fn forecast_record(self, effects: &[CandidateEffect], attempts: i32) -> Result<String> {
+        if !(1..=7).contains(&effects.len()) {
+            return Err("invalid first-clear occupancy".into());
+        }
+        let mut record = [0u8; crate::model::SCROLL_RECORD_SIZE];
+        record[..2].copy_from_slice(&self.ctx.item.to_le_bytes());
+        record[6..8].copy_from_slice(&self.level.to_le_bytes());
+        record[8..10].copy_from_slice(&self.level.to_le_bytes());
+        record[15] = self.revision_number();
+        record[32..36].copy_from_slice(&self.seed.to_le_bytes());
+        record[48] = self.ctx.grade.get();
+        record[49] = self.ctx.grade.get();
+        record[51] = u8::try_from(attempts).map_err(|_| "invalid initial attempts")?;
+        for (i, dest) in record[52..220]
+            .as_chunks_mut::<24>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            match effects.get(i) {
+                Some(effect) if effect.slot as usize == i + 1 && effect.prefix as u16 != 0 => {
+                    dest.copy_from_slice(&effect.slot_bytes());
+                }
+                Some(_) => return Err("invalid first-clear position".into()),
+                // This is an empty effect, not an unknown ID at a zero prefix.
+                None => dest[4..8].fill(0xff),
+            }
+        }
+        Ok(crate::context::hex_lower(&record))
+    }
+
     fn revision_number(self) -> u8 {
         match self.revision {
             Revision::Original => 1,
@@ -456,6 +491,10 @@ impl Installed {
         data["auxiliary"]["selector"] = json!(composition.auxiliary.descriptor_selector);
         data["auxiliary"]["descriptor_flags"] = json!(composition.auxiliary.descriptor_flags);
         if trial.is_none() {
+            if v["forecast"] == true {
+                data["forecast_record"] =
+                    json!(p.forecast_record(first_clear, composition.initial_challenge_capacity)?);
+            }
             // The ordinary completion API takes the current physical effects.
             // Fresh reveal predictions have their own field and must never
             // change a hypothetical reroll on the original inventory record.
@@ -676,6 +715,78 @@ mod enemy_name_tests {
             params_311
         ));
         assert!(!is_qualified_fused_pair(exe_311, "0".repeat(64).as_str()));
+    }
+
+    #[test]
+    fn forecast_uses_revealed_slots_and_preserves_the_install_pair() -> Result<()> {
+        if std::env::var_os("NIOH3_PC30001_EXECUTABLE").is_none() {
+            return Ok(());
+        }
+        let pc = Installed::load("forecast test")?;
+        for (rarity, seed, extra) in [
+            (3, 0x13579, true),
+            (4, 441187179, false),
+            (5, 0x13579, true),
+        ] {
+            let mut params = json!({"playthrough":5,"revision":2,"rarity":rarity,"level":190,
+                "calamity_extra":extra,"seed":seed});
+            let (_, mut ordinary, original, _) = pc.compose(&params, None)?;
+            assert!(ordinary.get("forecast_record").is_none());
+            params["forecast"] = json!(true);
+            let ((_, candidate, transfer, _), projections) = pc.compose_inner(&params, None)?;
+            assert_eq!(transfer, original);
+            assert_eq!(transfer["record_stage"], "effect_sequence_only");
+            assert_eq!(transfer["record_hex"], "");
+            assert!(transfer.get("forecast_record").is_none());
+            let hex = candidate["forecast_record"]
+                .as_str()
+                .ok_or("forecast missing")?;
+            assert_eq!(hex.len(), crate::model::SCROLL_RECORD_SIZE * 2);
+            let source = candidate["first_clear"]
+                .get("effects")
+                .unwrap_or(&candidate["effects"]);
+            for (i, effect) in source
+                .as_array()
+                .ok_or("effects missing")?
+                .iter()
+                .enumerate()
+            {
+                let offset = 2 * (52 + 24 * i);
+                for (word, key) in [
+                    "prefix",
+                    "effect_id",
+                    "value",
+                    "metadata",
+                    "tail_0",
+                    "tail_1",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let start = offset + 8 * word;
+                    let value = effect[*key].as_i64().ok_or("missing word")? as u32;
+                    assert_eq!(
+                        &hex[start..start + 8],
+                        crate::context::hex_lower(&value.to_le_bytes())
+                    );
+                }
+            }
+            if rarity == 4 {
+                assert_eq!(candidate["seed"], 441187179);
+                assert_eq!(&hex[64..72], "6bfb4b1a");
+                assert_eq!(
+                    transfer["stage_one_effects"].as_array().map(Vec::len),
+                    Some(5)
+                );
+                assert_eq!(source.as_array().map(Vec::len), Some(6));
+                assert_eq!(source[4]["effect_id"], 1);
+            } else if projections.first_clear.is_some() {
+                assert_ne!(source, &transfer["effects"]);
+            }
+            ordinary["forecast_record"] = candidate["forecast_record"].clone();
+            assert_eq!(candidate, ordinary);
+        }
+        Ok(())
     }
 
     #[test]

@@ -1348,7 +1348,11 @@ impl Broker {
                         params[key] = p[key].clone();
                     }
                 }
-                let value = self
+                let simulate = p["forecast"] == true && p["retain"] == false;
+                if simulate {
+                    params["forecast"] = json!(true);
+                }
+                let mut value = self
                     .call("offline_search", "candidate.preview", params)
                     .await?;
                 let reference = if p["retain"] == false {
@@ -1356,12 +1360,13 @@ impl Broker {
                 } else {
                     self.retain(value["transfer"].clone()).await?["reference_id"].clone()
                 };
-                let mut result = json!({"candidate":value["candidate"],"reference_id":reference});
-                if p["forecast"] == true && p["retain"] == false {
-                    let transfer = &value["transfer"];
-                    if transfer["record_stage"] == "final_record" {
-                        result["forecast_record"] = transfer["record_hex"].clone();
-                    }
+                let mut candidate = value["candidate"].take();
+                let forecast = candidate
+                    .as_object_mut()
+                    .and_then(|map| map.remove("forecast_record"));
+                let mut result = json!({"candidate":candidate,"reference_id":reference});
+                if simulate {
+                    result["forecast_record"] = forecast.ok_or("AFFIX_PREVIEW")?;
                 }
                 Ok(result)
             }
