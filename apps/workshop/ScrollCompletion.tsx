@@ -45,13 +45,16 @@ type RouteInvocation = {
 };
 
 /** Read-only ordinary completion simulation & shortest-path planner; never returns an install or write action. */
-export function ScrollCompletion({ recordHex, identity, disabled = false }: {
+export function ScrollCompletion({ recordHex, identity, draftChanged = false, pending = false }: {
   recordHex?: string;
   identity: string;
-  disabled?: boolean;
+  draftChanged?: boolean;
+  pending?: boolean;
 }) {
   const locale = useUiLocale();
-  const scope = JSON.stringify([identity, recordHex, disabled]);
+  // A transient worker read locks inputs without invalidating the confirmed path.
+  const disabled = draftChanged || pending;
+  const scope = JSON.stringify([identity, recordHex, draftChanged]);
   const { engine, state: forecast } = useCompletionForecast(scope, recordHex);
   const busy = forecast.activity !== "idle";
 
@@ -141,7 +144,7 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
     setSolutionIndex(0);
   }, [planKey]);
 
-  const shownRoute = routePlan?.planKey === planKey && !disabled ? routePlan.plan : null;
+  const shownRoute = routePlan?.planKey === planKey && !draftChanged ? routePlan.plan : null;
   const activeSolution = shownRoute?.solutions[solutionIndex] ?? shownRoute?.solutions[0] ?? null;
 
   async function planRoute() {
@@ -234,8 +237,8 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
       onToggle={event => { if (!event.currentTarget.open) engine.stop(); }}>
       <summary>洗词条与添画预测</summary>
       <div className="editor-section-body">
-        <CompletionForecastPanel key={scope} engine={engine} state={forecast} name={effectName} disabled={disabled}
-          hasRecord={Boolean(recordHex)} attempts={parsedRecord?.attempts} routeBusy={routeBusy} />
+        <CompletionForecastPanel key={scope} engine={engine} state={forecast} name={effectName} disabled={draftChanged}
+          recordHex={recordHex} pc3={pc30001} attempts={parsedRecord?.attempts} routeBusy={routeBusy || pending} />
 
         {!digest ? <p data-testid="planner-unavailable">最短路径规划仅支持已验证并加载游戏资源的 PC 3.x 版本。</p> : <section className="scroll-route-planner" data-testid="scroll-route-planner" aria-label="最短洗练路径">
           <h4>最短洗练路径</h4>
@@ -443,6 +446,14 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
                       <ScrollEffectLabel metadata={selectedTargetMeta.get(step.gained_effect_id)} effect={{ id: step.gained_effect_id, name: effectName(step.gained_effect_id) }} />
                       {step.gained_value !== null && <small>{localizeFormat("数值 {value}", { value: step.gained_value })}</small>}
                       {step.gained_roll !== null && <small>{localizeFormat("分位 {roll}", { roll: step.gained_roll })}</small>}
+                    </div>
+                  )}
+                  {step.finishing_success && step.finishing_grace_effect_id != null && step.finishing_new_rarity != null && (
+                    <div className="scroll-route-effects-row" data-finishing="success">
+                      <span className="scroll-route-badge">
+                        {localizeFormat("画龙点睛 · R{rarity}", { rarity: step.finishing_new_rarity })}
+                      </span>
+                      <ScrollEffectLabel effect={{ id: step.finishing_grace_effect_id, name: effectName(step.finishing_grace_effect_id) }} />
                     </div>
                   )}
                   {step.painting_effect_id !== null && (

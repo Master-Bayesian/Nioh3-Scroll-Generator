@@ -36,10 +36,12 @@ if(location.search==='?pc3'){
 import './theme-tokens.css';
 import './style.css';
 import './arc.css';
-function Harness(){const [record,setRecord]=useState(window.__pre),[dirty,setDirty]=useState(false);
+function Harness(){const [record,setRecord]=useState(window.__pre),[dirty,setDirty]=useState(false),[pending,setPending]=useState(false);
 return <><button id="switch" onClick={()=>setRecord(window.__fresh)}>Switch</button>
 <button id="dirty" onClick={()=>setDirty(!dirty)}>Dirty</button>
-<ScrollCompletion recordHex={record} identity={record} disabled={dirty}/></>}
+<button id="wait" onClick={()=>setPending(!pending)}>Toggle busy</button>
+<button id="finishing" onClick={()=>setRecord(window.__upgrade)}>Upgrade</button>
+<ScrollCompletion recordHex={record} identity={record} draftChanged={dirty} pending={pending}/></>}
 createRoot(document.getElementById('root')).render(<Harness/>);
 `,resolveDir:join(root,'apps/workshop'),loader:'tsx'},bundle:true,write:false,outdir:'out',format:'iife',platform:'browser',jsx:'transform',jsxFactory:'localizedElement',tsconfigRaw:{compilerOptions:{jsx:'react',jsxFactory:'localizedElement'}},inject:[join(root,'apps/workshop/presentation-jsx.ts')],loader:{'.woff2':'dataurl'},define:{'process.env.NODE_ENV':'"production"'}});
 const js=built.outputFiles.find(x=>x.path.endsWith('.js')).text;
@@ -66,6 +68,9 @@ const mockPlans = {
             gained_roll: sampleEffectA.roll,
             painting_effect_id: null,
             painting_slot: null,
+            finishing_success: true,
+            finishing_new_rarity: 5,
+            finishing_grace_effect_id: sampleEffectA.effect_id,
             attempt_preserved: true,
             attempts_before: 7,
             attempts_after: 7,
@@ -139,8 +144,15 @@ const mockPlans = {
   },
 };
 
+// A synthetic single clear with a Grace reordered to the first position.
+const before=Buffer.alloc(232);
+before[48]=4;before[51]=1;before[52]=1;before[56]=sampleEffectA.effect_id&255;
+before[76]=1;before[80]=1;
+const after=Buffer.from(before);
+after[27]=16;after[48]=5;after[12]=1;after[51]=0;
+after.writeUInt32LE(0xbfd3,56);after[66]=2;after.writeUInt32LE(sampleEffectA.effect_id,80);
 const html=`<html><head><meta charset="utf-8"><style>${css}</style></head><body><div id="root"></div><script>
-window.__pre=${JSON.stringify(pre)};window.__fresh=${JSON.stringify(fresh)};
+window.__upgrade=${JSON.stringify(before.toString('hex'))};window.__pre=${JSON.stringify(pre)};window.__fresh=${JSON.stringify(fresh)};
 window.__responses=${JSON.stringify(responses)};window.__calls=[];window.__defer=false;
 window.__planMode='found';window.__deferPlan=false;window.__mockPlans=${JSON.stringify(mockPlans)};
 window.review={};window.__target=window.__responses[0].response.result.completion_prediction.candidates[0].effect_id;window.__cancelled=[];window.__polled=[];
@@ -157,6 +169,11 @@ window.operations={
   },
   execute:async command=>{
     window.__calls.push(command);
+    if(command.method==='save.scroll_completion_predict'&&command.params.record_hex===window.__upgrade){
+      return {completion_prediction:{ordinary_completion_only:true, reveal_status:'unknown',seed:1,counter:0,pity:0,attempts:1,
+        candidates:[],painting:{eligible:false,success:false,draw:0,threshold:0},
+        branches:[{choice:null,painting_effect:null,record_hex:${JSON.stringify(after.toString('hex'))}}]}};
+    }
     if(command.method==='runtime.scroll_completion_predict'){
       const found=window.__responses.find(x=>x.request.params.record_hex===command.params.record_hex);
       if(!found)throw Error('NO_RECORDED_RESULT');
@@ -210,6 +227,11 @@ try {
   await page.locator('.completion-round[data-round="2"]').waitFor();
   assert.equal(await page.evaluate(()=>window.__calls.length),reads);
 
+  await page.locator('#wait').click();
+  assert.ok(await page.locator('[data-action=predict]').isDisabled());
+  await page.locator('#wait').click();
+  assert.equal(await page.locator('.completion-round').getAttribute('data-round'),'2');
+  assert.equal(await page.evaluate(()=>window.__calls.length),reads);
   await page.locator('[data-testid=planner-unavailable]').waitFor();
   assert.equal(await page.locator('.scroll-route-planner').count(),0);
   assert.match(await page.locator('[data-testid=planner-unavailable]').innerText(),/PC 3/);
@@ -267,9 +289,14 @@ try {
   await planner.locator('[data-action="plan-route"]').click();
   await planner.locator('.scroll-route-status[data-status="found"]').waitFor();
   assert.equal(await planner.locator('[data-solution-index]').count(), 2);
+  assert.match(await planner.locator('[data-finishing="success"]').innerText(),/R5/);
   await planner.locator('[data-solution-index="1"]').click();
   assert.equal(await planner.locator('[data-solution-index="1"]').getAttribute('aria-pressed'), 'true');
   await planner.locator('[data-testid="scroll-route-steps"]').waitFor();
+  await page.locator('#wait').click();
+  assert.ok(await planner.locator('[data-action="plan-route"]').isDisabled());
+  await page.locator('#wait').click();
+  assert.equal(await planner.locator('[data-solution-index="1"]').getAttribute('aria-pressed'), 'true');
   // Capture screenshot including planner
   await page.screenshot({path:join(output,locale+'.png'),fullPage:true});screenshots.push(locale+'.png');
 
@@ -322,8 +349,15 @@ try {
   assert.equal(await planner.locator('.effect-picker input').isDisabled(),true);
   assert.equal(await planner.locator('[data-action="plan-route"]').isDisabled(),true);
   assert.equal(await page.evaluate(()=>window.__calls.every(c=>c.method==='save.scroll_completion_plan')),true);
+  await page.locator('#dirty').click();
+  await page.locator('#finishing').click();
+  await page.locator('[data-action=predict]').click();
+  const completed=page.locator('.completion-painting[data-finishing="finished"]');
+  await completed.waitFor();
+  assert.match(await completed.innerText(),/R5/);
+  assert.match(await completed.innerText(),/Recovery/);
   assert.deepEqual(errors,[]);
-  checks.push({locale,jobId,queuedCancellation:true,pc2Unavailable:true,keyInvalidation:true,keyboardFolding:true,choices:4,branchRound:true,forecastNavigation:true,painting:true,plannerFound:true,plannerTies:true,plannerImpossible:true,plannerDepthLimit:true,plannerCancel:true,dirtyDisabled:true,staleIgnored:true,readOnly:true});
+  checks.push({locale,jobId,preservedDuringBusy:true,finishingAfterExchange:true,queuedCancellation:true,pc2Unavailable:true,keyInvalidation:true,keyboardFolding:true,choices:4,branchRound:true,forecastNavigation:true,painting:true,plannerFound:true,plannerTies:true,plannerImpossible:true,plannerDepthLimit:true,plannerCancel:true,dirtyDisabled:true,staleIgnored:true,readOnly:true});
   await page.close();
  }
  await writeFile(join(output,'completion-ui-e2e.json'),JSON.stringify({pass:true,boundary:'Chromium; no game/save writes',prediction:'PC2 recorded Rust host replies',planner:'PC3 scripted installed effects and running/completed jobs via production OperationController; cancellation by returned ID',viewport:{width:1280,height:900},checks,screenshots},null,2));

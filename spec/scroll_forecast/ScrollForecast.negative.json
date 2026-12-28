@@ -5,5 +5,6 @@
   {"name":"keep-wrong-path","overrides":{"StaleSuffix":true},"expected":"Invariant ExactBranch is violated"},
   {"name":"assume-extra","overrides":{"AutoFill":true},"expected":"Invariant ExplicitExtra is violated"},
   {"name":"publish-write","overrides":{"Install":true},"expected":"Invariant ReadOnly is violated"},
-  {"name":"erase-on-error","overrides":{"DropPrefix":true},"expected":"Invariant PrefixKept is violated"}
+  {"name":"erase-on-error","overrides":{"DropPrefix":true},"expected":"Invariant PrefixKept is violated"},
+  {"name":"erase-on-busy","overrides":{"ResetOnBusy":true},"expected":"Invariant PrefixKept is violated"}
 ]

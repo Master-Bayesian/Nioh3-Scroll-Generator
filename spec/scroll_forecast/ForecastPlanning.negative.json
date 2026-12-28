@@ -1,0 +1,8 @@
+[
+  {"name":"stale-publish","overrides":{"LatePublish":true},"expected":"Invariant CurrentRequest is violated"},
+  {"name":"goal-before-paint","overrides":{"SkipPaint":true},"expected":"Invariant PaintedWhenLocked is violated"},
+  {"name":"check-after-enqueue","overrides":{"Overfill":true},"expected":"Invariant FrontierBound is violated"},
+  {"name":"grade-blind","overrides":{"IgnoreGrade":true},"expected":"Invariant GradeLimit is violated"},
+  {"name":"lost-marker","overrides":{"AcceptInnate":true},"expected":"Invariant InnatesKept is violated"},
+  {"name":"seed-replaces-insert","overrides":{"SeedAsWrite":true},"expected":"Invariant SeedIsPreview is violated"}
+]

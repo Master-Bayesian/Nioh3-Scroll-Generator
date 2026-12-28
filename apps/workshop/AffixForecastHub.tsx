@@ -17,6 +17,7 @@ import { saveSession, saveObserver } from "./save-workspace";
 import { useForecastPicker, ForecastVisibilityProvider, useForecastVisible } from "./forecast-session";
 import { ScrollEffectLabel, scrollEffectName } from "./scroll-effect-labels";
 import {
+  finishingResult,
   parseScrollRecordSlots,
   scrollRouteStatusText,
   scrollRouteReasonText,
@@ -268,8 +269,7 @@ function Workspace({ equipment }: { equipment: boolean }) {
 function Planner({ record, seed }: { record: string; seed?: number }) {
   const visible = useForecastVisible();
   const root = parseScrollRecordSlots(record)!;
-  const rarity = parseInt(record.slice(96, 98), 16);
-  const painted = !!(parseInt(record.slice(54, 56), 16) & 32);
+  const { rarity, painted } = root;
   const [targets, setTargets] = useState<number[]>([]);
   const [targetQuery, setTargetQuery] = useState("");
   const { pickerOpen, openPicker, picker } = useForecastPicker();
@@ -338,7 +338,7 @@ function Planner({ record, seed }: { record: string; seed?: number }) {
           if (!curParsed) throw Error("INVALID_RECORD");
           if (!curParsed.attempts) firstExtra ??= step;
           const curHasMp = curParsed.slots.some((s) => s.effect_id === 1);
-          const curPainted = !!(parseInt(cur.slice(54, 56), 16) & 32);
+          const curPainted = curParsed.painted;
           if (!curHasMp && curPainted) break;
           // Ensure at least 1 attempt on the read-only copy so 0-attempt scrolls still project.
           const probeHex =
@@ -355,22 +355,8 @@ function Planner({ record, seed }: { record: string; seed?: number }) {
           const keep = cp.branches.find((b) => b.choice === null);
           if (!keep) throw Error("INVALID_BRANCH");
           if (curHasMp && !ft) {
-            const nextParsed = parseScrollRecordSlots(keep.record_hex);
-            if (nextParsed && !nextParsed.slots.some((s) => s.effect_id === 1)) {
-              const nextRarity = parseInt(keep.record_hex.slice(96, 98), 16);
-              let graceId = 0;
-              for (const s of nextParsed.slots) {
-                const effFlags = parseInt(
-                  keep.record_hex.slice((52 + s.slot * 24 + 14) * 2, (52 + s.slot * 24 + 15) * 2),
-                  16,
-                );
-                if (effFlags & 2) {
-                  graceId = s.effect_id;
-                  break;
-                }
-              }
-              if (graceId) ft = { step, rarity: nextRarity, graceId };
-            }
+            const transition = finishingResult(curParsed, keep.record_hex);
+            if (transition?.kind === "finished") ft = { step, rarity: transition.rarity, graceId: transition.graceId };
           }
           if (keep.painting_effect && !paint) {
             paint = {

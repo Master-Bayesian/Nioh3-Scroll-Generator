@@ -1619,8 +1619,9 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
         {desktop && current.saveEntry && <CountEditor sample={current} />}
         {desktop && <ScrollCompletion
           recordHex={current.saveEntry?.record_hex}
-          identity={JSON.stringify([saveState?.inventory?.snapshot_id,current.saveEntry?.slot_index])}
-          disabled={changed || backendBusy || !!saveState?.busy}
+          identity={JSON.stringify([saveState?.inventory?.save_id, saveState?.inventory?.source_sha256, current.saveEntry?.slot_index])}
+          draftChanged={changed}
+          pending={backendBusy || !!saveState?.busy}
         />}
         <details className="module blue editor-section" name="editor-section">
           <summary>副本内容 · 临时，不进存档</summary>

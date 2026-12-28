@@ -3636,3 +3636,6 @@ R5 首通	R5 First clear	R5 初回クリア
 当前稀有度无法洗出星号词条，请选择稀有度 2 或更高的魂核。	Choose a Soul Core of rarity 2 or higher to temper starred effects.	星付き効果を付けるには希少度2以上の魂代を選んでください。
 这颗魂核只能选一个星号词条，移除后可更换。	This Soul Core supports one star. Remove it to choose another.	この魂代で選べる星付き効果は1つです。変更するには選択を解除してください。
 保护的星号词条已占满名额，请先取消保护或更换目标。	Protected stars fill all available slots. Unprotect one or change your target.	保護中の星付き効果が上限に達しています。保護を解除するか目標を変更してください。
+画龙点睛 · R{rarity}	Finishing Touches · R{rarity}	画竜点睛・R{rarity}
+只做预览，不改存档。请从首次揭秘后开始，每轮按消耗 1 次挑战计算。	Preview only. Start after the first reveal. Each round uses one attempt. Your save stays unchanged.	初回の解明後から、1回ごとに挑戦回数を1消費する想定で予測します。セーブデータは変更しません。
+本轮未点睛，继续推演可查看后续结果。	No upgrade this round. Continue to see later attempts.	今回は画竜点睛が発生しません。続けると次の結果を確認できます。

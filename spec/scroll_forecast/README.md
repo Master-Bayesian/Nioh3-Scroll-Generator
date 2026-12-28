@@ -26,9 +26,14 @@ matter even when all visible effect names match.
   record, editor, saves and running game are untouched. An extra attempt
   assumes no other change. All predictions in this view use preservation
   threshold zero. Each step must advance the counter once and use one attempt.
-- Initial revelation, Finishing Touches and player edits have separate rules.
-  The target-based shortest-path planner still starts from the saved record
-  with its own limits, locks and threshold. No forecast row is installable.
+- On PC 3.x, start from a revealed record. A successful Finishing Touches
+  transition consumes the unfinished slot before a later round can paint.
+  Both the guided path and planner read the resulting Grace after the slot
+  exchange. The PC 2.x fixture keeps its ordinary completion rules.
+- Reading an unchanged save locks the controls temporarily. A change to
+  save identity, digest, slot, record or draft invalidates the old path.
+  The standalone planner can also start with the worker's read-only
+  first-clear projection. No forecast row is installable.
 
 ## Transitions and evidence
 
@@ -47,14 +52,46 @@ the full prior path on undo. The abstraction omits display focus and LRU order.
 | AllowExtra, ExplicitExtra | start or extend with explicit assumption, nextInput with zero attempts | assume-extra |
 | ReadOnly | Only scroll_completion_predict is available to the controller | publish-write |
 | FailOrStop, PrefixKept | Completed rows survive cancellation or a worker failure | erase-on-error |
+| WorkerBusy, PrefixKept | Editor passes temporary work separately from draftChanged. ScrollCompletion retains its scope and route key | erase-on-busy |
+
+## Target planning
+
+[ForecastPlanning](ForecastPlanning.tla) abstracts a request into a record
+owner, one terminal result and a bounded frontier. The two identities model
+one replacement while a read drains. The three-state budget represents the
+real admission check before insertion. A scroll request here always asks
+to lock painting. A Soul Core request represents one proposed replacement,
+with grade 3 standing for grades 3 through 5. The model does not prove RNG
+or extraction. The installed-resource and browser cases exercise those
+separately.
+
+| Transition and invariant | Implementation | Injected failure |
+| --- | --- | --- |
+| Begin, SeedIsPreview | Candidate preview returns forecast_record separately from the insert candidate. It never mints a reference in simulation | seed-replaces-insert |
+| SwitchOrCancel, Release, CurrentRequest | Forecast tab visibility, current intent or abort controller, serialized save observer and digest check | stale-publish |
+| Enqueue, FrontierBound | Soul Core search checks admission before adding any successor, including refresh and success | check-after-enqueue |
+| Complete, PaintedWhenLocked | A scroll goal must also reach its locked painting. Later exchanges track the resulting physical slot | goal-before-paint |
+| Enqueue, InnatesKept | ShrineMenu excludes both innate positions before considering marker flags | lost-marker |
+| Complete, GradeLimit | ShrineMenu, possible and search use the rarity cap. The UI shares maxStarMarkers with the editor | grade-blind |
+
+The Shrine permits at most 0, 0, 1, 2, 2 and 2 stars at grades 0 through
+5 respectively. Existing stars must match the effect row. Replacements
+use current unlocks. The [PC 3.x Soul Core study](../../docs/knowledge/versions/pc-v3.00.02/soul-core-two-star-re.md)
+describes the grade and slot evidence. Search is limited to 20 actions,
+180,000 states and a five-second time budget sampled during expansion.
+Each target identifies one disjoint set of IDs including its primary.
+Scroll inputs allow up to seven sets of 16 and Soul Cores two sets of
+256. A malformed set returns AFFIX_QUERY_INVALID. A changed save returns
+SAVE_VIEW_STALE. No search result authorizes a write.
 
 ## Reproduction
 
-Use `tools/check_models.ps1 -Model ScrollForecast -Evidence <directory>`
+Use `tools/check_models.ps1 -Model ScrollForecast,ForecastPlanning -Evidence <directory>`
 with the project Java runtime. The positive configuration must pass and
-all seven [faults](ScrollForecast.negative.json) must violate the named
-invariant. Run `node --import tsx --test apps/desktop/tests/completion-forecast.test.ts`
-and `node apps/workshop/verify-scroll-completion.mjs` from a configured
+all [path](ScrollForecast.negative.json) and [planning](ForecastPlanning.negative.json)
+faults must violate their named invariants. Run `node --import tsx --test apps/desktop/tests/completion-forecast.test.ts`
+and both `node apps/workshop/verify-scroll-completion.mjs` and
+`node apps/workshop/verify-forecast-picker.mjs` from a configured
 project checkout for the controller, the legacy path and the existing planner.
 
 For installed PC 3.x, set `NIOH3_PC30001_EXECUTABLE` to the version-matched

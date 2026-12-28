@@ -1,7 +1,7 @@
 ------------------------- MODULE ScrollForecast -------------------------
 EXTENDS Naturals
 \* Three rows and two choices suffice to witness rebranching and lookahead.
-CONSTANTS Parallel, Recurse, Leak, StaleSuffix, AutoFill, Install, DropPrefix
+CONSTANTS Parallel, Recurse, Leak, StaleSuffix, AutoFill, Install, DropPrefix, ResetOnBusy
 VARIABLES scope, phase, owner, rowCount, choice, suffix, extra, pending,
           inspected, wrote, kept
 
@@ -59,6 +59,12 @@ FailOrStop ==
     /\ phase' = "idle" /\ pending' = 0
     /\ UNCHANGED <<scope, owner, choice, suffix, extra, inspected, wrote>>
 
+WorkerBusy ==
+    /\ phase = "idle" /\ rowCount > 0
+    /\ rowCount' = IF ResetOnBusy THEN 0 ELSE rowCount
+    /\ kept' = ~ResetOnBusy
+    /\ UNCHANGED <<scope, phase, owner, choice, suffix, extra, pending, inspected, wrote>>
+
 Switch ==
     /\ Active /\ scope = 0 /\ scope' = 1
     /\ phase' = "drain" /\ rowCount' = 0 /\ inspected' = 0
@@ -71,7 +77,7 @@ LateReply ==
     /\ UNCHANGED <<scope, owner, choice, suffix, extra, inspected, wrote, kept>>
 
 Next == Read \/ AllowExtra \/ Finish \/ Choose \/ Compare \/ NextChild
-        \/ FailOrStop \/ Switch \/ LateReply
+        \/ FailOrStop \/ WorkerBusy \/ Switch \/ LateReply
 Spec == Init /\ [][Next]_vars
 SingleRead == pending <= 1
 ImmediateAlternatives == inspected <= Breadth

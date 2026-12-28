@@ -9,6 +9,10 @@ export interface ParsedScrollSlot {
 }
 
 export interface ParsedScrollRecord {
+  rarity: number;
+  painted: boolean;
+  finished: boolean;
+  graceId?: number;
   attempts: number;
   counter: number;
   slots: ParsedScrollSlot[];
@@ -62,6 +66,7 @@ export function parseScrollRecordSlots(recordHex?: string): ParsedScrollRecord |
     bytes[i] = Number.parseInt(recordHex.slice(i * 2, i * 2 + 2), 16);
   }
   const slots: ParsedScrollSlot[] = [];
+  let graceId: number | undefined;
   for (let slot = 0; slot < 7; slot++) {
     const base = 52 + slot * 24;
     if (readU16Le(bytes, base) === 0) break;
@@ -70,6 +75,7 @@ export function parseScrollRecordSlots(recordHex?: string): ParsedScrollRecord |
     const flag13 = bytes[base + 13];
     const flag14 = bytes[base + 14];
     const rawIdU32 = readU32Le(bytes, base + 4);
+    if ((flag14 & 2) !== 0 && rawIdU32 > 1 && rawIdU32 < 0xffff) graceId ??= rawIdU32;
     slots.push({
       slot,
       effect_id: effectId,
@@ -79,10 +85,24 @@ export function parseScrollRecordSlots(recordHex?: string): ParsedScrollRecord |
     });
   }
   return {
+    rarity: bytes[48],
+    painted: (bytes[27] & 32) !== 0,
+    finished: (bytes[27] & 16) !== 0,
+    graceId,
     attempts: bytes[51],
     counter: readU16Le(bytes, 12),
     slots,
   };
+}
+
+/** Read the branch returned by the PC 3.x engine after its slot exchange. */
+export function finishingResult(before: ParsedScrollRecord | null, afterHex: string) {
+  if (!before || before.finished || !before.slots.some(s => s.effect_id === 1)) return null;
+  const after = parseScrollRecordSlots(afterHex);
+  if (!after) return null;
+  if (!after.finished && after.slots.some(s => s.effect_id === 1)) return { kind: "pending" } as const;
+  if (!after.finished || !after.graceId || after.slots.some(s => s.effect_id === 1)) return null;
+  return { kind: "finished", rarity: after.rarity, graceId: after.graceId } as const;
 }
 
 export const SCROLL_ROUTE_STATUS_LABELS: Record<ScrollRouteStatus, string> = {

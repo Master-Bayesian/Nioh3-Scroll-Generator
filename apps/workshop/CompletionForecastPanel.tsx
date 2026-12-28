@@ -5,6 +5,7 @@ import { localize, localizeFormat } from "./presentation";
 import { ScrollEffectLabel } from "./scroll-effect-labels";
 import { branchOf, FIRST_ROUNDS, MAX_ROUNDS, type Choice, type CompletionForecast,
   type Forecast, type Offer, type Prediction, type Row } from "./completion-forecast";
+import { finishingResult, parseScrollRecordSlots } from "./scroll-route-ui";
 import "./completion-forecast.css";
 
 type Names = (id: number) => string;
@@ -56,17 +57,24 @@ function forecastProblem(error: unknown) {
   return errorText(error);
 }
 
-export function CompletionForecastPanel({ engine, state, name, disabled, hasRecord, attempts, routeBusy }: {
+export function CompletionForecastPanel({ engine, state, name, disabled, recordHex, pc3, attempts, routeBusy }: {
   engine: CompletionForecast;
   state: Forecast;
   name: Names;
   disabled: boolean;
-  hasRecord: boolean;
+  recordHex?: string;
+  pc3: boolean;
   attempts: number | undefined;
   routeBusy: boolean;
 }) {
   const { rows, focus, activity, outcome, replenish, alternatives } = state;
+  const hasRecord = Boolean(recordHex);
   const row = rows[focus];
+  const upgrades = React.useMemo(() => pc3 ? rows.map((item, i) => {
+    const input = i ? branchOf(rows[i - 1]).record_hex : recordHex;
+    return finishingResult(parseScrollRecordSlots(input), branchOf(item).record_hex);
+  }) : [], [pc3, rows, recordHex]);
+  const upgrade = upgrades[focus];
   const busy = activity !== "idle";
   const locked = busy || routeBusy || disabled;
   const tail = rows[rows.length - 1];
@@ -113,7 +121,9 @@ export function CompletionForecastPanel({ engine, state, name, disabled, hasReco
   const content = <div className="forecast-panel">
     {!rows.length && <>
       <p className="forecast-intro">{localize("观星按普通通关逐轮推演，默认保留词条。选一轮改换词条，后面的结果会跟着更新。")}</p>
-      <p className="forecast-limit">{localize("只做预览，不改存档。首次揭秘和画龙点睛另算，每轮按消耗 1 次挑战计算。")}</p>
+      <p className="forecast-limit">{pc3
+        ? localize("只做预览，不改存档。请从首次揭秘后开始，每轮按消耗 1 次挑战计算。")
+        : localize("只做预览，不改存档。首次揭秘和画龙点睛另算，每轮按消耗 1 次挑战计算。")}</p>
     </>}
     {disabled ? <p>请先应用或撤销绘卷修改，再读取预测。</p> : !hasRecord ? <p>请先读取存档并选择一张绘卷。</p> : null}
     <div className="completion-actions">
@@ -151,6 +161,7 @@ export function CompletionForecastPanel({ engine, state, name, disabled, hasReco
       <div className="forecast-trail" role="group" aria-label={localize("观星路线")}>
         {rows.map((item, index) => {
           const painted = branchOf(item).painting_effect;
+          const finished = upgrades[index];
           return <button type="button" key={index} data-forecast-round={index + 1}
             ref={index === focus ? selected : undefined}
             aria-current={index === focus ? "step" : undefined} disabled={locked}
@@ -160,6 +171,9 @@ export function CompletionForecastPanel({ engine, state, name, disabled, hasReco
             </span>
             <span className="forecast-summary">
               <Offers step={item.prediction} name={name} chosen={item.choice} />
+              {finished?.kind === "finished" && <small className="forecast-path">
+                {localizeFormat("画龙点睛 · R{rarity}", { rarity: finished.rarity })} · {name(finished.graceId)}
+              </small>}
               {(item.choice !== null || painted) && <small className="forecast-path">{actionLabel(item, item.choice, name)}
                 {painted && <> · {localize("添画")} {name(painted.effect_id)}</>}</small>}
             </span>
@@ -190,7 +204,12 @@ export function CompletionForecastPanel({ engine, state, name, disabled, hasReco
           </button>
         ))}
       </div>
-      <div className="completion-painting">
+      {upgrade ? <div className="completion-painting" data-finishing={upgrade.kind}>
+        {upgrade.kind === "finished" ? <>
+          <b>{localizeFormat("画龙点睛 · R{rarity}", { rarity: upgrade.rarity })}</b>
+          <p><ScrollEffectLabel effect={{ id: upgrade.graceId, name: name(upgrade.graceId) }} /></p>
+        </> : <p>{localize("本轮未点睛，继续推演可查看后续结果。")}</p>}
+      </div> : <div className="completion-painting">
         <b>本轮添画</b>
         {!row.prediction.painting.eligible ? <p>当前绘卷不满足添画条件。</p>
           : !row.prediction.painting.success ? <p>本轮不会添画。</p>
@@ -199,7 +218,7 @@ export function CompletionForecastPanel({ engine, state, name, disabled, hasReco
           <summary>预测依据</summary>
           <p>抽签值 <span>{row.prediction.painting.draw}</span> · 触发门槛 <span>{row.prediction.painting.threshold}</span></p>
         </details>
-      </div>
+      </div>}
       {compare && alternatives.length < row.prediction.branches.length && <button type="button" data-action="compare-forecast" disabled={locked}
         onClick={() => void engine.compare()}>{localize("比较各选项的下一轮")}</button>}
       {alternatives.length > 0 && <section className="forecast-comparison">
