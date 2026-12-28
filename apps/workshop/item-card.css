@@ -65,3 +65,5 @@ html .shell .editor-review .scroll .effect-line{min-height:26px;padding:0;margin
 html .shell .editor-review .scroll h3{margin:10px 0 3px;font-size:.75rem;font-weight:600;color:var(--a-text)}
 html .shell .editor-review .scroll .scroll-rule{margin:0;padding:0;color:var(--a-text2)}
 html .item-tile .ef-card-top small{flex:none;white-space:nowrap}
+html .lo-panel .lo-item-main .lo-item-lv{margin-left:auto}
+html .lo-panel .lo-item-top>button{margin-left:auto}

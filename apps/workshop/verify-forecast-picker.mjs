@@ -280,7 +280,7 @@ try {
   await field.click();
   assert.ok(await choices.filter({ hasText: "对伤害" }).isDisabled());
   await field.press("Escape");
-  const gates = p.locator(".sc-work .af-matrix-row input");
+  const gates = p.locator(".sc-work .effect-line input");
   assert.ok(await gates.nth(0).isDisabled());
   assert.ok(await gates.nth(1).isDisabled());
   await gates.nth(2).check();
