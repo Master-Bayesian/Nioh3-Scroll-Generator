@@ -672,13 +672,24 @@ async function runExpanded(page, matrix, locale, theme) {
     await page.locator(".backup-confirm").first().waitFor({ state: "visible", timeout: 5000 });
     await capture(page, run, "restore-review", matrix, locale, theme);
     await reachability(page, "restore-review", [".backup-confirm input[type=checkbox]", ".backup-confirm button"]);
-    const commitsBeforeRestoreCancel = await callsBefore();
-    // No direct restore cancel button exists in the product card; closing the
-    // route is the documented dismissal boundary for an uncommitted restore.
-    await clickRoute(page, "search", ".search-page");
-    await page.waitForTimeout(200);
-    const afterRestoreClose = await callsBefore();
-    check(`${locale}/${theme}/${matrix.label}: restore review close dispatches no commit`, !afterRestoreClose.includes("save.commit"), { before: commitsBeforeRestoreCancel, after: afterRestoreClose }, "ownership");
+    const beforeLeave = await callsBefore();
+    const search = routeButtons(page).nth(routeResult.search.index);
+    const prompt = page.locator("dialog.review-departure[open]");
+    const label = `${locale}/${theme}/${matrix.label}`;
+    await search.click();
+    await prompt.locator('[data-action="keep-editing"]').click();
+    await prompt.waitFor({ state: "detached" });
+    const afterStay = (await callsBefore()).slice(beforeLeave.length);
+    check(`${label}: staying retains the restore review`,
+      await page.locator(".backup-page:visible .backup-confirm").first().isVisible() &&
+      !afterStay.includes("save.discard") && !afterStay.includes("save.commit"), afterStay, "ownership");
+    await search.click();
+    await prompt.locator('[data-action="discard-unsubmitted"]').click();
+    await page.locator(".search-page").waitFor({ state: "visible", timeout: 5000 });
+    const afterLeave = (await callsBefore()).slice(beforeLeave.length);
+    check(`${label}: leaving discards the restore plan once without a commit`,
+      afterLeave.filter(method => method === "save.discard").length === 1 &&
+      !afterLeave.includes("save.commit"), afterLeave, "ownership");
     await clickRoute(page, "backups", ".backup-page"); await waitForSave(page);
 
     const resignButton = page.locator(".resign-panel > button").first();

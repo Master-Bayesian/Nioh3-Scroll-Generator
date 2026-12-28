@@ -1,5 +1,6 @@
-// Run after node apps/tauri/build.mjs. Uses fixture records and the actual forecast tabs and shared save picker.
+// Build the real forecast tabs and their styles from source, including on clean CI runners.
 import { build } from "esbuild";
+import { arcTone, withDarkTheme } from "./dark-theme.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 const flag = process.argv.indexOf("--out-dir");
@@ -70,11 +71,21 @@ for(const [id,name] of [[100,'中段武技精力伤害'],[101,'残心精力恢�
 };
 const ctx = await build({
   stdin: {
-    contents: `import React from 'react';import {createRoot} from 'react-dom/client';import {AffixForecastHub} from './apps/workshop/AffixForecastHub';createRoot(document.getElementById('root')).render(<AffixForecastHub/>);`,
+    contents: `
+      import React from "react";
+      import { createRoot } from "react-dom/client";
+      import { AffixForecastHub } from "./apps/workshop/AffixForecastHub";
+      import "./apps/workshop/theme-tokens.css";
+      import "./apps/workshop/style.css";
+      import "./apps/workshop/arc.css";
+      import "./apps/workshop/review-departure.css";
+      createRoot(document.getElementById("root")).render(<AffixForecastHub/>);
+    `,
     loader: "tsx",
     resolveDir: process.cwd(),
   },
   bundle: true,
+  loader: { ".woff2": "dataurl" },
   outdir: "tmp",
   write: false,
   plugins: [
@@ -105,7 +116,9 @@ try {
   await p.setContent(
     '<div class="shell" id="root" style="display:grid;grid-template-columns:1fr;height:900px;"></div>',
   );
-  await p.addStyleTag({ path: "apps/tauri/dist/app.css" });
+  const stylesheet = ctx.outputFiles.find((file) => file.path.endsWith(".css"));
+  assert.ok(stylesheet?.text, "Expected bundled forecast styles");
+  await p.addStyleTag({ content: withDarkTheme(stylesheet.text, arcTone) });
   await p.addScriptTag({
     content: ctx.outputFiles.find((f) => f.path.endsWith(".js")).text,
   });

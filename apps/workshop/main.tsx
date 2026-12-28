@@ -2762,7 +2762,7 @@ function App() {
               </div>
               <div className="known-id-values">
                 <span>显示与添加：</span><span><b>推荐等级</b> {q.recommended}</span>
-                <span><b>转手次数</b> {q.transfers === -1 ? "保留原值" : q.transfers}</span>
+                <span><b>转手次数</b> {q.transfers}</span>
               </div>
               <small>候选数量、词条和辅助筛选仅用于搜索。</small>
             </div>

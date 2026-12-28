@@ -549,7 +549,7 @@ export function DesktopCartActions({
       )}
       <p>
         本次选择 {samples.length} 张 · 推荐等级 {query.recommended} · 转手次数{" "}
-        {query.transfers === -1 ? "保留原值" : query.transfers}
+        {query.transfers}
       </p>
       {mode === "save" && (
         <p className="temporary-warning">
