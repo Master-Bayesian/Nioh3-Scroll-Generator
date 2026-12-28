@@ -2,7 +2,13 @@
 
 ## Unreleased
 
-- **[Updates and restart](../../spec/update_ownership/README.md) (`APP-UPDATE`).** Settings can check for a signed update when the game cannot initialize. Only the selected channel and reviewed package can install after startup checks and a clean close. Both helpers preserve profile selection. A legacy update that bypassed a relocated folder shows a recovery hint.
+- **[Affix forecasts](../../spec/scroll_forecast/README.md) (PR #86, RUAAVICTOR).** Plan scroll, equipment and Soul Core changes in one workspace. A scroll seed can preview its revealed form without changing what gets added. A locked painting must occur in the proposed route. The forecast follows the effect through any slot exchange.
+- **[Scroll search](../../spec/seed_search/README.md) (PR #87).** Run supported PC 3.x projections and early filtering on the GPU. Reuse matching plans, split large DirectCompute workloads and keep continuation results ordered. The CPU checks returned matches.
+- **[Running game compatibility](running-game-compatibility.md) (PR #83, RUAAVICTOR, and issue #85).** Check the expected account data and mirrors for clan rank and Glory on PC 3.1.1.0. Show which live features are available. Feedback distinguishes a different executable from an unavailable field.
+- **[Review and recovery](../../spec/review_departure/README.md).** Keep Settings commands reachable at larger text sizes. If startup cannot load the catalog, show recovery actions. Keep unsubmitted work with its original character or save and ask before discarding edits on reload or exit.
+- **[Live additions](../../spec/batch_receipt/README.md).** Check the outstanding item before offering recovery. A rejected new request keeps the equipment selection and never retries an earlier addition.
+- **[Character edits](../../spec/character_readback/README.md) and [loadouts](../../spec/loadout_workspace/README.md).** Preserve the outcome of a write if refreshing the character fails. Keep draft changes and export the selected loadout.
+- **[Updates and restart](../../spec/update_ownership/README.md) (`APP-UPDATE`).** Settings can check for a signed update when the game cannot initialize. Only the selected channel and reviewed package can install after startup checks and a clean close. Both helpers preserve profile selection. A legacy update that bypassed a relocated folder shows a recovery hint. If Studio cannot finish closing for an update, it keeps the verified download and waits for another confirmation.
 
 ## [v0.8.31](releases/v0.8.31.md) (published stable)
 
