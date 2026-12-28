@@ -107,7 +107,7 @@ html .search-page .result-scroll{align-items:stretch;overflow:hidden}
 html .search-page .result-scroll:not(:has(.result-detail)){overflow:auto}
 html .search-page .result-detail{overflow:auto;overscroll-behavior:contain;padding-right:4px}
 html .search-page .result-navigation{align-self:stretch;height:auto;max-height:none;min-height:0;overflow:auto;scrollbar-width:none}
-html .search-page .number-rail{display:flex;flex-direction:column;gap:3px;height:auto;overflow:visible}
+html .search-page .number-rail{position:static;max-height:none;display:flex;flex-direction:column;gap:3px;height:auto;overflow:visible}
 html .search-page .number-rail button{flex:none;height:1.3125rem}
 html .search-page .result-paging input[type=number]{width:3.5rem;padding-inline:6px;text-align:center;appearance:textfield}
 html .search-page .result-paging input[type=number]::-webkit-inner-spin-button{display:none}

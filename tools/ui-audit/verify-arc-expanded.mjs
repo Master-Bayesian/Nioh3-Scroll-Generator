@@ -553,6 +553,11 @@ async function runExpanded(page, matrix, locale, theme) {
       await page.mouse.wheel(0, 100);
       await page.locator(".number-rail button.active").filter({ hasText: "02" }).waitFor({ timeout: 3000 }).catch(() => {});
       check(`${locale}/${theme}/${matrix.label}: wheel over the numbers changes the scroll`, (await page.locator(".number-rail button.active").innerText()).trim() === "02");
+      await page.locator(".number-rail button").last().click();
+      check(`${locale}/${theme}/${matrix.label}: the current number stays in view`, await page.locator(".number-rail button.active").evaluate(button => {
+        const box = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      }));
       await page.locator(".number-rail button").first().click();
     } else check(`${locale}/${theme}/${matrix.label}: several numbered results`, false);
     // Reuse the existing pseudo-locale pressure idea without changing the
