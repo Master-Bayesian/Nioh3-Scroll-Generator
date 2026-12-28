@@ -22,7 +22,11 @@ struct SeedDevice {
     bool self_tested = false;
 };
 std::mutex seed_mutex;
-std::map<std::uint32_t, std::unique_ptr<SeedDevice>> seed_devices;
+// Device caches live until the OS reclaims the process and are never destroyed.
+// A static destructor would release the devices inside DLL_PROCESS_DETACH, where
+// the driver's threads are already gone and the loader lock is held. AMD's driver
+// then faults (process exit code 0xC0000409) or hangs when this DLL is unloaded.
+auto& seed_devices = *new std::map<std::uint32_t, std::unique_ptr<SeedDevice>>;
 
 SeedDevice* seed_device(std::uint32_t vendor, HRESULT* failure) {
     auto found = seed_devices.find(vendor);
@@ -451,7 +455,8 @@ struct Pc3D3DDevice {
     }
 };
 std::mutex pc3_mutex;
-std::map<uint32_t,std::unique_ptr<Pc3D3DDevice>> pc3_devices;
+// Never destroyed, for the same reason as seed_devices.
+auto& pc3_devices = *new std::map<uint32_t,std::unique_ptr<Pc3D3DDevice>>;
 
 Pc3D3DDevice* pc3_d3d_device(uint32_t vendor, HRESULT& failure) {
     auto loaded=pc3_devices.find(vendor);

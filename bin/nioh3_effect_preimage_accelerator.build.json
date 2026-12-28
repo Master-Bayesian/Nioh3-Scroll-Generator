@@ -2,10 +2,10 @@
   "schema": "nioh3-directcompute-build/v1",
   "seed_search_abi": 1,
   "pc3_seed_search_abi": 3,
-  "pc3_build_id": "sha256:19176e7b6fb220ca131ee75ba0ccbf401db28160e5df9006f7c8e8232fbb5bf8",
+  "pc3_build_id": "sha256:ae5ee416bc3dc6ed1be912c1d949df2bb49a9ec74753c805a0416d08963f1833",
   "pc3_sources": {
     "research/native_effect_preimage_accelerator.cpp": "7461edf9dabfcac16a494fa519a5a96649161fdb1a7d49d591f99a839a9c02eb",
-    "research/native_directcompute_seed.inl": "cbd49613622a9152150c381e0b286dbbc0ec94830180e52ac0dd28742ac59ac3",
+    "research/native_directcompute_seed.inl": "de1b9a70c2062ea800cc65066a028cd70d36606522544670905b91d75ecdd8af",
     "research/native_seed_search.hlsl": "85949facb0a114043916293852e7d865b48bee829e2b372838b6f588b119a86f",
     "research/native_pc3_search_abi.h": "85c45617f1050285c44cbe7b4f12bce5e681a0381cafdb6c6363a91dcfe880ee",
     "research/native_pc3_search_host.inl": "51b6c742b27f544e8a15c1624f6f9eb55f22641cdb845e237535df3f7dc61f9e",
@@ -13,8 +13,8 @@
   },
   "sources": {
     "research/native_effect_preimage_accelerator.cpp": "7461edf9dabfcac16a494fa519a5a96649161fdb1a7d49d591f99a839a9c02eb",
-    "research/native_directcompute_seed.inl": "cbd49613622a9152150c381e0b286dbbc0ec94830180e52ac0dd28742ac59ac3",
+    "research/native_directcompute_seed.inl": "de1b9a70c2062ea800cc65066a028cd70d36606522544670905b91d75ecdd8af",
     "research/native_seed_search.hlsl": "85949facb0a114043916293852e7d865b48bee829e2b372838b6f588b119a86f"
   },
-  "binary_sha256": "bbf2d965dcb0e0bab8b118c2caf9d258c64d22ff8fd2be5d4af9865530123cd7"
+  "binary_sha256": "290a85a3d3b7a5404d627c275265e2d540091d6a354704bb899a896b302ddc53"
 }
