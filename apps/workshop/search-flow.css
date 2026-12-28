@@ -96,5 +96,8 @@ html .search-page .search-more{flex:0 1 auto;margin-left:auto}
   html .search-page .selected-row :is(select,.cross){order:2}
 }
 @media (max-height:820px){html .search-page .install-choice label:has(input:not(:checked))+small{display:none}}
-html .search-page .search-actions>button.next-batch{height:44px}
+html .search-page .search-actions{align-items:center}
+html .search-page .search-actions>button.next-batch,html .search-page .search-actions>button.primary-button{height:44px;min-height:44px;margin:0}
+html .search-page .search-actions>button.next-batch{background:var(--a-card);color:var(--a-text);border:1px solid var(--a-line2);box-shadow:none}
+html .search-page .search-actions>button.next-batch:hover{background:var(--a-fill)}
 html .search-page .selected-body .grace-group{max-width:none;justify-content:flex-start}
