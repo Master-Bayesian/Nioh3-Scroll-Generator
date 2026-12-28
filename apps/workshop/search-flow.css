@@ -59,7 +59,9 @@ html .search-page .known-id>.disclosure-body:not([hidden]){display:flex;flex-dir
 html .search-page .results-empty{margin:auto;max-width:20rem;padding:24px;text-align:center;font-size:.8125rem;color:var(--a-text2)}
 html .search-page .no-results{width:100%}
 html .search-page .no-results h3{margin:0 0 10px;font-size:.9375rem}
-html .search-page .no-results p{margin:12px 0 4px;font-size:.8125rem}
+html .search-page .no-results p{margin:12px 0 4px;font-size:.8125rem;color:var(--a-text2);opacity:1}
+html .search-page .no-results button{margin:0;border:1px solid var(--a-line2);background:var(--a-card);color:var(--a-text)}
+html .search-page .no-results button:hover{background:var(--a-fill)}
 html .search-page .relax-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--a-line);font-size:.8125rem}
 html .search-page .relax-row button{flex:none;min-height:30px;height:auto;padding:3px 12px;font-size:.75rem}
 html .search-page .no-results>.subtle{margin-top:12px}
@@ -95,4 +97,4 @@ html .search-page .search-more{flex:0 1 auto;margin-left:auto}
 }
 @media (max-height:820px){html .search-page .install-choice label:has(input:not(:checked))+small{display:none}}
 html .search-page .search-actions>button.next-batch{height:44px}
-html .search-page .selected-body .grace-group{flex:1 1 100%;grid-column:1/-1;width:100%}
+html .search-page .selected-body .grace-group{max-width:none;justify-content:flex-start}
