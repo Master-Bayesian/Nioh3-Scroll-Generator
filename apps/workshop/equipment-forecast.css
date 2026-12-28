@@ -579,3 +579,4 @@
   color: var(--a-ok);
   text-align: left;
 }
+html .affix-hub .ef-browser{grid-template-columns:minmax(48px,max-content) minmax(0,1fr)}

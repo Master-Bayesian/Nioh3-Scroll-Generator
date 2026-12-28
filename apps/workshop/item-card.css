@@ -67,3 +67,5 @@ html .shell .editor-review .scroll .scroll-rule{margin:0;padding:0;color:var(--a
 html .item-tile .ef-card-top small{flex:none;white-space:nowrap}
 html .lo-panel .lo-item-main .lo-item-lv{margin-left:auto}
 html .lo-panel .lo-item-top>button{margin-left:auto}
+html .character-page .character-detail-head .character-level{margin-left:8px}
+html .collection-card-item>.scroll{width:100%;max-width:none;margin:0}
