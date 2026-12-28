@@ -21,8 +21,42 @@ enum LegacyFallback {
 }
 
 enum Route {
-    Fused,
+    Fused(WindowSize),
     DirectComputeLegacyFallback(LegacyFallback),
+}
+
+/// Start small for dense queries. A single R4 primary usually produces few
+/// candidates. Give it the full window and split on unexpected overflow.
+/// After a complete device read, aim for a half-full result buffer. Retain
+/// this estimate across pages of the same job only. A split or cancellation
+/// cannot advance the public cursor or change the next request by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowSize {
+    Initial,
+    Measured(u64),
+}
+
+impl WindowSize {
+    const MIN: u64 = MAX_HITS_PER_WINDOW as u64;
+
+    fn trials(self, pivot: &Pivot) -> u64 {
+        match self {
+            Self::Initial if single_r4_primary(pivot) => pc3::WINDOW_TRIALS,
+            Self::Initial => Self::MIN,
+            Self::Measured(width) => width,
+        }
+    }
+
+    fn next(self, width: u64, hits: u64) -> Self {
+        if width < Self::MIN {
+            return self;
+        }
+        let target = Self::MIN / 2;
+        let estimate = (width * target)
+            .checked_div(hits)
+            .unwrap_or(pc3::WINDOW_TRIALS);
+        Self::Measured(estimate.clamp(Self::MIN, pc3::WINDOW_TRIALS))
+    }
 }
 
 fn pivot_kind(pivot: &Pivot) -> &'static str {
@@ -41,8 +75,12 @@ impl Fused {
             plan,
             root,
             relaxed_query: None,
-            route: Mutex::new(Route::Fused),
+            route: Mutex::new(Route::Fused(WindowSize::Initial)),
         }
+    }
+
+    pub(super) fn window_trials(&self) -> u64 {
+        self.device.backend().window_trials()
     }
 
     pub(super) fn with_relaxed_query(mut self, relaxed_query: Option<SearchQuery>) -> Self {
@@ -181,7 +219,6 @@ impl Scan {
         let start = b.start_after_trial.min(size);
         let end = start.saturating_add(b.max_trials_per_batch).min(size);
         let mut cursor = start;
-        let initial_capacity = b.result_count.clamp(1, MAX_HITS_PER_WINDOW as usize) as u32;
         let mut matches = Vec::new();
         let mut report = IntersectionReport {
             start_after_trial: start,
@@ -194,9 +231,14 @@ impl Scan {
         };
         let mut route = fused.route.lock().map_err(failed)?;
         'collect: while cursor < end && matches.len() < b.result_count && !cancelled() {
+            let budget = fused.window_trials();
+            let width = match &*route {
+                Route::Fused(size) => size.trials(&self.pivot).min(budget),
+                Route::DirectComputeLegacyFallback(_) => budget,
+            };
             let mut selected = Selected {
                 start: cursor,
-                end: (cursor + pc3::WINDOW_TRIALS).min(end),
+                end: (cursor + width).min(end),
             };
             let pending = b.result_count - matches.len();
             if let Route::DirectComputeLegacyFallback(legacy) = &*route {
@@ -215,7 +257,7 @@ impl Scan {
                 progress(&report);
                 continue;
             }
-            let mut capacity = Capacity::Initial(initial_capacity);
+            let mut capacity = Capacity::Initial(MAX_HITS_PER_WINDOW);
             let (window, raw, info) = loop {
                 match selected.dispatch(&fused.device, &fused.plan, capacity.limit(), cancelled) {
                     Dispatched::Complete(window, hits, info) => {
@@ -279,18 +321,23 @@ impl Scan {
                     break;
                 }
             }
-            decided.fixed_seeds =
-                if decided.cursor == window.end && !matches!(self.pivot, Pivot::R4Primary { .. }) {
-                    info.natural_count
-                } else {
-                    let mut count = 0;
-                    for trial in window.start + 1..=decided.cursor {
-                        count += u64::from(pivot_seed(&self.pivot, trial)?.is_some());
-                    }
-                    count
-                };
+            decided.fixed_seeds = if decided.cursor == window.end
+                && (fused.device.supports_full_projection()
+                    || !matches!(self.pivot, Pivot::R4Primary { .. }))
+            {
+                info.natural_count
+            } else {
+                let mut count = 0;
+                for trial in window.start + 1..=decided.cursor {
+                    count += u64::from(pivot_seed(&self.pivot, trial)?.is_some());
+                }
+                count
+            };
             if cancelled() {
                 break;
+            }
+            if let Route::Fused(size) = &mut *route {
+                *size = size.next(window.end - window.start, info.total_hits);
             }
             decided.publish(&mut cursor, &mut matches, &mut report);
             progress(&report);
@@ -756,6 +803,35 @@ mod tests {
             .is_err());
         assert!(capacity.validate_completion(&hits, &page_info(3)).is_err());
         assert!(capacity.after_overflow(retry, page_info(3)).is_err());
+    }
+
+    #[test]
+    fn sparse_windows_grow_and_dense_windows_do_not_repeat_oversized_probes() {
+        let initial = WindowSize::Initial;
+        let pivot = Pivot::Natural { values: vec![1] };
+        let first = initial.trials(&pivot);
+        assert_eq!(first, u64::from(MAX_HITS_PER_WINDOW));
+        assert_eq!(initial.next(first, first).trials(&pivot), first);
+        assert_eq!(initial.next(first - 1, 0), initial);
+        let sparse = initial.next(first, 0);
+        assert_eq!(sparse.trials(&pivot), pc3::WINDOW_TRIALS);
+        assert_eq!(sparse.next(32, 0), sparse, "ignore a truncated page tail");
+        let shrunk = sparse.next(16_384, 4_096);
+        assert_eq!(shrunk.trials(&pivot), 8_192);
+        assert_eq!(shrunk.next(8192, 2048), shrunk);
+        assert_eq!(shrunk.next(4096, 4096).trials(&pivot), first);
+    }
+
+    #[test]
+    fn sparse_estimates_obey_backend_dispatch_budgets() {
+        let pivot = Pivot::Natural { values: vec![1] };
+        let sparse = WindowSize::Initial.next(4096, 0).trials(&pivot);
+        for (backend, expected) in [
+            (pc3::Backend::Cuda, 262_144),
+            (pc3::Backend::DirectCompute, 16_384),
+        ] {
+            assert_eq!(sparse.min(backend.window_trials()), expected);
+        }
     }
 
     #[test]

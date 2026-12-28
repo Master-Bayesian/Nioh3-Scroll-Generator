@@ -131,7 +131,7 @@ fn issue72_exact_ordered_parity() {
     let backend = fixture.backend;
     device.override_collect(Box::new(move |start, stop| {
         assert_eq!(calls.fetch_add(1, Ordering::Relaxed), 0);
-        assert_eq!((start, stop), (0, pc3::WINDOW_TRIALS));
+        assert_eq!((start, stop), (0, backend.window_trials()));
         Some((5, backend as u32, FAULT_TRIAL))
     }));
     let recovered = fixture.scan(q, Some(device));
@@ -162,7 +162,7 @@ fn expect_failed(scan: &Scan, request: &BatchRequest<'_>) -> String {
     assert_eq!(error.code, "SEARCH_FAILED");
     assert!(matches!(
         *scan.fused.as_ref().unwrap().route.lock().unwrap(),
-        Route::Fused
+        Route::Fused(_)
     ));
     error.message
 }
@@ -389,8 +389,8 @@ fn natural_and_primary_pivot_recovery_and_fail_closed() {
         }
         other => panic!("expected R5 PrimaryPivot, got {other:?}"),
     };
-    let start_crossing = family0_size.saturating_sub(pc3::WINDOW_TRIALS / 2);
-    let stop_crossing = start_crossing + pc3::WINDOW_TRIALS;
+    let start_crossing = family0_size.saturating_sub(WindowSize::MIN / 2);
+    let stop_crossing = start_crossing + WindowSize::MIN;
     let r5_witness = (start_crossing + 1..=stop_crossing)
         .find(|&t| pivot_seed(&r5_pivot, t).unwrap().is_some())
         .expect("R5 PrimaryPivot witness across family boundary");
@@ -590,6 +590,28 @@ fn d3d11_legacy_mode_routes_directly_without_fused_or_cpu_fallback() {
     let pc = fixture.source.pc().unwrap();
     let profile = Profile::parse(&query_params(&fixture.query, 0)).unwrap();
     let pivot = compile(&pc.r, profile, &fixture.query, pc.map(profile), true).unwrap();
+    assert!(single_r4_primary(&pivot));
+    assert!(matches!(
+        factory.gpu_route(
+            SeedBackendPreference::DirectCompute,
+            DirectComputeMode::Auto,
+            &pivot,
+            false,
+            true
+        ),
+        GpuRoute::Legacy(_)
+    ));
+    let natural = Pivot::Natural { values: vec![1] };
+    assert!(matches!(
+        factory.gpu_route(
+            SeedBackendPreference::DirectCompute,
+            DirectComputeMode::Auto,
+            &natural,
+            false,
+            true
+        ),
+        GpuRoute::Fused(_)
+    ));
     // Explicit DirectCompute + Legacy pins legacy DirectCompute.
     assert!(matches!(
         factory.gpu_route(
@@ -653,6 +675,16 @@ fn d3d11_legacy_mode_routes_directly_without_fused_or_cpu_fallback() {
             true,
         ),
         GpuRoute::Unavailable
+    ));
+    assert!(matches!(
+        no_legacy.gpu_route(
+            SeedBackendPreference::DirectCompute,
+            DirectComputeMode::Auto,
+            &pivot,
+            false,
+            true
+        ),
+        GpuRoute::Fused(_)
     ));
     // Unavailable DirectCompute (vendor = u32::MAX) with allow_cpu_fallback=true fails closed.
     assert!(

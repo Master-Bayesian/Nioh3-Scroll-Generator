@@ -7,15 +7,28 @@ use std::{
 
 const ABI: u32 = 3;
 const CALAMITY_PATH_REVEAL: u32 = 1 << 4;
+const FULL_PROJECTION: u32 = 1 << 5;
 #[cfg(windows)]
-const CUDA_PC3_SHA256: &str = "c97b5619e15a515f63262c0b3b3ced83d01843f06dbbcbb352662be59675351d";
-pub const WINDOW_TRIALS: u64 = 16_384;
+const CUDA_PC3_SHA256: &str = "277db435023d37cd1bdedd6ce33fdeee267fd1474e4f544e5e1c48c9b48738fb";
+pub const WINDOW_TRIALS: u64 = 262_144;
+/// Keep each synchronized D3D readback within the original PC3 trial budget.
+/// The native helper also bounds direct ABI callers and explicit seed lists.
+pub const DIRECTCOMPUTE_TRIALS: u64 = 16_384;
 const EVALUATION_FAULT: u32 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
     Cuda = 1,
     DirectCompute = 2,
+}
+
+impl Backend {
+    pub fn window_trials(self) -> u64 {
+        match self {
+            Self::Cuda => WINDOW_TRIALS,
+            Self::DirectCompute => DIRECTCOMPUTE_TRIALS,
+        }
+    }
 }
 
 #[repr(C)]
@@ -129,6 +142,10 @@ impl EvaluationFault {
 impl Device {
     pub fn supports_calamity_path_reveal(&self) -> bool {
         self.feature_bits & CALAMITY_PATH_REVEAL != 0
+    }
+
+    pub fn supports_full_projection(&self) -> bool {
+        self.feature_bits & FULL_PROJECTION != 0
     }
 
     pub fn load(root: &Path, cuda_override: Option<&Path>, backend: Backend) -> Option<Self> {

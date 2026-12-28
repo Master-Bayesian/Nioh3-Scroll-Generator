@@ -6,12 +6,19 @@ use crate::query::{
 use nioh3_domain::enemy::Possession;
 
 fn fixture() -> Option<(Installed, pc3::Device)> {
+    let required = std::env::var_os("NIOH3_PC3_DIFF_COUNT").is_some();
     let backend = match SeedBackendPreference::from_environment() {
         Some(SeedBackendPreference::Cuda) => pc3::Backend::Cuda,
         Some(SeedBackendPreference::DirectCompute) => pc3::Backend::DirectCompute,
+        _ if required => panic!("select a GPU with NIOH3_SEED_BACKEND for the differential run"),
         _ => return None,
     };
-    let game = crate::pc30001_test_input::game()?;
+    let input = crate::pc30001_test_input::game();
+    assert!(
+        !required || input.is_some(),
+        "a differential run requires the installed archive"
+    );
+    let game = input?;
     assert_eq!(
         std::env::var_os("NIOH3_PC30001_EXECUTABLE").as_deref(),
         Some(game.as_os_str()),
@@ -161,20 +168,21 @@ fn real_archive_raw_filter() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(10_000);
-    let seeds = [0, 0x10000, 0x0fff_ffff, 0x13579, 0x1000_0001]
+    assert!(count > 0, "empty GPU differential sample");
+    let seeds = [0, 0x10000, 0x0fff_ffff, 0x13579, 0x13578, 0x1000_0001]
         .into_iter()
         .chain((0..count).map(|_| {
             state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            (state & sc::DISPLAY_MASK) | 1
+            state & sc::DISPLAY_MASK
         }))
         .collect::<Vec<_>>();
     let mut witnessed_possession = false;
     for revision in [1, 2] {
         for (category, extra) in [(3, false), (5, false), (5, true)] {
             for rarity in [3, 4, 5] {
-                // Expanded (rev 2) R4 with a Grace map routes away from the fused shader
-                // because Unfinished Masterpiece (ID 1) is replayed in Rust on the safe pivot.
-                if rarity == 4
+                // Only legacy fused devices need to leave the R4 upgrade to CPU replay.
+                if !device.supports_full_projection()
+                    && rarity == 4
                     && revision == 2
                     && pc
                         .map(
@@ -403,7 +411,7 @@ fn wide_roster_boundaries_and_malformed_plan() {
 
 #[test]
 fn conditional_coarse_device() {
-    let Some((pc, _device)) = fixture() else {
+    let Some((pc, device)) = fixture() else {
         return;
     };
     let mut q = query(&pc, 2, 5, 5, true);
@@ -454,21 +462,43 @@ fn conditional_coarse_device() {
         }
         assert_eq!(actual, expected);
     };
-    // Unrestricted PrimaryPivot trial 26 wins B with A in a secondary.
+    // Both routes must evaluate the secondary after First Clear.
     let verify = |query: &SearchQuery, trial, primary, accepted| {
         let pivot = compile(&pc.r, profile, query, pc.map(profile), true).unwrap();
         let seed = window::pivot_seed(&pivot, trial).unwrap().unwrap();
-        let row = pc
-            .materialize(&fused_superset(query).unwrap(), seed, trial)
-            .unwrap();
+        let relaxed = fused_superset_for_device(query, device.supports_full_projection()).unwrap();
+        let row = pc.materialize(&relaxed, seed, trial).unwrap();
         assert_eq!(row.candidate.effects[0].effect_id, primary);
-        assert!(crate::jobs::accepts(&fused_superset(query).unwrap(), &row));
-        assert_eq!(oracle(&pc, query, seed), accepted);
+        assert!(crate::jobs::accepts(&relaxed, &row));
+        assert_eq!(
+            oracle(&pc, query, seed),
+            accepted,
+            "trial {trial}, seed {seed:#x}"
+        );
+        row
     };
-    verify(&q, 26, b, 1);
+    // Trial 26 initially has A, but the reveal replaces it. Trial 1560 keeps A.
+    let replaced = verify(&q, 26, b, 0);
+    assert_eq!(replaced.candidate.effects[2].effect_id, a);
+    assert!(replaced
+        .projected_effects
+        .unwrap()
+        .iter()
+        .all(|e| e.effect_id != a));
+    let retained = verify(&q, 1560, b, 1);
+    assert!(retained
+        .projected_effects
+        .as_deref()
+        .unwrap_or(&retained.candidate.effects)
+        .iter()
+        .skip(1)
+        .any(|e| e.effect_id == a));
+    compare(&q, 25, 30);
+    compare(&q, 1559, 1564);
     let mut loser = q.clone();
     loser.required_secondary_ids.push(b);
     compare(&loser, 25, 30);
+    compare(&loser, 1559, 1564);
     let mut explicit = q.clone();
     explicit.effect_occurrences = vec![EffectOccurrence {
         scope: OccurrenceScope::Secondary,
@@ -478,17 +508,19 @@ fn conditional_coarse_device() {
         }],
     }];
     compare(&explicit, 25, 30);
+    compare(&explicit, 1559, 1564);
     q.grace_effect_id = pc.map(profile).unwrap().grace_id_for_first_u16(0);
     verify(&q, 4659, b, 0);
     verify(&q, 4682, a, 1);
     compare(&q, 4658, 4700);
     q.minimum_roll_percent_by_effect_id = vec![(a, 80), (b, 30)];
     compare(&q, 4658, 4700);
-    eprintln!("conditional A={a} B={b}: B-only 4659, A-win 4682, B+A 26, pagination and cancellation verified");
+    eprintln!("conditional A={a} B={b}: B-only 4659, A-win 4682, B+replaced A 26, B+A 1560, pagination and cancellation verified");
     for ids in [vec![a], vec![a, a]] {
         q.primary_effect_ids = ids;
         q.minimum_roll_percent_by_effect_id.clear();
-        assert!(fused_superset(&q).is_none());
+        assert!(fused_superset_for_device(&q, true).is_none());
+        assert!(fused_superset_for_device(&q, false).is_some());
         assert!(factory.collector(&q).is_err());
     }
 }
@@ -646,7 +678,10 @@ fn random_positive_and_negative_windows() {
             let mut positives = 0;
             for i in 0..128 {
                 rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
-                let witness = (rng & sc::DISPLAY_MASK) | 1;
+                let mut witness = rng & sc::DISPLAY_MASK;
+                if witness as u16 == 0 {
+                    witness |= 1;
+                }
                 let (candidate, _, _, auxiliary) =
                     pc.compose(&query_params(&base, witness), Some(1)).unwrap();
                 let mut q = base.clone();
@@ -725,5 +760,332 @@ fn random_positive_and_negative_windows() {
             }
             eprintln!("revision {revision}, Calamity Extra {extra}: {positives} positive witness windows and {positives} negative controls, 0 mismatches");
         }
+    }
+}
+
+#[test]
+fn full_projection_r4_rev2_r5_revision_and_masterpiece_parity() {
+    let Some((pc, device)) = fixture() else {
+        return;
+    };
+    assert!(
+        device.supports_full_projection(),
+        "expected PC3_FEATURE_FULL_PROJECTION"
+    );
+    let mut state = 0x7123_c5a9u32;
+    let seeds: Vec<u32> = [0x13579, 0x13578]
+        .into_iter()
+        .chain((0..4096).map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            state & sc::DISPLAY_MASK
+        }))
+        .collect();
+    assert!(seeds.iter().any(|v| v & 1 == 0));
+
+    // 1. R4 rev 2 with Grace map (Unfinished Masterpiece + TemporaryFill) — plain, star, grace, and masterpiece_grace_ids!
+    for (category, extra) in [(3, false), (5, false), (5, true)] {
+        let mut q = query(&pc, 2, 4, category, extra);
+        check_plain_and_star(
+            &pc,
+            &device,
+            &q,
+            &seeds,
+            &format!("full_proj R4 rev2 cat={category} extra={extra}"),
+        );
+        let p = Profile::parse(&query_params(&q, 0)).unwrap();
+        if let Some(cur_map) = pc.map(p) {
+            q.grace_effect_ids = vec![cur_map.ranges[0].effect_id];
+            check_seeds(
+                &pc,
+                &device,
+                &q,
+                &seeds,
+                &format!("full_proj R4 rev2 grace cat={category} extra={extra}"),
+            );
+        }
+        if let Some(mp_map) = pc.masterpiece_map(p) {
+            q.grace_effect_ids.clear();
+            q.masterpiece_grace_ids = vec![mp_map.ranges[0].effect_id];
+            check_seeds(
+                &pc,
+                &device,
+                &q,
+                &seeds,
+                &format!("full_proj R4 rev2 mp_grace cat={category} extra={extra}"),
+            );
+            // Combined current grace + masterpiece grace!
+            if let Some(cur_map) = pc.map(p) {
+                q.grace_effect_ids = vec![cur_map.ranges[0].effect_id];
+                check_seeds(
+                    &pc,
+                    &device,
+                    &q,
+                    &seeds,
+                    &format!("full_proj R4 rev2 cur+mp_grace cat={category} extra={extra}"),
+                );
+            }
+        }
+    }
+
+    // 2. R3 with masterpiece_grace_ids and ID-1 occurrence!
+    {
+        let mut q = query(&pc, 2, 3, 5, true);
+        let p = Profile::parse(&query_params(&q, 0)).unwrap();
+        if let Some(mp_map) = pc.masterpiece_map(p) {
+            q.masterpiece_grace_ids = vec![mp_map.ranges[0].effect_id];
+            check_seeds(&pc, &device, &q, &seeds, "full_proj R3 mp_grace");
+        }
+        let mut q_id1 = query(&pc, 2, 3, 5, true);
+        q_id1.effect_occurrences = vec![EffectOccurrence {
+            scope: OccurrenceScope::Any,
+            alternatives: vec![EffectAlternative {
+                effect_id: 1,
+                minimum_roll_percent: 0,
+            }],
+        }];
+        check_seeds(&pc, &device, &q_id1, &seeds, "full_proj R3 ID-1 occurrence");
+    }
+
+    // 3. R5 Revision (include_revision_prediction = true) with star + secondary + roll!
+    for (category, extra) in [(3, false), (5, false), (5, true)] {
+        let mut q = query(&pc, 2, 5, category, extra);
+        q.include_revision_prediction = true;
+        check_plain_and_star(
+            &pc,
+            &device,
+            &q,
+            &seeds,
+            &format!("full_proj R5 revision cat={category} extra={extra}"),
+        );
+        // A mapped Grace moves to the last slot. Unmapped scrolls paint there instead.
+        let mat = pc.materialize(&q, 0x13579, 1).unwrap();
+        let proj = mat.projected_effects.as_ref().unwrap();
+        let painted_idx = mat.payload["revision_prediction"]["painting_slot"]
+            .as_u64()
+            .unwrap() as usize
+            - 1;
+        q.required_secondary_ids = vec![proj[painted_idx].effect_id];
+        q.minimum_roll_percent_by_effect_id = vec![(
+            proj[painted_idx].effect_id,
+            proj[painted_idx].roll_percent.unwrap_or(0),
+        )];
+        assert_eq!(oracle(&pc, &q, 0x13579), 1, "painted roll witness");
+        check_seeds(
+            &pc,
+            &device,
+            &q,
+            &seeds,
+            &format!("full_proj R5 revision secondary+roll cat={category} extra={extra}"),
+        );
+    }
+}
+
+/// Require both valid rejections and hits. Testing only generated seeds, or
+/// comparing two empty result lists, cannot establish projection or resume.
+#[test]
+fn projected_ordered_prefix_and_resume() {
+    let Some((pc, device)) = fixture() else {
+        return;
+    };
+    assert!(device.supports_full_projection());
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = Arc::new(engine::Materializer::with_resource_version(
+        &root.join("data"),
+        "PC3 ordered projection",
+        Some(nioh3_data::PC30101_VERSION),
+    ));
+    let device = Arc::new(device);
+    const END: u64 = 32_768;
+    for grade in [3, 4, 5] {
+        let mut q = query(&pc, 2, grade, 5, true);
+        let p = Profile::parse(&query_params(&q, 0)).unwrap();
+        if grade == 5 {
+            q.include_revision_prediction = true;
+            q.require_star_effect = true;
+        } else {
+            q.masterpiece_grace_ids = pc
+                .masterpiece_map(p)
+                .unwrap()
+                .ranges
+                .iter()
+                .map(|r| r.effect_id)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect();
+        }
+        pc.resolve(&mut q).unwrap();
+        let pivot = compile(&pc.r, p, &q, pc.map(p), true).unwrap();
+        let plan = plan::Plan::compile(&pc.r, p, &q, &pivot, pc.map(p)).unwrap();
+        let mut expected = Vec::new();
+        let mut rejected = 0;
+        for trial in 1..=END {
+            let Some(seed) = window::pivot_seed(&pivot, trial).unwrap() else {
+                continue;
+            };
+            let mat = pc.materialize(&q, seed, trial).unwrap();
+            if !crate::jobs::accepts(&q, &mat) {
+                rejected += 1;
+                continue;
+            }
+            if grade == 4 {
+                assert_eq!(mat.payload["search_stage"], "finishing_touches");
+                assert!(mat.candidate.effects.iter().any(|e| e.effect_id == 1));
+                assert!(mat
+                    .projected_effects
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .all(|e| e.effect_id != 1));
+            } else if grade == 5 {
+                assert_eq!(mat.payload["search_stage"], "revision");
+            } else {
+                assert!(mat.payload["masterpiece_grace_id"].is_number());
+            }
+            expected.push(PivotMatch { trial, seed });
+        }
+        assert!(
+            expected.len() >= 2 && rejected > 0,
+            "R{grade} had {} hits and {rejected} rejections",
+            expected.len()
+        );
+        let scan = Scan {
+            preference: SeedBackendPreference::from_environment().unwrap(),
+            d3d11_mode: DirectComputeMode::Auto,
+            backend: None,
+            continuation: Some(plan.identity()),
+            fused: Some(window::Fused::new(device.clone(), plan, root.clone())),
+            pivot,
+            source: source.clone(),
+        };
+        let mut request = BatchRequest {
+            query: &q,
+            level: q.level,
+            result_count: 1,
+            max_trials_per_batch: END,
+            start_after_trial: 0,
+            allow_cpu_fallback: false,
+        };
+        let first = scan.collect(&request, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(first.matches, expected[..1]);
+        assert_eq!(first.next_start_after_trial, Some(expected[0].trial));
+        request.start_after_trial = expected[0].trial;
+        request.max_trials_per_batch = END - request.start_after_trial;
+        request.result_count = expected.len();
+        let rest = scan.collect(&request, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(rest.matches, expected[1..], "R{grade} ordered resume");
+        assert_eq!(rest.next_start_after_trial, Some(END));
+        assert_eq!(
+            rest.intersection_report.unwrap().inspected_through_trial,
+            END
+        );
+        eprintln!("R{grade} ordered projection: {} hits, {rejected} valid misses, first cursor {}, final cursor {END}",expected.len(),expected[0].trial);
+    }
+}
+
+/// Reproduce the non-primary variation of issue 72 without a single large
+/// natural dispatch. Include nonzero starts so every subrange uses its own
+/// first seed but preserves global trial numbers.
+#[test]
+fn r4_natural_dispatch_budget_preserves_valid_prefixes() {
+    let Some((pc, device)) = fixture() else {
+        return;
+    };
+    let mut q = query(&pc, 2, 4, 3, false);
+    q.auxiliary.required_special_rule_key_groups = vec![vec![6191, 3272, 20893]];
+    let profile = Profile::parse(&query_params(&q, 0)).unwrap();
+    let pivot = compile(&pc.r, profile, &q, pc.map(profile), true).unwrap();
+    assert!(matches!(pivot, Pivot::Natural { .. }));
+    let plan = plan::Plan::compile(&pc.r, profile, &q, &pivot, pc.map(profile)).unwrap();
+    let mut positives = 0;
+    for (start, width) in [(0, 4096), (4096, 8192), (12288, 16384)] {
+        let end = start + width;
+        let expected = (start + 1..=end)
+            .filter_map(|trial| {
+                let seed = window::pivot_seed(&pivot, trial).unwrap()?;
+                (oracle(&pc, &q, seed) == 1).then_some(PivotMatch { trial, seed })
+            })
+            .collect::<Vec<_>>();
+        let start_time = std::time::Instant::now();
+        let pc3::Page::Complete(hits, info) =
+            device.collect(plan.words(), start, end, 4096).unwrap()
+        else {
+            panic!("unexpected overflow in bounded R4 frame");
+        };
+        assert_eq!(info.scanned_trials, width);
+        assert_eq!(hits, expected);
+        positives += hits.len();
+        eprintln!(
+            "R4 natural {start}..{end}: {} hits in {:?}, 0 mismatches",
+            hits.len(),
+            start_time.elapsed()
+        );
+    }
+    assert!(positives > 0);
+}
+
+#[test]
+fn r4_sparse_dispatch_partitions_match_cpu_counts_and_order() {
+    let Some((pc, device)) = fixture() else {
+        return;
+    };
+    if !device.supports_full_projection() {
+        return;
+    }
+    let mut q = query(&pc, 2, 4, 3, false);
+    q.primary_effect_ids = vec![9192];
+    q.minimum_roll_percent_by_effect_id = vec![(9192, 0)];
+    q.auxiliary.required_special_rule_key_groups = vec![vec![6191, 3272, 20893]];
+    let profile = Profile::parse(&query_params(&q, 0)).unwrap();
+    let pivot = compile(&pc.r, profile, &q, pc.map(profile), true).unwrap();
+    assert!(matches!(pivot, Pivot::R4Primary { .. }));
+    let plan = plan::Plan::compile(&pc.r, profile, &q, &pivot, pc.map(profile)).unwrap();
+    const END: u64 = 262_144;
+    let mut valid = 0;
+    let expected = (1..=END)
+        .filter_map(|trial| {
+            let seed = window::pivot_seed(&pivot, trial).unwrap()?;
+            valid += 1;
+            (oracle(&pc, &q, seed) == 1).then_some(PivotMatch { trial, seed })
+        })
+        .collect::<Vec<_>>();
+    assert!(!expected.is_empty() && expected.len() < 25);
+    let measure = std::env::var_os("NIOH3_PC3_TIMINGS").is_some();
+    let mut widths = if measure {
+        vec![4096, 16384, 32768, 65536, 131072, 262144, 0]
+    } else {
+        vec![16384, END]
+    };
+    for round in 0..if measure { 6 } else { 1 } {
+        for &width in &widths {
+            let clock = std::time::Instant::now();
+            let mut start = 0;
+            let mut actual = Vec::new();
+            let mut fixed = 0;
+            while start < END {
+                let stop = if width == 0 && start == 0 {
+                    4096
+                } else if width == 0 {
+                    END
+                } else {
+                    (start + width).min(END)
+                };
+                let pc3::Page::Complete(hits, info) =
+                    device.collect(plan.words(), start, stop, 4096).unwrap()
+                else {
+                    panic!("unexpected sparse overflow")
+                };
+                fixed += info.natural_count;
+                actual.extend(hits);
+                start = stop;
+            }
+            let us = clock.elapsed().as_micros();
+            assert_eq!(fixed, valid, "R4 pivot count at width {width}");
+            assert_eq!(actual, expected, "R4 hit order at width {width}");
+            eprintln!(
+                "sparse round={round} width={width} valid={fixed} hits={} dispatch_us={us}",
+                actual.len()
+            );
+        }
+        widths.reverse();
     }
 }

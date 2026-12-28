@@ -1,0 +1,6 @@
+[
+  {"name":"cache-partial","overrides":{"CachePartial":true},"expected":"Invariant CompleteCache is violated"},
+  {"name":"use-legacy-projection","overrides":{"UnprobedProjection":true},"expected":"Invariant QualifiedProjection is violated"},
+  {"name":"reuse-overflow","overrides":{"ReuseOverflow":true},"expected":"Invariant SmallerPrefix is violated"},
+  {"name":"inherit-density","overrides":{"CrossJob":true},"expected":"Invariant LocalEstimate is violated"}
+]

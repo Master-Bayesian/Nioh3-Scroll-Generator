@@ -11,11 +11,12 @@ using Wide = uint64_t;
 constexpr U header_words = 16 + 2 * PC3_SECTION_COUNT;
 constexpr U counters = 7;
 constexpr U lanes = 64;
-constexpr U dispatch_limit = 65536;
+constexpr U dispatch_limit = 524288;
 
 struct Plan {
     const U* words;
     U size;
+    U offset(U section) const { return words[16 + 2 * section]; }
     U count(U section) const { return words[17 + 2 * section]; }
     const U* row(U section, U index = 0) const {
         return words + words[16 + 2 * section] + PC3_SECTION_STRIDES[section] * index;
@@ -53,15 +54,38 @@ inline bool slice(U offset, U count, U bound) {
     return offset <= bound && count <= bound - offset;
 }
 
-inline U validate(const Plan& p, bool filtering, Wide start, Wide stop) {
+inline Wide compute_family_end(const Plan& p) {
+    if (p.words[10] == 1) {
+        return Wide(p.count(Pc3PivotWords)) * 65536;
+    }
+    Wide family_end = 0;
+    for (U i = 0; i < p.count(Pc3PivotFamilies); ++i) {
+        family_end += Wide(p.row(Pc3PivotFamilies, i)[1]) * 65536;
+    }
+    return family_end;
+}
+
+inline U validate_window_bounds(Wide family_end, bool filtering, Wide start, Wide stop) {
+    if (start > stop || stop - start > PC3_MAX_WINDOW_TRIALS) return Pc3Invalid;
+    if (!filtering && stop > family_end) return Pc3Invalid;
+    return Pc3Ok;
+}
+
+inline U validate(const Plan& p, bool filtering, Wide start, Wide stop, Wide* out_family_end = nullptr) {
     const U* h = p.words;
     if (!h || p.size < header_words || p.size > PC3_MAX_PLAN_WORDS) return Pc3Invalid;
     if (h[0] != PC3_SEED_SEARCH_ABI || (h[2] != 1 && h[2] != 2)) return Pc3Unsupported;
-    if (h[1] != p.size || h[12] != PC3_SECTION_COUNT || (h[13] & ~15u) ||
-        h[14] || h[15] || !p.sections() || start > stop ||
+    const U flags = h[13];
+    const bool has_ticket = (flags & (PC3_PLAN_FLAG_R5_REVISION | PC3_PLAN_FLAG_MASTERPIECE_UPGRADE)) != 0;
+    if (h[1] != p.size || h[12] != PC3_SECTION_COUNT || (flags & ~255u) ||
+        (!has_ticket && (h[14] || h[15])) ||
+        (has_ticket && (!finite(h[14]) || !finite(h[15]))) ||
+        !p.sections() || start > stop ||
         stop - start > PC3_MAX_WINDOW_TRIALS || h[3] > 65535 ||
         h[4] < 1 || h[4] > 5 || h[5] < 1 || h[5] > 4 ||
         h[6] < 3 || h[6] > 5 || h[7] > 65535) return Pc3Invalid;
+    if ((flags & PC3_PLAN_FLAG_R5_REVISION) && h[6] != 5) return Pc3Invalid;
+    if ((flags & PC3_PLAN_FLAG_MASTERPIECE_UPGRADE) && h[6] == 5) return Pc3Invalid;
     if (h[3] == PC3_CALAMITY) {
         if (h[4] != 5 || h[5] != 4 ||
             !((h[8] == 2 && h[9] == 0x10000000u) || (h[8] == 4 && h[9] == 0x30000000u)))
@@ -70,8 +94,12 @@ inline U validate(const Plan& p, bool filtering, Wide start, Wide stop) {
         return Pc3Invalid;
     }
 
-    const bool grace = (h[13] & PC3_PLAN_FLAG_HAS_GRACE) != 0;
-    if (p.count(Pc3Config) != 1 || p.count(Pc3Grace) != (grace ? 65536u : 0u) ||
+    const bool grace = (flags & PC3_PLAN_FLAG_HAS_GRACE) != 0;
+    const bool mp_upgrade = (flags & PC3_PLAN_FLAG_MASTERPIECE_UPGRADE) != 0;
+    const bool mp_check = (flags & PC3_PLAN_FLAG_MASTERPIECE_CHECK) != 0;
+    const bool r5_rev = (flags & PC3_PLAN_FLAG_R5_REVISION) != 0;
+    const bool needs_grace_table = grace || mp_upgrade;
+    if (p.count(Pc3Config) != 1 || p.count(Pc3Grace) != (needs_grace_table ? 65536u : 0u) ||
         (p.count(Pc3PrimaryLookups) && p.count(Pc3PrimaryLookups) != 131072u) ||
         !p.count(Pc3Effects) || p.count(Pc3Effects) > PC3_MAX_EFFECT_ROWS ||
         p.count(Pc3Categories) > 32 || !p.count(Pc3Modes) || p.count(Pc3Modes) > PC3_MAX_MODE_ROWS ||
@@ -80,17 +108,21 @@ inline U validate(const Plan& p, bool filtering, Wide start, Wide stop) {
         p.count(Pc3Rules) > PC3_MAX_RULE_ROWS || p.count(Pc3BlockedKeys) > PC3_MAX_RULE_ROWS)
         return Pc3Invalid;
     const U* c = p.row(Pc3Config);
+    const U mp_cut = c[15] & 0xFFFFu;
+    const U ticket_cap = c[15] >> 16;
     if (c[0] < 2 || c[0] > PC3_MAX_SLOTS - U(h[6] == 3) || c[1] > 65536 ||
-        c[9] > 255 || c[10] == 0 || c[10] > c[11] || c[11] > 255 || c[15])
+        c[9] > 255 || c[10] == 0 || c[10] > c[11] || c[11] > 255 ||
+        (!mp_check && mp_cut != 0) || mp_cut > 10000 ||
+        (!has_ticket && ticket_cap != 0) || ticket_cap > 10000)
         return Pc3Invalid;
     for (U i = 2; i <= 8; ++i) if (c[i] > 10000) return Pc3Invalid;
-    if ((h[13] & PC3_PLAN_FLAG_R4_PRIMARY_PIVOT) &&
+    if ((flags & PC3_PLAN_FLAG_R4_PRIMARY_PIVOT) &&
         (h[6] != 4 || h[5] < 3 || h[10] != 1 || !grace || c[0] != 5 || c[1] != 1 ||
          !p.count(Pc3PrimaryLookups))) return Pc3Invalid;
     const U rolls = p.count(Pc3RollTables);
     if (c[12] > 10000 || rolls < 65536 || (rolls - 65536) % 2116 ||
         c[13] >= (rolls - 65536) / 2116 ||
-        (h[6] == 4 && c[14] >= (rolls - 65536) / 2116)) return Pc3Invalid;
+        ((h[6] == 4 || r5_rev) && c[14] >= (rolls - 65536) / 2116)) return Pc3Invalid;
     for (U i = 0; i < rolls; ++i)
         if (*p.row(Pc3RollTables, i) > (i < 65536 ? 45u : 255u)) return Pc3Invalid;
 
@@ -131,6 +163,7 @@ inline U validate(const Plan& p, bool filtering, Wide start, Wide stop) {
         return Pc3Invalid;
     }
     if (!filtering && stop > family_end) return Pc3Invalid;
+    if (out_family_end) *out_family_end = family_end;
 
     std::array<bool, 65536> ids{};
     std::array<bool, 32> categories{};
@@ -138,14 +171,19 @@ inline U validate(const Plan& p, bool filtering, Wide start, Wide stop) {
     for (U i = 0; i < p.count(Pc3Categories); ++i) {
         const U* row = p.row(Pc3Categories, i);
         if (row[0] >= 32 || categories[row[0]] || row[1] > 255 || row[2] > 255 ||
-            row[10] > 255 || (h[6] != 4 && row[10])) return Pc3Invalid;
+            row[10] > 255 || (h[6] != 4 && !r5_rev && row[10])) return Pc3Invalid;
         categories[row[0]] = true;
         allocator_total += *std::max_element(row + 3, row + 10);
     }
     if (allocator_total > PC3_NONE) return Pc3Invalid;
-    for (U section = Pc3FillWeights; section <= Pc3FillCategories; ++section)
-        if (p.count(section) && (h[6] != 4 || p.count(section) != p.count(Pc3Effects)))
+    for (U section = Pc3FillWeights; section <= Pc3FillCategories; ++section) {
+        if (!p.count(section)) continue;
+        if (p.count(section) != p.count(Pc3Effects)) return Pc3Invalid;
+        if (section == Pc3FillCategories && h[6] != 4) return Pc3Invalid;
+        if (section == Pc3FillWeights && h[6] != 4 && !r5_rev) return Pc3Invalid;
+        if (section == Pc3RevealWeights && h[6] != 4 && !(flags & PC3_PLAN_FLAG_FIRST_CLEAR_REVEAL))
             return Pc3Invalid;
+    }
     Wide weight_totals[5] = {1,1,1,1,1};
     for (U i = 0; i < p.count(Pc3Effects); ++i) {
         const U* row = p.row(Pc3Effects, i);
@@ -160,12 +198,20 @@ inline U validate(const Plan& p, bool filtering, Wide start, Wide stop) {
         if (p.count(Pc3RevealWeights)) weight_totals[4] += *p.row(Pc3RevealWeights,i);
     }
     for (Wide total : weight_totals) if (total > PC3_NONE) return Pc3Invalid;
-    if (h[6] == 3 && !ids[1]) return Pc3Invalid;
-    for (U section : {Pc3Grace, Pc3PrimaryLookups}) {
-        for (U i = 0; i < p.count(section); ++i) {
-            const U id = *p.row(section,i);
-            if (id > 65535 || !ids[id]) return Pc3Invalid;
+    if ((h[6] == 3 || mp_check) && !ids[1]) return Pc3Invalid;
+    for (U i = 0; i < p.count(Pc3Grace); ++i) {
+        const U raw = *p.row(Pc3Grace, i);
+        if (grace && mp_upgrade) {
+            const U lo = raw & 0xFFFFu;
+            const U hi = raw >> 16;
+            if (!ids[lo] || !ids[hi]) return Pc3Invalid;
+        } else {
+            if (raw > 65535 || !ids[raw]) return Pc3Invalid;
         }
+    }
+    for (U i = 0; i < p.count(Pc3PrimaryLookups); ++i) {
+        const U id = *p.row(Pc3PrimaryLookups, i);
+        if (id > 65535 || !ids[id]) return Pc3Invalid;
     }
 
     bool mode_ids[256] = {}, terrain_ids[256] = {};
@@ -219,7 +265,8 @@ inline U validate(const Plan& p, bool filtering, Wide start, Wide stop) {
     }
     for (U i = 0; i < p.count(Pc3CriteriaGroups); ++i) {
         const U* r = p.row(Pc3CriteriaGroups,i);
-        if (!r[0] || r[0] > 11 || r[1] > (r[0] == 9 ? 2u : 0u) ||
+        const U max_scope = r[0] == 9 ? 2u : (r[0] == 1 ? 1u : 0u);
+        if (!r[0] || r[0] > 11 || r[1] > max_scope ||
             !slice(r[2], r[3], p.count(Pc3Alternatives))) return Pc3Invalid;
         for (U j = 0; j < r[3]; ++j) {
             const U* a = p.row(Pc3Alternatives,r[2]+j);
@@ -288,7 +335,8 @@ inline bool probe_answers(const U* observed) {
 }
 
 inline void caps(Pc3Caps& out, U backend) {
-    out = {sizeof(Pc3Caps), backend, 3, 15 | PC3_FEATURE_CALAMITY_PATH_REVEAL, PC3_MAX_ENEMY_ROWS,
-           PC3_MAX_RULE_ROWS, PC3_MAX_WINDOW_TRIALS, 0};
+    out = {sizeof(Pc3Caps), backend, 3,
+           15 | PC3_FEATURE_CALAMITY_PATH_REVEAL | PC3_FEATURE_FULL_PROJECTION,
+           PC3_MAX_ENEMY_ROWS, PC3_MAX_RULE_ROWS, PC3_MAX_WINDOW_TRIALS, 0};
 }
 } // namespace pc3_host

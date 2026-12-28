@@ -42,6 +42,10 @@ static const uint P3_MATCH = 31u;
 static const uint P3_PIVOT_REJECT = 64u;
 static const uint P3_TOTAL_AUXILIARY = 4u;
 static const uint P3_R4_PRIMARY_PIVOT = 8u;
+static const uint P3_FIRST_CLEAR_REVEAL = 16u;
+static const uint P3_R5_REVISION = 32u;
+static const uint P3_MASTERPIECE_CHECK = 64u;
+static const uint P3_MASTERPIECE_UPGRADE = 128u;
 #ifdef __CUDACC__
 static __device__ __constant__ uint P3_STRIDE[21]
 #else
@@ -135,7 +139,24 @@ P3_FN bool p3Context(P3Plan p, uint seed, P3_REF(P3Record, r)) {
     return false;
 }
 
-P3_FN bool p3Cheap(P3Plan p, P3Record r, uint grace) {
+P3_FN uint p3TicketThreshold(uint baseBits, uint stepBits, uint capCut, uint pity) {
+#ifdef __CUDACC__
+    const float base = __uint_as_float(baseBits);
+    const float step = __uint_as_float(stepBits);
+    const float prob = __fadd_rn(base, __fmul_rn(__uint2float_rn(pity), step));
+    const uint cut = __float2uint_rz(__fmul_rn(prob, 10000.0f));
+    return min(capCut, cut);
+#else
+    precise float base = asfloat(baseBits);
+    precise float step = asfloat(stepBits);
+    precise float prod = float(pity) * step;
+    precise float prob = base + prod;
+    precise float scaled = prob * 10000.0f;
+    return min(capCut, uint(scaled));
+#endif
+}
+
+P3_FN bool p3CheapNonGrace(P3Plan p, P3Record r) {
     const uint mask = 0x001fc07fu;
     uint seed = r.seed | p3Word(p,9);
     uint rng = ((seed & mask) << 7) | ((seed >> 7) & mask);
@@ -143,7 +164,6 @@ P3_FN bool p3Cheap(P3Plan p, P3Record r, uint grace) {
     uint attempts = low + p3Index(p3Next(rng),p3Cfg(p,11)-low+1);
     P3_LOOP for (uint i=0; i<p3Count(p,16); ++i) {
         uint kind = p3At(p,16,i,0);
-        if (kind == 1 && (grace == P3_NONE || !p3GroupId(p,i,grace))) return false;
         if (kind == 5 && !p3GroupId(p,i,r.terrain)) return false;
         if (kind == 8 && !p3GroupId(p,i,attempts)) return false;
         if (kind == 4) {
@@ -152,6 +172,48 @@ P3_FN bool p3Cheap(P3Plan p, P3Record r, uint grace) {
         }
     }
     return true;
+}
+
+P3_FN void p3GraceCriteria(P3Plan p, uint curGrace, uint mpGrace,
+                           P3_REF(bool, hasAny), P3_REF(bool, curOk), P3_REF(bool, mpOk)) {
+    hasAny = false;
+    bool hasCur = false, hasMp = false;
+    bool okCur = true, okMp = true;
+    P3_LOOP for (uint i=0; i<p3Count(p,16); ++i) {
+        uint g = p3Row(p,16,i);
+        if (p3Word(p,g) != 1u) continue;
+        hasAny = true;
+        uint scope = p3Word(p,g+1);
+        if (scope == 0u) {
+            hasCur = true;
+            if (curGrace == P3_NONE || !p3GroupId(p,i,curGrace)) okCur = false;
+        } else {
+            hasMp = true;
+            if (mpGrace == P3_NONE || !p3GroupId(p,i,mpGrace)) okMp = false;
+        }
+    }
+    curOk = hasCur && okCur;
+    mpOk = hasMp && okMp;
+}
+
+P3_FN bool p3FinishingAccepted(P3Plan p, uint seed) {
+    uint baseBits = p3Word(p,14), stepBits = p3Word(p,15), capCut = p3Cfg(p,15) >> 16;
+    uint rng = seed & 0x0fffffffu;
+    P3_LOOP for (uint pity=0; pity<=100u; ++pity) {
+        uint cut = p3TicketThreshold(baseBits, stepBits, capCut, pity);
+        if (p3Index(p3Next(rng), 10000u) < cut) return true;
+    }
+    return false;
+}
+
+P3_FN uint p3PaintingAttempts(P3Plan p, uint seed) {
+    uint baseBits = p3Word(p,14), stepBits = p3Word(p,15), capCut = p3Cfg(p,15) >> 16;
+    uint rng = ~(seed & 0x0fffffffu);
+    P3_LOOP for (uint step=0; step<=255u; ++step) {
+        uint cut = p3TicketThreshold(baseBits, stepBits, capCut, step);
+        if (p3Index(p3Next(rng), 10000u) < cut) return step + 1u;
+    }
+    return 0u;
 }
 
 struct P3Slot { uint row; uint metadata; };
@@ -286,10 +348,29 @@ P3_FN bool p3R4PivotAccepts(P3Plan p, uint rng) {
     return true;
 }
 
-P3_FN bool p3Stage(P3Plan p, uint grace, P3_REF(uint, rng), P3_REF(P3Slots, slots)) {
+P3_FN bool p3PrimarySlotOk(P3Plan p, uint id, uint roll, bool checkRoll) {
+    P3_LOOP for (uint i=0; i<p3Count(p,16); ++i) {
+        uint g = p3Row(p,16,i);
+        if (p3Word(p,g) != 2u) continue;
+        bool ok = false;
+        P3_LOOP for (uint j=0; j<p3Word(p,g+3); ++j) {
+            uint a = p3Row(p,17,p3Word(p,g+2)+j);
+            if (p3Word(p,a) == id && (!checkRoll || roll >= p3Word(p,a+1))) { ok = true; break; }
+        }
+        if (!ok) return false;
+    }
+    return true;
+}
+
+P3_FN bool p3Stage(P3Plan p, uint grace, P3_REF(uint, rng), P3_REF(P3Slots, slots), P3_REF(bool, isMp), P3_REF(bool, earlyReject)) {
     uint n = p3Cfg(p,0), reserved = uint(grace != P3_NONE);
     uint marked = p3Promotion(p,reserved,rng);
     P3Slots prior = slots;
+    isMp = false;
+    earlyReject = false;
+    uint planFlags = p3Word(p,13);
+    bool earlyPrimary = (planFlags & P3_TOTAL_AUXILIARY) != 0u && p3Count(p,5) != 0u;
+    bool checkPrimaryRoll = !(p3Word(p,6) == 4u && (planFlags & P3_MASTERPIECE_UPGRADE) != 0u);
     P3_LOOP for (uint i=0; i<n-reserved; ++i) {
         P3Pool pool;
         pool.source = slots;
@@ -300,9 +381,14 @@ P3_FN bool p3Stage(P3Plan p, uint grace, P3_REF(uint, rng), P3_REF(P3Slots, slot
         pool.special = uint(p3Word(p,3) == 0xd523u && i == 1u);
         pool.column = 0; pool.alternate = 0;
         uint row = P3_NONE;
+        uint primaryId = P3_NONE;
         if (i == 0 && p3Count(p,5) != 0) {
-            uint id = p3At(p,5,65536*pool.bonus+p3Next(rng),0);
-            row = p3FindEffect(p,id);
+            primaryId = p3At(p,5,65536*pool.bonus+p3Next(rng),0);
+            if (earlyPrimary && !p3PrimarySlotOk(p, primaryId, 100u, false)) {
+                earlyReject = true;
+                return true;
+            }
+            row = p3FindEffect(p,primaryId);
         } else {
             P3_LOOP for (uint attempt=0; attempt<=1; ++attempt) {
                 row = p3DrawEffect(p,pool,rng);
@@ -312,32 +398,60 @@ P3_FN bool p3Stage(P3Plan p, uint grace, P3_REF(uint, rng), P3_REF(P3Slots, slot
         }
         if (row == P3_NONE) return false;
         uint roll = p3Roll(p,p3Cfg(p,13),rng);
+        if (i == 0 && earlyPrimary && checkPrimaryRoll && !p3PrimarySlotOk(p, primaryId, roll, true)) {
+            earlyReject = true;
+            return true;
+        }
         p3SetSlot(slots,i,p3Slot(p,row,roll,i,0,false));
         ++slots.count;
     }
-    if (reserved != 0) {
-        uint row = p3FindEffect(p,grace);
-        if (row == P3_NONE) return false;
-        p3SetSlot(slots,slots.count,p3Slot(p,row,0,slots.count,2,false));
-        ++slots.count;
-    }
-    if (p3Word(p,6) == 3u) {
-        uint row = p3FindEffect(p,1);
-        if (row == P3_NONE) return false;
-        p3SetSlot(slots,slots.count,p3Slot(p,row,0,slots.count,0x84,false));
-        ++slots.count;
+    uint rarity = p3Word(p,6);
+    if ((p3Word(p,13) & P3_MASTERPIECE_CHECK) != 0u) {
+        uint rev = p3Word(p,2);
+        bool eligible = (rarity == 3u) || (rarity == 4u && rev == 2u && reserved != 0u);
+        if (eligible) {
+            uint mpCut = p3Cfg(p,15) & 0xFFFFu;
+            isMp = p3Index(p3Next(rng), 10000u) < mpCut;
+        }
+        if (isMp) {
+            uint row = p3FindEffect(p,1);
+            if (row == P3_NONE) return false;
+            p3SetSlot(slots,slots.count,p3Slot(p,row,0,slots.count,0x80u,false));
+            ++slots.count;
+        } else if (reserved != 0u) {
+            uint row = p3FindEffect(p,grace);
+            if (row == P3_NONE) return false;
+            p3SetSlot(slots,slots.count,p3Slot(p,row,0,slots.count,2u,false));
+            ++slots.count;
+        }
+    } else {
+        if (reserved != 0u) {
+            uint row = p3FindEffect(p,grace);
+            if (row == P3_NONE) return false;
+            p3SetSlot(slots,slots.count,p3Slot(p,row,0,slots.count,2u,false));
+            ++slots.count;
+        }
+        if (rarity == 3u) {
+            uint row = p3FindEffect(p,1);
+            if (row == P3_NONE) return false;
+            p3SetSlot(slots,slots.count,p3Slot(p,row,0,slots.count,0x84u,false));
+            ++slots.count;
+            isMp = true;
+        }
     }
     return true;
 }
 
-P3_FN P3Slot p3Replace(P3Plan p, P3Record r, P3Slots slots, P3Slots prior, uint target, bool fill) {
-    uint rng = r.seed + 7u*(target << 16);
+P3_FN P3Slot p3Replace(P3Plan p, P3Record r, P3Slots slots, P3Slots prior, uint target, bool fill, uint counter, uint grade) {
+    uint d = r.seed & 0x0fffffffu;
+    uint rng = d + counter + grade * counter * (d >> 16) + 7u*(target << 16);
     P3Pool pool;
     P3_LOOP for (uint i=0; i<slots.count; ++i) {
         P3Slot slot = p3ReadSlot(slots,i);
         rng += p3EffectId(p,slot)*min(slot.metadata&255u,100u);
     }
-    P3_LOOP for (uint i=0; i<target; ++i) p3Next(rng);
+    uint advance = (target + counter) & 31u;
+    P3_LOOP for (uint i=0; i<advance; ++i) p3Next(rng);
     if (target < slots.count) {
         P3_LOOP for (uint i=0; i<p3Count(p,7); ++i) {
             uint row = p3Row(p,7,i);
@@ -350,9 +464,8 @@ P3_FN P3Slot p3Replace(P3Plan p, P3Record r, P3Slots slots, P3Slots prior, uint 
     }
     pool.source = slots; pool.prior = prior;
     pool.target = target; pool.bonus = 0;
-    // This kernel only finalizes freshly generated slots. Use the same request
-    // position as p3Stage to select the persisted special pool.
-    pool.special = uint(!fill && p3Word(p,3) == 0xd523u && target == 1u && target < slots.count);
+    // Persisted special pool applies whenever replacing Calamity slot 2 (index 1).
+    pool.special = uint(p3Word(p,3) == 0xd523u && target == 1u && target < slots.count);
     pool.column = fill ? 2u : 1u;
     pool.alternate = p3At(p,9,r.mode,7);
     pool.old = P3_NONE;
@@ -368,12 +481,13 @@ P3_FN P3Slot p3Replace(P3Plan p, P3Record r, P3Slots slots, P3Slots prior, uint 
 }
 
 P3_FN bool p3Finalize(P3Plan p, P3Record r, P3_REF(P3Slots, slots)) {
+    uint rarity = p3Word(p,6);
     P3Slots prior = slots;
     prior.count = 0;
     P3_LOOP for (uint i=0; i<slots.count; ++i) {
         P3Slot old = p3ReadSlot(slots,i);
         if ((old.metadata & 0x24000u) != 0 || p3EffectId(p,old) == 1) continue;
-        P3Slot candidate = p3Replace(p,r,slots,prior,i,false);
+        P3Slot candidate = p3Replace(p,r,slots,prior,i,false,0u,rarity);
         if (candidate.row == P3_NONE) return false;
         p3SetSlot(prior,prior.count,candidate);
         ++prior.count;
@@ -383,21 +497,80 @@ P3_FN bool p3Finalize(P3Plan p, P3Record r, P3_REF(P3Slots, slots)) {
             break;
         }
     }
-    uint occupied = 0;
-    bool placeholder = false;
+    if (rarity == 4u) {
+        uint occupied = 0;
+        bool placeholder = false;
+        P3_LOOP for (uint i=0; i<slots.count; ++i) {
+            P3Slot slot = p3ReadSlot(slots,i);
+            if (p3At(p,6,slot.row,1) == 0) continue;
+            ++occupied;
+            if (p3EffectId(p,slot) == 1u) placeholder = true;
+        }
+        if (occupied < 6 && placeholder) {
+            prior.count = 0;
+            if ((p3Word(p,13) & P3_MASTERPIECE_CHECK) != 0u) {
+                P3_LOOP for (uint i=0; i<slots.count; ++i) {
+                    P3Slot old = p3ReadSlot(slots,i);
+                    if ((old.metadata & 0x24000u) != 0 || p3EffectId(p,old) == 1u) continue;
+                    P3Slot cand = p3Replace(p,r,slots,prior,i,true,0u,5u);
+                    if (cand.row == P3_NONE) return false;
+                    p3SetSlot(prior,prior.count,cand);
+                    ++prior.count;
+                }
+            }
+            P3Slot candidate = p3Replace(p,r,slots,prior,occupied,true,0u,5u);
+            if (candidate.row == P3_NONE || slots.count >= 7) return false;
+            p3SetSlot(slots,slots.count,candidate);
+            ++slots.count;
+        }
+    }
+    return true;
+}
+
+P3_FN bool p3ApplyR5Revision(P3Plan p, P3Record r, P3_REF(P3Slots, slots)) {
+    if (slots.count != 6u) return false;
+    uint attempts = p3PaintingAttempts(p, r.seed);
+    if (attempts == 0u) return false;
+    P3Slots emptyPrior = slots;
+    emptyPrior.count = 0;
+    P3Slot painted = p3Replace(p, r, slots, emptyPrior, slots.count, true, attempts, 5u);
+    if (painted.row == P3_NONE) return false;
+    uint insertAt = slots.count;
     P3_LOOP for (uint i=0; i<slots.count; ++i) {
-        P3Slot slot = p3ReadSlot(slots,i);
-        if (p3At(p,6,slot.row,1) == 0) continue;
-        ++occupied;
-        if (p3EffectId(p,slot) == 1u) placeholder = true;
+        if ((p3ReadSlot(slots, i).metadata & 0x20000u) != 0u) { insertAt = i; break; }
     }
-    if (occupied < 6 && placeholder) {
-        prior.count = 0;
-        P3Slot candidate = p3Replace(p,r,slots,prior,occupied,true);
-        if (candidate.row == P3_NONE || slots.count >= 7) return false;
-        p3SetSlot(slots,slots.count,candidate);
-        ++slots.count;
+    P3_LOOP for (uint i=6u; i>0u; --i) {
+        if (i > insertAt && i <= slots.count) {
+            p3SetSlot(slots, i, p3ReadSlot(slots, i - 1u));
+        }
     }
+    p3SetSlot(slots, insertAt, painted);
+    ++slots.count;
+    return true;
+}
+
+P3_FN bool p3ApplyR4MasterpieceUpgrade(P3Plan p, P3Record r, uint mpGrace, P3_REF(P3Slots, slots)) {
+    uint d = r.seed & 0x0fffffffu;
+    uint rng = ((d + 5u) << 16) + 5u + (d >> 16);
+    P3Slots upgraded;
+    upgraded.count = 0;
+    for (uint i=0; i<7; ++i) { upgraded.rows[i] = 0; upgraded.metadata[i] = 0; }
+    P3_LOOP for (uint i=0; i<slots.count; ++i) {
+        P3Slot s = p3ReadSlot(slots, i);
+        if (p3EffectId(p, s) == 1u) continue;
+        uint oldRoll = s.metadata & 255u;
+        uint newRoll = p3Roll(p, p3Cfg(p, 14u), rng);
+        if (newRoll > oldRoll) {
+            s.metadata = (s.metadata & ~255u) | newRoll;
+        }
+        p3SetSlot(upgraded, upgraded.count, s);
+        ++upgraded.count;
+    }
+    uint gRow = p3FindEffect(p, mpGrace);
+    if (gRow == P3_NONE || upgraded.count >= 7u) return false;
+    p3SetSlot(upgraded, upgraded.count, p3Slot(p, gRow, 0u, upgraded.count, 0x82u, false));
+    ++upgraded.count;
+    slots = upgraded;
     return true;
 }
 
@@ -466,23 +639,64 @@ P3_FN bool p3EffectsMatch(P3Plan p, P3Slots slots) {
 }
 
 P3_FN void p3Effects(P3Plan p, P3_REF(P3Record, r), bool filtering) {
-    uint rng = r.seed, grace = P3_NONE;
-    if ((p3Word(p,13)&1u) != 0) grace = p3At(p,4,p3Next(rng),0);
+    uint rng = r.seed, grace = P3_NONE, mpGrace = P3_NONE;
+    uint planFlags = p3Word(p,13);
+    bool hasGrace = (planFlags & 1u) != 0u;
+    bool hasMpUpgrade = (planFlags & P3_MASTERPIECE_UPGRADE) != 0u;
+    if (hasGrace) {
+        uint raw = p3At(p,4,p3Next(rng),0);
+        if (hasMpUpgrade) {
+            grace = raw & 0xFFFFu;
+            mpGrace = raw >> 16;
+        } else {
+            grace = raw;
+        }
+    } else if (hasMpUpgrade) {
+        uint tmp = r.seed;
+        mpGrace = p3At(p,4,p3Next(tmp),0);
+    }
     // Shipped R4Primary already excludes these trials before materialization.
-    if (!filtering && (p3Word(p,13)&P3_R4_PRIMARY_PIVOT) != 0) {
+    if (!filtering && (planFlags & P3_R4_PRIMARY_PIVOT) != 0u) {
         if (!p3R4PivotAccepts(p,rng)) {
-            r.flags |= P3_PIVOT_REJECT;
+            r.flags = (r.flags & ~P3_NATURAL) | P3_PIVOT_REJECT;
             return;
         }
     }
     if (!p3Context(p,r.seed | p3Word(p,9),r)) { r.flags |= P3_FAULT; return; }
+    bool hasGraceCriteria = false, curGraceOk = false, mpGraceOk = false;
+    p3GraceCriteria(p, grace, mpGrace, hasGraceCriteria, curGraceOk, mpGraceOk);
+    if ((planFlags & P3_TOTAL_AUXILIARY) != 0u) {
+        if (!p3CheapNonGrace(p, r)) return;
+        if (hasGraceCriteria && !curGraceOk && !mpGraceOk) return;
+    }
     P3Slots slots;
     slots.count = 0;
     for (uint i=0; i<7; ++i) { slots.rows[i] = 0; slots.metadata[i] = 0; }
-    if (!p3Stage(p,grace,rng,slots)) { r.flags |= P3_FAULT; return; }
-    if (p3Word(p,6) == 4u && !p3Finalize(p,r,slots)) { r.flags |= P3_FAULT; return; }
-    if (!p3Cheap(p,r,grace)) return;
+    bool isMp = false;
+    bool earlyReject = false;
+    if (!p3Stage(p,grace,rng,slots,isMp,earlyReject)) { r.flags |= P3_FAULT; return; }
+    if (earlyReject) return;
+    uint stageLen = slots.count;
+    uint rarity = p3Word(p,6);
+    if (rarity == 4u || (planFlags & P3_FIRST_CLEAR_REVEAL) != 0u) {
+        if (!p3Finalize(p,r,slots)) { r.flags |= P3_FAULT; return; }
+    }
+    if ((planFlags & P3_R5_REVISION) != 0u) {
+        if (!p3ApplyR5Revision(p,r,slots)) { r.flags |= P3_FAULT; return; }
+    }
+    if (!p3CheapNonGrace(p,r)) return;
+    bool finishedOk = false;
+    if (isMp && hasMpUpgrade && mpGraceOk) {
+        finishedOk = p3FinishingAccepted(p, r.seed);
+    }
+    if (hasGraceCriteria) {
+        bool curValid = !isMp && curGraceOk;
+        if (!curValid && !finishedOk) return;
+    }
     r.flags |= P3_CHEAP;
+    if (rarity == 4u && finishedOk && slots.count > stageLen) {
+        if (!p3ApplyR4MasterpieceUpgrade(p,r,mpGrace,slots)) { r.flags |= P3_FAULT; return; }
+    }
     if (p3EffectsMatch(p,slots)) r.flags |= P3_EFFECT;
 }
 

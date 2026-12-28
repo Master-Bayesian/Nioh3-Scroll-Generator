@@ -8,6 +8,10 @@ const ABI_VERSION: u32 = 3;
 const PC3_QUERY_FLAG_REQUIRE_STAR_EFFECT: u32 = 2;
 const PC3_PLAN_FLAG_TOTAL_AUXILIARY: u32 = 4;
 const PC3_PLAN_FLAG_R4_PRIMARY_PIVOT: u32 = 8;
+const PC3_PLAN_FLAG_FIRST_CLEAR_REVEAL: u32 = 16;
+const PC3_PLAN_FLAG_R5_REVISION: u32 = 32;
+const PC3_PLAN_FLAG_MASTERPIECE_CHECK: u32 = 64;
+const PC3_PLAN_FLAG_MASTERPIECE_UPGRADE: u32 = 128;
 const SECTION_COUNT: usize = 21;
 const MAX_PLAN_WORDS: usize = 4_194_304;
 const STRIDES: [usize; SECTION_COUNT] = [
@@ -91,9 +95,77 @@ impl Plan {
         pivot: &Pivot,
         map: Option<&GraceMap>,
     ) -> Result<Self> {
+        let mp_map = if !q.masterpiece_grace_ids.is_empty() {
+            let target = match p.ctx.grade.get() {
+                3 => Some(4),
+                4 if p.revision == Revision::Expanded && map.is_some() => Some(5),
+                _ => None,
+            };
+            target
+                .map(|g| nioh3_data::pc30001_grace_map(r, p.ctx.item, g, p.mask))
+                .transpose()?
+                .flatten()
+        } else {
+            None
+        };
+        Self::compile_for_device(r, p, q, pivot, map, mp_map.as_ref(), true)
+    }
+
+    pub fn compile_for_device(
+        r: &Resources,
+        p: Profile,
+        q: &SearchQuery,
+        pivot: &Pivot,
+        map: Option<&GraceMap>,
+        mp_map: Option<&GraceMap>,
+        full_projection: bool,
+    ) -> Result<Self> {
         let mut plan = Self(vec![0; 16 + SECTION_COUNT * 2]);
         let ng = sc::playthrough(p.ctx.item)?;
-        let r4 = p.ctx.grade.get() == 4;
+        let grade = p.ctx.grade.get();
+        let r4 = grade == 4;
+        let first_clear_reveal = full_projection;
+        let r5_revision = full_projection && q.include_revision_prediction && grade == 5;
+        let mp_check = full_projection
+            && (grade == 3 || (grade == 4 && p.revision == Revision::Expanded && map.is_some()));
+        let mp_upgrade = full_projection && !q.masterpiece_grace_ids.is_empty() && mp_map.is_some();
+
+        let mp_cut = if mp_check {
+            ((r.param(0xd254)? * 0.01_f32) * 10000.0_f32) as u32
+        } else {
+            0
+        };
+        let (ticket_base, ticket_step, ticket_cap_cut) = if r5_revision {
+            (
+                r.param(0xd56f)? * 0.01_f32,
+                r.param(0xaa65)? * 0.01_f32,
+                ((r.param(0x3472)? * 0.01_f32) * 10000.0_f32) as u32,
+            )
+        } else if mp_upgrade {
+            (
+                r.param(0x60cb)? * 0.01_f32,
+                r.param(0x32e1)? * 0.01_f32,
+                ((r.param(0x3534)? * 0.01_f32) * 10000.0_f32) as u32,
+            )
+        } else {
+            (0.0_f32, 0.0_f32, 0u32)
+        };
+
+        let mut plan_flags = u32::from(map.is_some())
+            | (u32::from(q.require_star_effect) * PC3_QUERY_FLAG_REQUIRE_STAR_EFFECT);
+        if first_clear_reveal {
+            plan_flags |= PC3_PLAN_FLAG_FIRST_CLEAR_REVEAL;
+        }
+        if r5_revision {
+            plan_flags |= PC3_PLAN_FLAG_R5_REVISION;
+        }
+        if mp_check {
+            plan_flags |= PC3_PLAN_FLAG_MASTERPIECE_CHECK;
+        }
+        if mp_upgrade {
+            plan_flags |= PC3_PLAN_FLAG_MASTERPIECE_UPGRADE;
+        }
+
         plan.0[..16].copy_from_slice(&[
             ABI_VERSION,
             0,
@@ -101,7 +173,7 @@ impl Plan {
             p.ctx.item.into(),
             p.category.into(),
             ng.into(),
-            p.ctx.grade.get().into(),
+            grade.into(),
             p.level.into(),
             p.mask.into(),
             p.seed & 0x3000_0000,
@@ -112,10 +184,9 @@ impl Plan {
             },
             pivot.low16_stride().into(),
             SECTION_COUNT as u32,
-            u32::from(map.is_some())
-                | (u32::from(q.require_star_effect) * PC3_QUERY_FLAG_REQUIRE_STAR_EFFECT),
-            0,
-            0,
+            plan_flags,
+            ticket_base.to_bits(),
+            ticket_step.to_bits(),
         ]);
         plan.pivot(pivot)?;
         let (trials, cut) = generation::promotion(r, p.ctx)?;
@@ -153,10 +224,10 @@ impl Plan {
                 wraith?,
                 0,
                 u32::from(r4),
-                0,
+                (ticket_cap_cut << 16) | (mp_cut & 0xFFFF),
             ],
         );
-        let graces = map
+        let cur_graces = map
             .map(|map| {
                 (0..=u16::MAX)
                     .map(|v| {
@@ -167,6 +238,32 @@ impl Plan {
             })
             .transpose()?
             .unwrap_or_default();
+        let mp_graces = if mp_upgrade {
+            mp_map
+                .map(|map| {
+                    (0..=u16::MAX)
+                        .map(|v| {
+                            map.grace_id_for_first_u16(v).ok_or_else(|| {
+                                "incomplete Finishing Touches Grace partition".to_owned()
+                            })
+                        })
+                        .collect::<Result<Vec<_>>>()
+                })
+                .transpose()?
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let packed_graces = match (cur_graces.is_empty(), mp_graces.is_empty()) {
+            (false, false) => cur_graces
+                .iter()
+                .zip(&mp_graces)
+                .map(|(&c, &m)| (c & 0xFFFF) | ((m & 0xFFFF) << 16))
+                .collect(),
+            (false, true) => cur_graces.clone(),
+            (true, false) => mp_graces.clone(),
+            (true, true) => Vec::new(),
+        };
         if !q.primary_effect_ids.is_empty() {
             plan.set(
                 Section::PrimaryLookups,
@@ -175,10 +272,17 @@ impl Plan {
                     .chain(lottery(r, p, true)?),
             );
         }
-        plan.effects(r, p, &graces)?;
-        plan.set(Section::Grace, graces);
+        plan.effects(
+            r,
+            p,
+            &cur_graces,
+            &mp_graces,
+            first_clear_reveal,
+            r5_revision,
+        )?;
+        plan.set(Section::Grace, packed_graces);
         plan.auxiliary(r, p, ng)?;
-        plan.criteria(q)?;
+        plan.criteria(q, mp_upgrade)?;
         if matches!(pivot, Pivot::R4Primary { .. }) {
             plan.0[13] |= PC3_PLAN_FLAG_R4_PRIMARY_PIVOT;
         }
@@ -225,8 +329,18 @@ impl Plan {
         Ok(())
     }
 
-    fn effects(&mut self, r: &Resources, p: Profile, graces: &[u32]) -> Result<()> {
+    fn effects(
+        &mut self,
+        r: &Resources,
+        p: Profile,
+        graces: &[u32],
+        mp_graces: &[u32],
+        first_clear_reveal: bool,
+        r5_revision: bool,
+    ) -> Result<()> {
         let r4 = p.ctx.grade.get() == 4;
+        let needs_reveal = r4 || first_clear_reveal;
+        let needs_fill = r4 || r5_revision;
         let fill = ScrollContext::new(p.ctx.item, 5)?;
         let caps = r.capacities(p.ctx.grade);
         let fill_caps = r.capacities(fill.grade);
@@ -262,17 +376,29 @@ impl Plan {
             }
             Ok(weights)
         };
-        let (reveal, fill_default, fill_alt, reveal_alt) = if r4 {
-            (
-                reveal_pool(60)?,
-                pool(fill, word(r.item(p.ctx.item)?, 348), ordinary)?,
-                pool(fill, 61, ordinary)?,
-                reveal_pool(62)?,
-            )
+        let fill_pool = |column| -> Result<BTreeMap<u16, u32>> {
+            let mut weights = pool(fill, column, ordinary)?;
+            if p.ctx.item == sc::CALAMITY {
+                weights.extend(pool(fill, column, sc::CandidateSlot::replacement(1))?);
+            }
+            Ok(weights)
+        };
+        let (reveal, reveal_alt) = if needs_reveal {
+            (reveal_pool(60)?, reveal_pool(62)?)
         } else {
             Default::default()
         };
-        let fixed: BTreeSet<_> = graces.iter().copied().chain([1]).collect();
+        let (fill_default, fill_alt) = if needs_fill {
+            (fill_pool(word(r.item(p.ctx.item)?, 348))?, fill_pool(61)?)
+        } else {
+            Default::default()
+        };
+        let fixed: BTreeSet<_> = graces
+            .iter()
+            .copied()
+            .chain(mp_graces.iter().copied())
+            .chain([1])
+            .collect();
         let mut rows = Vec::new();
         let mut alternate_fill = Vec::new();
         let mut alternate_reveal = Vec::new();
@@ -303,9 +429,13 @@ impl Plan {
                 weights[2],
                 0,
             ]);
-            if r4 {
+            if needs_fill {
                 alternate_fill.push(weights[3]);
+            }
+            if needs_reveal {
                 alternate_reveal.push(weights[4]);
+            }
+            if r4 {
                 fill_categories.push(u32::from(
                     r.normalize_slot(id, 0, fill.grade.value_level(p.level), false, false)?
                         .category,
@@ -330,7 +460,7 @@ impl Plan {
             categories.extend(
                 (0..7).map(|i| (f32::from(word(row, 90)) * float(multiplier, i * 4)) as u32),
             );
-            categories.push(if r4 { fill_caps[id].into() } else { 0 });
+            categories.push(if needs_fill { fill_caps[id].into() } else { 0 });
         }
         self.set(Section::Categories, categories);
         let mut rolls = (0..65536).map(|v| index(v, 46)).collect::<Vec<_>>();
@@ -465,7 +595,7 @@ impl Plan {
         Ok(())
     }
 
-    fn criteria(&mut self, q: &SearchQuery) -> Result<()> {
+    fn criteria(&mut self, q: &SearchQuery, include_mp_grace: bool) -> Result<()> {
         let mut groups = Vec::new();
         let mut alternatives = Vec::new();
         let mut add = |kind: Kind, scope, mut rows: Vec<[u32; 3]>| {
@@ -487,6 +617,9 @@ impl Plan {
         };
         if !graces.is_empty() {
             add(Kind::Grace, 0, ids(&graces));
+        }
+        if include_mp_grace && !q.masterpiece_grace_ids.is_empty() {
+            add(Kind::Grace, 1, ids(&q.masterpiece_grace_ids));
         }
         let minimum = |id| {
             q.minimum_roll_percent_by_effect_id

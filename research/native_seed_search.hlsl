@@ -904,6 +904,9 @@ void Pc3Effects(uint3 tid : SV_DispatchThreadID) {
     P3Plan plan; plan.unused=0;
     P3Record r=p3Records[tid.x];
     p3Effects(plan,r,p3Filtering!=0);
+    if ((p3Reserved0 & 1u) != 0u && (r.flags & P3_FAULT) == 0u && (r.flags & P3_EFFECT) != 0u) {
+        r.flags |= P3_ENEMY_RULE | P3_OCCURRENCE;
+    }
     p3Records[tid.x]=r;
 }
 
