@@ -241,10 +241,13 @@ try {
 
   const cdp = await page.context().newCDPSession(page);
   const layoutFailures = [];
-  for (const [label, requestedWidth, requestedHeight] of [['default', null, null], ['1600x1000', 1600, 1000], ['1280x800', 1280, 800]]) {
+  for (const [label, requestedWidth, requestedHeight] of [['default', null, null], ['1600x1000', 1600, 1000], ['1280x800', 1280, 800],
+    ['1100x740', 1100, 740], ['1024x768', 1024, 768]]) {
     if (requestedWidth) {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: requestedWidth, height: requestedHeight, deviceScaleFactor: 1, mobile: false });
-      await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [requestedWidth, requestedHeight]);
+      // A fractional device scale can round the emulated viewport by one CSS pixel.
+      await page.waitForFunction(([w, h]) => Math.abs(innerWidth - w) <= 1 && Math.abs(innerHeight - h) <= 1,
+        [requestedWidth, requestedHeight]);
     }
         const geometry = await page.evaluate(() => {
       const rect = element => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom }; };

@@ -73,7 +73,8 @@ html .search-page .install-choice small{margin:0 0 6px 22px;font-size:.75rem;col
 html .search-page .effect-line.is-wanted .slot-mark{color:var(--k-teal);font-weight:700}
 
 @media (max-width:1180px){html .shell>.search-page{grid-template-columns:minmax(0,1fr) minmax(0,1.05fr) minmax(0,1.1fr)}}
-@media (max-width:1030px){html .shell>.search-page{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto;overflow:auto}html .search-page .result-pane{grid-column:1/-1}}
+/* Three columns still fit a 1024px screen; only narrower windows stack the last two steps. */
+@media (max-width:900px){html .shell>.search-page{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto;overflow:auto}html .shell>.search-page>.result-pane{grid-column:1/-1}}
 html .search-page .catalog-tabs .catalog-tab{flex:none;width:auto;padding:0 10px;gap:5px}
 html .search-page .module>header .subtle{border:0;text-decoration:none;color:var(--a-text2)}
 html .search-page .module>header .subtle:hover{background:var(--a-fill)}
@@ -213,5 +214,5 @@ html .search-page .deck-card:not(.result-detail) .empty-line{visibility:inherit}
   html .search-page .result-pane{gap:6px}
   html .search-page .result-pane>.install-mode{padding-block:8px;gap:5px}
   html .search-page .install-current{height:36px;min-height:36px}
-  html .search-page .result-deck{flex-basis:170px}
+  html .search-page .result-deck{flex-basis:150px}
 }
