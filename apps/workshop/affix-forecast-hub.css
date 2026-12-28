@@ -140,6 +140,7 @@ html .affix-hub .af-scroll > .scroll-completion {
   background: var(--a-card);
 }
 html .affix-hub .scroll-completion > summary {
+  background: none;
   padding: 14px 0;
   color: var(--a-text);
   font-weight: 650;
