@@ -14,24 +14,39 @@ pub(super) struct Snapshot {
     unlocked: Vec<u16>,
 }
 
-fn targets(p: &Value) -> Result<Vec<Vec<u32>>, HostError> {
-    let primary: Vec<u32> = serde_json::from_value(p["target_effect_ids"].clone())
-        .map_err(|_| HostError::invalid_request())?;
-    let groups: Vec<Vec<u32>> = match p.get("target_effect_groups") {
-        Some(v) => serde_json::from_value(v.clone()).map_err(|_| HostError::invalid_request())?,
-        None => primary.iter().map(|&id| vec![id]).collect(),
-    };
-    let mut unique = HashSet::new();
-    if groups.len() > 2
-        || groups.len() != primary.len()
-        || groups
-            .iter()
-            .zip(primary)
-            .any(|(g, id)| !g.contains(&id) || g.iter().any(|&x| !unique.insert(x)))
-    {
-        return Err(HostError::invalid_request());
+fn targets(p: &Value) -> Result<Vec<Vec<u16>>, HostError> {
+    let primary: Vec<u16> = serde_json::from_value(p["target_effect_ids"].clone())
+        .map_err(|_| crate::forecast_targets::invalid())?;
+    crate::forecast_targets::groups(p, &primary, crate::forecast_targets::Scope::SoulCore)
+}
+
+fn preview_error() -> HostError {
+    HostError::coded("AFFIX_PREVIEW", "AFFIX_PREVIEW")
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    Preview,
+    Found,
+    Unreachable,
+    Cancelled,
+    StepLimit,
+    StateLimit,
+    TimeLimit,
+}
+
+impl Outcome {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Preview => "preview",
+            Self::Found => "found",
+            Self::Unreachable => "unreachable",
+            Self::Cancelled => "cancelled",
+            Self::StepLimit => "step_limit",
+            Self::StateLimit => "state_limit",
+            Self::TimeLimit => "time_limit",
+        }
     }
-    Ok(groups)
 }
 
 impl SaveApplication {
@@ -63,48 +78,42 @@ impl SaveApplication {
         let root: Record = equipment_record(plain, param_u64(p, "slot_index")? as usize)
             .map_err(HostError::from_save)?
             .try_into()
-            .map_err(|_| HostError::invalid_request())?;
+            .map_err(|_| preview_error())?;
         if equipment_slot_is_empty(&root) {
-            return Err(HostError::invalid_request());
+            return Err(preview_error());
         }
         let key = (save_id, current);
         if self.shrine_snapshot.as_ref().is_none_or(|s| s.key != key) {
-            let progress = generation_progress(plain).ok_or_else(HostError::invalid_request)?;
+            let progress = generation_progress(plain).ok_or_else(preview_error)?;
             let player = PlayerState {
                 type_class: progress.difficulty,
                 progress: progress.progress(progress.difficulty),
             };
-            let unlocked = shrine_unlocked_groups(plain).ok_or_else(HostError::invalid_request)?;
+            let unlocked = shrine_unlocked_groups(plain).ok_or_else(preview_error)?;
             self.shrine_snapshot = Some(Snapshot {
                 key,
                 player,
                 unlocked,
             });
         }
-        let snapshot = self
-            .shrine_snapshot
-            .as_ref()
-            .ok_or_else(HostError::invalid_request)?;
+        let snapshot = self.shrine_snapshot.as_ref().ok_or_else(preview_error)?;
         let generator = self
             .source
             .installed()
-            .ok_or_else(HostError::invalid_request)?
+            .ok_or_else(preview_error)?
             .equipment
             .soul_generator();
         let menu = generator
             .shrine_menu(&root, snapshot.player, &snapshot.unlocked)
-            .ok_or_else(HostError::invalid_request)?;
+            .ok_or_else(preview_error)?;
         let mask = u8::try_from(param_u64(p, "replace_mask")?)
-            .map_err(|_| HostError::invalid_request())?;
+            .map_err(|_| crate::forecast_targets::invalid())?;
         let depth = p.get("max_depth").and_then(Value::as_u64).unwrap_or(10);
         if mask & !menu.editable != 0 || !(1..=20).contains(&depth) {
-            return Err(HostError::invalid_request());
+            return Err(crate::forecast_targets::invalid());
         }
-        let goals: Vec<Vec<u16>> = targets(p)?
-            .into_iter()
-            .map(|g| g.into_iter().map(|id| id as u16).collect())
-            .collect();
-        let state = State::read(&root);
+        let goals = targets(p)?;
+        let state = State::read(&root, menu.held_stars);
         let mut pool = menu
             .stars
             .iter()
@@ -121,11 +130,11 @@ impl SaveApplication {
             ctx.progress(json!({"phase":"shrine","depth":depth,"states":n,"elapsed_ms":start.elapsed().as_millis()}))
         };
         let (status, moves) = if ctx.cancelled() {
-            ("cancelled", vec![])
+            (Outcome::Cancelled, vec![])
         } else if goals.is_empty() {
-            ("preview", vec![])
+            (Outcome::Preview, vec![])
         } else if !possible(&menu, state, &goals, mask) {
-            ("unreachable", vec![])
+            (Outcome::Unreachable, vec![])
         } else {
             search(
                 state,
@@ -133,6 +142,8 @@ impl SaveApplication {
                     goals: &goals,
                     mask,
                     max: depth as u8,
+                    star_limit: menu.star_limit,
+                    state_limit: LIMIT,
                 },
                 ctx.cancel_flag(),
                 &mut stats,
@@ -148,8 +159,13 @@ impl SaveApplication {
         if !ctx.cancelled() && !sha256_file(&path)?.eq_ignore_ascii_case(&digest) {
             return Err(stale());
         }
+        let (status, moves) = if ctx.cancelled() {
+            (Outcome::Cancelled, vec![])
+        } else {
+            (status, moves)
+        };
         Ok(
-            json!({"soul_core_pool":pool,"editable_mask":menu.editable,"status":status,"moves":moves,
+            json!({"soul_core_pool":pool,"editable_mask":menu.editable,"status":status.code(),"moves":moves,
             "states":stats.states,"complete_depth":stats.complete,"elapsed_ms":start.elapsed().as_millis()}),
         )
     }
@@ -162,12 +178,10 @@ struct State {
     counter: u16,
 }
 impl State {
-    fn read(r: &Record) -> Self {
+    fn read(r: &Record, stars: u8) -> Self {
         Self {
             ids: std::array::from_fn(|i| long(r, 56 + 24 * i) as u16),
-            stars: (0..7).fold(0, |bits, i| {
-                bits | (u8::from(r[66 + 24 * i] & 4 != 0 && long(r, 56 + 24 * i) != u32::MAX) << i)
-            }),
+            stars,
             counter: word(r, 12),
         }
     }
@@ -191,12 +205,15 @@ impl State {
 // Count protected stars, never the current number of unprotected stars.
 // A non-star slot can receive a discovered star, and vice versa.
 fn possible(menu: &ShrineMenu, s: State, goals: &[Vec<u16>], mask: u8) -> bool {
-    if s.missing(goals) == 0 {
+    if goals.len() > usize::from(menu.star_limit) {
+        return false;
+    }
+    if s.missing(goals) == 0 && s.stars.count_ones() <= u32::from(menu.star_limit) {
         return true;
     }
     let needed: Vec<_> = goals.iter().filter(|g| !s.has(g, !mask)).collect();
     if needed.len() > mask.count_ones() as usize
-        || (s.stars & !mask).count_ones() as usize + needed.len() > 2
+        || (s.stars & !mask).count_ones() as usize + needed.len() > usize::from(menu.star_limit)
     {
         return false;
     }
@@ -252,26 +269,38 @@ struct Goal<'a> {
     goals: &'a [Vec<u16>],
     mask: u8,
     max: u8,
+    star_limit: u8,
+    state_limit: usize,
 }
 
 fn search(
     root: State,
-    Goal { goals, mask, max }: Goal<'_>,
+    Goal {
+        goals,
+        mask,
+        max,
+        star_limit,
+        state_limit,
+    }: Goal<'_>,
     cancel: &AtomicBool,
     stats: &mut Stats,
     progress: &mut impl FnMut(u8, usize),
     mut offers: impl FnMut(State, usize) -> Vec<(u16, bool)>,
-) -> (&'static str, Vec<Value>) {
+) -> (Outcome, Vec<Value>) {
     use std::sync::atomic::Ordering::Relaxed;
     let started = Instant::now();
     if cancel.load(Relaxed) {
-        return ("cancelled", vec![]);
+        return (Outcome::Cancelled, vec![]);
     }
-    if root.missing(goals) == 0 {
-        return ("found", vec![]);
+    if goals.len() > usize::from(star_limit) {
+        return (Outcome::Unreachable, vec![]);
+    }
+    stats.states = 1;
+    if root.missing(goals) == 0 && root.stars.count_ones() <= u32::from(star_limit) {
+        return (Outcome::Found, vec![]);
     }
     if mask == 0 {
-        return ("unreachable", vec![]);
+        return (Outcome::Unreachable, vec![]);
     }
     let mut nodes = vec![Node {
         s: root,
@@ -289,12 +318,12 @@ fn search(
         menus.clear();
         for parent in first..end {
             if cancel.load(Relaxed) {
-                return ("cancelled", vec![]);
+                return (Outcome::Cancelled, vec![]);
             }
-            if parent % 512 == 0 {
+            if parent % 64 == 0 {
                 progress(depth, nodes.len());
                 if started.elapsed() > Duration::from_secs(5) {
-                    return ("time_limit", vec![]);
+                    return (Outcome::TimeLimit, vec![]);
                 }
             }
             let s = nodes[parent].s;
@@ -314,22 +343,18 @@ fn search(
                 }
                 for (index, &(id, star)) in menu.iter().enumerate() {
                     let child = s.apply(slot, id, star);
-                    if child.stars.count_ones() > 2 {
+                    if child.stars.count_ones() > u32::from(star_limit) {
                         continue;
                     }
                     let missing = child.missing(goals);
-                    if missing == 0 {
-                        nodes.push(Node {
-                            s: child,
-                            parent,
-                            slot,
-                            choice: (index + 1) as u8,
-                        });
-                        stats.states = nodes.len();
-                        return ("found", path(&nodes));
-                    }
                     if missing > usize::from(max - depth) || !seen.insert(child) {
                         continue;
+                    }
+                    if cancel.load(Relaxed) {
+                        return (Outcome::Cancelled, vec![]);
+                    }
+                    if nodes.len() >= state_limit {
+                        return (Outcome::StateLimit, vec![]);
                     }
                     nodes.push(Node {
                         s: child,
@@ -337,12 +362,19 @@ fn search(
                         slot,
                         choice: (index + 1) as u8,
                     });
+                    stats.states = nodes.len();
+                    if missing == 0 {
+                        return (Outcome::Found, path(&nodes));
+                    }
                 }
             }
             // Refresh consumes one counter tick without changing any affix.
             if let Some(slot) = refresh {
                 let child = s.apply(slot, s.ids[slot], s.stars & (1 << slot) != 0);
                 if child.missing(goals) <= usize::from(max - depth) && seen.insert(child) {
+                    if nodes.len() >= state_limit {
+                        return (Outcome::StateLimit, vec![]);
+                    }
                     nodes.push(Node {
                         s: child,
                         parent,
@@ -352,8 +384,8 @@ fn search(
                 }
             }
             stats.states = nodes.len();
-            if nodes.len() >= LIMIT {
-                return ("state_limit", vec![]);
+            if nodes.len() >= state_limit {
+                return (Outcome::StateLimit, vec![]);
             }
         }
         stats.complete = depth;
@@ -362,7 +394,7 @@ fn search(
             break;
         }
     }
-    ("step_limit", vec![])
+    (Outcome::StepLimit, vec![])
 }
 
 #[cfg(test)]
@@ -381,13 +413,15 @@ mod tests {
         depth: u8,
         cancel: bool,
         menu: impl FnMut(State, usize) -> Vec<(u16, bool)>,
-    ) -> (&'static str, Vec<Value>) {
+    ) -> (Outcome, Vec<Value>) {
         search(
             s,
             Goal {
                 goals: &[vec![7, 8], vec![9]],
                 mask,
                 max: depth,
+                star_limit: 2,
+                state_limit: LIMIT,
             },
             &AtomicBool::new(cancel),
             &mut Stats::default(),
@@ -403,7 +437,7 @@ mod tests {
             (2, 3) => vec![(9, true)],
             _ => vec![],
         });
-        assert_eq!(status, "found");
+        assert_eq!(status, Outcome::Found);
         assert_eq!(path.len(), 3);
         assert_eq!(path[0]["choice"], 0);
         assert_eq!(path[2]["counter_after"], 3);
@@ -421,10 +455,70 @@ mod tests {
         let mut s = root();
         s.stars = 3;
         s.ids[0] = 7;
-        assert_ne!(run(s, 4, 1, false, |_, _| vec![(9, true)]).0, "found");
-        assert_eq!(run(s, 0, 1, false, |_, _| vec![]).0, "unreachable");
-        assert_eq!(run(s, 4, 1, true, |_, _| vec![]).0, "cancelled");
+        assert_ne!(
+            run(s, 4, 1, false, |_, _| vec![(9, true)]).0,
+            Outcome::Found
+        );
+        assert_eq!(run(s, 0, 1, false, |_, _| vec![]).0, Outcome::Unreachable);
+        assert_eq!(run(s, 4, 1, true, |_, _| vec![]).0, Outcome::Cancelled);
     }
+    #[test]
+    fn limits_are_checked_before_accepting_a_solution() {
+        let mut stats = Stats::default();
+        let cap = |s, star_limit, stats: &mut Stats| {
+            search(
+                s,
+                Goal {
+                    goals: &[vec![9]],
+                    mask: 4,
+                    max: 2,
+                    star_limit,
+                    state_limit: 2,
+                },
+                &AtomicBool::new(false),
+                stats,
+                &mut |_, _| {},
+                |_, _| vec![(6, false), (9, true)],
+            )
+        };
+        assert_eq!(cap(root(), 1, &mut stats).0, Outcome::StateLimit);
+        assert_eq!(stats.states, 2);
+        let mut already = root();
+        already.ids[2] = 9;
+        already.stars = 4;
+        assert_eq!(
+            cap(already, 0, &mut Stats::default()).0,
+            Outcome::Unreachable
+        );
+        assert_eq!(cap(already, 1, &mut Stats::default()).0, Outcome::Found);
+        already.stars |= 8;
+        assert_ne!(cap(already, 1, &mut Stats::default()).0, Outcome::Found);
+    }
+
+    #[test]
+    fn cancellation_between_menu_and_solution_wins() {
+        let stop = AtomicBool::new(false);
+        let (status, moves) = search(
+            root(),
+            Goal {
+                goals: &[vec![9]],
+                mask: 4,
+                max: 1,
+                star_limit: 1,
+                state_limit: 2,
+            },
+            &stop,
+            &mut Stats::default(),
+            &mut |_, _| {},
+            |_, _| {
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                vec![(9, true)]
+            },
+        );
+        assert_eq!(status, Outcome::Cancelled);
+        assert!(moves.is_empty());
+    }
+
     #[test]
     fn disjoint_groups() {
         assert!(

@@ -100,37 +100,11 @@ impl RouteRequest {
             Ok(out)
         };
         let target_effect_ids = parse_id_list("target_effect_ids", true)?;
-        let target_effect_groups = match params.get("target_effect_groups") {
-            None => Vec::new(),
-            Some(raw) => {
-                let arr = raw.as_array().ok_or_else(HostError::invalid_request)?;
-                if arr.is_empty() || arr.len() > 7 {
-                    return Err(HostError::invalid_request());
-                }
-                let mut groups = Vec::with_capacity(arr.len());
-                for item in arr {
-                    let sub = item.as_array().ok_or_else(HostError::invalid_request)?;
-                    if sub.is_empty() || sub.len() > 16 {
-                        return Err(HostError::invalid_request());
-                    }
-                    let mut seen = BTreeSet::new();
-                    let mut ids = Vec::with_capacity(sub.len());
-                    for entry in sub {
-                        let id = entry
-                            .as_u64()
-                            .and_then(|n| u16::try_from(n).ok())
-                            .filter(|&id| id >= 1)
-                            .ok_or_else(HostError::invalid_request)?;
-                        if !seen.insert(id) {
-                            return Err(HostError::invalid_request());
-                        }
-                        ids.push(id);
-                    }
-                    groups.push(ids);
-                }
-                groups
-            }
-        };
+        let target_effect_groups = crate::forecast_targets::groups(
+            params,
+            &target_effect_ids,
+            crate::forecast_targets::Scope::Scroll,
+        )?;
         let keep_effect_ids = parse_id_list("keep_effect_ids", false)?;
         let locked_mask = params
             .get("locked_mask")

@@ -8,6 +8,10 @@ pub struct ShrineMenu {
     rarity: Vec<u8>,
     seed: u32,
     pub editable: u8,
+    /// Occupied random positions whose marker and actual effect row agree.
+    /// Already held effects need not be currently unlocked for reroll.
+    pub held_stars: u8,
+    pub star_limit: u8,
     pub stars: Vec<u16>,
 }
 
@@ -36,6 +40,13 @@ impl EquipmentGenerator<'_> {
             rarity: self.resource.rarity_roll.row(usize::from(grade))?.to_vec(),
             seed: u32_at(record, 0x20),
             editable: 0,
+            held_stars: 0,
+            star_limit: match grade {
+                0 | 1 => 0,
+                2 => 1,
+                3..=5 => 2,
+                _ => return None,
+            },
             stars: Vec::new(),
         };
         for slot in 0..7 {
@@ -48,12 +59,16 @@ impl EquipmentGenerator<'_> {
             if effect == u16::MAX {
                 return None;
             }
-            menu.groups
-                .insert(effect, self.group_of(self.effect_row(raw)?)?);
-            if record[off + 13] & 64 == 0
-                && record[off + 14] & 3 == 0
-                && ![u16_at(item, 0x158), u16_at(item, 0x15a)].contains(&effect)
-            {
+            let row = self.effect_row(raw)?;
+            menu.groups.insert(effect, self.group_of(row)?);
+            // The Shrine excludes both innate positions even on edited records.
+            if slot < 2 || [u16_at(item, 0x158), u16_at(item, 0x15a)].contains(&effect) {
+                continue;
+            }
+            if menu.star_limit > 0 && record[off + 14] & 4 != 0 && u32_at(row, 0x20) & 8 != 0 {
+                menu.held_stars |= 1 << slot;
+            }
+            if record[off + 13] & 64 == 0 && record[off + 14] & 3 == 0 {
                 menu.editable |= 1 << slot;
             }
         }
@@ -82,7 +97,7 @@ impl EquipmentGenerator<'_> {
             }
             let effect_id = u16_at(row, 0);
             let star = u32_at(row, 0x20) & 8 != 0;
-            if star {
+            if star && menu.star_limit > 0 {
                 menu.stars.push(effect_id);
             }
             menu.groups.insert(effect_id, group);
@@ -161,7 +176,7 @@ impl ShrineMenu {
                 *c = c.saturating_sub(1);
             }
         }
-        let full = (stars & !(1 << slot)).count_ones() >= 2;
+        let full = (stars & !(1 << slot)).count_ones() >= u32::from(self.star_limit);
         let mut pool = Vec::with_capacity(self.rows.len());
         for &(candidate, g, star) in &self.rows {
             if (star && full)

@@ -14527,6 +14527,30 @@
     "已选定战界种子 {seed}": [
       "Calamity seed {seed}",
       "戦界のシード {seed}"
+    ],
+    "未知魂核": [
+      "Unknown Soul Core",
+      "不明な魂代"
+    ],
+    "可洗 {slots} 槽 · 最多 {limit} 颗星": [
+      "Editable slots {slots} · Star limit {limit}",
+      "変更可能な枠 {slots}・星は{limit}つまで"
+    ],
+    "目标星号词条（{count}/{limit}）": [
+      "Target stars ({count}/{limit})",
+      "目標の星付き効果（{count}/{limit}）"
+    ],
+    "当前稀有度无法洗出星号词条，请选择稀有度 2 或更高的魂核。": [
+      "Choose a Soul Core of rarity 2 or higher to temper starred effects.",
+      "星付き効果を付けるには希少度2以上の魂代を選んでください。"
+    ],
+    "这颗魂核只能选一个星号词条，移除后可更换。": [
+      "This Soul Core supports one star. Remove it to choose another.",
+      "この魂代で選べる星付き効果は1つです。変更するには選択を解除してください。"
+    ],
+    "保护的星号词条已占满名额，请先取消保护或更换目标。": [
+      "Protected stars fill all available slots. Unprotect one or change your target.",
+      "保護中の星付き効果が上限に達しています。保護を解除するか目標を変更してください。"
     ]
   },
   "game": {

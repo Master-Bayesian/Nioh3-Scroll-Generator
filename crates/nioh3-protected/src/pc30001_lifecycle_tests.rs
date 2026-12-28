@@ -1095,6 +1095,30 @@ fn soul_core_r0_r1_r2_star_legality_parity() -> Result<(), String> {
         Ok(rec)
     };
 
+    use nioh3_domain::equipment_generation::{EffectEnvironment, PlayerState, SoulCoreReplacement};
+    let generator = e.soul_generator();
+    let player = PlayerState {
+        type_class: 4,
+        progress: [9999; 4],
+    };
+    let corrupt = build_core(
+        2,
+        1,
+        &[
+            (r2_star_b, 65, false, false),
+            (innates[1], 65, true, false),
+            (r2_star_a, 65, false, true),
+        ],
+    )?;
+    let menu = generator
+        .shrine_menu(&corrupt, player, &[])
+        .ok_or("shrine")?;
+    assert_eq!(
+        menu.editable,
+        1 << 2,
+        "innate positions cannot be replaced even if their markers were edited"
+    );
+
     // 1. R0 and R1 reject any star even with reroll_count > 0.
     let r0_star = build_core(0, 1, &[(innates[0], 15, true, true)])?;
     check_reason(
@@ -1139,6 +1163,60 @@ fn soul_core_r0_r1_r2_star_legality_parity() -> Result<(), String> {
             (r2_star_a, 65, false, true),
         ],
     )?;
+    let request = SoulCoreReplacement {
+        record: &r2_tempered_star,
+        player,
+        slot: 2,
+        environment: EffectEnvironment::Standard,
+        unlocked_groups: &[],
+    };
+    let expected = generator
+        .soul_core_replacement_offers(request)
+        .ok_or("R2 offers")?;
+    assert!(!expected.is_empty());
+    let menu = generator
+        .shrine_menu(&r2_tempered_star, player, &[])
+        .ok_or("R2 menu")?;
+    let ids = std::array::from_fn(|i| long(&r2_tempered_star, 56 + 24 * i) as u16);
+    assert_eq!(menu.star_limit, 1);
+    assert_eq!(menu.held_stars, 4);
+    assert_eq!(menu.offers(&ids, 4, 2, 1), expected);
+    assert!(menu.offers(&ids, 4, 0, 1).is_empty());
+    assert!(menu.offers(&ids, 4, 1, 1).is_empty());
+    let ordinary = e
+        .rules()
+        .random_pool(item, 2)
+        .into_iter()
+        .map(|cand| cand.effect_id)
+        .find(|id| !innates.contains(id) && e.r.effect(*id).is_ok_and(|r| long(r, 0x20) & 8 == 0))
+        .ok_or("ordinary offer")?;
+    let edited = build_core(
+        2,
+        1,
+        &[
+            (innates[0], 65, true, false),
+            (innates[1], 65, true, false),
+            (ordinary, 65, false, true),
+        ],
+    )?;
+    let menu = generator
+        .shrine_menu(&edited, player, &[])
+        .ok_or("edited menu")?;
+    assert_eq!(menu.editable, 4);
+    assert_eq!(
+        menu.held_stars, 0,
+        "a stray star flag is not an achieved target"
+    );
+    for (grade, limit) in [(0, 0), (1, 0), (2, 1), (3, 2), (4, 2), (5, 2)] {
+        let core = build_core(grade, 0, &[(innates[0], 65, true, false)])?;
+        let menu = generator
+            .shrine_menu(&core, player, &[])
+            .ok_or("grade menu")?;
+        assert_eq!(menu.star_limit, limit);
+        if limit == 0 {
+            assert!(menu.stars.is_empty());
+        }
+    }
     let r2_ok = audit_case(e, &r2_tempered_star, "natural");
     assert_eq!(r2_ok["findings"], serde_json::json!([]));
     assert_eq!(r2_ok["unverified"], serde_json::json!([]));

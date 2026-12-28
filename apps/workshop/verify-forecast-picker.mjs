@@ -27,13 +27,15 @@ window.review={preview:async params=>{
 window.nioh={handshake:async()=>({context:{production_authority:true,game_file_version:'3.1.1.0',context_digest:'a'.repeat(64)}})};
 window.operations={execute:async({method,params})=>{
 const row={level:180,plus:15,rarity:5,slot_index:0,item_id:1,effects:[{index:0,effect_id:100},{index:1,effect_id:101}]};
-if(method==='save.character')return {save_id:'a',source_sha256:'b',equipment_slots:3,equipment:[
-  row,{...row,slot_index:1,effects:[{index:0,effect_id:102,star:true}]},
+if(method==='save.character')return {save_id:'a',source_sha256:'b',equipment_slots:4,equipment:[
+  {...row,effects:[...row.effects,{index:2,effect_id:100},{index:3,effect_id:101}]},
+  {...row,slot_index:1,rarity:2,effects:[...row.effects,{index:2,effect_id:102,star:true}]},
+  {...row,slot_index:3,rarity:1},
   {...row,item_id:2,slot_index:2,grace_candidate:true,effects:[{index:0,effect_id:201},{index:1,effect_id:100}]}
 ]};
 if(method==='save.soul_core_search'){
   window.soul=params;
-  return {soul_core_pool:[102,103,105],editable_mask:3,status:params.target_effect_ids.length?'step_limit':'preview',moves:[]}
+  return {soul_core_pool:params.slot_index===3?[]:[102,103,105],editable_mask:[12,4,0,0][params.slot_index],status:params.target_effect_ids.length?'step_limit':'preview',moves:[]}
 }
 if(method==='save.grace_search')return {grace_slot:0,sequence:[201,202],cycle_start:0,targets:[202],editable_mask:3,status:params.target?'found':'preview',
   moves:params.target?[{slot:1,effect:101,value:0,next:202},{slot:0,effect:202,value:0,next:0}]:[]};
@@ -256,6 +258,27 @@ try {
   const soul = await p.evaluate(() => window.soul);
   assert.equal(soul.max_depth, 6);
   assert.deepEqual(soul.target_effect_groups, [[103, 105], [102]]);
+  assert.equal(soul.replace_mask, 12);
+  const cores = p.locator(".sc-layout .ef-list button");
+  await cores.nth(1).click();
+  await field.click();
+  await choices.filter({ hasText: "风属性" }).click();
+  assert.match(await p.locator(".sc-work .af-target-label").innerText(), /1\/1/);
+  await field.click();
+  assert.ok(await choices.filter({ hasText: "对伤害" }).isDisabled());
+  await field.press("Escape");
+  const gates = p.locator(".sc-work .af-matrix-row input");
+  assert.ok(await gates.nth(0).isDisabled());
+  assert.ok(await gates.nth(1).isDisabled());
+  await gates.nth(2).check();
+  assert.ok(await p.locator(".sc-actions .primary").isDisabled());
+  await gates.nth(2).uncheck();
+  await p.locator(".sc-actions .primary").click();
+  assert.equal(await p.evaluate(() => window.soul.replace_mask), 4);
+  await cores.nth(2).click();
+  await p.getByText(/当前稀有度无法洗出/).waitFor();
+  assert.ok(await field.isDisabled());
+  await cores.first().click();
   await field.click();
   await tab(1);
   await p.locator(".ef-target-row .primary").click();
@@ -290,6 +313,7 @@ try {
   await mkdir(folder, { recursive: true });
   await writeFile(join(folder, "forecast-picker.json"), JSON.stringify({
     pass: true, widths, source: "fixture", sharedPicker: true, tabs: 3, pageErrors,
+    soulCoreLimits: [0,1,2], protectedInnates:true,
     seedModes: ["normal","deep"], lateReplyIgnored:true, retainedChecklist:true, revisionSlot:6, attemptPreservation:true,
   }, null, 2) + "\n");
   console.log("PASS");

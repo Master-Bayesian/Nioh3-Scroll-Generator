@@ -31,6 +31,7 @@ mod equipment_batch;
 pub mod equipment_rules;
 pub mod equipment_seeds;
 pub mod error;
+mod forecast_targets;
 pub mod grace_capture;
 pub mod host;
 pub mod item_kinds;
