@@ -1,6 +1,33 @@
 # Current release checkpoint — 2026-12-28
 
-[0.8.32](../product/releases/v0.8.32.md) is the **published** stable release, superseding [0.8.31](../product/releases/v0.8.31.md). Keep the published tag fixed.
+[0.8.33](../product/releases/v0.8.33.md) is the **published** stable release, superseding [0.8.32](../product/releases/v0.8.32.md). Keep the published tag fixed.
+
+## Published release evidence (`v0.8.33`)
+
+- [GitHub Release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/tag/v0.8.33) · [Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.33/Nioh3Studio-0.8.33-win-x64.exe) · [Stable feed](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest/download/tauri-update.json)
+- Published at `2026-12-28T16:40:10Z` with release ID `501163423`. The annotated tag `v0.8.33` and clean package manifest identify `c71995c5170ae8b0a3a9028fe642fa90363dd032`.
+- [Signed build 52335149056](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/52335149056) passed the `extended` profile with 13 packaged reports. The search returned seed `226061463` at cursor `158614759`.
+- [Full Tests 52333474496](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/52333474496) passed on the same source with all 157 `normal-full` reference tasks.
+- The read-only plan passed 39 checks. All 55 public checks passed, including the production Ed25519 update signature, ZIP CRC and byte comparison for all six downloads. The published 0.8.32 EXE found 0.8.33 through its own update check.
+
+| Asset | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `Nioh3Studio-0.8.33-win-x64.exe` | `17152245` | `3b65defd611d6bf0a4398096cc2dc153ac6a3361e0f769246f34b19a1a914a3a` |
+| `Nioh3Studio-0.8.33-win-x64.exe.sha256` | `98` | `70408194b1c9af0d6c9c0ad3dd6f7703f37190fd8a2323eab09520effcf85d0e` |
+| `Nioh3Studio-0.8.33-win-x64.sha256` | `98` | `e0eb7f5bf5dbb471555e97eb46f8a8232251a080138734710c2c7094c4678441` |
+| `Nioh3Studio-0.8.33-win-x64.zip` | `16507069` | `82e780cc6d14ae8c9d39128cdd5aa591a5512c12d5880d6519e4b006eb7f4f6a` |
+| `tauri-update.json` | `1792` | `32047d7e0bd197f6db031fd0436f7c31cb36118ad9dc356a367ab8c03214a875` |
+| `test-inventory.json` | `2938` | `8b174826208958f818c85b756b213d94aa9a7b97b14c75ba6d88510cf1ec65fe` |
+
+## Acceptance boundaries (`v0.8.33`)
+
+- A packaged build at `037753fd` added one R4 weapon and one R4 scroll live on PC 3.1.1.0. Later commits changed review prompts, translations and small-window layout, not the write path. Saving at a shrine and reloading was not tested.
+- The packaged gates use a synthetic 2.0.2.0 identity. On a computer with the game installed, pin that identity in each test profile or discovery reports two games.
+- Player GPU configurations in [#84](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/issues/84) and [#72](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/issues/72), live clan and Glory writes in [#85](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/issues/85) and multiplayer scroll transfer remain unverified.
+
+## Historical release checkpoint (`v0.8.32`)
+
+[0.8.32](../product/releases/v0.8.32.md) preceded v0.8.33.
 
 ## Published release evidence (`v0.8.32`)
 

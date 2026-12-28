@@ -1,6 +1,6 @@
 # Product feature catalog
 
-## [v0.8.33](releases/v0.8.33.md) (candidate)
+## [v0.8.33](releases/v0.8.33.md) (published stable)
 
 - **[Live additions](../../spec/live_add/README.md) (issue #89, RUAAVICTOR).** The worker and the desktop host compile one definition of the PC 3.x reply fields, so a verified addition is accepted and a stuck record settles on the next status check. A v0.7.0-0.7.2 receipt owns only the process it names. If a settled record still blocks an addition, Studio says what to do.
 - **Scroll search.** Choose playthrough, tier and rarity, then conditions, review, results and adding, from left to right. One search box covers every kind of condition. Changing the scope names the conditions it removes and can be undone. An empty search suggests which conditions to relax.
