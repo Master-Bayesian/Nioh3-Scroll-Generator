@@ -429,7 +429,7 @@ try{
   await partial.waitFor();
   const partialText=await partial.innerText();
   check(locale+' unverified field identifies the inserted slot with dedicated copy',
-    partialText.includes(({'zh-CN':'强化武技未能回读确认','en-US':'Enhanced Martial Art could not be verified','ja-JP':'強化武技は確認できませんでした'})[locale])
+    partialText.includes(({'zh-CN':'没能确认强化武技','en-US':'Enhanced Martial Art could not be verified','ja-JP':'強化武技は確認できませんでした'})[locale])
     && partialText.includes('8'));
   await enhanced.locator('[data-action=status-equipment]').click();
   await enhanced.waitForFunction(()=>!document.querySelector('[data-action=status-equipment]').disabled);

@@ -147,7 +147,7 @@ try {
   );
   assert.match(
     await page.locator(".grace-seeker").innerText(),
-    /仅显示模型内的最短路径/,
+    /显示的是工具算出的最短做法/,
   );
   assert.equal(await slots.count(), 2);
   assert(await slots.first().isDisabled());

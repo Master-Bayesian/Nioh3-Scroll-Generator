@@ -668,7 +668,7 @@ try {
     await failRead();
     await confirm(page);
     await page.locator(".player-read-result").waitFor();
-    assert.match(await page.locator(".player-write-result").innerText(), /回读核对/);
+    assert.match(await page.locator(".player-write-result").innerText(), /已写入，并已核对/);
     assert.equal(await retained(page), null);
     await page.locator(toolbar).click();
     await page.locator('[data-resource-field="ingot"] dd').filter({ hasText: /^5000001$/ }).waitFor();

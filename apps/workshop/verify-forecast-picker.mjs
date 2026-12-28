@@ -258,7 +258,7 @@ try {
   assert.ok(await choices.filter({ hasText: "雷属性伤害" }).isDisabled());
   await field.fill("雷");
   assert.equal(await choices.count(), 1);
-  assert.match(await p.locator(".sc-picker-note").innerText(), /候选池/);
+  assert.match(await p.locator(".sc-picker-note").innerText(), /现在洗不出来/);
   await field.press("Escape");
   assert.equal(await choices.count(), 0);
   await field.fill("风");
