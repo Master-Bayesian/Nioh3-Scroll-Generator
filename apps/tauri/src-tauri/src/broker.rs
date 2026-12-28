@@ -395,6 +395,17 @@ fn worker_error_summary(
     error: &str,
     trace: &ReadTrace,
 ) -> String {
+    if role == "runtime" {
+        if let Some((code, fields)) = crate::storage::binding_fields(error) {
+            // Keep the cause and module scope ahead of optional trace counters.
+            let modules = requested_modules
+                .map(|value| format!(" modules={value}"))
+                .unwrap_or_default();
+            return crate::storage::budget("worker-error",&format!(
+                "role={role} method={method} error={code} {fields}{modules}{} request={} elapsed_ms={} frame_bytes={}",
+                trace.generation_field(), trace.id.as_u64_pair().0,trace.started.elapsed().as_millis(),trace.frame_bytes));
+        }
+    }
     let reason = if matches!(method, "job.snapshot" | "job.current") {
         "JOB_OBSERVE_FAILED"
     } else {
@@ -684,6 +695,16 @@ fn routine_read_trace_is_bounded() {
         "unexpected player_resources error summary: {err_line}"
     );
     assert!(!err_line.contains("secret") && !err_line.contains("0x7ff1234"));
+    let refusal = "PLAYER_RESOURCE_UNSUPPORTED: origin=runtime phase=binary_identity game_version=3.1.1.0 reference_match=false";
+    let line = worker_error_summary(
+        "runtime",
+        "runtime.player_resources",
+        Some(&requested),
+        refusal,
+        &trace,
+    );
+    assert!(line.contains("error=PLAYER_RESOURCE_UNSUPPORTED origin=runtime phase=binary_identity game_version=3.1.1.0 reference_match=false modules=glory,clans"));
+    assert!(line.len() + 24 + 4 + "worker-error".len() <= 299);
     // Worst-case all-4 unavailable summary stays strictly < 300 bytes.
     let worst_payload = json!({
         "player_resources": {

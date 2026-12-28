@@ -14563,6 +14563,54 @@
     "本轮未点睛，继续推演可查看后续结果。": [
       "No upgrade this round. Continue to see later attempts.",
       "今回は画竜点睛が発生しません。続けると次の結果を確認できます。"
+    ],
+    "正在运行的游戏版本不支持这项实时功能。其他功能会在使用时单独检查。": [
+      "This live feature does not support the running game version. Studio checks other features separately.",
+      "起動中のゲームバージョンでは、このリアルタイム機能を利用できません。他の機能は使用時に個別に確認します。"
+    ],
+    "游戏版本号受支持，但运行中的程序与已验证的同版本文件不一致。兼容模式也无法启用这项实时功能。": [
+      "The version is supported, but the running executable differs from the verified file for that version. Compatibility mode cannot enable this live feature.",
+      "対応バージョンですが、起動中の実行ファイルが同じバージョンの検証済みファイルと異なります。互換モードでもこのリアルタイム機能は有効になりません。"
+    ],
+    "游戏程序已匹配，但称号恩惠的数据结构校验失败。请导出反馈文件。": [
+      "The game file matches the verified build, but Studio could not verify the title prestige data layout. Please export a feedback report.",
+      "実行ファイルは検証済みのものと一致しましたが、称号の恩恵のデータ構造を確認できませんでした。フィードバックファイルを書き出してください。"
+    ],
+    "当前不可用的实时功能": [
+      "Unavailable live features",
+      "現在利用できないリアルタイム機能"
+    ],
+    "程序版本号已识别，但运行中的文件与已验证版本不一致。确认兼容计划后，下列功能仍不可用。": [
+      "Studio recognizes the version number, but the running file differs from the verified executable. These features stay unavailable after compatibility approval.",
+      "バージョン番号は認識されましたが、起動中のファイルは検証済みのものと異なります。互換プランの承認後も以下の機能は利用できません。"
+    ],
+    "这些功能尚未适配当前运行的游戏版本。": [
+      "These features do not support the running game version.",
+      "以下の機能は起動中のゲームバージョンに対応していません。"
+    ],
+    "其他功能会在使用时单独检查。": [
+      "Studio checks other features when you use them.",
+      "その他の機能は使用時に個別に確認します。"
+    ],
+    "实时称号恩惠": [
+      "Live title prestige",
+      "称号の恩恵のリアルタイム編集"
+    ],
+    "实时称号进度": [
+      "Live title progress",
+      "称号の進捗のリアルタイム編集"
+    ],
+    "实时人物资源": [
+      "Live player resources",
+      "人物資源のリアルタイム編集"
+    ],
+    "实时修罗血玉": [
+      "Live Shura Blood Jade",
+      "修羅の血玉のリアルタイム編集"
+    ],
+    "实时技能容量标记": [
+      "Live skill capacity markers",
+      "スキル容量のリアルタイムマーカー"
     ]
   },
   "game": {

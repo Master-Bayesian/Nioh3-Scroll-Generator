@@ -516,6 +516,10 @@ test("Workshop capacity flow exercises the desktop bridge, embedded maps and loc
         await textVisible(page, t("游戏地图已变化，请重新读取实时记号。"));
         assert.equal(await clear.count(), 1);
         assert.equal(await clear.isEnabled(), false);
+        await state.update("window.getCapacityFixture().markerError = 'OPERATION_REJECTED: COMPATIBILITY_FEATURE_UNSUPPORTED: origin=runtime phase=binary_identity game_version=3.1.1.0 reference_match=false'");
+        await read.click();
+        await textVisible(page, t("游戏版本号受支持，但运行中的程序与已验证的同版本文件不一致。兼容模式也无法启用这项实时功能。"));
+        assert.equal(await clear.isEnabled(), false);
         await state.update("window.getCapacityFixture().markerError = ''");
         await read.click();
         await clear.waitFor();

@@ -1413,12 +1413,7 @@ mod imp {
 
         fn prestige_read(&self) -> Result<nioh3_runtime::prestige::Snapshot, HostError> {
             let identity = crate::compatibility::running_identity()?;
-            let build = identity.player_build().ok_or_else(|| {
-                HostError::coded(
-                    "PRESTIGE_UNSUPPORTED",
-                    "Prestige points require verified PC 2.0.2.0, PC 3.0.2.0, or PC 3.1.1.0",
-                )
-            })?;
+            let build = crate::compatibility::BoundFeature::Prestige.for_read(&identity)?;
             let process = Self::open_identity_reader(&identity)?;
             let memory = nioh3_runtime::inventory::ProcessInventoryMemory::new(&process);
             nioh3_runtime::prestige::snapshot(&memory, build).map_err(|error| {
@@ -1428,7 +1423,7 @@ mod imp {
                 {
                     HostError::coded(error.code(), error.to_string())
                 } else if let RuntimeError::SignatureMismatch { .. } = error {
-                    HostError::coded("PRESTIGE_UNSUPPORTED", error.to_string())
+                    identity.prestige_verification_failure()
                 } else {
                     HostError::from_runtime(error)
                 }
@@ -1439,23 +1434,7 @@ mod imp {
             &self,
         ) -> Result<nioh3_runtime::title_progress::Snapshot, HostError> {
             let identity = crate::compatibility::running_identity()?;
-            let build = identity
-                .player_build()
-                .filter(|build| build.is_pc3())
-                .ok_or_else(|| {
-                    HostError::coded(
-                        "TITLE_PROGRESS_UNSUPPORTED",
-                        "Title progress inspection requires verified PC 3.0.2.0 or 3.1.1.0",
-                    )
-                })?;
-            crate::compatibility::validate_feature(&identity, "live_title_progress").map_err(
-                |_| {
-                    HostError::coded(
-                        "TITLE_PROGRESS_UNSUPPORTED",
-                        "Title progress inspection requires verified PC 3.0.2.0 or 3.1.1.0",
-                    )
-                },
-            )?;
+            let build = crate::compatibility::BoundFeature::TitleProgress.for_read(&identity)?;
             let process = Self::open_identity_reader(&identity)?;
             let memory = nioh3_runtime::inventory::ProcessInventoryMemory::new(&process);
             nioh3_runtime::title_progress::snapshot(&memory, build).map_err(|error| {
@@ -1570,13 +1549,7 @@ mod imp {
             ),
             HostError,
         > {
-            let identity = crate::compatibility::running_player_identity()?;
-            let build = identity.player_build().ok_or_else(|| {
-                HostError::coded(
-                    "PLAYER_RESOURCE_UNSUPPORTED",
-                    "Unsupported player resource build",
-                )
-            })?;
+            let (identity, build) = crate::compatibility::running_player_identity()?;
             let process = Self::open_player_reader_for(&identity)?;
             Ok((identity, build, process))
         }
@@ -1648,7 +1621,7 @@ mod imp {
         fn player_resources_admission(
             &mut self,
         ) -> Result<crate::compatibility::ExecutableIdentity, HostError> {
-            let approved = crate::compatibility::running_player_identity()?;
+            let (approved, _) = crate::compatibility::running_player_identity()?;
             self.compatibility
                 .require_feature(&approved, "live_player_resources")?;
             if !self.safe_to_shutdown()? {
@@ -1686,9 +1659,9 @@ mod imp {
                     use nioh3_runtime::character::LiveEditOutcome;
                     use nioh3_runtime::mutation::memory::{TargetProcess, WindowsProcess};
                     let opened = (|| {
-                        let identity = crate::compatibility::running_player_identity()?;
+                        let (identity, build) = crate::compatibility::running_player_identity()?;
                         if identity != approved
-                            || identity.player_build() != Some(before.build())
+                            || build != before.build()
                             || identity.pid != before.pid()
                             || identity.creation_filetime != before.birth()
                         {
@@ -1751,13 +1724,7 @@ mod imp {
 
         fn shura_jade_read(&self) -> Result<nioh3_runtime::shura_jade::Snapshot, HostError> {
             let identity = crate::compatibility::running_identity()?;
-            crate::compatibility::validate_feature(&identity, "live_shura_jade")?;
-            let build = identity
-                .player_build()
-                .filter(|build| build.is_pc3())
-                .ok_or_else(|| {
-                    HostError::rejected("Blood Jade requires verified PC 3.0.2.0 or 3.1.1.0")
-                })?;
+            let build = crate::compatibility::BoundFeature::ShuraJade.for_read(&identity)?;
             let process = Self::open_identity_reader(&identity)?;
             let memory = nioh3_runtime::ProcessInventoryMemory::new(&process);
             nioh3_runtime::shura_jade::snapshot(&memory, build).map_err(HostError::from_runtime)

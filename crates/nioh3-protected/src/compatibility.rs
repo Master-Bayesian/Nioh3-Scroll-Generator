@@ -1,5 +1,6 @@
 //! Explicit, process-bound consent for executable variants, with verified backups.
 use crate::HostError;
+use nioh3_runtime::player_build::{BindingMismatch, PlayerBuild};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -29,18 +30,27 @@ pub struct ExecutableIdentity {
 }
 impl ExecutableIdentity {
     pub fn reference(&self) -> bool {
-        (self.version == "2.0.2.0"
-            && self
-                .sha256
-                .eq_ignore_ascii_case(nioh3_runtime::INVENTORY_EXECUTABLE_SHA256))
-            || (self.version == "3.0.2.0"
-                && self
-                    .sha256
-                    .eq_ignore_ascii_case(nioh3_runtime::pc30001::V30002_SHA256))
-            || (self.version == "3.1.1.0"
-                && self
-                    .sha256
-                    .eq_ignore_ascii_case(nioh3_runtime::pc30001::V30101_SHA256))
+        self.player_build().is_some()
+    }
+
+    fn runtime_check(&self, phase: &str) -> String {
+        format!(
+            "origin=runtime phase={phase} game_version={} reference_match={}",
+            self.version,
+            self.reference()
+        )
+    }
+
+    fn binding_failure(&self, reason: BindingMismatch) -> String {
+        self.runtime_check(match reason {
+            BindingMismatch::Version => "version",
+            BindingMismatch::Fingerprint => "binary_identity",
+        })
+    }
+
+    #[cfg(any(test, windows))]
+    pub(crate) fn prestige_verification_failure(&self) -> HostError {
+        HostError::coded("PRESTIGE_UNSUPPORTED", self.runtime_check("verify"))
     }
     pub(crate) fn player_build(&self) -> Option<nioh3_runtime::player_build::PlayerBuild> {
         nioh3_runtime::player_build::PlayerBuild::verified(&self.version, &self.sha256)
@@ -103,6 +113,71 @@ fn differences(identity: &ExecutableIdentity) -> Vec<Difference> {
     }
     result
 }
+/// These live modules share the same verified layouts for reads and writes.
+/// A binding is a prerequisite, never permission to read or modify a target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BoundFeature {
+    Prestige,
+    TitleProgress,
+    PlayerResources,
+    ShuraJade,
+    SkillMarkers,
+}
+
+impl BoundFeature {
+    const ALL: [Self; 5] = [
+        Self::Prestige,
+        Self::TitleProgress,
+        Self::PlayerResources,
+        Self::ShuraJade,
+        Self::SkillMarkers,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Prestige => "live_prestige",
+            Self::TitleProgress => "live_title_progress",
+            Self::PlayerResources => "live_player_resources",
+            Self::ShuraJade => "live_shura_jade",
+            Self::SkillMarkers => "live_skill_capacity_markers",
+        }
+    }
+
+    fn binding(self, identity: &ExecutableIdentity) -> Result<PlayerBuild, BindingMismatch> {
+        let pc3_only = match self {
+            Self::Prestige | Self::PlayerResources => false,
+            Self::TitleProgress | Self::ShuraJade | Self::SkillMarkers => true,
+        };
+        if pc3_only && !nioh3_runtime::pc30001::is_pc3_version(&identity.version) {
+            return Err(BindingMismatch::Version);
+        }
+        let build = PlayerBuild::check(&identity.version, &identity.sha256)?;
+        if pc3_only && !build.is_pc3() {
+            return Err(BindingMismatch::Version);
+        }
+        Ok(build)
+    }
+
+    fn flag(self, identity: &ExecutableIdentity) -> (&'static str, bool) {
+        (self.name(), self.binding(identity).is_ok())
+    }
+
+    #[cfg(any(test, windows))]
+    pub(crate) fn for_read(self, identity: &ExecutableIdentity) -> Result<PlayerBuild, HostError> {
+        self.binding(identity).map_err(|reason| {
+            let message = identity.binding_failure(reason);
+            match self {
+                Self::Prestige => HostError::coded("PRESTIGE_UNSUPPORTED", message),
+                Self::TitleProgress => HostError::coded("TITLE_PROGRESS_UNSUPPORTED", message),
+                Self::PlayerResources => HostError::coded("PLAYER_RESOURCE_UNSUPPORTED", message),
+                Self::ShuraJade | Self::SkillMarkers => {
+                    HostError::rejected(format!("COMPATIBILITY_FEATURE_UNSUPPORTED: {message}"))
+                }
+            }
+        })
+    }
+}
+
 fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 14] {
     let pc3 = nioh3_runtime::pc30001::is_pc3_version(&identity.version);
     [
@@ -113,25 +188,12 @@ fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 14] {
             identity.version == "2.0.1.0" || identity.version == "2.0.2.0" || pc3,
         ),
         ("live_character", identity.supported()),
-        ("live_prestige", identity.player_build().is_some()),
-        (
-            "live_title_progress",
-            identity
-                .player_build()
-                .is_some_and(nioh3_runtime::player_build::PlayerBuild::is_pc3),
-        ),
-        ("live_player_resources", identity.player_build().is_some()),
-        (
-            "live_shura_jade",
-            identity
-                .player_build()
-                .is_some_and(nioh3_runtime::player_build::PlayerBuild::is_pc3),
-        ),
+        BoundFeature::Prestige.flag(identity),
+        BoundFeature::TitleProgress.flag(identity),
+        BoundFeature::PlayerResources.flag(identity),
+        BoundFeature::ShuraJade.flag(identity),
         ("live_equipment_add", identity.version == "2.0.2.0" || pc3),
-        (
-            "live_skill_capacity_markers",
-            matches!(identity.version.as_str(), "3.0.2.0" | "3.1.1.0") && identity.reference(),
-        ),
+        BoundFeature::SkillMarkers.flag(identity),
         (
             "live_count_edit",
             identity.version == "2.0.1.0" || identity.version == "2.0.2.0" || pc3,
@@ -156,12 +218,14 @@ fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 14] {
 pub(crate) fn title_writer(
     identity: &ExecutableIdentity,
 ) -> Result<nioh3_runtime::title_progress::WriterCapability, HostError> {
-    validate_feature(identity, "live_title_progress").map_err(|_| {
-        HostError::coded(
-            "TITLE_PROGRESS_UNSUPPORTED",
-            "Verified PC 3.0.2.0 or 3.1.1.0 required",
-        )
-    })?;
+    BoundFeature::TitleProgress
+        .binding(identity)
+        .map_err(|reason| {
+            HostError::coded(
+                "TITLE_PROGRESS_UNSUPPORTED",
+                identity.binding_failure(reason),
+            )
+        })?;
     Ok(nioh3_runtime::title_progress::WriterCapability::OrdinaryDefeatInsertionAndEvent)
 }
 
@@ -173,6 +237,17 @@ fn operation_scoped(feature: &str) -> bool {
 /// Live additions must still pass their own backup, code/layout, identity,
 /// ownership, plan, receipt and readback checks at the operation boundary.
 pub fn validate_feature(identity: &ExecutableIdentity, feature: &str) -> Result<(), HostError> {
+    if let Some(bound) = BoundFeature::ALL
+        .into_iter()
+        .find(|bound| bound.name() == feature)
+    {
+        return bound.binding(identity).map(|_| ()).map_err(|reason| {
+            HostError::rejected(format!(
+                "COMPATIBILITY_FEATURE_UNSUPPORTED: {}",
+                identity.binding_failure(reason)
+            ))
+        });
+    }
     if !feature_flags(identity).into_iter().any(|(name, enabled)| {
         enabled && name == feature && !matches!(name, "offline_search" | "save_edit")
     }) {
@@ -679,16 +754,10 @@ pub(crate) fn running_identity_raw() -> Result<ExecutableIdentity, nioh3_runtime
     })
 }
 #[cfg(windows)]
-pub(crate) fn running_player_identity() -> Result<ExecutableIdentity, HostError> {
+pub(crate) fn running_player_identity() -> Result<(ExecutableIdentity, PlayerBuild), HostError> {
     let identity = running_identity_raw().map_err(HostError::from_player_runtime)?;
-    if identity.player_build().is_none() {
-        return Err(HostError::from_player_runtime(
-            nioh3_runtime::RuntimeError::PlayerResource(
-                nioh3_runtime::player_resources::PlayerResourceError::Unsupported,
-            ),
-        ));
-    }
-    Ok(identity)
+    let build = BoundFeature::PlayerResources.for_read(&identity)?;
+    Ok((identity, build))
 }
 
 #[cfg(windows)]
@@ -781,6 +850,98 @@ fn pc30002_matches_reference_when_hash_matches_and_blocks_mismatch() {
     assert_eq!(diffs[0].code, "executable_sha256");
     assert_eq!(diffs[0].expected, nioh3_runtime::pc30001::V30002_SHA256);
     assert!(session.require(&id).is_err());
+}
+
+#[test]
+fn exact_live_features_and_reasons_agree_for_version_identity_and_layout() {
+    use nioh3_runtime::pc30001::{SHA256, V30101_SHA256};
+    let cases = [
+        ("3.1.1.0", V30101_SHA256, true, true, None),
+        (
+            "3.0.2.0",
+            nioh3_runtime::pc30001::V30002_SHA256,
+            true,
+            true,
+            None,
+        ),
+        (
+            "3.0.2.0",
+            V30101_SHA256,
+            true,
+            false,
+            Some("binary_identity"),
+        ),
+        ("3.1.1.0", "different", true, false, Some("binary_identity")),
+        ("3.0.1.0", SHA256, true, false, Some("version")),
+        ("9.9.9.9", V30101_SHA256, false, false, Some("version")),
+    ];
+    for (version, hash, supported, matched, phase) in cases {
+        let id = ExecutableIdentity {
+            pid: 1001,
+            creation_filetime: 2002,
+            path: "C:/Users/PRIVATE/game.exe".into(),
+            version: version.into(),
+            sha256: hash.into(),
+        };
+        let mut session = CompatibilitySession::default();
+        let report = session.report(&id);
+        assert_eq!(report["reference_match"], matched);
+        for independent in [
+            "offline_search",
+            "save_edit",
+            "live_character",
+            "live_scroll_add",
+            "live_equipment_add",
+        ] {
+            assert_eq!(
+                report["features"][independent], supported,
+                "{version}: {independent}"
+            );
+        }
+        for feature in BoundFeature::ALL {
+            let name = feature.name();
+            assert_eq!(report["features"][name], matched, "{version}: {name}");
+            let read = feature.for_read(&id);
+            let write = session.require_feature(&id, name);
+            assert_eq!(read.is_ok(), matched);
+            assert_eq!(write.is_ok(), matched);
+            if let Some(stage) = phase {
+                let safe = format!(
+                    "origin=runtime phase={stage} game_version={version} reference_match=false"
+                );
+                let denial = format!("COMPATIBILITY_FEATURE_UNSUPPORTED: {safe}");
+                assert_eq!(write.err().map(|e| e.message), Some(denial.clone()));
+                let expected = match feature {
+                    BoundFeature::ShuraJade | BoundFeature::SkillMarkers => denial,
+                    BoundFeature::Prestige
+                    | BoundFeature::TitleProgress
+                    | BoundFeature::PlayerResources => safe,
+                };
+                assert_eq!(read.err().map(|e| e.message), Some(expected));
+            }
+        }
+        if matched {
+            let err = id.prestige_verification_failure();
+            assert_eq!(err.code, Some("PRESTIGE_UNSUPPORTED"));
+            assert_eq!(
+                err.message,
+                format!("origin=runtime phase=verify game_version={version} reference_match=true")
+            );
+        }
+    }
+    let pc2 = ExecutableIdentity {
+        pid: 1,
+        creation_filetime: 2,
+        path: "legacy".into(),
+        version: "2.0.2.0".into(),
+        sha256: nioh3_runtime::INVENTORY_EXECUTABLE_SHA256.into(),
+    };
+    assert!(BoundFeature::Prestige.for_read(&pc2).is_ok());
+    assert!(BoundFeature::PlayerResources.for_read(&pc2).is_ok());
+    assert!(matches!(BoundFeature::TitleProgress.for_read(&pc2), Err(e)
+        if e.code == Some("TITLE_PROGRESS_UNSUPPORTED")
+            && e.message == "origin=runtime phase=version game_version=2.0.2.0 reference_match=true"
+    ));
 }
 
 #[test]

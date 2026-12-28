@@ -82,6 +82,7 @@ pub(crate) fn safe_code(error: &str) -> Option<&str> {
             | "BROKER_FAILED"
             | "CATALOG_UNAVAILABLE"
             | "CONTRACT_MISMATCH"
+            | "COMPATIBILITY_FEATURE_UNSUPPORTED"
             | "CURSOR_STALE"
             | "EQUIPMENT_ADDITION_RESULT_EXPECTED"
             | "EQUIPMENT_BACKUP_SOURCE_REQUIRED"
@@ -412,6 +413,7 @@ fn field(key: &str, value: &str) -> Option<String> {
                 | "archive_member"
                 | "resource_context"
                 | "binary_identity"
+                | "version"
                 | "spawn"
                 | "handshake"
                 | "protocol"
@@ -429,6 +431,12 @@ fn field(key: &str, value: &str) -> Option<String> {
                 | "scan"
                 | "failed"
         ),
+        "game_version" => {
+            value.len() <= 23
+                && crate::game_version::GameFileVersion::parse(value)
+                    .is_ok_and(|version| version.dotted() == value)
+        }
+        "reference_match" => matches!(value, "true" | "false"),
         "method" | "kind" => crate::broker::known_method(value),
         "code" | "error" => return safe_code(value).map(|code| format!("{key}={code}")),
         "state" => safe_state(value).is_some(),
@@ -521,6 +529,43 @@ fn field(key: &str, value: &str) -> Option<String> {
         _ => false,
     };
     valid.then(|| format!("{key}={value}"))
+}
+
+/// Accept only the complete, closed evidence produced by ExecutableIdentity.
+/// Do not infer a fingerprint mismatch from a generic unsupported code.
+pub(crate) fn binding_fields(error: &str) -> Option<(&str, String)> {
+    let message = error.strip_prefix("OPERATION_REJECTED: ").unwrap_or(error);
+    let (code, detail) = message.split_once(": ")?;
+    if !matches!(
+        code,
+        "PRESTIGE_UNSUPPORTED"
+            | "PLAYER_RESOURCE_UNSUPPORTED"
+            | "TITLE_PROGRESS_UNSUPPORTED"
+            | "COMPATIBILITY_FEATURE_UNSUPPORTED"
+    ) {
+        return None;
+    }
+    let mut fields = detail.strip_prefix("origin=runtime phase=")?.split(' ');
+    let phase = fields.next()?;
+    let version = fields.next()?.strip_prefix("game_version=")?;
+    let matched = fields.next()?.strip_prefix("reference_match=")?;
+    if fields.next().is_some()
+        || !matches!(
+            (phase, matched),
+            ("version", "true" | "false") | ("binary_identity", "false") | ("verify", "true")
+        )
+        || (phase == "verify" && code != "PRESTIGE_UNSUPPORTED")
+    {
+        return None;
+    }
+    Some((
+        code,
+        format!(
+            "origin=runtime phase={phase} {} {}",
+            field("game_version", version)?,
+            field("reference_match", matched)?
+        ),
+    ))
 }
 
 pub(crate) fn startup_fields(message: &str) -> Option<String> {

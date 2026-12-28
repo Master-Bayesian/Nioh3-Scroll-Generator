@@ -12,7 +12,7 @@ import type {
   PlayerResources,
 } from "../../packages/contracts/player-editor";
 import { localize, localizeFormat } from "./presentation";
-import { errorText, playerResourceMessages } from "./public-errors";
+import { errorText, playerResourceMessages, runtimeBindingMessage } from "./public-errors";
 import catalog from "./player-clans.json";
 
 export type ResourceSection = "ingot" | "glory" | "fragments";
@@ -404,5 +404,5 @@ export function playerResourceCause(error: unknown): string | null {
 
 export function formatPlayerResourcesError(error: unknown, hasPending: boolean): string {
   if (hasPending) return localize("操作结果尚未确认，请先核对上次操作，不要重复写入。");
-  return localize(playerResourceCause(error) ?? GENERIC_PLAYER_RESOURCES_ERROR);
+  return localize(runtimeBindingMessage(error) ?? playerResourceCause(error) ?? GENERIC_PLAYER_RESOURCES_ERROR);
 }

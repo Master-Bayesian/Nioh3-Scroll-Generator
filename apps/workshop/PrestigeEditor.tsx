@@ -10,7 +10,7 @@ import { runtimeObserver } from "./save-workspace";
 import { Notice } from "./Notice";
 import { canSubmit, clearMatching, editorChoice, editRequest, legacyTitleStatus, reconcileTitleHint, retain, terminal as titleTerminal,
   titleReducer, titleStatus, titleStorageKey, type Receipt, type TitleView } from "./title-progress-model";
-import { errorText, publicError, titleMutationError } from "./public-errors";
+import { errorText, publicError, runtimeBindingMessage, titleMutationError } from "./public-errors";
 import { localize, localizeFormat, useUiLocale } from "./presentation";
 import { TITLE_CATEGORIES, TitleProgressPanel } from "./TitleProgressPanel";
 import "./prestige-editor.css";
@@ -159,7 +159,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       const raw = errorText(error);
       const mapped = publicError(raw);
       setTitleError(
-        mapped === raw ? "暂时无法读取称号进度。可重新读取人物数据。" : mapped,
+        runtimeBindingMessage(error) ?? (mapped === raw ? "暂时无法读取称号进度。可重新读取人物数据。" : mapped),
       );
     } finally {
       if (current()) setTitleLoading(false);

@@ -12,20 +12,30 @@ pub enum PlayerBuild {
     Pc30101,
 }
 
+/// A version match alone never grants a player layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingMismatch {
+    Version,
+    Fingerprint,
+}
+
 impl PlayerBuild {
-    pub fn verified(version: &str, sha256: &str) -> Option<Self> {
-        match version {
-            "2.0.2.0" if sha256.eq_ignore_ascii_case(INVENTORY_EXECUTABLE_SHA256) => {
-                Some(Self::Pc202)
-            }
-            pc30001::V30002_VERSION if sha256.eq_ignore_ascii_case(pc30001::V30002_SHA256) => {
-                Some(Self::Pc30002)
-            }
-            pc30001::V30101_VERSION if sha256.eq_ignore_ascii_case(pc30001::V30101_SHA256) => {
-                Some(Self::Pc30101)
-            }
-            _ => None,
+    pub fn check(version: &str, sha256: &str) -> Result<Self, BindingMismatch> {
+        let (build, reference) = match version {
+            "2.0.2.0" => (Self::Pc202, INVENTORY_EXECUTABLE_SHA256),
+            pc30001::V30002_VERSION => (Self::Pc30002, pc30001::V30002_SHA256),
+            pc30001::V30101_VERSION => (Self::Pc30101, pc30001::V30101_SHA256),
+            _ => return Err(BindingMismatch::Version),
+        };
+        if sha256.eq_ignore_ascii_case(reference) {
+            Ok(build)
+        } else {
+            Err(BindingMismatch::Fingerprint)
         }
+    }
+
+    pub fn verified(version: &str, sha256: &str) -> Option<Self> {
+        Self::check(version, sha256).ok()
     }
 
     pub const fn is_pc3(self) -> bool {

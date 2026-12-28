@@ -1,7 +1,7 @@
 import canaryPackage from "./loadout-canary.json";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createDiagnosticInvoker, readTraceLine } from "../src/invoke-with-diagnostics";
+import { createDiagnosticInvoker, readTraceLine, runtimeBindingMetadata } from "../src/invoke-with-diagnostics";
 
 const storedPrefix = "2026-12-25T00:00:00.000Z [client] ";
 function assertStoredLine(line: string) {
@@ -9,6 +9,39 @@ function assertStoredLine(line: string) {
   assert.ok(Buffer.byteLength(storedPrefix + line) <= 299, "oversized persisted client line");
   assert.doesNotMatch(line, /[\r\n]|part=|trace truncated|7656\d{13}/);
 }
+
+test("running player checks retain only exact, bounded version and verification evidence", async () => {
+  for (const [method, code, phase, version, matched] of [
+    ["runtime.prestige_snapshot", "PRESTIGE_UNSUPPORTED", "verify", "3.1.1.0", true],
+    ["runtime.prestige_snapshot", "PRESTIGE_UNSUPPORTED", "binary_identity", "3.1.1.0", false],
+    ["runtime.title_progress_snapshot", "TITLE_PROGRESS_UNSUPPORTED", "version", "2.0.2.0", true],
+    ["runtime.player_resources", "PLAYER_RESOURCE_UNSUPPORTED", "binary_identity", "3.1.1.0", false],
+    ["runtime.player_resources", "PLAYER_RESOURCE_UNSUPPORTED", "version", "65535.0.0.65535", false],
+    ["runtime.shura_jade_snapshot", "OPERATION_REJECTED: COMPATIBILITY_FEATURE_UNSUPPORTED", "binary_identity", "3.1.1.0", false],
+  ] as const) {
+    const logs: string[] = [];
+    const fields = `origin=runtime phase=${phase} game_version=${version} reference_match=${matched}`;
+    const error = Error(`${code}: ${fields}`);
+    const invoke = createDiagnosticInvoker(async (channel, value) => {
+      if (channel === "review:log") { logs.push(String(value)); return null; }
+      throw error;
+    });
+    await assert.rejects(() => invoke("operations:execute", { method, params: { sha256: "PRIVATE" } }), e => e === error);
+    assert.equal(logs.length, 2);
+    for (const line of logs) {
+      assertStoredLine(line);
+      assert.ok(line.includes(fields) && line.includes(code.split(": ").at(-1) ?? code), line);
+      assert.doesNotMatch(line, /PRIVATE/);
+    }
+  }
+  const detail = "origin=runtime phase=verify game_version=3.1.1.0 reference_match=true";
+  for (const invalid of [
+    detail + " file=PRIVATE", detail.replace("3.1", "65536.1"), detail.replace("3.1", "03.1"),
+    detail.replace("true", "false"), detail.replace("verify", "binary_identity"),
+  ]) assert.equal(runtimeBindingMetadata("PRESTIGE_UNSUPPORTED", invalid), undefined);
+  assert.equal(runtimeBindingMetadata("PLAYER_RESOURCE_UNSUPPORTED", detail), undefined);
+  assert.equal(runtimeBindingMetadata("READ_FAILED", detail), undefined);
+});
 
 test("request failures are logged without replacing the original error or the clipboard", async () => {
   const calls: Array<{ channel: string; value: unknown }> = [];

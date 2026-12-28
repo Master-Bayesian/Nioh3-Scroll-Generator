@@ -1,4 +1,4 @@
-import { isDiagnosticCode, parseBackendError, startupMetadata } from "../desktop/src/invoke-with-diagnostics";
+import { isDiagnosticCode, parseBackendError, runtimeBindingMetadata, startupMetadata } from "../desktop/src/invoke-with-diagnostics";
 import resources from "./ui-locales.json";
 import { data } from "./model";
 import type { Receipt } from "./title-progress-model";
@@ -81,6 +81,8 @@ export const playerResourceMessages = {
 
 export function titleMutationError(error: unknown) {
   const failure = backendFailure(error);
+  const binding = bindingMessage(failure);
+  if (binding) return binding;
   return Object.hasOwn(titleMutationMessages, failure.code)
     ? titleMutationMessages[failure.code as TitleCode]
     : startupMessage(failure, formatMember) ?? titleMutationMessages.TITLE_PROGRESS_UNAVAILABLE;
@@ -418,6 +420,27 @@ function backendFailure(input: unknown): BackendFailure {
   return failure;
 }
 
+const bindingMessages = {
+  version: "正在运行的游戏版本不支持这项实时功能。其他功能会在使用时单独检查。",
+  binary_identity: "游戏版本号受支持，但运行中的程序与已验证的同版本文件不一致。兼容模式也无法启用这项实时功能。",
+  verify: "游戏程序已匹配，但称号恩惠的数据结构校验失败。请导出反馈文件。",
+} as const;
+
+function bindingMessage({code, detail}: BackendFailure) {
+  const check = runtimeBindingMetadata(code, detail);
+  if (!check) return undefined;
+  switch (check.phase) {
+    case "binary_identity": return bindingMessages.binary_identity;
+    case "version": return bindingMessages.version;
+    case "verify": return bindingMessages.verify;
+    default: return undefined;
+  }
+}
+
+export function runtimeBindingMessage(error: unknown) {
+  return bindingMessage(backendFailure(error));
+}
+
 function startupMessage({ code, detail }: BackendFailure,
   format: (message: string, values: Record<string, string>) => string): string | undefined {
   const metadata = startupMetadata(detail);
@@ -515,6 +538,8 @@ export function isInterfaceText(text: string): boolean {
 
 function typedMessage(failure: BackendFailure, subject: ErrorSubject, names?: ErrorNameContext): string | undefined {
   const { code, detail } = failure;
+  const binding = bindingMessage(failure);
+  if (binding) return binding;
   if (code === "REVIEWED_PLAN_REQUIRED") return "请先完成或取消正在核对的修改。";
   if (code === "SAVE_DISCARD_UNCONFIRMED") return "未能取消核对计划。没有提交写入，请重试取消。";
   const startup = startupMessage(failure, formatMember);
@@ -1002,7 +1027,7 @@ function registerTone(tone: FailureTone, ...messages: string[]) {
     for (const translated of ui[source] ?? []) outcomeTones.set(translated, tone);
   }
 }
-registerTone("error", ...Object.values(encounterMessages), ...Object.values(playerResourceMessages), ...Object.values(titleReadMessages),
+registerTone("error", ...Object.values(bindingMessages), ...Object.values(encounterMessages), ...Object.values(playerResourceMessages), ...Object.values(titleReadMessages),
   ...Object.values(titleMutationMessages), ...Object.values(visualMessages), ...Object.values(startupMessages),
   backupRequired, activeReference, preIntent, packageFailed, unsupportedExecutable, unknownResource, liveAddLockMessage, ...Object.values(loadoutMessages));
 registerTone("warning", pendingWrite, playerResourceMessages.PLAYER_RESOURCE_REFUSED,
@@ -1037,6 +1062,9 @@ export function errorText(
   if (!code && !detail) return fallback;
   if (fallbackOrSubject === "") return isDiagnosticCode(code) ? code : "";
   const mapped = typedMessage(failure, resolvedSubject);
+  // Keep the bounded reason when another component forwards this text to a Notice.
+  // Callers asking for the discriminator alone use the explicit empty fallback above.
+  if (mapped && bindingMessage(failure)) return mapped;
   if (resolvedSubject === "equipment") return mapped ?? publicError(error, resolvedSubject);
   // Retain only the discriminator for code-aware callers. Do not pass quoted
   // codes, arbitrary JSON, addresses, paths or exception text down the chain.

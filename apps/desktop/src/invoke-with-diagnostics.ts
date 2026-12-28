@@ -175,14 +175,30 @@ export function startupMetadata(detail: string) {
   return { origin: match[2], phase: match[3], member: match[1], os_error: match[4] };
 }
 
+/** Only the running executable can establish this evidence. Never derive it from the installed version. */
+export function runtimeBindingMetadata(code: string, detail: string) {
+  if (!["PRESTIGE_UNSUPPORTED", "TITLE_PROGRESS_UNSUPPORTED", "PLAYER_RESOURCE_UNSUPPORTED",
+    "COMPATIBILITY_FEATURE_UNSUPPORTED"].includes(code)) return undefined;
+  const match = /^origin=runtime phase=(version|binary_identity|verify) game_version=(\d{1,5}(?:\.\d{1,5}){3}) reference_match=(true|false)$/.exec(detail);
+  if (!match || !match[2].split(".").every(part => Number(part) <= 65535 && String(Number(part)) === part)) return undefined;
+  const [, phase, game_version, reference] = match;
+  const reference_match = reference === "true";
+  if ((phase === "binary_identity" && reference_match) ||
+      (phase === "verify" && (!reference_match || code !== "PRESTIGE_UNSUPPORTED"))) return undefined;
+  return { origin: "runtime", phase, game_version, reference_match };
+}
+
 export function isDiagnosticCode(code: string): boolean {
   return diagnosticCodes.has(code);
 }
 
 function failureFields(error: unknown, fallback: string): Fields {
   const { code, detail } = parseBackendError(error);
-  const safe = isDiagnosticCode(code) ? code : undefined;
-  return safe ? { code: safe, ...startupMetadata(detail) } : { code: fallback };
+  const inner = code === "OPERATION_REJECTED" && detail.startsWith("COMPATIBILITY_FEATURE_UNSUPPORTED: ")
+    ? parseBackendError(detail) : { code, detail };
+  const binding = runtimeBindingMetadata(inner.code, inner.detail);
+  if (binding) return { code: inner.code, ...binding };
+  return isDiagnosticCode(code) ? { code, ...startupMetadata(detail) } : { code: fallback };
 }
 
 const encoder = new TextEncoder();
@@ -401,9 +417,9 @@ function operationOutcome(method: string | undefined, job: Data | null, reply: D
 }
 
 function failureLine(header: string, fields: Fields, modules?: string[]) {
-  const { origin, phase, member, os_error, ...rest } = fields;
+  const { origin, phase, member, os_error, game_version, reference_match, ...rest } = fields;
   if (!origin) return clientLine(header, fields, modules);
-  return clientLine(header + " " + tokens({ origin, phase, member, os_error }), rest, modules);
+  return clientLine(header + " " + tokens({ origin, phase, member, os_error, game_version, reference_match }), rest, modules);
 }
 
 function loadoutLine(method: string, elapsed: number, input: unknown, failure?: unknown) {

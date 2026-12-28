@@ -673,6 +673,10 @@ test("outer typed codes outrank their details and never lose their operation con
   assert.match(publicError("VISUAL_LOADER_CONFLICT"), /ReShade.ini.*\[ADDON\].*RenoDX/);
   assert.match(publicError("SAVE_ACTIVE_REFERENCE"), /卸下.*魂核.*重新读取/);
   assert.match(publicError("SAVE_PRE_INTENT_REFUSED"), /开始前.*存档未修改/);
+  const titleBinding = "TITLE_PROGRESS_UNSUPPORTED: origin=runtime phase=binary_identity game_version=3.1.1.0 reference_match=false";
+  assert.match(titleMutationError(titleBinding), /同版本文件不一致/);
+  assert.equal(publicError(errorText(titleBinding)), titleMutationError(titleBinding));
+  assert.equal(errorText(titleBinding, ""), "TITLE_PROGRESS_UNSUPPORTED");
   assert.match(titleMutationError("TITLE_PROGRESS_UNSUPPORTED"), /不支持修改/);
   assert.match(publicError("TITLE_PROGRESS_UNSUPPORTED"), /3\.0\.2\.0.*3\.1\.1\.0/);
 });

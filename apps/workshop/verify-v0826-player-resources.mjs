@@ -608,6 +608,33 @@ try {
     return page;
   };
 
+  for (const [locale, identity, verification] of [
+    ["zh-CN","运行中的程序与已验证","称号恩惠的数据结构校验失败"],
+    ["en-US","running executable differs","could not verify the title prestige data layout"],
+    ["ja-JP","検証済みファイルと異なります","称号の恩恵のデータ構造"],
+  ]) {
+    const page = await openPlayerEditor(locale,"normal");
+    await page.locator(".prestige-toolbar button:enabled").waitFor();
+    const refuse = async (method, code, phase, matched) => {
+      await page.evaluate(({method, message}) => { window.__v0826.failures[method] = message; },
+        { method, message: `${code}: origin=runtime phase=${phase} game_version=3.1.1.0 reference_match=${matched}` });
+    };
+    for (const [phase, matched, expected] of [["binary_identity",false,identity],["verify",true,verification]]) {
+      await refuse("runtime.prestige_snapshot", "PRESTIGE_UNSUPPORTED", phase, matched);
+      await page.locator(".prestige-toolbar button").click();
+      await page.locator(".prestige-editor .notice").filter({hasText:expected}).waitFor();
+    }
+    await refuse("runtime.player_resources","PLAYER_RESOURCE_UNSUPPORTED","binary_identity",false);
+    await page.locator("#player-ingot-tab").click();
+    await page.locator(".player-read-result").filter({hasText:identity}).waitFor();
+    await page.locator(toolbar).click();
+    await page.locator('[data-resource-field="ingot"]').waitFor();
+    assert.equal(await page.locator(".player-read-result").count(), 0);
+    assert.deepEqual(await counts(page), [0,0]);
+    record(locale + " separates running identity from structure and retries an independent read");
+    await page.close();
+  }
+
   for (const method of ["runtime.player_status", "runtime.prestige_status"]) {
     const page = await start();
     await page.evaluate(m => { window.__v0826.failures[m] = "PLAYER_RESOURCE_PROCESS_ABSENT"; }, method);

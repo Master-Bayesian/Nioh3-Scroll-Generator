@@ -556,6 +556,42 @@ fn single_oversized_payload_cannot_exceed_the_segment_limit() {
 }
 
 #[test]
+fn live_binding_evidence_survives_the_final_feedback_projection() {
+    let session = crate::storage::SessionLog::default();
+    let data = std::env::temp_dir().join(format!("nioh3-binding-{}", uuid::Uuid::new_v4()));
+    let evidence = "origin=runtime phase=verify game_version=3.1.1.0 reference_match=true";
+    let cause = format!("PRESTIGE_UNSUPPORTED: {evidence}");
+    let (code, fields) = crate::storage::binding_fields(&cause).expect("verified binding evidence");
+    assert_eq!((code, fields.as_str()), ("PRESTIGE_UNSUPPORTED", evidence));
+    let line=format!("role=runtime method=runtime.prestige_snapshot error={code} {fields} sha256=PRIVATE_HASH process_id=40001 path=D:/PRIVATE_PATH");
+    session.log(&data, "worker-error", &line);
+    let first = session.first_failure(&data).expect("saved cause");
+    assert!(first.contains(evidence), "{first}");
+    assert!(first.len() <= 299 && !first.contains("PRIVATE") && !first.contains("40001"));
+    let diagnostic=format!("[automatic-failure] channel=operations:execute {evidence} {{\"method\":\"runtime.prestige_snapshot\",\"code\":\"PRESTIGE_UNSUPPORTED\",\"path\":\"D:/PRIVATE_PATH\"}}");
+    session.log(&data, "client", &diagnostic);
+    let tail = crate::storage::support_log_tail(&data, 8192);
+    assert!(
+        tail.lines().filter(|line| line.contains(evidence)).count() >= 2,
+        "{tail}"
+    );
+    assert!(!tail.contains("PRIVATE") && !tail.contains("40001"));
+    for bad in [
+        cause.replace("3.1.1.0", "3.1.1.65536"),
+        cause.replace("3.1.1.0", "3.1.1.01"),
+        cause.replace("3.1.1.0", "C:/PRIVATE"),
+        cause.replace("true", "false"),
+        cause.replace("PRESTIGE_UNSUPPORTED", "PLAYER_RESOURCE_UNSUPPORTED"),
+        cause.replace("PRESTIGE_UNSUPPORTED", "READ_FAILED"),
+        format!("{cause} address=PRIVATE"),
+        format!("{cause} reference_match=true"),
+    ] {
+        assert!(crate::storage::binding_fields(&bad).is_none());
+    }
+    std::fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
 fn first_actionable_error_is_pinned_across_rotation_and_cleanup_errors() {
     let session = crate::storage::SessionLog::default();
     let data = std::env::temp_dir().join(format!("nioh3-first-{}", uuid::Uuid::new_v4()));

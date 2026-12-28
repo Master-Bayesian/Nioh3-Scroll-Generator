@@ -9,6 +9,7 @@ type Report={
  present?:boolean;warning?:boolean;accepted?:boolean;reference_match?:boolean;game_version?:string;executable?:string;
  process_id?:number;process_creation_time?:number;sha256?:string;
  backup?:{attempted:boolean;verified:boolean;paths:string[];files?:{source:string;copy:string;bytes:number;sha256:string}[];error?:string|null}|null;
+ features?:Record<string,boolean>;
  operation_scoped_features?:string[];
  differences?:{code:string;expected:string;actual:string}[];
  hard_blocks?:{code:string;detail:string}[];
@@ -21,6 +22,7 @@ const labels:Record<string,string>={
  live_write_acceptance_pending:"实时写入验收状态",pc_v3_00_01_live_write_unaccepted:"PC 3.00.01 尚未完成实机写入验收",pc_v3_00_02_live_write_unaccepted:"PC 3.00.02 尚未完成实机写入验收",pc_v3_01_01_live_write_unaccepted:"PC 3.01.01 尚未完成实机写入验收",
  executable_sha256:"游戏程序指纹",game_version:"游戏版本",character_layout_evidence:"角色结构验证范围",
  unsupported_version:"此版本没有受支持的运行配置",backup_required:"需要重新创建并验证备份",backup_unverified:"备份未通过验证",consent_audit_failed:"确认记录未能安全保存",
+ live_prestige:"实时称号恩惠",live_title_progress:"实时称号进度",live_player_resources:"实时人物资源",live_shura_jade:"实时修罗血玉",live_skill_capacity_markers:"实时技能容量标记",
  live_character:"实时角色读取与编辑",live_scroll_add:"实时添加绘卷",live_equipment_add:"实时添加装备",live_count_edit:"实时修改绘卷次数",native_generation:"原生绘卷生成、搜索与恩宠查询",temporary_override:"临时辅助参数覆盖",challenge_capacity_override:"临时挑战容量覆盖",
  process_identity:"当前游戏进程身份",code_and_layout:"原生代码位置与数据结构",ownership_and_bounds:"目标归属、范围与唯一性",verified_backup:"本次准备时的已验证备份快照",single_writer:"单一写入者与并发保护",recovery_receipts:"操作凭据与未知结果恢复",readback:"写入后的精确回读",
  verified_reference:"已验证基准",experimental_version_selected:"按版本选择的实验性结构",
@@ -39,6 +41,27 @@ export function remembered(report:Report|null){
 const impacts:Record<string,string>={live_write_acceptance_pending:"实时写入前须验证备份并确认风险。",executable_sha256:"需要本次风险确认",game_version:"按此版本限制可用功能",character_layout_evidence:"角色功能仍属实验性"};
 const remedies:Record<string,string>={unsupported_version:"当前游戏版本号与本工具适配版本不一致，继续使用可能出现 bug，操作前请务必先备份存档。实时内存功能暂未适配此版本，请改用存档模式或等待工具更新。",backup_required:"请确认存档位置可读取、备份目录可写入，然后重试备份。",backup_unverified:"请确认存档位置可读取、备份目录可写入，然后重试备份。",consent_audit_failed:"请确认工作室数据目录可写入，然后重新准备。"};
 
+const liveFeatures = [
+ "live_character", "live_prestige", "live_title_progress", "live_player_resources",
+ "live_shura_jade", "live_skill_capacity_markers", "live_equipment_add", "live_scroll_add",
+ "live_count_edit", "temporary_override", "challenge_capacity_override",
+] as const;
+
+function UnavailableLiveFeatures({report}:{report:Report}){
+ const missing=liveFeatures.filter(key=>report.features?.[key]===false);
+ if(!report.present||missing.length===0)return null;
+ const differences=report.differences??[];
+ const mismatch=report.reference_match===false&&report.features?.live_character===true&&
+  differences.some(item=>item.code==="executable_sha256")&&
+  !differences.some(item=>item.code==="game_version"||item.code==="live_write_acceptance_pending");
+ return <section data-section="unavailable-live-features">
+  <h3>当前不可用的实时功能</h3>
+  <p>{mismatch?"程序版本号已识别，但运行中的文件与已验证版本不一致。确认兼容计划后，下列功能仍不可用。":"这些功能尚未适配当前运行的游戏版本。"}</p>
+  <ul>{missing.map(key=><li key={key} data-feature={key}>{describe(key)}</li>)}</ul>
+  <p>其他功能会在使用时单独检查。</p>
+ </section>;
+}
+
 /** Native consent is bound to the process, fresh verified backup and exact plan. */
 export function RuntimeCompatibility({hideMismatchBanner=false}:{hideMismatchBanner?:boolean}={}){
  useUiLocale();
@@ -56,7 +79,7 @@ export function RuntimeCompatibility({hideMismatchBanner=false}:{hideMismatchBan
   const planId=kind==="accept"?report?.plan?.plan_id:undefined;
   const request=++epoch.current;
   pending.current=true;setBusy(true);setMessage("");setRisk(false);setBacked(false);
-  if(kind!=="accept")setReport(previous=>previous?{...previous,accepted:false,reference_match:false,plan:null,backup:null}:previous);
+  if(kind!=="accept")setReport(previous=>previous?{...previous,accepted:false,reference_match:false,features:undefined,plan:null,backup:null}:previous);
   // Requests are serialized and epoch-bound. Reference return cancels the
   // host plan; native close ignores late renderer replies.
   queue.current=queue.current.then(async()=>{
@@ -177,6 +200,7 @@ export function RuntimeCompatibility({hideMismatchBanner=false}:{hideMismatchBan
    <div className="compatibility-body" aria-busy={busy||closing}>
     {referenceMatched?<Notice tone="success" text="当前程序与已验证版本一致，无需兼容确认；返回原操作即可继续。"/>:<><p>请选择进入兼容模式，或点击“关闭工具”或右上角的 × 退出。按 Esc 或点击弹窗外不会关闭工具。</p><p>兼容模式只允许跳过下方列出的差异检查。未适配功能和必要安全检查仍会阻止操作。</p></>}
     {report?.game_version&&<p><span>实际文件版本</span>：{technical(report.game_version)}</p>}
+    {!busy&&report&&<UnavailableLiveFeatures report={report}/>}
     {report?.executable&&technical(report.executable)}
     {report?.present===false&&<Notice tone="warning" text="尚未连接到游戏。请启动游戏或等待游戏重启完成，然后点击重新连接并准备。"/>}
     {!!report?.hard_blocks?.length&&<section className="compatibility-blocks"><h3>本兼容计划暂不可确认</h3>
