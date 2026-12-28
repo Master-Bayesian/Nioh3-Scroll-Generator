@@ -671,12 +671,18 @@ async function captureWaveF4(browser: Browser, url: string, output: string) {
       } else {
         const bounds = await page.locator(".nav button, .toplinks button").evaluateAll(nodes =>
           nodes.map(node => {
-            const {left, right, top, height} = node.getBoundingClientRect();
-            return {left, right, center: top + height / 2, text: node.textContent};
+            const {left, right, top, bottom, height} = node.getBoundingClientRect();
+            return {left, right, top, bottom, center: top + height / 2, text: node.textContent, nav: !!node.closest(".nav")};
           }));
         assert.ok(bounds.some(item => item.text?.includes("加入QQ群")) && bounds.some(item => item.text?.includes("GitHub")));
-        assert.ok(bounds.every((item, i) => item.left >= (bounds[i - 1]?.right ?? 0) && item.right <= viewport.width &&
-          Math.abs(item.center - bounds[0].center) < 2), JSON.stringify(bounds));
+        // The navigation keeps the tools' row when it fits and takes its own row otherwise.
+        const nav = bounds.filter(item => item.nav), tools = bounds.filter(item => !item.nav);
+        for (const row of [nav, tools])
+          assert.ok(row.every((item, i) => item.left >= (row[i - 1]?.right ?? 0) && item.right <= viewport.width &&
+            Math.abs(item.center - row[0].center) < 2), JSON.stringify(bounds));
+        const beside = nav.at(-1)!.right <= tools[0].left && Math.abs(nav[0].center - tools[0].center) < 2;
+        const stacked = Math.max(...tools.map(item => item.bottom)) <= Math.min(...nav.map(item => item.top));
+        assert.ok(beside || stacked, JSON.stringify(bounds));
       }
       const root = page.locator(".skill-capacity-page");
       if (name !== "narrow") {
