@@ -121,6 +121,7 @@ jobs:
       shell: pwsh
       run: node tools/ci/run.mjs --plan "$env:NIOH3_CI_OUT/plan/plan.json" --group $env:CI_GROUP --out "$env:NIOH3_CI_OUT/results/$env:CI_GROUP"
       env:
+        GITHUB_TOKEN: ${{ github.token }}
         CI_GROUP: ${{ matrix.id }}
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       if: always()

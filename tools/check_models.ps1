@@ -20,10 +20,14 @@ $jar = Join-Path $cache "tla2tools-$sha256.jar"
 if (-not (Test-Path -LiteralPath $jar)) {
     $download = "$jar.$([Guid]::NewGuid().ToString('N')).download"
     try {
-        Invoke-WebRequest -Uri $asset -Headers @{
+        $headers = @{
             Accept = 'application/octet-stream'
             'X-GitHub-Api-Version' = '2022-11-28'
-        } -OutFile $download
+        }
+        # Hosted runners share the anonymous API limit of their address. The
+        # token is dropped on the redirect to the asset storage.
+        if ($env:GITHUB_TOKEN) { $headers.Authorization = "Bearer $env:GITHUB_TOKEN" }
+        Invoke-WebRequest -Uri $asset -Headers $headers -MaximumRetryCount 3 -RetryIntervalSec 10 -OutFile $download
         if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $sha256) {
             throw 'Downloaded tla2tools.jar does not match the pinned digest'
         }
