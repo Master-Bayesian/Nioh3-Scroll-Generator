@@ -1,3 +1,4 @@
+import { journeyLabel } from "./journey";
 import { currentLocale, localizeFormat } from "./presentation";
 import { commitWarning } from "./operation-feedback";
 import { requestDeparture } from "./review-departure";
@@ -64,7 +65,7 @@ function saveLines(s: SaveReference, profiles: readonly string[], redact = false
     minute: "2-digit",
   });
   return [
-    label + " · " + (s.summary.playthrough ? `${s.summary.playthrough} 周目 · ` : "") + `等级 ${s.summary.character_level}`,
+    label + " · " + (s.summary.playthrough ? journeyLabel(s.summary.playthrough) + " · " : "") + `等级 ${s.summary.character_level}`,
     `游玩 ${Math.floor(t / 3600)}:${String(Math.floor(t / 60) % 60).padStart(2, "0")} · 保存于 ${saved}`,
   ];
 }

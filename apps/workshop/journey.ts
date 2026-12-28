@@ -7,3 +7,8 @@ export const UNCONFIRMED_JOURNEY = "五周目（未确认）";
 export function journeyLabel(difficulty: number): string {
   return JOURNEYS[difficulty - 1] ?? UNCONFIRMED_JOURNEY;
 }
+
+/** Scroll searches number Calamity Scrolls 5, though they drop in the fourth playthrough. */
+export function scrollJourneyLabel(ng: number): string {
+  return ng === 5 ? "四周目 · 战界绘卷" : journeyLabel(ng);
+}

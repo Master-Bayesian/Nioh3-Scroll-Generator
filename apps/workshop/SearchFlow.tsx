@@ -1,9 +1,9 @@
+import { scrollJourneyLabel } from "./journey";
 import React, { useEffect, useRef, useState } from "react";
 import { deepShura } from "./installed-catalog";
 import { localize, localizeFormat } from "./presentation";
 import type { Elsewhere, Relaxation, Scope } from "./search-scope";
 
-const JOURNEYS = ["", "一周目", "二周目", "三周目", "四周目", "四周目 · 战界绘卷"];
 
 /** Text whose numbers stand out. */
 export function Figures({ text }: { text: string }) {
@@ -13,7 +13,7 @@ export function Figures({ text }: { text: string }) {
 /** Button text naming only the settings that a switch would change. */
 export function scopeChange(current: Scope, target: Scope): string {
   const parts = [
-    ...(target.ng !== current.ng ? [localize(JOURNEYS[target.ng])] : []),
+    ...(target.ng !== current.ng ? [localize(scrollJourneyLabel(target.ng))] : []),
     ...(target.calamityExtra && !current.calamityExtra ? [localize(deepShura)] : []),
     ...(target.rarity !== current.rarity ? ["R" + target.rarity] : []),
   ];

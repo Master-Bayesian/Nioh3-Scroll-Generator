@@ -489,15 +489,15 @@
       "5周目（未確認）"
     ],
     "一周目": [
-      "First playthrough",
+      "Playthrough 1",
       "1周目"
     ],
     "二周目": [
-      "Second playthrough",
+      "Playthrough 2",
       "2周目"
     ],
     "三周目": [
-      "Third playthrough",
+      "Playthrough 3",
       "3周目"
     ],
     "四周目（研究）": [
@@ -6813,7 +6813,7 @@
       "ゲームファイルが PC 3.00.01 と一致しません。インストール先を確認してください。"
     ],
     "四周目": [
-      "Fourth playthrough",
+      "Playthrough 4",
       "4周目"
     ],
     "绘卷版本": [
@@ -9465,19 +9465,19 @@
       "敵の報酬"
     ],
     "1周目": [
-      "1st Playthrough",
+      "Playthrough 1",
       "1周目"
     ],
     "2周目": [
-      "2nd Playthrough",
+      "Playthrough 2",
       "2周目"
     ],
     "3周目": [
-      "3rd Playthrough",
+      "Playthrough 3",
       "3周目"
     ],
     "4周目": [
-      "4th Playthrough",
+      "Playthrough 4",
       "4周目"
     ],
     "已兑完": [

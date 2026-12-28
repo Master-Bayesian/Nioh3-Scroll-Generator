@@ -1,3 +1,4 @@
+import { scrollJourneyLabel } from "./journey";
 import { AffixForecastHub } from "./AffixForecastHub";
 import {resolveDefaults,settled,shouldFollow,losesFilters,type DefaultOwner} from "./scroll-defaults";
 import {saveObserver} from "./save-workspace";
@@ -3006,7 +3007,7 @@ function App() {
                     <span>{resultSource}</span> · <span>{submittedType.type}</span>
                     {submittedType.tier && <> · <span>{submittedType.tier}</span></>}
                     {" · R" + submitted.rarity} <span>{colors[submitted.rarity]}</span>
-                  </> : `${resultSource} · ${submitted.ng} 周目 · R${submitted.rarity} ${colors[submitted.rarity]}`}
+                  </> : `${resultSource} · ${scrollJourneyLabel(submitted.ng)} · R${submitted.rarity} ${colors[submitted.rarity]}`}
           </div>
           {results.length > 0 && (
             <div className="result-paging">
@@ -3512,7 +3513,7 @@ function App() {
             {history.map((page) => (
               <section key={page.id}>
                 <h3>
-                  {page.time} · {page.query.ng} 周目 · {page.samples.length} 张
+                  {page.time} · {localize(scrollJourneyLabel(page.query.ng))} · {page.samples.length} 张
                 </h3>
                 <div className="compare-grid">
                   {page.samples.map((sample) => (

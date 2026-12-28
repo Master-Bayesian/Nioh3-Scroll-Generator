@@ -120,9 +120,9 @@
 游戏已停在标题界面（当前周目使用游戏原生生成）	Game is at the title screen (this playthrough uses native generation)	ゲームはタイトル画面です（この周回ではゲーム内の生成処理を使用）
 周目	Playthrough	周回
 五周目（未确认）	Playthrough 5 (unconfirmed)	5周目（未確認）
-一周目	First playthrough	1周目
-二周目	Second playthrough	2周目
-三周目	Third playthrough	3周目
+一周目	Playthrough 1	1周目
+二周目	Playthrough 2	2周目
+三周目	Playthrough 3	3周目
 四周目（研究）	Fourth playthrough (research)	4周目（研究用）
 战界绘卷（研究）	Calamity Scroll (research)	戦界の絵巻（研究用）
 稀有度	Rarity	希少度
@@ -1701,7 +1701,7 @@ PC 3.00.01 部分功能正在适配。写入前请关闭游戏，原存档会自
 请先用 PC 3.00.01 载入这个角色并存档一次，然后重新读取。	Load this character in PC 3.00.01, save once, then reload the save here.	PC 3.00.01 でこのキャラクターを読み込んで一度セーブし、再読み込みしてください。
 这项功能正在适配当前游戏版本。	This feature is being updated for your game version.	この機能は現在のゲームバージョンに対応中です。
 游戏文件与 PC 3.00.01 不匹配，请检查游戏安装目录。	These files do not match PC 3.00.01. Check the selected game folder.	ゲームファイルが PC 3.00.01 と一致しません。インストール先を確認してください。
-四周目	Fourth playthrough	4周目
+四周目	Playthrough 4	4周目
 绘卷版本	Scroll version	絵巻の版
 新版（当前）	New (current)	新版（現行）
 旧版	Old	旧版
@@ -2364,10 +2364,10 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 诡计多端的伊格纳西奥	Ignacio the Schemer	謀計のイグナシオ
 日野江 · 西国无双的慈父之心	Hinoe · Affection of the Warrior of the West	日野江・西国無双の親心
 敌人奖励	Enemy rewards	敵の報酬
-1周目	1st Playthrough	1周目
-2周目	2nd Playthrough	2周目
-3周目	3rd Playthrough	3周目
-4周目	4th Playthrough	4周目
+1周目	Playthrough 1	1周目
+2周目	Playthrough 2	2周目
+3周目	Playthrough 3	3周目
+4周目	Playthrough 4	4周目
 已兑完	Fully exchanged	交換完了
 已兑换 {bought}/{limit}	Exchanged {bought}/{limit}	交換済み {bought}/{limit}
 增加修罗血玉	Gain Shura Blood Jade	修羅の血玉を増やす
