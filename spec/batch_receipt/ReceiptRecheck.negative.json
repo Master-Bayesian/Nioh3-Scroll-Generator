@@ -1,0 +1,37 @@
+[
+  {
+    "name": "no-ExactOwner",
+    "overrides": {
+      "ExactOwner": false
+    },
+    "expected": "Invariant OnlyCorrelated is violated"
+  },
+  {
+    "name": "no-FreshRead",
+    "overrides": {
+      "FreshRead": false
+    },
+    "expected": "Invariant NoStaleRecovery is violated"
+  },
+  {
+    "name": "no-RequireClaim",
+    "overrides": {
+      "RequireClaim": false
+    },
+    "expected": "Invariant UncertainOnly is violated"
+  },
+  {
+    "name": "no-ProveNoDispatch",
+    "overrides": {
+      "ProveNoDispatch": false
+    },
+    "expected": "Invariant ProvenUnused is violated"
+  },
+  {
+    "name": "no-KeepFirst",
+    "overrides": {
+      "KeepFirst": false
+    },
+    "expected": "Invariant SeparateRequests is violated"
+  }
+]

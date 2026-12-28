@@ -511,7 +511,7 @@ export function DesktopCartActions({
           }),
         );
         if (!result || !("live_batch" in result)) throw Error("添加回执不匹配。");
-        review.accept(result.live_batch, marker);
+        await review.accept(result.live_batch, marker);
       }
     } catch (error) {
       setMessage(String(error));

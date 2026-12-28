@@ -9,6 +9,7 @@ import {
   DEFAULT_ERROR_FALLBACK,
   playerResourceMessages,
   titleMutationError,
+  previousEquipmentClaim,
   errorText,
   isFailureText,
   isLiveAddLockError,
@@ -679,6 +680,19 @@ test("outer typed codes outrank their details and never lose their operation con
   assert.equal(errorText(titleBinding, ""), "TITLE_PROGRESS_UNSUPPORTED");
   assert.match(titleMutationError("TITLE_PROGRESS_UNSUPPORTED"), /不支持修改/);
   assert.match(publicError("TITLE_PROGRESS_UNSUPPORTED"), /3\.0\.2\.0.*3\.1\.1\.0/);
+});
+
+test("a refused new equipment request never directs a player to a dismissed record", () => {
+  const pending = "Recover the previous equipment addition before preparing another";
+  for (const failure of [pending, "EQUIPMENT_ADD_PENDING", "OPERATION_REJECTED: " + pending,
+    "OPERATION_FAILED: LIVE_ADD_REJECTED: " + pending]) {
+    assert.ok(previousEquipmentClaim(failure));
+    const message = publicError(errorText(failure), "equipment");
+    assert.match(message, /背包.*重启游戏/);
+    assert.doesNotMatch(message, /恢复核对|本次未执行/);
+  }
+  assert.ok(!previousEquipmentClaim("UNRELATED: " + pending));
+  assert.ok(!previousEquipmentClaim(pending + " quoted by another error"));
 });
 
 test("typed notices have explicit severity and translate only once in all three locales", () => {

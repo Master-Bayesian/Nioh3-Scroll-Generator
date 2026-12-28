@@ -199,3 +199,33 @@ export function batchReport(
     unresolved: state === "uncertain" || state === "prepared" || items.includes("unresolved"),
   };
 }
+
+// A sequential batch stops at its first unverified child. Trailing holes
+// have no request ID and cannot be recovered by inference from the prefix.
+export function pendingChild(report: BatchReport): string | undefined {
+  return report.batch.child_operation_ids.find((_, i) => report.items[i] === "unresolved");
+}
+
+export type ChildCheck =
+  | { kind: "none" }
+  | { kind: "manual" | "recoverable" | "refresh"; operationId: string };
+
+export function childCheck(operationId: string, snapshot: { operation_id: string; state: string }): ChildCheck {
+  if (snapshot.operation_id !== operationId || !batchUuid(operationId)) mismatch();
+  switch (snapshot.state) {
+    case "uncertain":
+      return { kind: "recoverable", operationId };
+    case "dispatched_unverified":
+      return { kind: "manual", operationId };
+    case "prepared":
+    case "preparing_preview":
+    case "preview_completed":
+    case "cancelled":
+    case "verified":
+    case "rejected_before_dispatch":
+    case "rejected_before_insertion":
+    case "rejected_after_preview":
+    default:
+      return { kind: "refresh", operationId };
+  }
+}

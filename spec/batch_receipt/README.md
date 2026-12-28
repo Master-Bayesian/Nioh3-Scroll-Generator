@@ -25,3 +25,22 @@ Run `tools/check_models.ps1 -Model BatchReceipt,LiveBatchReview` including fault
 checks. The desktop receipt tests cover storage denial, late replacement,
 malformed hints and incorrect response shape. Synthetic worker evidence is not
 live-game acceptance.
+
+## Recheck at the point of use
+
+`ReceiptRecheck` models the last unresolved recorded child. A sequential journal
+has at most one such child. Inspect reads only that ID, without recovering it.
+Only an uncertain claim offers recovery. A sent but unverified scroll needs
+manual inventory confirmation. Missing and conflicting replies retain the
+reminder and permit a fresh inspection. Explicit recovery rechecks the exact
+reminder, batch, digest and child before requesting recovery.
+
+| Model step | Implementation | Invariant |
+| --- | --- | --- |
+| Inspect | `pendingChild`, `readChild` and `childCheck` | UncertainOnly |
+| Settle, Recheck | `useBatchReview.inspect` checks the open view, marker and current state on both sides of each read | OnlyCorrelated, NoStaleRecovery |
+| RefuseB, ResolveB | `LiveEquipmentAdd.request` separates a dismissed request from the next unregistered attempt | ProvenUnused, SeparateRequests |
+
+Run `tools/check_models.ps1 -Model ReceiptRecheck` with all five fault controls.
+See `live-batch-receipt.test.ts` and `verify-live-equipment-add.mjs` for the
+corresponding UI and receipt checks.

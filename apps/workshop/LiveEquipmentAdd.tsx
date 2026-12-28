@@ -17,7 +17,7 @@ import {ADD_CATALOG,ADD_SETS,ADD_TYPES,FacetFilter,MAJOR_ORDER,SET_MAJOR,matches
 import {data} from "./model";
 import {fillTemplateSlots,plainGameText} from "./game-text";
 import {Notice} from "./Notice";
-import {errorText, publicError, stripErrorPrefix} from "./public-errors";
+import {errorText, previousEquipmentClaim, publicError, stripErrorPrefix} from "./public-errors";
 import {scrollEffectRarity} from "./scroll-effect-labels";
 import {runtimeObserver, saveSession} from "./save-workspace";
 import {SavePicker} from "./CartActions";
@@ -285,6 +285,18 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
             if(!mounted.current||current.current!==id)return;
             const addition: Addition = checked.equipment_add;
             observeEquipmentAddResult(addition);
+            // The coordinator refused B because A still owns this game session.
+            // Only B's matching, unregistered status can free B's input form.
+            // Never recover or retire A by analogy, even when the error names it.
+            if (action === "prepare" && previousEquipmentClaim(error)
+                && addition.state === "rejected_before_dispatch" && isSettledEquipmentAddResult(addition)
+                && addition.process_id === null && addition.plan_digest === null && addition.preview === null
+                && inspectStoredEquipmentAdd().kind === "none") {
+              releaseForm();
+              setNotice(error);
+              setRecoveryMessage("这次没有开始添加，已保留所选装备和种子。");
+              return;
+            }
             setResult(addition);
             if (action === "execute" && hasInsertedEquipment(addition)) {
               // The same operation's receipt supersedes the lost reply.
@@ -347,6 +359,9 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
       setNotice("还有一条实时添加记录。请重新打开此页，先核对原记录。");
       return;
     }
+    releaseForm();
+  }
+  function releaseForm(){
     current.current=null;setOperation(null);setResult(null);setWantedReview(manualReview);
     setConfirmed(false);clearNotices();setDropping(false);
   }

@@ -4,6 +4,9 @@ import { runtimeObserver } from "./save-workspace";
 import {
   batchReport,
   batchUuid,
+  childCheck,
+  pendingChild,
+  type ChildCheck,
   decodeMarker,
   readMarker,
   retireMarker,
@@ -18,7 +21,10 @@ import "./live-batch-review.css";
 
 type Claim = { batch_id: string; claimed_at: number };
 type History = { claims: Claim[]; more: boolean; page: number };
-type Checked = { report: BatchReport } & ({ source: "owned"; raw: string } | { source: "history" });
+type Checked = { report: BatchReport } & (
+  | { source: "owned"; raw: string; child: ChildCheck }
+  | { source: "history" }
+);
 type Callbacks = {
   onAdded?: (keys: string[]) => void;
   onReviewed?: (keys: string[]) => void;
@@ -70,7 +76,13 @@ function ReceiptSummary({
           </span>
         ))}
       </div>
-      {unresolved && batch.state !== "prepared" && <p>请先在游戏背包中核对待确认的绘卷，不要重复添加。</p>}
+      {unresolved && batch.state !== "prepared" && (
+        checked.source === "owned" && checked.child.kind === "manual"
+          ? <p data-child-check="manual">绘卷已发送给游戏，无法自动核实。请在背包里核对待确认的绘卷，切勿重复添加。</p>
+          : checked.source === "owned" && checked.child.kind === "refresh"
+          ? <p data-child-check="refresh">没有取得一致的单张回执。请重新核对批次，并查看游戏背包，不要重复添加。</p>
+          : <p>请先在游戏背包中核对待确认的绘卷，不要重复添加。</p>
+      )}
       {batch.state === "complete" && <p>绘卷已加入游戏背包。请在游戏里正常存档。</p>}
       {batch.state === "cancelled" && <p>上次计划尚未执行，已取消，可以重新核对添加。</p>}
       <details>
@@ -107,6 +119,14 @@ async function status(batch_id: string) {
   return result.live_batch;
 }
 
+async function readChild(operationId: string): Promise<ChildCheck> {
+  const reply = await runtimeObserver!.run(() =>
+    window.operations.execute({ method: "runtime.live_add_status", params: { operation_id: operationId } }),
+  ).catch(() => undefined);
+  if (!reply || !("live_add" in reply)) return { kind: "refresh", operationId };
+  return childCheck(operationId, reply.live_add);
+}
+
 /** Explicitly selected history is read-only and never retires a damaged
  * reminder. Only the exact owner may cancel a preview or reconcile a child. */
 export function useBatchReview(callbacks: Callbacks, externalBusy = false, inspectOnMount = false) {
@@ -129,11 +149,15 @@ export function useBatchReview(callbacks: Callbacks, externalBusy = false, inspe
     mounted.current && !!surface.current?.isConnected && surface.current.closest("dialog")?.open !== false;
   const disabled = busy || externalBusy;
 
-  function accept(batch: LiveBatch, owner: Extract<BatchReminder, { kind: "owned" }>) {
+  async function accept(batch: LiveBatch, owner: Extract<BatchReminder, { kind: "owned" }>) {
     const report = batchReport(batch, owner.ref, owner.keys);
     if (!visible()) return;
     if (readMarker() !== owner.raw) throw Error("添加回执不匹配。");
-    setChecked({ report, source: "owned", raw: owner.raw });
+    const id = pendingChild(report);
+    const child: ChildCheck = id ? await readChild(id) : { kind: "none" };
+    if (!visible()) return;
+    if (readMarker() !== owner.raw) throw Error("添加回执不匹配。");
+    setChecked({ report, source: "owned", raw: owner.raw, child });
     callbacks.onReviewed?.(report.correlated);
     if (report.verified.length) callbacks.onAdded?.(report.verified);
     if (!report.unresolved && !retireMarker(owner)) setMessage("无法更新本地记录。请重新读取添加状态。");
@@ -199,7 +223,7 @@ export function useBatchReview(callbacks: Callbacks, externalBusy = false, inspe
       const report = batchReport(await status(batch_id), owner.ref, owner.keys);
       if (!current()) return;
       if (action === "inspect") {
-        accept(report.batch, owner);
+        await accept(report.batch, owner);
         return;
       }
       if (
@@ -211,7 +235,7 @@ export function useBatchReview(callbacks: Callbacks, externalBusy = false, inspe
         throw Error("添加回执不匹配。");
       if (action === "cancel") {
         if (report.batch.state !== "prepared") {
-          accept(report.batch, owner);
+          await accept(report.batch, owner);
           return;
         }
         const cancelled = await runtimeObserver!.run(() =>
@@ -222,33 +246,28 @@ export function useBatchReview(callbacks: Callbacks, externalBusy = false, inspe
         );
         if (!cancelled || !("live_batch" in cancelled) || cancelled.live_batch.state !== "cancelled")
           throw Error("未取得添加回执。");
-        accept(cancelled.live_batch, owner);
+        await accept(cancelled.live_batch, owner);
         return;
       }
-      for (const [i, operation_id] of report.batch.child_operation_ids.entries()) {
-        if (report.items[i] !== "unresolved") continue;
-        if (checked.report.batch.child_operation_ids[i] !== operation_id || !current())
-          throw Error("添加回执不匹配。");
-        const child = await runtimeObserver!.run(() =>
-          window.operations.execute({
-            method: "runtime.live_add_status",
-            params: { operation_id },
-          }),
-        );
-        if (!child || !("live_add" in child) || child.live_add.operation_id !== operation_id)
-          throw Error("添加回执不匹配。");
-        if (child.live_add.state === "uncertain" && current()) {
-          const reply = await runtimeObserver!.run(() =>
-            window.operations.execute({
-              method: "runtime.live_add_recover",
-              params: { operation_id },
-            }),
-          );
-          if (!reply || !("live_add" in reply) || reply.live_add.operation_id !== operation_id)
-            throw Error("添加回执不匹配。");
-        }
+      // A child can settle between display and click. Correlate both fresh
+      // replies before any recovery. Never infer authority from a batch hole.
+      const operation_id = pendingChild(report);
+      if (!operation_id) {
+        await accept(report.batch, owner);
+        return;
       }
-      if (current()) accept(await status(batch_id), owner);
+      if (checked.child.kind !== "recoverable" || checked.child.operationId !== operation_id)
+        throw Error("添加回执不匹配。");
+      const child = await readChild(operation_id);
+      if (!current()) return;
+      if (child.kind === "recoverable") {
+        const reply = await runtimeObserver!.run(() =>
+          window.operations.execute({ method: "runtime.live_add_recover", params: { operation_id } }),
+        );
+        if (!reply || !("live_add" in reply) || reply.live_add.operation_id !== operation_id)
+          throw Error("添加回执不匹配。");
+      }
+      if (current()) await accept(await status(batch_id), owner);
     });
   }
 
@@ -265,17 +284,14 @@ export function useBatchReview(callbacks: Callbacks, externalBusy = false, inspe
   }, []);
   const matched = checked?.source === "owned" && marker.kind === "owned" && marker.raw === checked.raw;
   const prepared = matched && checked.report.batch.state === "prepared";
-  const recoverable =
-    matched &&
-    !prepared &&
-    checked.report.batch.child_operation_ids.some((_, i) => checked.report.items[i] === "unresolved");
+  const recoverable = matched && !prepared && checked.child.kind === "recoverable";
   const mayDismiss =
     (marker.kind === "damaged" || marker.kind === "owned") &&
     !prepared &&
     (history !== null || !!message || matched);
   const content = (pending || checked || message || history) && (
     <div className="batch-review">
-      {pending && (
+      {pending && !matched && (
         <p>
           {marker.kind === "owned"
             ? "上次实时添加的结果还没有确认。请先点“核对上次实时添加”，确认后才能继续添加，避免重复。"

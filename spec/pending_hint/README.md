@@ -14,3 +14,11 @@ A local hint helps find an operation. It never proves dispatch or completion.
 Run `tools/check_models.ps1 -Model PendingHint,TitleProgress` with negative controls.
 The model covers renderer decisions, not the integrity of native journal files or
 actual changes inside the game.
+
+A player may explicitly dismiss record A and see a refusal when preparing B
+in the same game session. Never offer B as a recovery handle for A. After
+the precise previous-claim refusal, only B's matching no-dispatch status
+with no registered process, plan or preview can restore the editable form.
+Keep the equipment selection and seed. Retain the reference on failed or
+ambiguous status. The worker's ownership check stays in force. See
+[ReceiptRecheck](../batch_receipt/README.md#recheck-at-the-point-of-use).

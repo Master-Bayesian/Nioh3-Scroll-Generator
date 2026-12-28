@@ -437,6 +437,13 @@ function bindingMessage({code, detail}: BackendFailure) {
   }
 }
 
+export function previousEquipmentClaim(error: unknown): boolean {
+  const { code, detail } = backendFailure(error);
+  return (code === "EQUIPMENT_ADD_PENDING" && detail === "") ||
+    (["", "LIVE_ADD_REJECTED", "OPERATION_FAILED", "OPERATION_REJECTED"].includes(code) &&
+      detail === "Recover the previous equipment addition before preparing another");
+}
+
 export function runtimeBindingMessage(error: unknown) {
   return bindingMessage(backendFailure(error));
 }
@@ -628,7 +635,7 @@ function legacyMessage(message: string, subject: ErrorSubject, namesCtx?: ErrorN
     [/RESET_GAME_RUNNING/, "游戏正在运行。请先关闭游戏，再点“确认重置”。"],
     [/RESET_WORKER_BUSY/, "工具还有操作没有结束。请等它完成，或关闭并重新打开工具后再重置。"],
     [/RESET_ARCHIVE_FAILED/, "有文件正被占用，无法移走。请关闭并重新打开工具后再重置；仍不行时请导出反馈文件发给开发者。"],
-    [/Recover the previous equipment addition before preparing another/, "上一件装备的添加结果还没有确认。请在上一条记录里点“恢复核对”；如果一直无法确认，重启游戏并读档后就可以继续添加。"],
+    [/EQUIPMENT_ADD_PENDING|Recover the previous equipment addition before preparing another/, "上一件装备还没核实。请先查看游戏背包，避免重复添加。如果已放下那条记录，请在游戏中正常存档，重启游戏并读档后再准备新装备。"],
     [/EQUIPMENT_BATCH_EMPTY_TARGETS/, "请先选择装备。"],
     [/EQUIPMENT_BATCH_DUPLICATE_TARGET/, "选择中有重复装备，请重新选择。"],
     [/EQUIPMENT_BATCH_STALE_TARGET/, "装备已变化，请刷新后重新选择。"],

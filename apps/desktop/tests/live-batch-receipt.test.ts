@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import outcomes from "../../../packages/contracts/live-add-outcomes.json";
 import type { LiveBatch } from "../../../packages/contracts/protected-responses";
 import {
   batchReport,
+  pendingChild,
+  childCheck,
   decodeMarker,
   markerKey,
   readMarker,
@@ -161,4 +164,26 @@ test("foreign, incomplete and contradictory responses cannot retire the reminder
     { item_states: ["verified", "undocumented", "not_started"] },
   ])
     assert.throws(() => batchReport({ ...partial, ...patch } as LiveBatch, ref, keys));
+});
+
+test("only a matching uncertain child is recoverable, including after a receipt changes", () => {
+  const report = batchReport({ ...partial, child_operation_ids: [id(1), id(2)],
+    item_states: ["verified", "unresolved", "not_started"] } as LiveBatch, ref, keys);
+  assert.equal(pendingChild(report), id(2));
+  const expected: Record<string, string> = {
+    uncertain: "recoverable", dispatched_unverified: "manual",
+    prepared: "refresh", preparing_preview: "refresh", preview_completed: "refresh",
+    cancelled: "refresh", verified: "refresh", rejected_before_dispatch: "refresh",
+    rejected_before_insertion: "refresh", rejected_after_preview: "refresh",
+  };
+  assert.deepEqual([...outcomes.operation].sort(), Object.keys(expected).sort());
+  for (const state of [...outcomes.operation, "unrecognized"]) {
+    const disposition = childCheck(id(2), { operation_id: id(2), state });
+    assert.deepEqual(disposition, { kind: expected[state] ?? "refresh", operationId: id(2) });
+    assert.throws(() => childCheck(id(2), { operation_id: id(12), state }));
+  }
+  assert.equal(pendingChild(batchReport(partial, ref, keys)), undefined);
+  const legacy = { ...prepared, state: "partial" as const, verified_count: 1, child_operation_ids: [id(1)] };
+  assert.equal(pendingChild(batchReport(legacy, ref, keys)), undefined);
+  assert.equal(batchReport(legacy, ref, keys).unresolved, true);
 });

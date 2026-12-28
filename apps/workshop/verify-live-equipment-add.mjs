@@ -62,6 +62,11 @@ const fixture=()=>{
   }
   if(command.method==='runtime.equipment_add_prepare'){
    if(!localStorage.getItem('nioh3-live-equipment-add'))throw Error('UUID_NOT_PERSISTED');
+   if(window.__fault==='prior'){
+    window.__fault=null;
+    window.__states[id]={...empty(id,'rejected_before_dispatch'),process_id:null};
+    throw Error('OPERATION_REJECTED: Recover the previous equipment addition before preparing another');
+   }
    if(window.__fault){const unknown=window.__fault==='unknown';window.__states[id]=empty(id,unknown?'uncertain':'rejected_before_dispatch');window.__fault=null;throw Error(unknown?'RESPONSE_LOST: fixture status unresolved':"EQUIPMENT_BACKUP_SOURCE_REQUIRED: More than one save was found. Select the current character's SAVEDATA.BIN backup path, then prepare again; no native preview has run.");}
    window.__states[id]={operation_id:id,plan_digest:'a'.repeat(64),state:'prepared',process_id:42,slot_index:3,error:null,
    preview:{slot_index:3,item_id:p.item_id,appearance_id:p.item_id,quantity:1,level:p.level,level_before_forge:p.level,plus:p.plus,familiarity:0,inventory_key:0,seed:p.seed,rarity:p.rarity,effects:(window.__previewEffects??[44634,44635]).map(effect_id=>({effect_id,value:150,star:false})),
@@ -146,6 +151,22 @@ try{
   await page.evaluate(()=>{window.__statusError=null;});await page.locator('[data-action=status-equipment]').click();await settled('rejected_before_dispatch');
   check(locale+' manual status retry safely resolves prewrite failure',await next.isEnabled());
   await next.click();await page.locator('[data-action=pick-equipment]').first().click();
+  await backup.fill('125');await page.evaluate(()=>{window.__fault='unknown';});await prepare.click();await settled('uncertain');
+  const previous=await page.evaluate(()=>JSON.parse(localStorage.getItem('nioh3-live-equipment-add')).operation_id);
+  await page.locator('[data-action=drop-equipment]').click();
+  await page.locator('[data-action=confirm-drop-equipment]').click();
+  await resetCalls();await page.evaluate(()=>{window.__fault='prior';});await prepare.click();
+  await page.waitForFunction(()=>window.__calls.some(c=>c.method==='runtime.equipment_add_status')&&
+    !localStorage.getItem('nioh3-live-equipment-add')&&!document.querySelector('[data-action=prepare-equipment]')?.disabled);
+  const blocked=await calls();
+  check(locale+' dismissed A never owns or dispatches refused B',blocked.length===2&&blocked[0].method.endsWith('_prepare')&&
+     blocked[1].method.endsWith('_status')&&blocked[0].id!==previous&&blocked[0].id===blocked[1].id);
+  const card=page.locator('.live-equipment-status-card');
+  check(locale+' same-session refusal preserves inputs without a dead recovery button',
+    await backup.inputValue()==='125'&&await backup.isEnabled()&&(await card.locator('[data-action=recover-equipment]').count())===0&&
+    (await card.innerText()).includes(({'zh-CN':'重启游戏','en-US':'restart the game','ja-JP':'ゲームを再起動'})[locale]));
+  await backup.fill('123');
+  await page.screenshot({path:join(output,'equipment-'+locale+'-prior-claim.png')});
   const find=page.locator('[data-action=find-equipment-seeds]');
   const outcomes=page.locator('.seed-outcomes [role=option]');
   const confirm=page.locator('[data-action=confirm-equipment]');
