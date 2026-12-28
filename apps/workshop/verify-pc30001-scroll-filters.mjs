@@ -368,9 +368,12 @@ async function verifyEffectPicker(page, locale, index, theme) {
       check(prefix + ' short duplicate fits on one line', await row.locator('.scroll-effect-meta').evaluate(el =>
         Math.abs(el.getBoundingClientRect().top - el.previousElementSibling.getBoundingClientRect().top) < 4));
   }
-  check(prefix + ' right-aligned actions', await list.locator('.scroll-picker-row button').evaluateAll(buttons =>
-    Math.max(...buttons.map(button => button.getBoundingClientRect().right)) -
-    Math.min(...buttons.map(button => button.getBoundingClientRect().right)) <= 1));
+  check(prefix + ' right-aligned actions', await list.locator('.scroll-picker-row button').evaluateAll(buttons => {
+    // Measure inside each row: the list has two columns.
+    const insets = buttons.map(button =>
+      button.closest('.scroll-picker-row').getBoundingClientRect().right - button.getBoundingClientRect().right);
+    return Math.max(...insets) - Math.min(...insets) <= 1;
+  }));
   const finder = page.getByRole('textbox', { name: t('搜索词条名称或 ID') });
   await finder.fill('0xECD8');
   check(prefix + ' ID search', await list.locator('.scroll-picker-row').count(), 1);
@@ -585,6 +588,15 @@ try {
     await guidance.focus();
     await page.keyboard.press('Enter');
     check(locale + ' Guidance keyboard rejection',await page.locator('.selected-row[data-effect-id="23168"]').count(),0);
+    for (const tab of ['词条', '恩宠', '敌人']) {
+      await page.getByRole('tab', name(tab)).click();
+      const boxes = await page.locator('.catalog-list:visible > .catalog-row').evaluateAll(rows =>
+        rows.map(row => { const { left, right, top, bottom } = row.getBoundingClientRect(); return { left, right, top, bottom }; }));
+      check(locale + ' ' + tab + ' uses two columns', await page.locator('.catalog-list:visible').evaluate(list =>
+        getComputedStyle(list).gridTemplateColumns.split(' ').length), 2);
+      check(locale + ' ' + tab + ' rows do not overlap', boxes.filter((box, i) => boxes.slice(i + 1, i + 4).some(next =>
+        box.left < next.right - 1 && next.left < box.right - 1 && box.top < next.bottom - 1 && next.top < box.bottom - 1)).length, 0);
+    }
     await page.getByRole('tab',name('恩宠')).click();
     const disabledGrace=page.locator('.grace-list [aria-describedby="grace-restriction-25"]');
     check(locale + ' restricted Grace visible',await disabledGrace.getAttribute('aria-disabled'),'true');
