@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import { verifySectionHelp } from './verify-section-help.mjs';
+import { fillSearchSetting, openKnownId, openSearchSettings } from './search-page-driver.mjs';
 import { arcTone, withDarkTheme } from './dark-theme.mjs';
 
 const pickerScreenshots = process.env.NIOH3_SCROLL_PICKER_SCREENSHOTS;
@@ -404,7 +405,7 @@ try {
     await toggle.waitFor();
     const defaults = await lastRequest(page, 'search.feasibility');
     check(locale + ' default preflight omits flag', Object.hasOwn(defaults.query, 'require_star_effect'), false);
-    await page.getByRole('spinbutton', name('候选数量')).fill('1');
+    await fillSearchSetting(page, t('找多少张'), '1');
     await start.click();
     const plain = await lastRequest(page, 'search.start');
     check(locale + ' default search omits flag', Object.hasOwn(plain.query, 'require_star_effect'), false);
@@ -421,7 +422,7 @@ try {
     await toggle.check();
     await clear.click();
     check(locale + ' Clear All', await toggle.isChecked(), false);
-    await page.getByRole('spinbutton', name('候选数量')).fill('1');
+    await fillSearchSetting(page, t('找多少张'), '1');
 
     const [crucibleLabel, scorchedLabel, partialLabel] = terrainLabels[locale];
     const combinedLabel = crucibleLabel + ' + ' + scorchedLabel;
@@ -514,6 +515,7 @@ try {
       check(id + ' result canonical seed', await card.locator('footer strong').innerText(), String(maskBits | 42));
       const context = page.locator('.result-context');
       await context.getByText(t(typeLabel), { exact: true }).waitFor();
+      await openKnownId(page);
       const summary = page.locator('.known-id-context');
       check(id + ' preview settings type', await summary.getByText(t(typeLabel), { exact: true }).count(), 1);
       if (tierLabel) {
@@ -560,6 +562,7 @@ try {
     }
     for (const [label, value, reset] of [['稀有度', '5', '4'], ['绘卷修订', '1', '2']]) {
       const setting = page.getByRole('combobox', name(label));
+      await openSearchSettings(page);
       await setting.selectOption(value);
       check(locale+' historical build avoids exchange claim '+label,await page.locator('[data-coop-sharing]').count(),0);
       check(locale + ' NG5 tier retained across ' + label, await tier.inputValue(), '1');
@@ -572,7 +575,7 @@ try {
     check(locale + ' NG5 re-entry defaults to normal', await tier.inputValue(), '0');
 
     const effects = page.locator('.effects-list button');
-    await page.locator('.catalog-tab').first().click();
+    await page.locator('.catalog-tab.sand').click();
     const unknown = page.locator('.effects-list [data-effect-id="15"]');
     await unknown.waitFor();
     check(locale + ' unknown raw tier has no dot', await unknown.locator('.scroll-effect-rarity').count(), 0);
@@ -590,7 +593,7 @@ try {
     await disabledGrace.focus();
     await page.keyboard.press('Enter');
     check(locale + ' restricted Grace cannot be selected',await page.locator('.grace-chip').count(),0);
-    await page.locator('.catalog-tab').first().click();
+    await page.locator('.catalog-tab.sand').click();
     await effects.first().click();
     await guidance.click();
     const primaryCount=page.getByRole('combobox',name('主词条可选数量'));
@@ -640,6 +643,7 @@ try {
     const rarity = coop.getByRole('combobox',name('稀有度'));
     const revision = coop.getByRole('combobox',name('绘卷修订'));
     await coop.getByRole('combobox',name('周目')).selectOption('5');
+    await openSearchSettings(coop);
     await revision.selectOption('2');
     await rarity.selectOption('4');
     await coop.getByRole('tab',name('恩宠')).click();
@@ -717,6 +721,7 @@ try {
     await coop.getByRole('button',name('下一批 →')).click();
     checkPayload(locale+' resume targets retained',await lastRequest(coop,'search.start',restart),{...targeted,resume_token:'fixture-resume'});
     await coop.evaluate(()=>{window.scrollFilters.manualCancel=false;});
+    await openKnownId(coop);
     await coop.locator('.direct-seed input').fill('42');
     await coop.locator('.direct-seed button').click();
     const manual = await lastRequest(coop,'candidate.preview',restart);
@@ -739,6 +744,7 @@ try {
     await coop.keyboard.press('Escape');
     await coop.locator('.cart-review').waitFor({state:'hidden'});
     await scope.check();
+    await openSearchSettings(coop);
     await revision.selectOption('1');
     check(locale+' no targets in older R4 revision',await scope.count(),0);
     await revision.selectOption('2');
@@ -818,7 +824,7 @@ try {
     for (const [index, locale] of locales.entries()) {
       const page = await open(locale, viewports[0], { theme, onlyPickerEffects: true });
       const t = key => labels.get(key)?.[index] || key;
-      await page.locator('.catalog-tab').first().click();
+      await page.locator('.catalog-tab.sand').click();
       for (const id of [0x1355, 0x28c4, 0x28d1]) {
         const row = page.locator('.effects-list [data-effect-id="' + id + '"]');
         await row.waitFor();

@@ -9,6 +9,7 @@ import { closeSession, dismissBetaStartupNotice, isolatedEnvironment, pause } fr
 import { verifySectionHelp } from '../workshop/verify-section-help.mjs';
 import { addKnownEnemyVariantsToCart, verifyCollectionLayout } from '../workshop/verify-collection-layout.mjs';
 import {syntheticSave} from './synthetic-save.mjs';
+import {fillSearchSetting, openKnownId} from '../workshop/search-page-driver.mjs';
 
 const root = await realpath(await mkdtemp(join(tmpdir(), 'nioh3-add-layout-')));
 const output = resolve(process.env.NIOH3_UI_OUTPUT || 'deliverables/frontend-v2/add-layout-acceptance');
@@ -192,7 +193,7 @@ try {
       return execute(command);
     };
   });
-  await page.getByRole('radio', { name: '回标题界面后添加到存档', exact: true }).check();
+  await page.getByRole('radio', { name: '写进存档文件', exact: true }).check();
   const picker = page.locator('.install-mode .save-picker');
   await page.waitForFunction(() => {
     const select = document.querySelector('.install-mode .save-picker select');
@@ -200,11 +201,12 @@ try {
   });
   await waitInventory(page, [36526331]);
   const knownSeed = page.getByRole('textbox', { name: '已知绘卷ID', exact: true });
+  await openKnownId(page);
   await knownSeed.fill('76634363');
   await page.getByRole('button', { name: '查看', exact: true }).click();
   await page.locator('.result-detail .scroll').waitFor();
   check('Direct addition is available with an empty cart',
-    await page.getByRole('button', { name: '添加当前绘卷', exact: true }).isEnabled() &&
+    await page.getByRole('button', { name: '添加这张绘卷', exact: true }).isEnabled() &&
     await page.getByRole('button', { name: '查看购物车（0）', exact: true }).isDisabled());
   check('The outside cart-only addition action is removed',
     await page.getByRole('button', { name: '选择购物车中的绘卷添加', exact: true }).count() === 0);
@@ -365,7 +367,7 @@ try {
   check('Settings switches keep keyboard, focus, and panel-state behavior', true);
 
   const beforeDirect = await readFile(fixture.path), beforeDirectBackups = await backupIds();
-  await page.getByRole('button', { name: '添加当前绘卷', exact: true }).click();
+  await page.getByRole('button', { name: '添加这张绘卷', exact: true }).click();
   const direct = page.locator('.current-add-review');
   await direct.getByRole('button', { name: '确认添加所选 1 张', exact: true }).waitFor();
   assert.equal(await direct.locator('.current-add-summary strong').innerText(), '76634363');
@@ -378,7 +380,7 @@ try {
   assert.equal(firstRequest.transfer_count, 4294967295);
 
   // Simulate a background selection/form change while the modal owns its frozen sample.
-  await changeReactInput(page.getByRole('spinbutton', { name: '转手次数', exact: true }), '2');
+  await changeReactInput(page.locator('.search-more input[aria-label="转手次数"]'), '2');
   await changeReactInput(knownSeed, '10030565');
   await page.getByRole('button', { name: '查看', exact: true }).evaluate(button => button.click());
   await page.waitForFunction(() => document.querySelector('.result-detail .scroll footer strong')?.textContent === '10030565');
@@ -399,7 +401,7 @@ try {
   check('Direct commit adds only its frozen seed and leaves the cart empty',
     await page.getByRole('button', { name: '查看购物车（0）', exact: true }).isDisabled());
 
-  await page.getByRole('spinbutton', { name: '转手次数', exact: true }).fill('-1');
+  await fillSearchSetting(page, '转手次数', '-1');
   await page.getByRole('button', { name: '清空全部', exact: true }).click();
   if (process.env.NIOH3_PARITY_ALLOW_CPU === '1') {
     await page.getByRole('button', { name: '设置', exact: true }).click();

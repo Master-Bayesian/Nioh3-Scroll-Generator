@@ -57,11 +57,14 @@ export function ScrollCard({
   level,
   showIds = false,
   metadata,
+  wanted,
 }: {
   sample: Sample;
   level: number;
   showIds?: boolean;
   metadata?: ReadonlyMap<number, string>;
+  /** Effect IDs the search asked for; matching lines carry a check mark. */
+  wanted?: ReadonlySet<string>;
 }) {
   const scrollTitle =
     installedTitle(sample.record_type) || ((sample.playthrough || 3) === 3
@@ -153,12 +156,12 @@ export function ScrollCard({
           e ? (
             <div
               className={
-                "effect-line " + (e.role === "恩宠" ? "grace-line" : "")
+                "effect-line " + (e.role === "恩宠" ? "grace-line" : "") + (wanted?.has(String(e.id)) ? " is-wanted" : "")
               }
               key={i}
               data-effect-id={e.id}
             >
-              <span className="slot-mark">{i === 0 ? "◆" : "◇"}</span>
+              <span className="slot-mark" title={wanted?.has(String(e.id)) ? "符合搜索条件" : undefined}>{wanted?.has(String(e.id)) ? "✓" : i === 0 ? "◆" : "◇"}</span>
               <div>
                 {target !== undefined && e.id === "1" && e.role === "成长词条" ? (
                   <span className="scroll-effect-label" data-masterpiece-goal={target}

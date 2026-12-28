@@ -5,6 +5,7 @@ import {mkdir, mkdtemp, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {executable, inspectOnefile, isolatedEnvironment, connect, closeSession, pause} from './onefile-acceptance.mjs';
+import {fillSearchSetting, openKnownId} from '../workshop/search-page-driver.mjs';
 
 const exe = executable();
 const outer = await inspectOnefile(exe);
@@ -63,8 +64,9 @@ try {
   };
   await page.getByRole('combobox', {name: '周目', exact: true}).selectOption('3');
   await page.getByRole('combobox', {name: '稀有度', exact: true}).selectOption('4');
-  await page.getByRole('spinbutton', {name: '绘卷等级', exact: true}).fill('180');
-  await page.getByRole('spinbutton', {name: '推荐等级', exact: true}).fill('330');
+  await fillSearchSetting(page, '绘卷等级', '180');
+  await fillSearchSetting(page, '推荐等级', '330');
+  await openKnownId(page);
   await preview(141974638);
   const names = await enemies.locator(':scope > span').allTextContents();
   check('the reported game enemies and all occurrences are visible', names.length === 5 && ['烟烟罗', '河童', '赤河童'].every(name => names.some(text => text.includes(name))), names);

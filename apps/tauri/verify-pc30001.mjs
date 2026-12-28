@@ -7,6 +7,7 @@ import {parseArgs} from 'node:util'
 import {join, resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {isolatedEnvironment,closeSession,digest,inspectOnefile,pause,shouldShowStartupBetaNotice,dismissBetaStartupNotice} from './onefile-acceptance.mjs'
+import {openKnownId,openSearchSettings} from '../workshop/search-page-driver.mjs'
 
 const {values:o}=parseArgs({options:{exe:{type:'string'},game:{type:'string'},source:{type:'string'},legacy:{type:'string'},
   out:{type:'string'},played:{type:'string'},affix:{type:'boolean'},packaged:{type:'boolean'},automatic:{type:'boolean'},running:{type:'boolean'},resign:{type:'string'}}})
@@ -288,11 +289,14 @@ try {
     report.playedPreset=actual
   }
   await select('周目','5')
+  await openSearchSettings(page)
   await select('绘卷修订','2')
   await select('稀有度','5')
   await select('战界层级','1')
   const searchLevel=search.locator('input[aria-label="绘卷等级"]')
+  await openSearchSettings(page)
   await searchLevel.fill('200')
+  await openKnownId(page)
   check('NG5 deep Calamity level 200',await searchLevel.inputValue()==='200' &&
     (await search.locator('.known-id-context').innerText()).includes('深层修罗'))
   await search.locator('input[aria-label="已知绘卷ID"]').fill('42')

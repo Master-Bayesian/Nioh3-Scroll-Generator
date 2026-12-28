@@ -3,7 +3,7 @@ import {resolveDefaults,settled,shouldFollow,losesFilters,type DefaultOwner} fro
 import {saveObserver} from "./save-workspace";
 import {useAffixRarityColors, useAppearance, useFontScaleControl} from "./Appearance";
 import { clearArchivedOperations } from "./operation-feedback";
-import { calamityScroll, deepShura, installedPool, normalShura, scrollTypeLabel, selectedTerrainGroups, standardBattleScroll, terrainGroups } from "./installed-catalog";
+import { calamityScroll, deepShura, installedPool, normalShura, scrollTypeLabel, selectedTerrainGroups, standardBattleScroll, terrainGroups, type Pool } from "./installed-catalog";
 import { installedTitle, pc30001, pc30001Problem } from "../tauri/pc30001-data";
 import { useUiLocale, setUiLocale, currentLocale, localizeFormat, localize, localizeTerrainGroup } from "./presentation";
 import { ScrollCard } from "./ScrollCard";
@@ -53,6 +53,7 @@ import {
 import "./theme-tokens.css";
 import "./style.css";
 import "./arc.css";
+import "./search-flow.css";
 import "./review-departure.css";
 import { equipmentOwners, requestDeparture, useCloseReview } from "./review-departure";
 import { BackupManager } from "./BackupManager";
@@ -92,6 +93,8 @@ import { searchNativePage } from "./native-search";
 import { runtimeObserver, saveSession } from "./save-workspace";
 import { terminal } from "../desktop/src/search-controller";
 import { searchStartParams, searchStatusText } from "./search-policy";
+import { conditionsElsewhere, droppedConditions, relaxations, type Elsewhere, type Scope } from "./search-scope";
+import { Disclosure, ElsewhereRows, NoResults, ScopeNotice, scopeChange } from "./SearchFlow";
 import { isKnownIdPreview, knownIdDeepShura, knownIdPreviewState, knownIdUseBlocked, parseKnownScrollId } from "./known-id-preview";
 import { resultSourceLabel, type ResultOrigin } from "./result-source";
 import { useConditionDrag } from "./condition-drag";
@@ -210,9 +213,21 @@ function ToggleSwitch({
     </label>
   );
 }
+/** The picker shows one category, or a short preview of every category. */
+type CatalogTab = "全部" | "主副词条" | "恩宠" | "敌人" | "特殊规则" | "地形影响与挑战次数";
+const PREVIEW_ROWS = 5;
+const catalogFinder: Record<CatalogTab, string> = {
+  "全部": "搜词条、恩宠、敌人、规则",
+  "主副词条": "搜索词条名称或 ID",
+  "恩宠": "搜索恩宠",
+  "敌人": "搜索全部敌人名称或 ID",
+  "特殊规则": "搜索规则、部位、符咒或恩宠",
+  "地形影响与挑战次数": "搜索地形",
+};
 const PanelContext = createContext({
-  opened: {} as Record<string, string>,
-  toggle: (_group: string, _title: string) => {},
+  tab: "全部" as CatalogTab,
+  find: "",
+  show: (_tab: CatalogTab) => {},
 });
 function Panel({
   title,
@@ -220,16 +235,20 @@ function Panel({
   help,
   children,
   extra,
+  matches,
 }: {
-  title: string;
+  title: Exclude<CatalogTab, "全部">;
   tone: string;
   help: string;
   children: React.ReactNode;
   extra?: React.ReactNode;
+  /** Rows the current search text leaves; an empty category is not shown. */
+  matches: number;
 }) {
-  const { opened } = useContext(PanelContext);
+  const { tab, find, show } = useContext(PanelContext);
   const group = ["主副词条", "恩宠"].includes(title) ? "equipment" : "dungeon";
-  const expanded = opened.catalog === title;
+  const all = tab === "全部";
+  const expanded = tab === title || (all && (!find || matches > 0));
   const [scrolled, setScrolled] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   function returnToTop() {
@@ -243,6 +262,7 @@ function Panel({
       <header>
         <h2 className="panel-title">{title}</h2>
         {extra}
+        {all && <button type="button" className="subtle" onClick={() => show(title)}>只看这一类</button>}
         {inlineTop && expanded && scrolled && <button type="button" className="back-top"
           aria-label={title+"返回顶部"} onClick={returnToTop}>↑</button>}
         <SectionHelp key={String(expanded)} title={title + "说明"}>
@@ -259,13 +279,12 @@ function Panel({
       >
         {children}
       </div>
-      {!inlineTop && expanded && scrolled && (
+      {!inlineTop && !all && expanded && scrolled && (
         <button
           className="back-top"
           style={{
             top:
-              (body.current?.querySelector(".finder")?.getBoundingClientRect()
-                .bottom || 0) -
+              (body.current?.getBoundingClientRect().top || 0) -
               (body.current?.parentElement?.getBoundingClientRect().top || 0) +
               3,
           }}
@@ -299,9 +318,16 @@ function SharingAdvice({samples}: {samples: Sample[]}) {
 }
 
 type GraceRow = {id: string; name: string; disabledReason?: string};
+const graceId = (row: GraceRow) => hex(String(masterpieceTarget(row.id) ?? row.id));
+const graceMatches = (row: GraceRow, find: string) =>
+  [row.name,localize(row.name),graceId(row)].join(" ").toLowerCase().includes(find.toLowerCase());
 type GraceDirectoryScope = "all" | "targets";
 
-function GraceDirectory({rows, selected, find, showIds, onToggle, sharing, rarity}: {
+function GraceDirectory({current, rows, selected, find, showIds, onToggle, sharing, rarity, elsewhere, onSwitch, limit}: {
+  current: Scope;
+  elsewhere: Elsewhere<"graces">[];
+  onSwitch: (choice: Elsewhere) => void;
+  limit?: number;
   rarity: number;
   rows: GraceRow[];
   selected: string[];
@@ -315,13 +341,13 @@ function GraceDirectory({rows, selected, find, showIds, onToggle, sharing, rarit
   const hasTargets = rows.some(row => target(row.id));
   const targetsOnly = hasTargets && scope === "targets";
   const explain = hasTargets && (targetsOnly || selected.some(target));
-  const visible = rows.filter(row => {
-    if (targetsOnly && !target(row.id)) return false;
-    return [row.name,localize(row.name),hex(String(masterpieceTarget(row.id) ?? row.id))]
-      .join(" ").toLowerCase().includes(find.toLowerCase());
-  });
+  const matching = rows.filter(row => (!targetsOnly || target(row.id)) && graceMatches(row, find));
+  // What can be picked now comes first; the rest says which setting it needs.
+  const visible = [...matching.filter(row => !row.disabledReason), ...matching.filter(row => row.disabledReason)]
+    .slice(0, limit);
+  const firstRestricted = visible.find(row => row.disabledReason)?.id;
   return <>
-    {hasTargets && <label className="grace-scope">
+    {hasTargets && limit === undefined && <label className="grace-scope">
       <input type="checkbox" checked={targetsOnly} data-upgrade-only
         onChange={event => setScope(event.target.checked ? "targets" : "all")} />
       只看升级目标
@@ -341,21 +367,28 @@ function GraceDirectory({rows, selected, find, showIds, onToggle, sharing, rarit
         {selected.some(id => !target(id)) && <p data-grace-union>普通恩宠仍已选中。普通恩宠与升级目标满足任一项即可。</p>}
       </details>}
       {visible.map(row => {
-        const id = hex(String(masterpieceTarget(row.id) ?? row.id));
+        const id = graceId(row);
         const chosen = selected.includes(row.id);
-        return <div className={"catalog-row " + (chosen ? "chosen" : "")} key={row.id} data-grace-choice={row.id}>
+        const route = row.disabledReason ? elsewhere.find(choice => choice.item.id === row.id) : undefined;
+        return <React.Fragment key={row.id}>
+        {row.id === firstRestricted && <p className="elsewhere-heading">当前周目和稀有度没有的</p>}
+        <div className={"catalog-row " + (chosen ? "chosen" : "")} data-grace-choice={row.id}>
           <span>
             {row.name}
             {showIds && <small>{id}</small>}
             {row.disabledReason && <small id={"grace-restriction-"+row.id} className="option-restriction">{row.disabledReason}</small>}
           </span>
+          {route ? <button type="button" className="scope-switch" aria-describedby={"grace-restriction-"+row.id}
+            aria-label={scopeChange(current, route.scope) + " " + localize(row.name)}
+            onClick={() => onSwitch(route)}>{scopeChange(current, route.scope)}</button> :
           <button type="button" aria-label={"选择恩宠" + localize(row.name) + " " + id}
             aria-pressed={chosen} aria-disabled={!!row.disabledReason || undefined}
             aria-describedby={row.disabledReason ? "grace-restriction-"+row.id : undefined}
             onClick={() => !row.disabledReason && onToggle(row.id)}>
             {chosen ? "已选" : "＋"}
-          </button>
-        </div>;
+          </button>}
+        </div>
+        </React.Fragment>;
       })}
       {!visible.length && <p className="empty-list">
         {rows.length ? "未找到匹配的恩宠" : "当前周目／稀有度不开放恩宠筛选"}
@@ -493,6 +526,28 @@ function transitionContext(q:Query, ng:number, rarity:number, level:number, extr
   } satisfies Query;
 
 }
+function elsewhereName(choice: Elsewhere): string {
+  return choice.kind === "effects" ? scrollEffectName(choice.item) : localize(choice.name);
+}
+/** Adds a condition from another scope to a query that already uses that scope. */
+function withCondition(q: Query, choice: Elsewhere): Query | undefined {
+  switch (choice.kind) {
+    case "effects": {
+      if (q.effects.length >= 24) return undefined;
+      const effect = choice.item as Pool["effects"][number];
+      const next = { ...q, effects: [...q.effects, { ...effect, choiceId: crypto.randomUUID(), mode: 0, roll: 0, cross: false }] };
+      return primaryAllowed(next) ? next : { ...next, unrestricted: true };
+    }
+    case "graces":
+      return { ...q, graces: [...q.graces, choice.item.id] };
+    case "enemies":
+      return { ...q, enemies: [...q.enemies, { ...(choice.item as Pool["enemies"][number]), mode: 0, state: "any", availability: "any" }] };
+    case "rules": {
+      const rule = choice.item as Pool["rules"][number];
+      return { ...q, rules: [...q.rules, { id: rule.id, name: rule.name, keys: rule.keys, variant: "任意变体" }] };
+    }
+  }
+}
 const noStore=()=>()=>{};
 const emptyStore=()=>null;
 function FollowSave({apply,locked}:{apply:(force:boolean)=>void;locked:boolean}){
@@ -532,11 +587,9 @@ function App() {
       desktop ? [] : data.samples.filter((s) => s.rarity === 4).slice(0, 3),
     ),
     [index, setIndex] = useState(0);
-  const [effectFind, setEffectFind] = useState(""),
-    [graceFind, setGraceFind] = useState(""),
-    [enemyFind, setEnemyFind] = useState(""),
+  const [find, setFind] = useState(""),
+    [catalogTab, setCatalogTab] = useState<CatalogTab>("全部"),
     [tier, setTier] = useState("全部"),
-    [ruleFind, setRuleFind] = useState(""),
     [favoriteFind, setFavoriteFind] = useState("");
   const accentChoices = useAppearance("accent");
   const styleChoices = useAppearance("style");
@@ -716,8 +769,7 @@ function App() {
       controller.dispose();
     };
   }, []);
-  const [opened, setOpened] = useState<Record<string, string>>({}),
-    [expandedCart, setExpandedCart] = useState(false),
+  const [expandedCart, setExpandedCart] = useState(false),
     [installMode, setInstallMode] = useState("live");
   const selectionLeave = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { cart, favorites, cartPending, addCart, removeCart, toggleFavorite } =
@@ -1034,6 +1086,10 @@ function App() {
     }
     setQ(remaining);
   }
+  const wanted = useMemo(() => new Set([
+    ...submitted.effects.map((effect) => String(effect.id)),
+    ...submitted.graces.map((id) => String(masterpieceTarget(id) ?? id)),
+  ]), [submitted]);
   const dirty = JSON.stringify(q) !== JSON.stringify(submitted);
   const knownPreview = knownIdPreviewState({ origin: resultOrigin, input: direct,
     candidateSeed: selected?.seed, displayed: submitted, current: q, pending: busy });
@@ -1206,15 +1262,45 @@ function App() {
       setRetainingCurrent(false);
     }
   }
+  // A scope change can drop conditions. Name them and allow one step back.
+  const [scopeNotice, setScopeNotice] = useState<{ before: Query; after: Query; dropped: string[] } | null>(null);
+  const graceName = (id: string) =>
+    (pool ? pool.graceRoster : context.graces).find((grace) => grace.id === id)?.name;
+  function adoptScope(next: Query, scoped = next) {
+    const dropped = droppedConditions(q, scoped, graceName);
+    setScopeNotice(dropped.length ? { before: q, after: next, dropped } : null);
+    setQ(next);
+  }
+  const scope: Scope = { ng: q.ng, rarity: q.rarity, calamityExtra: q.ng === 5 && !!q.calamityExtra };
+  const elsewhere = useMemo(() => {
+    const lookup = (s: Scope) => pc30001 ? installedPool(s.ng, s.rarity, s.calamityExtra, q.revision) : undefined;
+    const here: Scope = { ng: q.ng, rarity: q.rarity, calamityExtra: q.ng === 5 && !!q.calamityExtra };
+    return !searching ? { effects: [], graces: [], enemies: [], rules: [] } : {
+      effects: conditionsElsewhere("effects", here, lookup),
+      graces: conditionsElsewhere("graces", here, lookup),
+      enemies: conditionsElsewhere("enemies", here, lookup),
+      rules: conditionsElsewhere("rules", here, lookup),
+    };
+  }, [searching, pool, q.ng, q.rarity, q.calamityExtra, q.revision]);
+  function switchScope(choice: Elsewhere) {
+    const scoped = transitionContext(q, choice.scope.ng, choice.scope.rarity, q.level, choice.scope.calamityExtra);
+    if (!scoped) return;
+    const next = withCondition(scoped, choice);
+    if (!next) {
+      setStatus("词条最多选 24 个，请先移除一个。");
+      return;
+    }
+    manual();
+    adoptScope(next, scoped);
+    setStatus("周目／稀有度已切换，目录已更新。");
+  }
   function swapContext(ng: number, rarity: number, extra = !!q.calamityExtra, revision = q.revision ?? 2) {
     manual();
     const next=transitionContext(q,ng,rarity,q.level,extra,revision);
     if(!next)return;
     if(!pc30001 && ng!==3)setInstallMode("save");
-    setQ(next);
-    setStatus(pc30001 && next.graces.length!==q.graces.length
-      ? "目录已更新，已移除无法在当前设置下自然生成的恩宠条件。"
-      : !pc30001 && ng>3 ? "当前周目使用原生生成，支持词条组合筛选；抽取评分暂不可用，数值已设为不限。"
+    adoptScope(next);
+    setStatus(!pc30001 && ng>3 ? "当前周目使用原生生成，支持词条组合筛选；抽取评分暂不可用，数值已设为不限。"
       : "周目／稀有度已切换，目录已更新。");
   }
   const followLocked=!desktop || !connected || busy || !!modal || !!directAdd || !!pc30001Problem;
@@ -1362,8 +1448,8 @@ function App() {
       clearTimeout(timer);
     };
   }, [searching,q, connected, starFilterUnsupported, errorNameContext]);
-  async function search(next = false) {
-    const problem = (next ? "" : conditionProblem) || queryProblem(q, desktop);
+  async function search(next = false, draft = q) {
+    const problem = (next || draft !== q ? "" : conditionProblem) || queryProblem(draft, desktop);
     if (problem) {
       setStatus(problem);
       return;
@@ -1400,14 +1486,14 @@ function App() {
           await searchController.resume();
           return;
         }
-        const query = workerQuery(q);
-        pendingQuery.current = structuredClone(q);
+        const query = workerQuery(draft);
+        pendingQuery.current = structuredClone(draft);
         await searchController.start(searchStartParams({
           query,
           contextDigest:
             searchController.getSnapshot().handshake!.context.context_digest,
           cacheId: (!pc30001 && q.ng >= 4) && cache ? cache.id : null,
-          resultCount: q.count,
+          resultCount: draft.count,
           allowCpuFallback: allowCpu,
         }));
       } catch (error) {
@@ -1420,8 +1506,8 @@ function App() {
     cancel.current = false;
     setBusy(true);
     setScanned(0);
-    const snapshot = structuredClone(q);
-    const pool = data.samples.filter((s) => s.rarity === q.rarity);
+    const snapshot = structuredClone(draft);
+    const pool = data.samples.filter((s) => s.rarity === draft.rarity);
     const matched: Sample[] = [];
     setStatus("正在搜索…");
     for (let i = 0; i < pool.length; i++) {
@@ -1481,9 +1567,6 @@ function App() {
       >
         <span className="drag-grip" title="拖到前后换序，拖到中央分组">
           ⠿
-        </span>
-        <span className="role">
-          {q.unrestricted ? "任意槽" : primary ? "主词条备选" : "副词条"}
         </span>
         <span className="selected-name" title={showIds ? hex(e.id) : undefined}>
           <ScrollEffectLabel effect={e} metadata={effectMetadata.get(Number(e.id))} />
@@ -1549,26 +1632,41 @@ function App() {
     context.effects.filter((e) =>
       `${e.name} ${scrollEffectName(e)} ${hex(e.id)}`
         .toLowerCase()
-        .includes(effectFind.toLowerCase()),
+        .includes(find.trim().toLowerCase()),
     ),
     (e) => effectChosen(e.id),
-  ),[searching,context.effects,q.effects,locale,effectFind]);
+  ),[searching,context.effects,q.effects,locale,find]);
   const enemyRows = useMemo(() => !searching ? [] : chosenFirst(
     catalog.enemies.filter(
       (e) =>
-        (tier === "全部" || e.tier.includes(tier.replace("手", ""))) &&
+        (catalogTab === "全部" || tier === "全部" || e.tier.includes(tier.replace("手", ""))) &&
         `${e.name} ${localize(e.name)} ${hex(e.id)}`
           .toLowerCase()
-          .includes(enemyFind.toLowerCase()),
+          .includes(find.trim().toLowerCase()),
     ),
     (e) => enemyChosen(e.id),
-  ),[searching,catalog.enemies,q.enemies,locale,tier,enemyFind]);
+  ),[searching,catalog.enemies,q.enemies,locale,tier,catalogTab,find]);
   const ruleRows = useMemo(() => !searching ? [] : catalog.rules.filter((r) =>
     `${r.name} ${localize(`${r.name} ${r.variants.map((v) => v.label).join(" ")}`)}`
       .toLowerCase()
-      .includes(ruleFind.toLowerCase()),
-  ),[searching,catalog.rules,locale,ruleFind]);
+      .includes(find.trim().toLowerCase()),
+  ),[searching,catalog.rules,locale,find]);
   const categories = [...new Set(ruleRows.map((r) => r.category))];
+  const graceRoster: GraceRow[] = pool ? pool.graceRoster : context.graces;
+  const selectableGraces = graceRoster.filter((row) => !row.disabledReason).length;
+  const terrainMatches = (pool ? exactTerrainGroups : catalog.terrains.map((t) => ({ name: t.name, ids: [t.option_id] })))
+    .filter(({ name }) => `${name} ${localizeTerrainGroup(name)}`.toLowerCase().includes(find.trim().toLowerCase()));
+  // "全部" previews each category until the player types something.
+  const preview = catalogTab === "全部" && !find.trim() ? PREVIEW_ROWS : undefined;
+  const elsewhereMatches = (kind: "effects" | "enemies" | "rules"): Elsewhere[] =>
+    (elsewhere[kind] as Elsewhere[]).filter((choice) =>
+      `${choice.name} ${elsewhereName(choice)} ${choice.kind === "rules" ? "" : hex(choice.item.id)}`
+        .toLowerCase().includes(find.trim().toLowerCase()));
+  const elsewhereRows = (kind: "effects" | "enemies" | "rules") => preview === undefined &&
+    <ElsewhereRows current={scope} rows={elsewhereMatches(kind)} nameOf={elsewhereName} onSwitch={switchScope} />;
+  const foundAnywhere = !!(effectRows.length + enemyRows.length + ruleRows.length + terrainMatches.length +
+    elsewhereMatches("effects").length + elsewhereMatches("enemies").length + elsewhereMatches("rules").length) ||
+    graceRoster.some((row) => graceMatches(row, find.trim()));
   const navigation = useMemo(() => (
         <nav
           className="nav"
@@ -1792,43 +1890,135 @@ function App() {
       </div>
       <div className="search-page" hidden={page !== "search"} data-search-ready={connected ? "true" : undefined}>
         <SearchView active={searching} render={() => <>
-          <PanelContext.Provider
-            value={{
-              opened: { catalog: opened.catalog || "主副词条" },
-              toggle: (_group, title) =>
-                setOpened({ ...opened, catalog: title }),
-            }}
-          >
+          <section className="search-scope" aria-label="绘卷范围">
+            <h2><span className="step" aria-hidden="true">1</span>绘卷范围</h2>
+            <div className="search-fields">
+              <label className={pc30001 ? "installed-journey" : undefined}>
+                周目
+                <Select
+                  label="周目"
+                  value={q.ng}
+                  options={[
+                    ["1", "一周目"],
+                    ["2", "二周目"],
+                    ["3", "三周目"],
+                    ["4", pc30001 ? standardBattleScroll : "四周目（研究）"],
+                    ["5", pc30001 ? calamityScroll : "五周目（研究）"],
+                  ]}
+                  onChange={(v) => swapContext(Number(v), q.rarity)}
+                />
+              </label>
+              {pc30001 && q.ng===5 && <label>战界层级<Select label="战界层级" value={q.calamityExtra?1:0}
+                options={[["0",normalShura],["1",deepShura]]}
+                onChange={v=>swapContext(q.ng,q.rarity,v==="1")} /></label>}
+              <label>
+                稀有度
+                <Select
+                  label="稀有度"
+                  value={q.rarity}
+                  options={[
+                    ["3", "R3 · 紫色"],
+                    ["4", "R4 · 绿色"],
+                    ["5", "R5 · 橙色"],
+                  ]}
+                  onChange={(v) => swapContext(q.ng, Number(v))}
+                />
+              </label>
+            </div>
+            <div className="scope-summary">
+              <p>{localizeFormat(selectableGraces ? "这个范围有 {effects} 种词条、{graces} 个恩宠可选" : "这个范围有 {effects} 种词条可选，没有恩宠", {
+                effects: new Set(context.effects.map((e) => e.name)).size, graces: selectableGraces,
+              })}</p>
+              {pc30001 && q.ng===4 && <p className="scroll-type-help">四周目使用普通战绘卷。</p>}
+              {pc30001 && q.ng===5 && <p className="scroll-type-help">五周目使用战界绘卷。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。</p>}
+            </div>
+            <Disclosure className="search-more" label="更多设置"
+              summary={localizeFormat("更多设置：绘卷 {level} 级 · 敌人 {enemy} 级 · 找 {count} 张", {
+                level: q.level || "—", enemy: q.recommended || "—", count: q.count || "—",
+              })}>
+              <div className="search-fields">
+              <label>
+                绘卷等级
+                <input
+                  aria-label="绘卷等级"
+                  type="number"
+                  min={pc30001 ? "1" : "0"}
+                  max={pc30001 ? "200" : "180"}
+                  value={q.level}
+                  onChange={(e) => change("level", e.target.valueAsNumber)}
+                />
+              </label>
+              <label>
+                推荐等级（敌人等级）
+                <input
+                  aria-label="推荐等级"
+                  type="number"
+                  min="142"
+                  max={pc30001 ? Math.max(...Object.keys(data.levels).map(Number)) : 356}
+                  value={q.recommended}
+                  onChange={(e) =>
+                    change("recommended", e.target.valueAsNumber)
+                  }
+                />
+              </label>
+              <label title="设置绘卷的转手次数">
+                转手次数
+                <input
+                  aria-label="转手次数"
+                  type="number"
+                  min="-1"
+                  max="4294967295"
+                  value={q.transfers}
+                  onChange={(e) => change("transfers", e.target.valueAsNumber)}
+                />
+              </label>
+              <label>
+                找多少张
+                <input
+                  aria-label="找多少张"
+                  type="number"
+                  min="1"
+                  max="25"
+                  value={q.count}
+                  onChange={(e) => change("count", e.target.valueAsNumber)}
+                />
+              </label>
+              {pc30001 && <label>绘卷修订<Select label="绘卷修订" value={q.revision ?? 2}
+                options={[["2","修订 2（当前）"],["1","修订 1（旧版）"]]}
+                onChange={v=>swapContext(q.ng,q.rarity,q.calamityExtra,v==="1"?1:2)} /></label>}
+              </div>
+            </Disclosure>
+          </section>
+          <PanelContext.Provider value={{ tab: catalogTab, find: find.trim(), show: setCatalogTab }}>
             <aside className="catalog" aria-label="条件目录">
               <header className="catalog-head">
-                <h2>条件目录</h2>
-                <p className="catalog-hint">先选类型，再从下方列表添加</p>
-                {(
-                  [
-                    ["装备加成 · 装备在身上", [["主副词条", "主副词条", "sand", q.effects.length], ["恩宠", "恩宠", "purple", q.graces.length]]],
-                    ["副本刷取 · 刷副本时", [["敌人", "敌人", "blue", q.enemies.length], ["特殊规则", "特殊规则", "rose", q.rules.length], ["地形影响与挑战次数", "地形 · 次数", "teal", terrainChips.length + q.capacities.length]]],
-                  ] as [string, [string, string, string, number][]][]
-                ).map(([group, tabs]) => (
-                  <div className="catalog-tab-group" key={group}>
-                    <small>{group}</small>
-                    <div className="catalog-tabs" role="tablist" aria-label={group}>
-                      {tabs.map(([title, label, tone, picked]) => (
-                        <button
-                          key={title}
-                          role="tab"
-                          aria-selected={(opened.catalog || "主副词条") === title}
-                          className={"catalog-tab " + tone}
-                          onClick={() => setOpened({ ...opened, catalog: title })}
-                        >
-                          <i aria-hidden="true" />
-                          <span>{label}</span>
-                          {picked > 0 && <b>{picked}</b>}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ))}
+                <h2><span className="step" aria-hidden="true">2</span>想要什么</h2>
+                <Finder label={catalogFinder[catalogTab]} value={find} set={setFind} />
+                <div className="catalog-tabs" role="tablist" aria-label="条件类型">
+                  {(
+                    [
+                      ["全部", "全部", "", 0],
+                      ["主副词条", "词条", "sand", q.effects.length],
+                      ["恩宠", "恩宠", "purple", q.graces.length],
+                      ["敌人", "敌人", "blue", q.enemies.length],
+                      ["特殊规则", "特殊规则", "rose", q.rules.length],
+                      ["地形影响与挑战次数", "地形 · 次数", "teal", terrainChips.length + q.capacities.length],
+                    ] as [CatalogTab, string, string, number][]
+                  ).map(([tab, label, tone, picked]) => (
+                    <button
+                      key={tab}
+                      role="tab"
+                      aria-selected={catalogTab === tab}
+                      className={"catalog-tab " + tone}
+                      onClick={() => setCatalogTab(tab)}
+                    >
+                      <span>{label}</span>
+                      {picked > 0 && <b>{picked}</b>}
+                    </button>
+                  ))}
+                </div>
               </header>
+              <div className={"catalog-scroll" + (catalogTab === "全部" ? " is-all" : "")}>
               <div
                 className="catalog-column"
                 aria-label="装备加成筛选"
@@ -1836,23 +2026,15 @@ function App() {
               >
                 <Panel
                   title="主副词条"
+                  matches={effectRows.length + elsewhereMatches("effects").length}
                   tone="sand"
                   help="支持主词条不限或前 1–3 项主词条备选择一。上下移动已选项可改变主副角色。未当选时副词条必含可表达 A主+B副 或 B主+A副。"
                   extra={
                     <span className="count">{context.effects.length} 项</span>
                   }
                 >
-                  <Finder
-                    label="搜索词条名称或 ID"
-                    value={effectFind}
-                    set={setEffectFind}
-                  />
-                  <div className="list-label">
-                    <span>词条名称</span>
-                    <span>添加到条件</span>
-                  </div>
                   <div className="catalog-list effects-list">
-                    {effectRows.map((e) => {
+                    {effectRows.slice(0, preview).map((e) => {
                       const detail = effectMetadata.get(Number(e.id));
                       const journey = scrollEffectJourney(Number(e.id));
                       const guidanceBlocked = !effectChosen(e.id) && !q.unrestricted && q.effects.length < q.primaryCount && !canBePrimary(e);
@@ -1864,6 +2046,7 @@ function App() {
                         >
                           <span>
                             <ScrollEffectLabel effect={e} metadata={detail ?? (showIds ? hex(e.id) : undefined)} />
+                            {guidanceBlocked && <small className="option-restriction">该词条只能在第 2 槽自然生成</small>}
                           </span>
                           <button
                             aria-label={
@@ -1873,7 +2056,7 @@ function App() {
                               (journey && !detail?.includes(localize(journey)) ? " " + localize(journey) : "") +
                               (showIds && !detail ? " " + hex(e.id) : "")
                             }
-                            title={guidanceBlocked ? "该词条只能在第 2 槽自然生成" : effectChosen(e.id) ? "再点一次取消选择" : undefined}
+                            title={effectChosen(e.id) ? "再点一次取消选择" : undefined}
                             aria-disabled={guidanceBlocked || undefined}
                             disabled={q.effects.length >= 24 && !effectChosen(e.id)}
                             onClick={() => {
@@ -1899,30 +2082,24 @@ function App() {
                         </div>
                       );
                     })}
-                    {!effectRows.length && (
+                    {!effectRows.length && !elsewhereMatches("effects").length && (
                       <p className="empty-list">没有匹配词条</p>
                     )}
+                    {elsewhereRows("effects")}
                   </div>
-                  <footer className="catalog-footer">
-                    显示 {effectRows.length} / {context.effects.length} 项 ·
-                    目录随周目与稀有度更新
-                  </footer>
                 </Panel>
                 <Panel
                   key={JSON.stringify([q.ng,q.rarity,q.calamityExtra,q.revision])}
                   title="恩宠"
+                  matches={graceRoster.filter(row => graceMatches(row, find.trim())).length}
                   tone="purple"
                   help="可以添加多个恩宠，结果有其中一个即可。不添加时不限制恩宠。"
                 >
-                  <Finder
-                    label="搜索恩宠"
-                    value={graceFind}
-                    set={setGraceFind}
-                  />
                   <GraceDirectory
                     rarity={q.rarity}
-                    rows={chosenFirst(pool ? pool.graceRoster : context.graces, row => q.graces.includes(row.id))}
-                    selected={q.graces} find={graceFind} showIds={showIds}
+                    rows={chosenFirst(graceRoster, row => q.graces.includes(row.id))}
+                    current={scope} elsewhere={elsewhere.graces} onSwitch={switchScope} limit={preview}
+                    selected={q.graces} find={find.trim()} showIds={showIds}
                     sharing={showSharingAdvice && q.rarity === 5 ? (r4Targets ? "r5-with-route" : "r5") : "local"}
                     onToggle={id => change("graces", q.graces.includes(id)
                       ? q.graces.filter(value => value !== id) : [...q.graces,id])}
@@ -1936,6 +2113,7 @@ function App() {
               >
                 <Panel
                   title="敌人"
+                  matches={enemyRows.length + elsewhereMatches("enemies").length}
                   tone="blue"
                   help={pc30001 ? "敌人分组来自当前绘卷目录。只有游戏规则允许的敌人才可选择地狱附身。" : "低／中／高指敌人生成池，不代表难度。添加敌人表示结果中至少包含它；游戏仍可能生成其他敌人。只有原生规则允许的低手敌人才提供地狱附身开关。"}
                   extra={
@@ -1944,7 +2122,7 @@ function App() {
                     </button>
                   }
                 >
-                  <div className="tier-tabs">
+                  <div className="tier-tabs" hidden={catalogTab === "全部"}>
                     {["全部", "低手", "中手", "高手"].map((t) => (
                       <button
                         className={tier === t ? "selected" : ""}
@@ -1955,18 +2133,9 @@ function App() {
                       </button>
                     ))}
                   </div>
-                  <Finder
-                    label="搜索全部敌人名称或 ID"
-                    value={enemyFind}
-                    set={setEnemyFind}
-                  />
                   <div className="enemy-list-frame">
-                    <div className="enemy-list-caption">
-                      <span>敌人列表</span>
-                      <small>点击＋添加筛选条件</small>
-                    </div>
                     <div className="catalog-list enemy-list">
-                      {enemyRows.map((e) => (
+                      {enemyRows.slice(0, preview).map((e) => (
                         <div
                           className={"catalog-row " + (enemyChosen(e.id) ? "chosen" : "")}
                           key={e.id}
@@ -2004,30 +2173,27 @@ function App() {
                           </button>
                         </div>
                       ))}
+                      {!enemyRows.length && !elsewhereMatches("enemies").length && (
+                        <p className="empty-list">没有匹配的敌人</p>
+                      )}
+                      {elsewhereRows("enemies")}
                     </div>
                   </div>
-                  <footer className="catalog-footer">
-                    {enemyRows.length} / {catalog.enemies.length} 个敌人
-                  </footer>
                 </Panel>
                 <Panel
                   title="特殊规则"
+                  matches={ruleRows.length + elsewhereMatches("rules").length}
                   tone="rose"
                   help="按类型查找，再选择具体对象与数值。任意变体覆盖该项全部数值；选择精确变体会替换该项旧选择。最多组合三项特殊规则。"
                   extra={<span className="count">{catalog.rules.length} 组</span>}
                 >
-                  <Finder
-                    label="搜索规则、部位、符咒或恩宠"
-                    value={ruleFind}
-                    set={setRuleFind}
-                  />
                   <div className="rule-tree">
-                    {categories.map((category) => (
+                    {categories.slice(0, preview).map((category) => (
                       <div key={category}>
                         <button
                           className="rule-category"
                           aria-expanded={
-                            expandedRule === category || !!ruleFind
+                            expandedRule === category || !!find
                           }
                           onClick={() =>
                             setExpandedRule(
@@ -2036,7 +2202,7 @@ function App() {
                           }
                         >
                           <span>
-                            {expandedRule === category || ruleFind ? "▾" : "▸"}{" "}
+                            {expandedRule === category || find ? "▾" : "▸"}{" "}
                             {category}
                           </span>
                           <small>
@@ -2046,7 +2212,7 @@ function App() {
                             }
                           </small>
                         </button>
-                        {(expandedRule === category || !!ruleFind) && (
+                        {(expandedRule === category || !!find) && (
                           <div className="rule-picker">
                             <span>任意对象</span>
                             <Select
@@ -2107,7 +2273,7 @@ function App() {
                             </button>
                           </div>
                         )}
-                        {(expandedRule === category || !!ruleFind) &&
+                        {(expandedRule === category || !!find) &&
                           ruleRows
                             .filter((r) => r.category === category)
                             .map((r) => (
@@ -2177,15 +2343,20 @@ function App() {
                             ))}
                       </div>
                     ))}
+                    {!categories.length && !elsewhereMatches("rules").length && (
+                      <p className="empty-list">没有匹配的规则</p>
+                    )}
+                    {elsewhereRows("rules")}
                   </div>
                 </Panel>
                 <Panel
                   title="地形影响与挑战次数"
-                  tone="blue"
+                  matches={terrainMatches.length}
+                  tone="teal"
                   help="地形条件之间取任一；精确项代表完整结果，不是地图场景。挑战次数筛选种子决定的初始上限，不是剩余次数。"
                 >
                   <div className="terrain-options">
-                    {exactTerrainGroups.map(({name,ids}) => {
+                    {(pool ? terrainMatches : []).slice(0, preview).map(({name,ids}) => {
                       const selected=ids.every(id=>q.terrains.includes(id));
                       return <button key={ids[0]} aria-pressed={selected} className={selected ? 'selected' : ''}
                         onClick={()=>change('terrains',selected ? q.terrains.filter(id=>!ids.includes(id)) : [...new Set([...q.terrains,...ids])])}><>{localizeTerrainGroup(name)}</></button>;
@@ -2276,15 +2447,18 @@ function App() {
                   </div>
                 </Panel>
               </div>
+                {catalogTab === "全部" && find.trim() && !foundAnywhere && (
+                  <p className="empty-list">没有叫这个名字的条件。换个词试试。</p>
+                )}
+              </div>
             </aside>
           </PanelContext.Provider>
         <main>
           <section className="selection">
             <header>
               <h2>
-                已选条件 <span>{count}</span>
+                <b className="step" aria-hidden="true">3</b>我要的绘卷 <span>{count}</span>
               </h2>
-              <p className="selection-hint">每一块都要满足；虚线框内满足其一即可</p>
               <button onClick={() => open("使用说明")}>使用说明</button>
               {offerFollow && <button disabled={followLocked} onClick={()=>follow(true)}>{localize("应用存档周目并移除不兼容条件")}</button>}
               <button onClick={reset} disabled={busy}>
@@ -2298,46 +2472,26 @@ function App() {
                   checked={q.unrestricted}
                   onChange={(e) => change("unrestricted", e.target.checked)}
                 />
-                主词条不限
+                不限定第一条词条
               </label>
-              <span>主词条可选数量</span>
-              <Select
-                label="主词条可选数量"
-                value={q.primaryCount}
-                disabled={q.unrestricted}
-                options={[1, 2, 3]}
-                onChange={(v) => change("primaryCount", Number(v))}
-              />
-              <span className="primary-hint">
-                前 <b>{q.primaryCount}</b> 项均可为主词条
-              </span>
-              <span className="drag-hint">
-                拖动词条到一起分组，拖出取消分组
-              </span>
+              {!q.unrestricted && <label className="primary-count">
+                <span>第一条词条</span>
+                <Select
+                  label="主词条可选数量"
+                  value={q.primaryCount}
+                  options={[["1","选中的第 1 个"],["2","前 2 个任一"],["3","前 3 个任一"]]}
+                  onChange={(v) => change("primaryCount", Number(v))}
+                />
+              </label>}
             </div>
-            {starFilterSupported && (
-              <div className="star-filter-control">
-                <label>
-                  <input type="checkbox" checked={!!q.requireStarEffect}
-                    aria-describedby="star-filter-help"
-                    onChange={(e) => change("requireStarEffect", e.target.checked || undefined)} />
-                  至少一个星号词条
-                </label>
-                <small id="star-filter-help">匹配预览中至少有一个带星号的主词条或副词条的绘卷。</small>
-              </div>
-            )}
-            {pc30001 && q.rarity === 5 && (
-              <div className="star-filter-control revision-filter-control">
-                <label>
-                  <input type="checkbox" checked={q.includeRevisionPrediction !== false}
-                    aria-describedby="revision-filter-help"
-                    onChange={(e) => change("includeRevisionPrediction", e.target.checked)} />
-                  包含添画预测词条
-                </label>
-                <small id="revision-filter-help">按首通结果筛选。开启后还会匹配首次添画预计新增的词条，不手动换词条。</small>
-              </div>
-            )}
             <div className="selected-body">
+              {scopeNotice?.after === q && (
+                <ScopeNotice dropped={scopeNotice.dropped} onUndo={() => {
+                  setQ(scopeNotice.before);
+                  setScopeNotice(null);
+                  setStatus("已撤销，条件恢复原样。");
+                }} />
+              )}
               {conditionProblem && (
                 <Notice
                   text={conditionProblem}
@@ -2351,11 +2505,12 @@ function App() {
                   <>
                     {!q.unrestricted && (
                       <div className="primary-group" data-condition-group="effects:primary">
-                        <small>
-                          主词条 · 前 {q.primaryCount} 项任一当选
-                        </small>
+                        <small>{q.primaryCount > 1 ? "第一条词条（主词条）是其中一个" : "第一条词条（主词条）是"}</small>
                         {q.effects.slice(0, q.primaryCount).map(renderEffect)}
                       </div>
+                    )}
+                    {(q.unrestricted || q.effects.length > q.primaryCount) && (
+                      <small className="condition-heading">{q.unrestricted ? "要带有" : "并且带有"}</small>
                     )}
                     <ConditionGroups
                       kind="effects"
@@ -2370,7 +2525,7 @@ function App() {
                   </>
                 ) : count === 0 ? (
                   <p className="empty-selection">
-                    从左侧条件目录添加词条，也可以只选择恩宠或辅助条件。
+                    在左边点＋，把想要的加进来。
                   </p>
                 ) : null}
               </div>
@@ -2383,7 +2538,7 @@ function App() {
                 )}
                 {q.graces.length > 0 && (
                   <div className="grace-group">
-                    <small>恩宠 · 任选一个</small>
+                    <small>{q.graces.length > 1 ? "恩宠是其中一个" : "恩宠是"}</small>
                     {q.graces.map((id) => (
                       <button
                         className={"chip grace-chip" + (conflictIds.includes(id) ? " is-conflict" : "")}
@@ -2588,6 +2743,30 @@ function App() {
                   </button>
                 ))}
               </div>
+              <div className="result-filters">
+            {starFilterSupported && (
+              <div className="star-filter-control">
+                <label>
+                  <input type="checkbox" checked={!!q.requireStarEffect}
+                    aria-describedby="star-filter-help"
+                    onChange={(e) => change("requireStarEffect", e.target.checked || undefined)} />
+                  至少一个星号词条
+                </label>
+                <small id="star-filter-help">匹配预览中至少有一个带星号的主词条或副词条的绘卷。</small>
+              </div>
+            )}
+            {pc30001 && q.rarity === 5 && (
+              <div className="star-filter-control revision-filter-control">
+                <label>
+                  <input type="checkbox" checked={q.includeRevisionPrediction !== false}
+                    aria-describedby="revision-filter-help"
+                    onChange={(e) => change("includeRevisionPrediction", e.target.checked)} />
+                  包含添画预测词条
+                </label>
+                <small id="revision-filter-help">按首通结果筛选。开启后还会匹配首次添画预计新增的词条，不手动换词条。</small>
+              </div>
+            )}
+              </div>
             </div>
           </section>
           {desktop && (!pc30001 && q.ng >= 4) && (
@@ -2620,90 +2799,6 @@ function App() {
             </div>
           )}
           <section className="search-dock">
-            <div className="search-fields">
-              {pc30001 && <label>绘卷修订<Select label="绘卷修订" value={q.revision ?? 2}
-                options={[["2","修订 2（当前）"],["1","修订 1（旧版）"]]}
-                onChange={v=>swapContext(q.ng,q.rarity,q.calamityExtra,v==="1"?1:2)} /></label>}
-              <label className={pc30001 ? "installed-journey" : undefined}>
-                周目
-                <Select
-                  label="周目"
-                  value={q.ng}
-                  options={[
-                    ["1", "一周目"],
-                    ["2", "二周目"],
-                    ["3", "三周目"],
-                    ["4", pc30001 ? standardBattleScroll : "四周目（研究）"],
-                    ["5", pc30001 ? calamityScroll : "五周目（研究）"],
-                  ]}
-                  onChange={(v) => swapContext(Number(v), q.rarity)}
-                />
-              </label>
-              {pc30001 && q.ng===5 && <label>战界层级<Select label="战界层级" value={q.calamityExtra?1:0}
-                options={[["0",normalShura],["1",deepShura]]}
-                onChange={v=>swapContext(q.ng,q.rarity,v==="1")} /></label>}
-              {pc30001 && q.ng===4 && <p className="scroll-type-help">四周目使用普通战绘卷。</p>}
-              {pc30001 && q.ng===5 && <p className="scroll-type-help">五周目使用战界绘卷。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。</p>}
-              <label>
-                稀有度
-                <Select
-                  label="稀有度"
-                  value={q.rarity}
-                  options={[
-                    ["3", "R3 · 紫色"],
-                    ["4", "R4 · 绿色"],
-                    ["5", "R5 · 橙色"],
-                  ]}
-                  onChange={(v) => swapContext(q.ng, Number(v))}
-                />
-              </label>
-              <label>
-                绘卷等级
-                <input
-                  aria-label="绘卷等级"
-                  type="number"
-                  min={pc30001 ? "1" : "0"}
-                  max={pc30001 ? "200" : "180"}
-                  value={q.level}
-                  onChange={(e) => change("level", e.target.valueAsNumber)}
-                />
-              </label>
-              <label>
-                推荐等级（敌人等级）
-                <input
-                  aria-label="推荐等级"
-                  type="number"
-                  min="142"
-                  max={pc30001 ? Math.max(...Object.keys(data.levels).map(Number)) : 356}
-                  value={q.recommended}
-                  onChange={(e) =>
-                    change("recommended", e.target.valueAsNumber)
-                  }
-                />
-              </label>
-              <label title="设置绘卷的转手次数">
-                转手次数
-                <input
-                  aria-label="转手次数"
-                  type="number"
-                  min="-1"
-                  max="4294967295"
-                  value={q.transfers}
-                  onChange={(e) => change("transfers", e.target.valueAsNumber)}
-                />
-              </label>
-              <label>
-                候选数量
-                <input
-                  aria-label="候选数量"
-                  type="number"
-                  min="1"
-                  max="25"
-                  value={q.count}
-                  onChange={(e) => change("count", e.target.valueAsNumber)}
-                />
-              </label>
-            </div>
             <div className="search-actions">
               {!busy || auxiliaryBusy ? <>
               <button
@@ -2752,6 +2847,10 @@ function App() {
               </button>
               </>}
             </div>
+            <div className="status">
+              {(!busy || auxiliaryBusy) && <Notice text={status} names={errorNameContext} />}
+            </div>
+            <Disclosure className="known-id" label="按 ID 查看绘卷" summary="已经有绘卷 ID？按 ID 查看">
             <div className="known-id-context" aria-label="已知 ID 使用的设置">
               <strong>{pc30001 && draftDepth && !q.calamityExtra
                   ? "层级由 ID 指定，其他设置沿用上方选择" : "按 ID 查看沿用上方设置"}</strong>
@@ -2764,7 +2863,7 @@ function App() {
                 <span>显示与添加：</span><span><b>推荐等级</b> {q.recommended}</span>
                 <span><b>转手次数</b> {q.transfers}</span>
               </div>
-              <small>候选数量、词条和辅助筛选仅用于搜索。</small>
+              <small>张数和条件只影响搜索，不影响按 ID 查看。</small>
             </div>
             <div className="direct-seed" data-preview-state={knownPreview.kind}>
               <label>
@@ -2773,7 +2872,7 @@ function App() {
                   aria-label="已知绘卷ID"
                   value={direct}
                   onChange={(e) => setDirect(e.target.value)}
-                  placeholder="输入种子，单点查看"
+                  placeholder="输入绘卷 ID"
                 />
               </label>
               <button
@@ -2810,6 +2909,7 @@ function App() {
                         setResultOrigin("known_id");
                         setIndex(0);
                         setResumeAvailable(false);
+                        setStatus("已找到该绘卷。");
                       })
                       .catch((e) => setStatus(String(e)))
                       .finally(() => { setAuxiliaryBusy(false); setBusy(false); });
@@ -2833,10 +2933,8 @@ function App() {
                 <p className="known-id-stale" role="status">ID 或生成设置已变化，请重新查看；当前预览仍使用先前设置。</p>
               )}
             </div>
+            </Disclosure>
           </section>
-          <div className="status">
-            {(!busy || auxiliaryBusy) && <Notice text={status} names={errorNameContext} />}
-          </div>
         </main>
         <aside
           className="result-pane"
@@ -2853,7 +2951,7 @@ function App() {
         >
           <header>
             <h2>
-              搜索结果 <small>{results.length} 张</small>
+              <span className="step" aria-hidden="true">4</span>选一张 <small>{results.length} 张</small>
             </h2>
             <button
               disabled={!history.length || busy}
@@ -2961,6 +3059,7 @@ function App() {
                 <ScrollCard
                   sample={selected}
                   metadata={resultMetadata}
+                  wanted={isKnownIdPreview(resultOrigin) ? undefined : wanted}
                   level={submitted.recommended}
                   showIds={showIds}
                 />
@@ -3025,34 +3124,41 @@ function App() {
                 </div>
               </div>
             ) : resultSource && !busy ? (
-              <div className="no-results">
-                <h3>没有匹配结果</h3>
-                <p>试试减少筛选条件。</p>
-                <button onClick={reset}>清空条件</button>
-              </div>
+              <NoResults
+                steps={dirty ? [] : relaxations(q, graceName)}
+                onRelax={(query) => { setQ(query); void search(false, query); }}
+                onContinue={desktop && resumeAvailable && !dirty ? () => void search(true) : undefined}
+                onReset={reset}
+              />
+            ) : !busy ? (
+              <p className="results-empty">选好条件后点“开始搜索”，找到的绘卷会显示在这里。</p>
             ) : null}
           </div>
           <section className={"install-mode" + (desktop && installMode === "save" ? " install-save" : "")}>
             <div className="install-choice">
-            <h3>添加方式</h3>
+            <h3><span className="step" aria-hidden="true">5</span>加进游戏</h3>
             <label>
               <input
                 type="radio"
                 name="install-mode"
+                aria-describedby="install-live-help"
                 checked={installMode === "live"}
                 onChange={() => {explicitDestination.current=true;setInstallMode("live")}}
               />
-              游戏内实时添加
+              直接加进正在运行的游戏
             </label>
+            <small id="install-live-help">先读档进入游戏。加完到神社存档，才会保留。</small>
             <label>
               <input
                 type="radio"
                 name="install-mode"
+                aria-describedby="install-save-help"
                 checked={installMode === "save"}
                 onChange={() => {explicitDestination.current=true;setInstallMode("save")}}
               />
-              回标题界面后添加到存档
+              写进存档文件
             </label>
+            <small id="install-save-help">先让游戏回到标题界面。写入前会自动备份。</small>
             </div>
             {desktop && installMode === "save" && <SavePicker compact />}
             <button
@@ -3060,7 +3166,7 @@ function App() {
               disabled={!selected || retainingCurrent || busy || knownPreviewBlocked}
               onClick={() => void addCurrent()}
             >
-              添加当前绘卷
+              {selected ? "添加这张绘卷" : "先搜索并选一张绘卷"}
             </button>
           </section>
         </aside>
@@ -3569,7 +3675,7 @@ function App() {
         ) : (
           <div className="modal-body">
             <p>
-              装备加成：在左侧条件目录的“主副词条”“恩宠”里选择你想要的词条和恩宠。刷副本：在“敌人”“特殊规则”“地形 · 次数”里选择想打的敌人、特殊规则、地形和挑战次数。
+              在左边搜索，或按类型挑选，点“＋”加进“我要的绘卷”。当前周目和稀有度没有的条件也会列出来，点右边的按钮就能切换并添加。
             </p>
             <h3>怎样组合词条？</h3>
             <p>
@@ -3579,10 +3685,10 @@ function App() {
               “任选组”：同组中有一项就可以。例如把体力和幸运放进“任选组
               1”，有体力或有幸运都可以。
             </p>
+            <p>把一个词条拖到另一个的中央，也能分到同一组；拖出来就取消。</p>
             <h3>想指定第一条词条？</h3>
             <p>
-              关闭“主词条不限”。已选列表最前面的 1～3
-              项作为第一条词条的备选，找到其中一项即可。拖动已选词条调整顺序。
+              不勾选“不限定第一条词条”时，列表最前面的 1～3 项是第一条词条的备选，符合其中一项即可。拖动词条可以调整顺序。
             </p>
             <p>
               如果选了两个备选，并勾选“未选为主时，副词条也要有”，就会寻找这样的绘卷：一项在第一条，另一项在副词条。

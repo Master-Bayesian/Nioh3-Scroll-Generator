@@ -255,7 +255,7 @@ test("status wording distinguishes stop reasons without claiming false exhaustio
     snapshot({ ...none, state: "failed", stop_reason: "error" }),
   );
 
-  assert.match(met, /本批找到 0 张绘卷，已达候选数量，耗时 12\.3 秒。/);
+  assert.match(met, /本批找到 0 张绘卷，已找够数量，耗时 12\.3 秒。/);
   assert.match(exhausted, /搜索范围已穷尽，本批找到 0 张绘卷，耗时 12\.3 秒。/);
   assert.match(
     bounded,
@@ -284,7 +284,7 @@ test("every canonical status fragment has both shipped translations", () => {
     "已取消，保留已找到的绘卷。",
     "本批在试验预算内找到",
     "张绘卷；条件尚未穷尽，可继续搜索下一批，耗时",
-    "张绘卷，已达候选数量，耗时",
+    "张绘卷，已找够数量，耗时",
     "搜索范围已穷尽，本批找到",
     "搜索失败，请重试；反复出现请导出反馈文件发给开发者。",
   ];

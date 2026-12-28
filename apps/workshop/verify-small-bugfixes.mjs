@@ -11,6 +11,7 @@ import {join,resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {withDarkTheme,arcTone} from './dark-theme.mjs';
 import {addKnownEnemyVariantsToCart,verifyCollectionLayout} from './verify-collection-layout.mjs';
+import { fillSearchSetting, openKnownId } from './search-page-driver.mjs';
 
 const root=resolve('.');
 const output=resolve(process.env.NIOH3_BUGFIX_EVIDENCE||'D:/Nioh3_v080_deliverables/deliverables/bugfix-v0810/ui');
@@ -114,13 +115,13 @@ try{
  const current=()=>page.waitForFunction(()=>document.querySelector('.direct-seed')?.dataset.previewState==='current');
  const stale=()=>page.waitForFunction(()=>document.querySelector('.direct-seed')?.dataset.previewState==='stale');
  const add=page.locator('.install-current');
- await input.fill('10030609');await view.click();await current();
+ await openKnownId(page);await input.fill('10030609');await view.click();await current();
  check('known-ID action exposes effective generation and output values',(await page.locator('.known-id-context').innerText()).includes('180')&&(await page.locator('.known-id-context').innerText()).includes('350'));
  const before=await page.evaluate(()=>window.__bugfix.previews.length);
- await page.getByRole('spinbutton',{name:'候选数量',exact:true}).fill('1');await current();
+ await fillSearchSetting(page, '找多少张', '1');await current();
  check('search-only candidate count does not invalidate or regenerate known ID',await page.evaluate(count=>window.__bugfix.previews.length===count,before));
  for(const [label,value]of [['绘卷等级','170'],['推荐等级','300'],['转手次数','2']]){
-   await page.getByRole('spinbutton',{name:label,exact:true}).fill(value);await stale();
+   await fillSearchSetting(page, label, value);await stale();
    check(label+' invalidates addition until a new preview',await add.isDisabled()&&await page.locator('.cart-toggle').isDisabled());
    await view.click();await current();check(label+' is captured with the next preview',await add.isEnabled());
  }
@@ -129,9 +130,9 @@ try{
  check('real preview receives changed rarity',await page.evaluate(()=>window.__bugfix.previews.at(-1).rarity===3));
  await page.getByRole('combobox',{name:'周目',exact:true}).selectOption('2');check('playthrough change cannot use old preview',await add.isDisabled());await view.click();await current();
  check('real preview receives changed playthrough',await page.evaluate(()=>window.__bugfix.previews.at(-1).playthrough===2));
- await page.getByRole('spinbutton',{name:'绘卷等级',exact:true}).fill('180');
+ await fillSearchSetting(page, '绘卷等级', '180');
  await page.evaluate(()=>{window.__bugfix.hold=true;});await view.click();await page.waitForFunction(()=>window.__bugfix.held);
- await page.getByRole('spinbutton',{name:'绘卷等级',exact:true}).fill('160');check('in-flight preview cannot be used',await add.isDisabled());
+ await fillSearchSetting(page, '绘卷等级', '160');check('in-flight preview cannot be used',await add.isDisabled());
  await page.evaluate(()=>window.__bugfix.release());await stale();
  check('late response keeps requested values instead of rebinding the form',await page.evaluate(()=>window.__bugfix.previews.at(-1).level===180));
  const callsBefore=await page.evaluate(()=>window.__bugfix.previews.length);
@@ -144,8 +145,8 @@ try{
  // Real reported scroll, independently checked against the player's screenshot.
  await page.getByRole('combobox',{name:'周目',exact:true}).selectOption('3');
  await page.getByRole('combobox',{name:'稀有度',exact:true}).selectOption('4');
- await page.getByRole('spinbutton',{name:'绘卷等级',exact:true}).fill('180');
- await page.getByRole('spinbutton',{name:'推荐等级',exact:true}).fill('330');
+ await fillSearchSetting(page, '绘卷等级', '180');
+ await fillSearchSetting(page, '推荐等级', '330');
  const actual=await core.request('candidate.preview',{seed:141974638,rarity:4,level:180});
  const actualCatalog=await core.request('search.catalog',{playthrough:3,rarity:4,locale:'zh-CN'});
  const enemyNames=new Map(actualCatalog.enemy_options.map(enemy=>[enemy.lookup_key,enemy.name]));
@@ -205,7 +206,7 @@ try{
  // Recheck older open layout reports using genuine current-resource cards.
  await page.getByRole('combobox',{name:'周目',exact:true}).selectOption('3');
  await page.getByRole('combobox',{name:'稀有度',exact:true}).selectOption('4');
- await page.getByRole('spinbutton',{name:'绘卷等级',exact:true}).fill('180');
+ await fillSearchSetting(page, '绘卷等级', '180');
  report.collectionSeeds=await addKnownEnemyVariantsToCart(page);
  await page.locator('.result-cart-actions .compare-button').click();
  const collection=await verifyCollectionLayout(page,{outputDirectory:output,label:'current-cart',verifyPreview:true});
@@ -215,8 +216,8 @@ try{
  await context.tracing.stop({path:join(output,'known-id-trace.zip')});await context.close();
  for(const geometry of [{width:1100,height:900,dpr:1},{width:1440,height:1000,dpr:1.25},{width:1440,height:1000,dpr:1.5}]){
   const ctx=await browser.newContext({viewport:{width:geometry.width,height:geometry.height},deviceScaleFactor:geometry.dpr});await ctx.addInitScript(bridge,{origin,recovery:true});const p=await ctx.newPage();activePage=p;p.on('pageerror',error=>errors.push(String(error)));await p.goto(origin);
-  await p.getByRole('textbox',{name:'已知绘卷ID',exact:true}).fill('10030609');await p.getByRole('button',{name:'查看',exact:true}).click();await p.waitForFunction(()=>document.querySelector('.direct-seed')?.dataset.previewState==='current');
-  await p.getByRole('radio',{name:'回标题界面后添加到存档',exact:true}).check();await p.locator('.install-mode .uncertain-operation').waitFor();await p.locator('.install-current').click();
+  await openKnownId(p);await p.getByRole('textbox',{name:'已知绘卷ID',exact:true}).fill('10030609');await p.getByRole('button',{name:'查看',exact:true}).click();await p.waitForFunction(()=>document.querySelector('.direct-seed')?.dataset.previewState==='current');
+  await p.getByRole('radio',{name:'写进存档文件',exact:true}).check();await p.locator('.install-mode .uncertain-operation').waitFor();await p.locator('.install-current').click();
   const recovery=p.locator('.current-add-review .uncertain-operation');await recovery.waitFor();
   const measure=async()=>{
     const handle=await p.waitForFunction(()=>{

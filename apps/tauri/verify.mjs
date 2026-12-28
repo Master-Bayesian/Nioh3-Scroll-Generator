@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline';
 import assert from 'node:assert/strict';
 import {syntheticSave} from './synthetic-save.mjs';
 import {dismissBetaStartupNotice} from './onefile-acceptance.mjs';
+import {openKnownId} from '../workshop/search-page-driver.mjs';
 const clipboardPrelude = 'Add-Type -AssemblyName System.Windows.Forms; $ErrorActionPreference="Stop"; ';
 function readClipboardText() {
   return Buffer.from(execFileSync('pwsh.exe',['-NoLogo','-NonInteractive','-NoProfile','-STA','-Command',clipboardPrelude+'[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))'],{windowsHide:true,encoding:'utf8',timeout:45000}),'base64').toString('utf8');
@@ -110,7 +111,7 @@ try {
   if(await cancel.isVisible() && await cancel.isEnabled()) await cancel.click({timeout:2000}).catch(()=>{});
   await p.waitForFunction(async()=>['cancelled','completed'].includes((await window.nioh.currentSearch()).job?.state),null,{timeout:15000});
   await p.getByRole('button',{name:'清空全部',exact:true}).click();
-  await p.getByRole('textbox',{name:'已知绘卷ID',exact:true}).fill('76634363');
+  await openKnownId(p);await p.getByRole('textbox',{name:'已知绘卷ID',exact:true}).fill('76634363');
   await p.getByRole('button',{name:'查看',exact:true}).click();await p.locator('.result-detail .scroll').waitFor();
   assert.equal(await p.evaluate(()=>typeof window.require),'undefined');
   await p.getByRole('button',{name:'收藏绘卷',exact:true}).click();await p.getByRole('button',{name:'取消收藏',exact:true}).waitFor();

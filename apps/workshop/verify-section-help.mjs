@@ -28,7 +28,7 @@ async function popupGeometry(page) {
 /** Open each catalog section's help from its tab; it must fit, stay on top and close. */
 export async function verifySectionHelp(page, { outputDirectory } = {}) {
   if (outputDirectory) await mkdir(outputDirectory, { recursive: true });
-  const tabs = page.locator('.catalog-tab');
+  const tabs = page.locator('.catalog-tab:not(:first-child)');
   assert.equal(await tabs.count(), 5, 'All five filtering sections must expose help');
   const results = [];
   for (let index = 0; index < await tabs.count(); index++) {

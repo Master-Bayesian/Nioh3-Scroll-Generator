@@ -57,7 +57,7 @@ export function searchStatusText(job: SearchStatusJob): string {
   if (job.state !== "completed") return `正在搜索，已找到 ${found} 张绘卷…`;
   switch (job.stop_reason) {
     case "result_limit":
-      return `本批找到 ${found} 张绘卷，已达候选数量，耗时 ${seconds} 秒。`;
+      return `本批找到 ${found} 张绘卷，已找够数量，耗时 ${seconds} 秒。`;
     case "family_exhausted":
       return `搜索范围已穷尽，本批找到 ${found} 张绘卷，耗时 ${seconds} 秒。`;
     case "budget_reached":

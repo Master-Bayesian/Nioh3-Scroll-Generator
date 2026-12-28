@@ -1924,9 +1924,9 @@
       "scrolls within the trial budget; conditions are not exhausted, continue with the next batch, in",
       "枚を検出しました。条件は未探索のため次のバッチで続行できます。所要時間"
     ],
-    "张绘卷，已达候选数量，耗时": [
-      "scrolls, candidate target met, in",
-      "枚、候補数に到達、所要時間"
+    "张绘卷，已找够数量，耗时": [
+      "scrolls, requested number reached, in",
+      "枚、指定件数に到達、所要時間"
     ],
     "搜索范围已穷尽，本批找到": [
       "The search range is exhausted; this batch found",
@@ -14643,6 +14643,250 @@
     "后台任务还没结束，暂时无法安装更新。安装包已保留，请稍后再点“安全退出并安装更新”。": [
       "A task is still finishing. Your verified update is saved. Try closing and installing again in a moment.",
       "バックグラウンド処理が続いているため、更新を見送りました。更新ファイルは保存済みです。しばらくしてからもう一度インストールしてください。"
+    ],
+    "绘卷范围": [
+      "Scroll type",
+      "絵巻の範囲"
+    ],
+    "想要什么": [
+      "What you want",
+      "欲しいもの"
+    ],
+    "我要的绘卷": [
+      "My scroll",
+      "探す絵巻"
+    ],
+    "选一张": [
+      "Pick one",
+      "一つ選ぶ"
+    ],
+    "加进游戏": [
+      "Add to game",
+      "ゲームに追加"
+    ],
+    "搜词条、恩宠、敌人、规则": [
+      "Search effects, graces, enemies, rules",
+      "効果・恩寵・敵・ルールを検索"
+    ],
+    "搜索地形": [
+      "Search terrain",
+      "地形を検索"
+    ],
+    "条件类型": [
+      "Condition type",
+      "条件の種類"
+    ],
+    "只看这一类": [
+      "Show only this",
+      "この種類だけ表示"
+    ],
+    "没有叫这个名字的条件。换个词试试。": [
+      "No condition has this name. Try another word.",
+      "この名前の条件はありません。別の語で検索してください。"
+    ],
+    "没有匹配的规则": [
+      "No matching rules",
+      "一致するルールはありません"
+    ],
+    "当前周目和稀有度没有的": [
+      "Not available for this playthrough and rarity",
+      "現在の周回とレア度にはないもの"
+    ],
+    "改成{scope}并添加": [
+      "Switch to {scope} and add",
+      "{scope}に変えて追加"
+    ],
+    "这个范围有 {effects} 种词条、{graces} 个恩宠可选": [
+      "{effects} effects and {graces} graces available here",
+      "この範囲では効果 {effects} 種、恩寵 {graces} 種を選べます"
+    ],
+    "这个范围有 {effects} 种词条可选，没有恩宠": [
+      "{effects} effects available here, no graces",
+      "この範囲では効果 {effects} 種を選べます。恩寵はありません"
+    ],
+    "更多设置：绘卷 {level} 级 · 敌人 {enemy} 级 · 找 {count} 张": [
+      "More settings: scroll Lv {level} · enemies Lv {enemy} · find {count}",
+      "詳細設定：絵巻 Lv{level} · 敵 Lv{enemy} · {count} 件探す"
+    ],
+    "更多设置": [
+      "More settings",
+      "詳細設定"
+    ],
+    "找多少张": [
+      "How many to find",
+      "探す件数"
+    ],
+    "不限定第一条词条": [
+      "Any first effect",
+      "最初の効果を指定しない"
+    ],
+    "第一条词条（主词条）是其中一个": [
+      "First (primary) effect is one of",
+      "最初の効果（主効果）は次のいずれか"
+    ],
+    "第一条词条（主词条）是": [
+      "First (primary) effect is",
+      "最初の効果（主効果）"
+    ],
+    "第一条词条": [
+      "First effect",
+      "最初の効果"
+    ],
+    "选中的第 1 个": [
+      "1st selected",
+      "選択の 1 番目"
+    ],
+    "前 2 个任一": [
+      "Either of first 2",
+      "先頭 2 つのどれか"
+    ],
+    "前 3 个任一": [
+      "Any of first 3",
+      "先頭 3 つのどれか"
+    ],
+    "要带有": [
+      "Must have",
+      "必要な効果"
+    ],
+    "并且带有": [
+      "And also has",
+      "さらに必要な効果"
+    ],
+    "在左边点＋，把想要的加进来。": [
+      "Click ＋ on the left to add what you want.",
+      "左の＋を押して、欲しいものを追加します。"
+    ],
+    "恩宠是其中一个": [
+      "Grace is one of",
+      "恩寵は次のいずれか"
+    ],
+    "恩宠是": [
+      "Grace is",
+      "恩寵"
+    ],
+    "按 ID 查看绘卷": [
+      "View a scroll by ID",
+      "ID で絵巻を見る"
+    ],
+    "已经有绘卷 ID？按 ID 查看": [
+      "Have a scroll ID? View it by ID",
+      "絵巻 ID がある場合は ID で表示"
+    ],
+    "输入绘卷 ID": [
+      "Enter a scroll ID",
+      "絵巻 ID を入力"
+    ],
+    "张数和条件只影响搜索，不影响按 ID 查看。": [
+      "The count and conditions affect searches only, not viewing by ID.",
+      "件数と条件は検索だけに使い、ID での表示には影響しません。"
+    ],
+    "选好条件后点“开始搜索”，找到的绘卷会显示在这里。": [
+      "Choose conditions, then click Search. Scrolls you find appear here.",
+      "条件を選んで「検索開始」を押すと、見つかった絵巻がここに表示されます。"
+    ],
+    "符合搜索条件": [
+      "Matches your search",
+      "検索条件に一致"
+    ],
+    "直接加进正在运行的游戏": [
+      "Add to the running game",
+      "起動中のゲームに直接追加"
+    ],
+    "先读档进入游戏。加完到神社存档，才会保留。": [
+      "Load your save first. After adding, save at a shrine to keep it.",
+      "先にセーブをロードしてください。追加後に社でセーブすると残ります。"
+    ],
+    "写进存档文件": [
+      "Write to the save file",
+      "セーブファイルに書き込む"
+    ],
+    "先让游戏回到标题界面。写入前会自动备份。": [
+      "Return the game to the title screen first. A backup is made before writing.",
+      "先にゲームをタイトル画面に戻してください。書き込み前に自動でバックアップします。"
+    ],
+    "添加这张绘卷": [
+      "Add this scroll",
+      "この絵巻を追加"
+    ],
+    "先搜索并选一张绘卷": [
+      "Search and pick a scroll first",
+      "先に検索して絵巻を選んでください"
+    ],
+    "这个周目和稀有度没有下面的条件，已移除：": [
+      "Removed, because this playthrough and rarity cannot have: ",
+      "この周回とレア度にはない条件を外しました："
+    ],
+    "已撤销，条件恢复原样。": [
+      "Undone. Your conditions are back.",
+      "元に戻しました。条件は変更前の状態です。"
+    ],
+    "词条最多选 24 个，请先移除一个。": [
+      "You can select up to 24 effects. Remove one first.",
+      "効果は 24 個まで選べます。先に一つ外してください。"
+    ],
+    "这些条件凑在一起，没有找到绘卷": [
+      "No scroll found with all of these conditions",
+      "この条件をすべて満たす絵巻は見つかりませんでした"
+    ],
+    "还没有找完": [
+      "The search has not finished",
+      "まだ探し終えていません"
+    ],
+    "继续找": [
+      "Keep searching",
+      "続けて探す"
+    ],
+    "放宽其中一条再试：": [
+      "Loosen one and try again:",
+      "一つゆるめて再検索："
+    ],
+    "放宽并重搜": [
+      "Loosen and search",
+      "ゆるめて再検索"
+    ],
+    "不限数值": [
+      "Any value",
+      "数値を問わない"
+    ],
+    "不要求星号词条": [
+      "No starred effect needed",
+      "星付き効果を問わない"
+    ],
+    "不限挑战次数": [
+      "Any number of attempts",
+      "挑戦回数を問わない"
+    ],
+    "不限地形影响": [
+      "Any terrain effect",
+      "地形効果を問わない"
+    ],
+    "去掉恩宠": [
+      "Remove grace",
+      "恩寵を外す"
+    ],
+    "去掉规则": [
+      "Remove rule",
+      "ルールを外す"
+    ],
+    "去掉敌人": [
+      "Remove enemy",
+      "敵を外す"
+    ],
+    "去掉词条": [
+      "Remove effect",
+      "効果を外す"
+    ],
+    "在左边搜索，或按类型挑选，点“＋”加进“我要的绘卷”。当前周目和稀有度没有的条件也会列出来，点右边的按钮就能切换并添加。": [
+      "Search or browse by type on the left, then click ＋ to add a condition to My scroll. Conditions your playthrough and rarity cannot have are listed too. The button beside each one switches and adds it.",
+      "左側で検索するか種類から選び、「＋」で「探す絵巻」に追加します。現在の周回とレア度にはない条件も表示され、右のボタンで切り替えて追加できます。"
+    ],
+    "不勾选“不限定第一条词条”时，列表最前面的 1～3 项是第一条词条的备选，符合其中一项即可。拖动词条可以调整顺序。": [
+      "Unless Any first effect is checked, the top 1–3 effects in the list are the choices for the first effect, and any one of them is enough. Drag effects to change their order.",
+      "「最初の効果を指定しない」を外しているときは、一覧の先頭 1～3 件が最初の効果の候補になり、どれか一つに一致すれば見つかります。効果はドラッグで並べ替えられます。"
+    ],
+    "把一个词条拖到另一个的中央，也能分到同一组；拖出来就取消。": [
+      "You can also drag one effect onto the middle of another to group them. Drag it out to ungroup.",
+      "効果を別の効果の中央へドラッグしても同じグループになります。外へ出すと解除されます。"
     ]
   },
   "game": {

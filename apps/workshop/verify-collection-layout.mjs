@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { openKnownId } from './search-page-driver.mjs';
 
 /**
  * Catalog seeds are hints only: regenerate each through the ordinary backend preview.
@@ -12,6 +13,7 @@ export async function addKnownEnemyVariantsToCart(page, {
 } = {}) {
   assert.equal(await page.locator('dialog[open]').count(), 0, 'Close dialogs before populating collection samples');
   const results = [];
+  await openKnownId(page);
   for (const seed of seeds) {
     await page.getByRole('textbox', { name: '已知绘卷ID', exact: true }).fill(String(seed));
     await page.getByRole('button', { name: '查看', exact: true }).click();

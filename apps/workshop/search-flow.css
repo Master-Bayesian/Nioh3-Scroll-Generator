@@ -1,0 +1,98 @@
+/* Search page flow: scope on top, then pick, review, choose and add from left to right. */
+html .shell>.search-page{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.1fr);grid-template-rows:auto minmax(0,1fr)}
+html .search-page .step{display:inline-grid;place-items:center;width:1.5rem;height:1.5rem;margin-right:8px;border-radius:50%;background:var(--a-text);color:var(--a-card);font-size:.8125rem;font-weight:700;flex:none}
+
+html .search-page .search-scope{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:10px 16px;background:var(--a-card);border:1px solid var(--a-line);border-radius:18px;box-shadow:var(--a-shadow);position:relative;z-index:40}
+html .search-page .search-scope h2,html .search-page .catalog-head h2,html .search-page .selection header h2,html .search-page .result-pane h2{display:flex;align-items:center;font-size:.9375rem;font-weight:600;margin-block:0}
+html .search-page .search-scope>.search-fields{display:flex;gap:12px}
+html .search-page .search-scope>.search-fields label{flex-direction:row;align-items:center;gap:8px;font-size:.8125rem}
+html .search-page .search-scope>.search-fields select{width:auto;min-width:8rem}
+html .search-page .search-scope>.search-fields label{white-space:nowrap}
+html .search-page .scope-summary{order:1;flex:1 1 60%;display:flex;flex-wrap:wrap;gap:2px 12px;min-width:0;font-size:.8125rem;color:var(--a-text2)}
+html .search-page .scope-summary p{margin:0;padding:0;border:0;background:none;font-size:inherit;color:inherit}
+
+html .search-page .disclosure-toggle{display:flex;align-items:center;gap:6px;min-height:30px;height:auto;padding:3px 10px;border-color:transparent;background:transparent;box-shadow:none;color:var(--a-text2);font-size:.8125rem;text-align:left;white-space:normal}
+html .search-page .disclosure-toggle:hover{background:var(--a-fill)}
+html .search-page .disclosure-body[hidden]{display:none}
+html .search-page .search-more{position:static}
+html .search-page .search-more>.disclosure-body{position:absolute;right:12px;top:calc(100% - 4px);width:min(27rem,80vw);padding:16px;background:var(--a-card);border:1px solid var(--a-line2);border-radius:14px;box-shadow:var(--a-pop);z-index:30}
+html .search-page .search-more .search-fields{grid-template-columns:1fr 1fr}
+html .search-page .search-more .search-fields label{white-space:normal;justify-content:flex-end}
+
+/* pick */
+html .search-page .catalog-head{background:transparent;gap:10px;padding:14px 14px 10px}
+html .search-page .catalog-head .finder{min-height:40px;border-color:var(--a-line2)}
+html .search-page .catalog-head .finder input{height:38px;font-size:.875rem}
+html .search-page .catalog-tabs{display:flex;flex-wrap:wrap;gap:6px}
+html .search-page .catalog-tabs .catalog-tab{min-height:30px;padding:0 11px;border-radius:999px;justify-content:center}
+html .search-page .catalog-tabs .catalog-tab[aria-selected=true]{background:var(--a-text);border-color:var(--a-text);color:var(--a-card);box-shadow:none}
+html .search-page .catalog-scroll{display:flex;flex-direction:column;flex:1;min-height:0}
+html .search-page .catalog-scroll.is-all{overflow:auto;overscroll-behavior:contain;display:block}
+html .search-page .catalog-scroll.is-all :is(.catalog-column,.module:not([hidden]),.panel-body,.enemy-list-frame){display:block;overflow:visible;height:auto}
+html .search-page .catalog-scroll.is-all :is(.catalog-list,.rule-tree){overflow:visible;height:auto;max-height:none}
+html .search-page .catalog-scroll.is-all .module{padding-block:12px;border-bottom:1px solid var(--a-line)}
+html .search-page .catalog-scroll.is-all .module>header{display:flex;align-items:center}
+html .search-page .catalog-scroll.is-all .panel-title{margin-right:auto}
+html .search-page .tier-tabs[hidden]{display:none}
+html .search-page .catalog-row{height:auto;min-height:36px}
+html .search-page .option-restriction{display:block;color:var(--a-text2);font-size:.75rem;white-space:normal}
+html .search-page .elsewhere-heading{margin:14px 10px 4px;font-size:.75rem;font-weight:600;color:var(--a-text2)}
+html .search-page .catalog-row button.scope-switch{height:auto;min-height:28px;padding:3px 10px;font-size:.75rem;white-space:normal;color:var(--a-text);background:var(--a-fill)}
+
+/* review */
+html .search-page>main{overflow:auto}
+html .search-page .primary-controls{flex-wrap:wrap;row-gap:6px}
+html .search-page .primary-controls .primary-count{margin-left:auto;white-space:normal}
+html .search-page .primary-controls .primary-count select{width:auto;max-width:100%}
+html .search-page .condition-heading{margin-top:8px;font-size:.75rem;font-weight:600;padding:0 4px}
+html .search-page .scope-notice{display:flex;align-items:center;gap:12px;padding:9px 12px;border:1px solid var(--a-warn);border-radius:12px;font-size:.8125rem}
+html .search-page .scope-notice p{margin:0;flex:1}
+html .search-page .scope-notice button{flex:none}
+html .search-page .search-dock{display:flex;flex-direction:column;gap:8px;padding:12px 16px}
+html .search-page .search-actions{display:grid;grid-template-columns:1fr;gap:8px}
+html .search-page .search-actions .next-batch:disabled{display:none}
+html .search-page .search-dock .status{font-size:.75rem;color:var(--a-text2);min-height:1.25rem}
+html .search-page .known-id>.disclosure-toggle{margin:auto}
+html .search-page .known-id>.disclosure-body:not([hidden]){display:flex;flex-direction:column-reverse;gap:8px;padding-top:8px}
+
+/* choose and add */
+html .search-page .results-empty{margin:auto;max-width:20rem;padding:24px;text-align:center;font-size:.8125rem;color:var(--a-text2)}
+html .search-page .no-results{width:100%}
+html .search-page .no-results h3{margin:0 0 10px;font-size:.9375rem}
+html .search-page .no-results p{margin:12px 0 4px;font-size:.8125rem}
+html .search-page .relax-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--a-line);font-size:.8125rem}
+html .search-page .relax-row button{flex:none;min-height:30px;height:auto;padding:3px 12px;font-size:.75rem}
+html .search-page .no-results>.subtle{margin-top:12px}
+html .search-page .result-pane{grid-column:auto;grid-row:auto}
+html .search-page .install-choice{display:grid;grid-template-columns:1fr;gap:2px}
+html .search-page .install-choice h3{display:flex;align-items:center;margin-bottom:6px;color:var(--a-text);font-size:.9375rem}
+html .search-page .install-choice label{font-weight:600;font-size:.8125rem}
+html .search-page .install-choice small{margin:0 0 6px 22px;font-size:.75rem;color:var(--a-text2)}
+html .search-page .effect-line.is-wanted .slot-mark{color:var(--k-teal);font-weight:700}
+
+@media (max-width:1180px){html .shell>.search-page{grid-template-columns:minmax(0,1fr) minmax(0,1.05fr) minmax(0,1.1fr)}}
+@media (max-width:1030px){html .shell>.search-page{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto;overflow:auto}html .search-page .result-pane{grid-column:1/-1}}
+html .search-page .catalog-tabs .catalog-tab{flex:none;width:auto;padding:0 10px;gap:5px}
+html .search-page .module>header .subtle{border:0;text-decoration:none;color:var(--a-text2)}
+html .search-page .module>header .subtle:hover{background:var(--a-fill)}
+html .search-page .selection>header h2{margin-right:auto}
+html .search-page .result-context{display:block}
+html .search-page .result-filters{display:flex;flex-direction:column;gap:6px;margin-top:auto}
+html .search-page .result-filters>.star-filter-control{padding:0;border:0;margin:0}
+html .search-page .search-actions{display:flex;gap:8px}
+html .search-page .search-actions>*{flex:1 1 0;height:44px}
+html .search-page .search-actions .primary-button{flex-grow:2}
+html .search-page .search-actions .search-progress{height:auto}
+html .search-page .search-scope>h2{flex:none;white-space:nowrap}
+html .search-page .search-more{flex:0 1 auto;margin-left:auto}
+@media (max-width:1180px){
+  html .search-page .search-scope{gap:8px 10px;padding-inline:12px}
+  html .search-page .search-scope>.search-fields select{min-width:6.5rem}
+  html .search-page .selected-row{flex-wrap:wrap}
+  html .search-page .selected-row .selected-name{flex:1 1 calc(100% - 4.5rem)}
+  html .search-page .selected-row .row-actions{order:1}
+  html .search-page .selected-row :is(select,.cross){order:2}
+}
+@media (max-height:820px){html .search-page .install-choice label:has(input:not(:checked))+small{display:none}}
+html .search-page .search-actions>button.next-batch{height:44px}
+html .search-page .selected-body .grace-group{flex:1 1 100%;grid-column:1/-1;width:100%}
