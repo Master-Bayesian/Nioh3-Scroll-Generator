@@ -11,6 +11,10 @@ See [Equipment in New Items](equipment-new-items.md) for the equipment marker, i
 
 See [Temporary custom scroll encounters](custom-encounters.md) for the experimental mission-entry override and its evidence limits.
 
+## Combat mechanisms and equipment optimization
+
+Start with the [combat reference](combat-research.md), [optimizer migration checklist](optimizer-port.md) and [evidence index](combat-evidence.json). The [finite inventory](finite-loadouts.md) compares 384 physical choices. The [research tools](../../../../research/pc30101_combat/README.md) include an independent ranking check that runs without game files. These offline results apply to specified inputs and do not establish product or gameplay acceptance.
+
 ## Save format (`0x0301_0001`) and unchanged inventory offsets
 
 - **Revision bump:** All 6 user/system save revision writer sites updated from `0x0300_0001` to **`0x0301_0001`** (`+0x08` header and `+0x15C` body). Save container framing (`0x9001B0` bytes, `0x158` header, `0x900058` body, magic `0x25111400`) is unchanged.
