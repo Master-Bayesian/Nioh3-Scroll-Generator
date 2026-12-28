@@ -292,7 +292,7 @@ export function ShuraJadeEditor({ onBusy, titleBlocked = false, initialMode = "s
       <button disabled={busy} onClick={recoverLive}>核对上次操作</button>
     </div>}
     {mode === "live" && receipt && <Notice
-      text={receipt.state === "verified" ? "实时修改已通过回读验证。" :
+      text={receipt.state === "verified" ? "实时修改已生效，并已核对。" :
         receipt.state === "uncertain" ? "上次实时写入尚待核对。" : "实时操作核对已结束。"}
       tone={receipt.state === "verified" ? "success" : "info"} />}
     {message && <Notice text={message} />}

@@ -32,7 +32,7 @@ const OUTCOMES: Record<GraceSearch["status"], string> = {
 
 const GRACE_ERRORS: Record<string, string> = {
   GRACE_STALE: "存档已更新，请关闭窗口并重新读取装备。",
-  GRACE_DIFFICULTY: "只支持难度字段为 4 的存档。",
+  GRACE_DIFFICULTY: "只支持四周目的存档。请先在游戏里进入四周目并存档，再重新读取。",
   GRACE_VERSION: "恩宠搜索仅支持 PC 3.00.02 / 3.01.01。",
   GRACE_ITEM: "未识别到可预测的恩宠，请选择带有恩宠的武器或防具。",
   GRACE_MENU: "无法确认普通词条候选，请保护所有词条后重试。",
@@ -263,7 +263,7 @@ export function GraceSeeker({ row, saveId, digest, title, busy, effectText }: Pr
             {localize("只读取已保存的装备，不包含编辑草稿。请在游戏内手动加工。")}
           </p>
           <p className="grace-note">
-            {localize("仅显示模型内的最短路径。候选不符时请停止并重读存档。")}
+            {localize("显示的是工具算出的最短做法。游戏里出现的选项对不上时，请停下并重新读取存档。")}
           </p>
           {result && (
             <>

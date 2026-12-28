@@ -54,16 +54,16 @@ function hasInsertedEquipment(addition: Addition): boolean {
 
 function verifiedEquipmentText(mark: Addition["new_item_mark"]): string {
   switch (mark) {
-    case "present": return "装备已加入背包并回读核对。重新打开「持有物品」，在「新道具」中查看。到神社存档后即可保存。";
+    case "present": return "装备已加入背包，并已核对。重新打开「持有物品」，在「新道具」中查看。到神社存档后即可保存。";
     case "absent": return "装备已加入背包，当前没有「新道具」标记。请在背包中按名称查找，无需重复添加。";
     case "unconfirmed": return "装备已加入背包，但未能确认「新道具」标记。请在背包中按名称查找，不要重复添加。";
-    case undefined: return "装备已加入背包并回读核对。到神社存档后即可保存。";
+    case undefined: return "装备已加入背包，并已核对。到神社存档后即可保存。";
   }
 }
 
 const PENDING_LABEL: Record<Exclude<PendingAction, null>, string> = {
   prepare: "正在请求游戏生成预览…",
-  execute: "正在将装备加入背包并回读核对…",
+  execute: "正在将装备加入背包并核对…",
   cancel: "正在取消预览…",
   status: "正在读取添加状态…",
   recover: "正在恢复核对结果…",
@@ -401,7 +401,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
   return <section className={"live-equipment-add" + (operation ? " has-operation" : "")}>
     <header className="live-equipment-heading">
       <h2>实时添加装备</h2>
-      <p>先由游戏按种子生成预览，确认后再加入背包。难度、进度和已习得信息由当前游戏角色决定。</p>
+      <p>先由游戏按种子生成预览，确认后再加入背包。周目、进度和已习得信息由当前游戏角色决定。</p>
     </header>
     <p className="equipment-notes">请先读档进入角色，关闭「持有物品」和「装备」画面，停在游戏菜单再添加。添加后到神社存档即可保存。</p>
     {showStatusCard && (
@@ -432,7 +432,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
             {wantedReview.kind==="known"&&!wantedReview.expected&&!previewMatches&&<Notice subject="equipment" text="游戏预览未包含全部所选词条，不能确认添加。请取消本次添加，核对目标存档与当前角色及进度后重新查找。"/>}
             <label className="live-equipment-confirm"><input data-action="confirm-equipment" type="checkbox" checked={confirmed} disabled={busy||!previewMatches} onChange={event=>setConfirmed(event.target.checked)}/>我已核对预览，确认添加这一件装备</label>
             <div className="live-equipment-actions">
-              <button type="button" data-action="execute-equipment" className="primary" disabled={busy||!previewMatches||!confirmed||!result.plan_digest} onClick={()=>operation&&void request("execute",operation)}>{pendingAction==="execute"?"正在将装备加入背包并回读核对…":"确认加入背包"}</button>
+              <button type="button" data-action="execute-equipment" className="primary" disabled={busy||!previewMatches||!confirmed||!result.plan_digest} onClick={()=>operation&&void request("execute",operation)}>{pendingAction==="execute"?"正在将装备加入背包并核对…":"确认加入背包"}</button>
               <button type="button" data-action="cancel-equipment" disabled={busy} onClick={()=>operation&&void request("cancel",operation)}>{pendingAction==="cancel"?"正在取消预览…":"取消本次添加"}</button>
               {operation&&<span className="live-equipment-actions-secondary">
                 <button type="button" data-action="status-equipment" disabled={busy} onClick={()=>void request("status",operation)}>{pendingAction==="status"?"正在读取添加状态…":"读取添加状态"}</button>
@@ -442,7 +442,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
           </>}
           {result.state==="uncertain"&&<p>结果尚未确认。请读取状态或恢复核对，程序不会再次执行添加。</p>}
           {result.state==="verified"&&settledOperation&&<Notice subject="equipment" tone="success" text={verifiedEquipmentText(result.new_item_mark)}/>}
-          {result.enhanced_skill_unverified && <p>{localize("装备已加入背包，但强化武技未能回读确认。请在游戏中核对栏位")} {result.slot_index == null ? "—" : result.slot_index + 1}。</p>}
+          {result.enhanced_skill_unverified && <p>{localize("装备已加入背包，但没能确认强化武技。请在游戏中核对栏位")} {result.slot_index == null ? "—" : result.slot_index + 1}。</p>}
           {result.state==="dispatched_unverified"&&!result.enhanced_skill_unverified&&<p>
             {result.new_item_mark==="unconfirmed"
               ? localize("装备已加入背包，但未能确认「新道具」标记。请在背包中按名称查找，不要重复添加。")

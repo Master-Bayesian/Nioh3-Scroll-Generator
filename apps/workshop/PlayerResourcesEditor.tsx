@@ -253,7 +253,7 @@ export function PlayerResourcesEditor({
     if (intent) submitted = null;
     transition({ kind: "checking" });
     if (result.state === "verified") {
-      setWriteNotice("人物数据已写入并回读核对。请在游戏内确认效果，并正常存档。");
+      setWriteNotice("人物数据已写入，并已核对。请在游戏内确认效果，并正常存档。");
     } else if (result.state === "expired") {
       setWriteNotice("原游戏进程已结束。请重新读取当前角色并核对点数。");
     } else if (disposition === "sealed") {

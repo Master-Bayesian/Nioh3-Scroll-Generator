@@ -422,7 +422,7 @@ function Planner({
                   return (
                     <React.Fragment key={o.name}>
                       {i === unavailableAt && (
-                        <div className="sc-picker-note">以下词条不在当前候选池，可能受魂核种类、品级、解锁进度或固定词条限制。</div>
+                        <div className="sc-picker-note">以下词条现在洗不出来，可能受魂核种类、品级、解锁进度或固定词条限制。</div>
                       )}
                       <button
                         type="button"
@@ -478,7 +478,7 @@ function Planner({
           )}
           {pending && (
             <p className="af-muted">
-              {progress.phase === "shrine" ? "神社搜索" : "搜索中"} · 深度{" "}
+              {progress.phase === "shrine" ? "神社搜索" : "搜索中"} · 已查到第几步：{" "}
               {progress.depth ?? 0} · {progress.states ?? 0} 状态 ·{" "}
               {Math.floor((Date.now() - startedAt.current) / 1000)} 秒
             </p>
@@ -486,7 +486,7 @@ function Planner({
           {problem && <Notice text={problem} />}
           <div className="af-bar sc-actions">
             <label>
-              搜索深度
+              最多找几步
               <input
                 type="number"
                 min={1}
@@ -528,7 +528,7 @@ function Planner({
                 : messages[result.status]}
               {result.states != null ? ` · ${result.states} 状态` : ""}
               {result.complete_depth != null
-                ? ` · 完整深度 ${result.complete_depth}`
+                ? ` · 已查完步数 ${result.complete_depth}`
                 : ""}
               {result.elapsed_ms != null ? ` · ${result.elapsed_ms} 毫秒` : ""}
             </p>

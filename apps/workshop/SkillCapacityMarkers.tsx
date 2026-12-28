@@ -90,9 +90,9 @@ export function CapacityMarkers({controller, index, entry, report, visibleSelect
   const initialized = live?.eras.includes(entry.era.marker);
   const point = visibleSelection?.kind === "point" && !visibleSelection.completed ? visibleSelection.point : undefined;
   const warning = live?.uncertain ? uncertain : "";
-  return <section className="capacity-markers" aria-label="会话记号">
+  return <section className="capacity-markers" aria-label="本次放置的记号">
     <div className="capacity-marker-heading">
-      <h3>{localizeFormat("会话记号 ({count})", {count: owned.length})}</h3>
+      <h3>{localizeFormat("本次放置的记号（{count}）", {count: owned.length})}</h3>
       <div className="capacity-actions">
         <button disabled={busy} onClick={() => void change({action: "inspect"})}>读取实时记号</button>
         {live && point && <button disabled={busy || live.uncertain || !initialized ||

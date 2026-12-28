@@ -115,10 +115,11 @@
 · 全选	· Select all	· すべて選択
 挑战次数	Attempt capacity	挑戦回数上限
 不限	Any	指定なし
-使用已有映射缓存	Use saved mapping	保存済み対応表を使用
-采集并使用映射缓存	Capture and use mapping	対応表を取得して使用
+使用上次的读取结果	Use the previous reading	前回の読み取り結果を使用
+重新从游戏读取	Read from the game again	ゲームから読み取り直す
 游戏已停在标题界面（当前周目使用游戏原生生成）	Game is at the title screen (this playthrough uses native generation)	ゲームはタイトル画面です（この周回ではゲーム内の生成処理を使用）
 周目	Playthrough	周回
+五周目（未确认）	Playthrough 5 (unconfirmed)	5周目（未確認）
 一周目	First playthrough	1周目
 二周目	Second playthrough	2周目
 三周目	Third playthrough	3周目
@@ -141,8 +142,8 @@ R5 · 橙色	R5 · Orange	R5 · 橙
 重试取消	Retry discard	取消を再試行
 已知绘卷 ID	Known scroll ID	既知の絵巻ID
 已知绘卷ID	Known scroll ID	既知の絵巻ID
-输入种子，单点查看	Enter seed to preview	シードを入力して確認
-已知种子预览	Seed preview	シードのプレビュー
+输入绘卷 ID，单独查看	Enter a scroll ID to preview	絵巻IDを入力して確認
+已知绘卷 ID 预览	Scroll ID preview	絵巻IDのプレビュー
 已找到该绘卷。	Scroll found.	絵巻が見つかりました。
 此预览暂不支持该绘卷 ID。	This preview does not support that scroll ID.	このプレビューではその絵巻IDに対応していません。
 查看	View	表示
@@ -215,7 +216,6 @@ R5 · 橙色	R5 · Orange	R5 · 橙
 空槽	Empty slot	空き枠
 未知词条	Unknown effect	不明な効果
 当前存档没有绘卷。	This save has no scrolls.	このセーブに絵巻はありません。
-绘卷 ID（种子）	Scroll ID (seed)	絵巻ID（シード）
 请填写有效整数	Enter a valid integer	有効な整数を入力してください
 绘卷 ID 超出范围	Scroll ID is out of range	絵巻IDが範囲外です
 请选择有效周目与稀有度	Select a valid playthrough and rarity	有効な周回と希少度を選択してください
@@ -226,7 +226,7 @@ R5 · 橙色	R5 · Orange	R5 · 橙
 推荐等级无法转换。	That recommended level cannot be converted.	この推奨レベルは変換できません。
 内容已改变，请重新核对修改。	Content changed. Review the edit again.	内容が変わりました。変更を再確認してください。
 请输入有效的绘卷 ID 和周目。	Enter a valid scroll ID and playthrough.	有効な絵巻IDと周回を入力してください。
-已预览当前种子的副本内容。	Mission preview updated for this seed.	現在のシードのミッション内容を表示しました。
+已预览这个绘卷 ID 的副本内容。	Mission preview updated for this scroll ID.	この絵巻IDのミッション内容を表示しました。
 临时修改：	Temporary override: 	一時変更：
 未开启	Off	無効
 等待打开绘卷	Waiting for scroll details	絵巻の詳細画面を待機中
@@ -275,8 +275,8 @@ R5 · 橙色	R5 · Orange	R5 · 橙
 尚未修改	Unchanged	変更なし
 撤销	Undo	元に戻す
 重做	Redo	やり直す
-选择购物车中绘卷种子	Choose a seed from the cart	カートの絵巻シードを選択
-主副词条修改可以长期保存，重启游戏仍保留。传给其他玩家后，词条会按种子重新生成。	Effect edits persist after restarting the game. When shared with another player, effects regenerate from the seed.	主・副効果の変更は再起動後も残ります。他のプレイヤーに渡すと、効果はシードから再生成されます。
+从购物车选择绘卷 ID	Choose a scroll ID from the cart	カートの絵巻IDを選択
+主副词条修改可以长期保存，重启游戏仍保留。传给其他玩家后，词条会按绘卷 ID 重新生成。	Effect edits persist after restarting the game. When shared with another player, effects regenerate from the scroll ID.	主・副効果の変更は再起動後も残ります。他のプレイヤーに渡すと、効果は絵巻IDから再生成されます。
 切换绘卷会放弃当前修改。	Switching scrolls discards the current edits.	絵巻を切り替えると現在の変更は破棄されます。
 放弃并切换	Discard and switch	破棄して切り替え
 继续编辑	Keep editing	編集を続ける
@@ -302,7 +302,7 @@ R5 · 橙色	R5 · Orange	R5 · 橙
 不检查词条冲突或组合合法性。修改这些字段前，请确认它们的含义。	Effect conflicts and combination legality are not checked. Only edit fields you understand.	効果の競合や組み合わせの正当性は確認しません。意味を理解した上で変更してください。
 副本内容 · 临时修改	Mission details · Temporary	ミッション内容 · 一時変更
 只修改游戏内存，不保存进绘卷。停止修改后重新打开绘卷，或退出游戏即可恢复。	Changes only game memory. Stop changes and reopen the scroll, or exit the game, to restore the original.	ゲームのメモリだけを変更します。変更を停止して絵巻を開き直すか、ゲームを終了すると元に戻ります。
-按当前种子预览副本	Preview mission for this seed	現在のシードのミッションを表示
+按这个绘卷 ID 预览副本	Preview the mission for this scroll ID	この絵巻IDのミッションを表示
 检查生效状态	Check override status	適用状態を確認
 修改敌人	Override enemies	敵を変更
 敌人组数	Enemy groups	敵グループ数
@@ -342,8 +342,8 @@ R5 · 橙色	R5 · Orange	R5 · 橙
 应用到预览	Apply to preview	プレビューに適用
 当前存档绘卷	Scrolls in this save	このセーブの絵巻
 示例绘卷 · 不写入游戏存档	Sample scrolls · No save writes	サンプル絵巻 · セーブには書き込みません
-关闭种子选择	Close seed picker	シード選択を閉じる
-已选用绘卷种子	Selected scroll seed	選択した絵巻シード
+关闭绘卷 ID 选择	Close scroll ID picker	絵巻IDの選択を閉じる
+已选用绘卷 ID	Selected scroll ID	選択した絵巻ID
 每类最多支持 8 组筛选条件，请合并或减少条件。	At most 8 groups per category. Merge or reduce conditions.	分類ごとに最大8グループです。条件をまとめるか減らしてください。
 成长词条	Growing effect	成長効果
 未知敌人	Unknown enemy	不明な敵
@@ -468,7 +468,7 @@ R5 · 橙色	R5 · Orange	R5 · 橙
 请选择筛选条件。	Choose search conditions.	検索条件を選択してください。
 请先选择并读取存档。	Select and load a save first.	先にセーブを選択して読み込んでください。
 请先确认游戏已停在标题界面。	Confirm the game is at the title screen first.	先にゲームがタイトル画面にあることを確認してください。
-已连接当前存档的映射缓存，可离线搜索。	Mapping loaded for this save. Offline search is available.	このセーブの対応表を読み込みました。オフライン検索が可能です。
+已载入当前存档的读取结果，可离线搜索。	Data for this save is loaded. Offline search is available.	このセーブの読み取り結果を読み込みました。オフライン検索が可能です。
 正在启动…	Starting…	起動中…
 真实搜索结果	Search results	検索結果
 已取消，保留已找到的绘卷。	Cancelled. Found scrolls are retained.	キャンセルしました。見つかった絵巻は保持されます。
@@ -488,7 +488,7 @@ R5 · 橙色	R5 · Orange	R5 · 橙
 未筛选示例	Sample results	サンプル結果
 周目／稀有度已切换，目录已更新。	Playthrough / rarity changed. Catalog updated.	周回・希少度を変更し、一覧を更新しました。
 当前周目使用原生生成，支持词条组合筛选；抽取评分暂不可用，数值已设为不限。	This playthrough uses native generation and effect matching. Roll scores are unavailable, so values are unrestricted.	この周回はゲーム内生成と効果条件に対応しています。数値評価は未対応のため数値不問になります。
-种子预览	Seed preview	シードのプレビュー
+绘卷 ID 预览	Scroll ID preview	絵巻IDのプレビュー
 原生搜索结果	Native search results	ゲーム内生成の検索結果
 已取消，保留	Cancelled; retained	キャンセル。保持数
 张绘卷。	scrolls.	枚。
@@ -505,12 +505,12 @@ R5 · 橙色	R5 · Orange	R5 · 橙
 未当选主词条时，副词条必须包含此项	Require this as a secondary effect if not chosen as primary	主効果に選ばれなければ副効果に必須
 未选为主时，副词条也要有	Require as secondary if not primary	主効果でなければ副効果に必須
 支持主词条不限或前 1–3 项主词条备选择一。上下移动已选项可改变主副角色。未当选时副词条必含可表达 A主+B副 或 B主+A副。	Leave the primary effect unrestricted, or use the first 1–3 choices as alternatives. Reorder to change their roles. Require unchosen alternatives as secondary effects to match either order.	主効果を指定しないか、先頭1～3件を主効果の候補にします。並べ替えで役割を変更できます。選ばれなかった候補を副効果に必須とすることもできます。
-低／中／高指敌人生成池，不代表难度。添加敌人表示结果中至少包含它；游戏仍可能生成其他敌人。只有原生规则允许的低手敌人才提供地狱附身开关。	Low / middle / high are enemy generation pools, not difficulty levels. Adding an enemy requires it to appear, but other enemies may also appear. The Crucible Wraith switch is shown only for low-pool enemies allowed by the native rules.	低・中・高は敵の生成枠であり、難易度ではありません。敵を追加すると結果にその敵が必須になりますが、ほかの敵も出現できます。地獄憑きスイッチは、ゲーム本来の規則で許可された低位枠の敵にだけ表示されます。
+低／中／高是游戏给敌人分的组，不代表强弱。添加敌人表示结果中至少包含它；游戏仍可能生成其他敌人。只有原生规则允许的低手敌人才提供地狱附身开关。	Low / middle / high are the game's enemy groups, not enemy strength. Adding an enemy requires it to appear, but other enemies may also appear. The Crucible Wraith switch is shown only for low-pool enemies allowed by the native rules.	低・中・高はゲーム内の敵の分類で、強さではありません。敵を追加すると結果にその敵が必須になりますが、ほかの敵も出現できます。地獄憑きスイッチは、ゲーム本来の規則で許可された低位枠の敵にだけ表示されます。
 敌人列表	Enemy list	敵一覧
 点击＋添加筛选条件	Click + to add a filter	＋で絞り込み条件に追加
 可附身	Crucible Wraith eligible	地獄憑き対応
 按类型查找，再选择具体对象与数值。任意变体覆盖该项全部数值；选择精确变体会替换该项旧选择。最多组合三项特殊规则。	Find a category, then choose a target and value. Any variant accepts all values. A specific variant replaces the previous choice. Combine up to three rules.	分類から対象と数値を選択します。種類不問なら全数値を許可し、特定の種類を選ぶと以前の選択を置き換えます。最大3ルールです。
-地形条件之间取任一；精确项代表完整结果，不是地图场景。挑战次数筛选种子决定的初始上限，不是剩余次数。	Any selected terrain combination may match; these are terrain effects, not locations. Attempts filter the seed-derived capacity, not the remaining count.	地形条件はいずれか一つに一致すれば対象です。地図の場所ではなく地形効果の組み合わせです。挑戦回数は残り回数ではなくシード由来の初期上限を指定します。
+地形条件之间取任一；精确项代表完整结果，不是地图场景。挑战次数筛选的是绘卷一开始的上限，不是剩余次数。	Any selected terrain combination may match; these are terrain effects, not locations. Attempts filter the scroll's starting limit, not the remaining count.	地形条件はいずれか一つに一致すれば対象です。地図の場所ではなく地形効果の組み合わせです。挑戦回数は残り回数ではなく、絵巻の初期上限を指定します。
 想刷某个敌人：添加它并选“必含”。几个敌人都可以：把它们设为同一个“任选组”，出现其中一个就算符合。	For one specific enemy, add it as Required. To accept any of several enemies, put them in the same any-of group.	特定の敵を狙う場合は「必須」で追加します。複数の敵のどれでもよい場合は、同じグループにまとめます。
 每个设为“必含”的敌人都必须出现在结果中。例如同时选择古笼火和肉瘤怪，结果必须同时包含两者。	Every Required enemy must appear in the result. For example, selecting both Koroka and Nuppeppo requires both to appear.	「必須」にした敵はすべて結果に出現する必要があります。たとえば古籠火と肉瘤怪を選ぶと、両方が出現する結果だけが対象です。
 同一任选组只需出现其中一个敌人。例如把古笼火和肉瘤怪放入“任选组 1”，出现任意一个就符合。	An any-of group needs only one of its enemies to appear. For example, putting Koroka and Nuppeppo in Any-of group 1 accepts either enemy.	同じ選択グループでは、いずれか1体が出現すれば条件を満たします。たとえば古籠火と肉瘤怪を「選択グループ 1」に入れると、どちらかが出現すれば対象です。
@@ -603,7 +603,7 @@ R5 · 橙色	R5 · Orange	R5 · 橙
 波 ·	wave ·	ウェーブ ·
 一难状态会在每次进入时变化，无法按绘卷 ID 精确筛选。	Curse changes on each entry and cannot be filtered exactly by Scroll ID.	難行は入場ごとに変化するため、絵巻IDでは正確に絞り込めません。
 仅常世同行追加的敌人需要使用常世同行预览。	Expedition-only enemies require the Expedition preview.	常世同行でのみ追加される敵には、常世同行プレビューを使用してください。
-敌人状态与常世同行预览目前仅支持三周目。	Enemy states and Expedition previews are currently supported only in NG+2.	敵の状態と常世同行プレビューは現在3周目のみ対応しています。
+敌人状态与常世同行预览目前仅支持三周目。	Enemy states and Expedition previews are currently supported only in playthrough 3.	敵の状態と常世同行プレビューは現在3周目のみ対応しています。
 正在核对修改…	Checking changes…	変更を確認しています…
 正在转换推荐等级…	Converting the recommended level…	推奨レベルを変換しています…
 正在生成写入计划…	Preparing the write plan…	書き込み計画を作成しています…
@@ -762,7 +762,7 @@ Windows 拒绝把备份移入回收站，备份没有被删除。	Windows refuse
 以下数值为内存原始值，未按游戏内显示换算。	These values are raw memory values, not converted to the in-game display.	以下の値はメモリ上の生値で、ゲーム内表示への換算はしていません。
 槽位序号为读取到的原始槽位，不代表玩家背包已占用数量或认证容量。	The slot index is the raw slot read from memory; it is not the player's occupied count or a certified capacity.	スロット番号は読み取った生のスロットで、プレイヤーの使用数や認定容量ではありません。
 绘卷生成核对（实验）	Scroll generation check (experimental)	絵巻生成チェック（実験）
-仅支持当前版本 NG3 R3/R4 已实现的字段投影。	Only the implemented field projection for the current NG3 R3/R4 version is supported.	現バージョン NG3 R3/R4 で実装済みのフィールド投影のみ対応します。
+仅支持当前版本的三周目 R3/R4 绘卷。	Supports only playthrough 3 R3/R4 scrolls on this version.	現バージョンの3周目 R3/R4 絵巻のみ対応します。
 匹配不代表完整规则判定，且不会修改存档。	A match is diagnostic only; it is not a complete rule verdict, and the save is not modified.	一致は診断情報であり、完全なルール判定を意味しません。セーブは変更しません。
 生成核对	Generation check	生成チェック
 正在核对…	Checking…	照合中…
@@ -784,7 +784,7 @@ Windows 拒绝把备份移入回收站，备份没有被删除。	Windows refuse
 状态：	Status:	状態：
 范围：	Scope:	範囲：
 存档：	Save:	セーブ：
-快照：	Snapshot:	スナップショット：
+读取编号：	Reading ID:	読み取り番号：
 源摘要：	Source digest:	ソースダイジェスト：
 上下文证据	Context proof	コンテキスト証拠
 正常取得条件尚未验证	Normal acquisition conditions are not verified	通常取得条件は未検証です
@@ -798,7 +798,7 @@ Windows 拒绝把备份移入回收站，备份没有被删除。	Windows refuse
 重放不匹配	Replay mismatch	リプレイ不一致
 重放错误：	Replay error:	リプレイエラー：
 原始原因代码	Raw reason codes	生の理由コード
-用于核对 PC v2.02 三周目 R3/R4 绘卷词条是否与当前生成器一致。	Checks whether PC v2.02 NG+2 R3/R4 scroll effects match the current generator.	PC v2.02の3周目R3/R4絵巻効果が現在の生成器と一致するかを確認します。
+用于核对 PC v2.02 三周目 R3/R4 绘卷词条是否与当前生成器一致。	Checks whether PC v2.02 playthrough 3 R3/R4 scroll effects match the current generator.	PC v2.02の3周目R3/R4絵巻効果が現在の生成器と一致するかを確認します。
 技术范围与摘要	Technical scope and digest	技術範囲とダイジェスト
 技术记录字段	Technical record fields	技術レコードフィールド
 （空）	(empty)	（空き）
@@ -882,7 +882,7 @@ Windows 拒绝把备份移入回收站，备份没有被删除。	Windows refuse
 该词条与已有词条需要不同的生成情境	This effect and an existing effect require different generation contexts	この特殊効果と既存の特殊効果では生成条件が異なります
 装备规则尚未确认，无法按合法模式写入。	Equipment rules are unverified. Writing in legal mode is unavailable.	装備ルールが未確認のため、合法モードでは書き込めません。
 数值不是自然生成能出现的值	Value cannot occur naturally	自然には出ない数値
-分位超出该稀有度范围	Roll is outside this rarity's range	ロールがこのレア度の範囲外
+数值评分超出该稀有度的范围	Roll is outside this rarity's range	数値評価がこのレア度の範囲外
 地狱武技不属于该武器	These Crucible Arts do not belong to this weapon	地獄武技がこの武器のものではない
 该词条不会自然出现在这个位置	This effect never appears naturally in this slot	この位置には自然に出ない効果
 输入名称或 ID 筛选	Type a name or ID to filter	名前またはIDで絞り込み
@@ -1035,7 +1035,7 @@ Windows 拒绝把备份移入回收站，备份没有被删除。	Windows refuse
 低手和中手不会出现在同一张绘卷里；	low and middle pool never share a scroll;	低位と中位が同じ絵巻に出ることはありません；
 有低手的绘卷最多只有 1 个高手；	a scroll with low-pool enemies has at most one high;	低位がいる絵巻では高位は最大 1 体；
 中手和高手合计最多 3 个（例如三个高手可以，四个不行），中手最多 2 个。	middle and high total at most three (three highs are possible, four are not), and at most two middle.	中位と高位は合計 3 体まで（高位 3 体は可、4 体は不可）、中位は最大 2 体です。
-低／中／高指敌人生成池，不代表难度。必含敌人违反这些规则时会直接提示，不必等搜索跑完；符合规则也只代表“有可能”，是否真有这样的绘卷仍以搜索结果为准。任选组和常世同行追加的敌人不参与这项检查。	Low/middle/high name the enemy generation pools, not difficulty. Required enemies that break these rules are flagged at once, without waiting for a search; passing only means the combination is possible, and the search still decides whether such a scroll exists. Either-group enemies and co-op additions are not checked.	低／中／高は敵の生成枠で、難易度ではありません。必須の敵がこの規則に反する場合はすぐに表示され、検索を待つ必要はありません。規則を満たしても「可能性がある」だけで、実際にその絵巻があるかは検索結果で確認してください。任意グループと常世同行で追加される敵はこの確認の対象外です。
+低／中／高是游戏给敌人分的组，不代表强弱。必含敌人违反这些规则时会直接提示，不必等搜索跑完；符合规则也只代表“有可能”，是否真有这样的绘卷仍以搜索结果为准。任选组和常世同行追加的敌人不参与这项检查。	Low/middle/high are the game's enemy groups, not enemy strength. Required enemies that break these rules are flagged at once, without waiting for a search; passing only means the combination is possible, and the search still decides whether such a scroll exists. Either-group enemies and co-op additions are not checked.	低／中／高はゲーム内の敵の分類で、強さではありません。必須の敵がこの規則に反する場合はすぐに表示され、検索を待つ必要はありません。規則を満たしても「可能性がある」だけで、実際にその絵巻があるかは検索結果で確認してください。任意グループと常世同行で追加される敵はこの確認の対象外です。
 移除 	Remove 	削除 
 ，并从装备栏卸下	, and unequip it	（装備から外します）
 这件装备正在装备中，要移除请先在游戏里卸下；卸不下来的话，可以切换到“修改存档文件”移除。	This item is equipped; unequip it in game before removing it. If it cannot be unequipped, remove it with “Edit save file”.	この装備は装備中です。削除する前にゲーム内で外してください。外せない場合は「セーブファイルを編集」で削除できます。
@@ -1109,44 +1109,42 @@ Windows 拒绝把备份移入回收站，备份没有被删除。	Windows refuse
 切换到“修改存档文件”	Switch to "Edit save file"	「セーブファイルを編集」に切り替える
 装备与道具	Equipment & items	装備と道具
 生成计划之后游戏又写入了存档（游戏可能没有停在标题界面），本次没有写入，存档没有改动。请让游戏回到标题界面后点“重新读取”，再重新生成计划。	The game wrote the save after the plan was created (it may not have been at the title screen), so nothing was written and the save is unchanged. Return the game to the title screen, click "Reload", then create the plan again.	計画を作成した後にゲームがセーブを書き込みました（タイトル画面に戻っていなかった可能性があります）。今回は書き込んでおらず、セーブは変更されていません。ゲームをタイトル画面に戻し、「再読み込み」を押してから計画を作り直してください。
-没有从存档里读到难度和进度，不能按游戏规则生成。请点“重新读取”后再试；仍然不行的话，可以改用“魔改”添加。	The save's difficulty and progress could not be read, so the item cannot be generated by the game's rules. Click "Reload" and try again; if it still fails, add it in "Modded" mode.	セーブから難易度と進行度を読み取れなかったため、ゲームの規則で生成できません。「再読み込み」を押してからもう一度試してください。それでも駄目な場合は「改造」で追加できます。
+没有从存档里读到周目和进度，不能按游戏规则生成。请点“重新读取”后再试；仍然不行的话，可以改用“魔改”添加。	The save's playthrough and progress could not be read, so the item cannot be generated by the game's rules. Click "Reload" and try again; if it still fails, add it in "Modded" mode.	セーブから周回と進行度を読み取れなかったため、ゲームの規則で生成できません。「再読み込み」を押してからもう一度試してください。それでも駄目な場合は「改造」で追加できます。
 请填写有效的等级（1–180）、+ 数值和稀有度（0–5）。	Enter a valid level (1–180), + value and rarity (0–5).	有効なレベル（1–180）、+ の値、レアリティ（0–5）を入力してください。
-存档里没有这个难度的进度。请换一个难度后重新查找。	The save has no progress on this difficulty. Choose another difficulty and search again.	セーブにこの難易度の進行度がありません。別の難易度を選んで検索し直してください。
+存档里没有这个周目的进度。请换一个周目后重新查找。	The save has no progress on this playthrough. Choose another playthrough and search again.	セーブにこの周回の進行度がありません。別の周回を選んで検索し直してください。
 ，按游戏发放物品的规则生成	, generated by the game's item-grant rules	、ゲームのアイテム付与規則で生成
-在左侧列表中点选要添加的装备。“合法”按游戏发放物品的规则生成，不包含敌人或地区掉落加成：选等级、稀有度和难度，挑想要的词条后查找，再选一个结果；“魔改”可以随意填写词条和数值。设置好后加入待添加清单，可以一次添加多件。	Pick equipment from the list on the left. "Legal" uses the game's item-grant rules and excludes enemy and region drop bonuses: choose the level, rarity and difficulty, select wanted effects, search, then pick a result. "Modded" accepts any effects and values. Add items to the waiting list to insert several at once.	左側の一覧で追加する装備を選んでください。「合法」はゲームのアイテム付与規則を使い、敵や地域のドロップ補正は含みません。レベル、レアリティ、難易度と欲しい効果を選び、検索結果から一つ選びます。「改造」では効果と数値を自由に入力できます。追加待ちリストに入れると複数件をまとめて追加できます。
-，第	, difficulty 	、難易度 
-难度生成	 generation	で生成
-当前生成路线下，这件装备在稀有度	Under this generation route, at rarity	この生成経路では、この装備はレアリティ
+在左侧列表中点选要添加的装备。“合法”按游戏发放物品的规则生成，不包含敌人或地区掉落加成：选等级、稀有度和周目，挑想要的词条后查找，再选一个结果；“魔改”可以随意填写词条和数值。设置好后加入待添加清单，可以一次添加多件。	Pick equipment from the list on the left. "Legal" uses the game's item-grant rules and excludes enemy and region drop bonuses: choose the level, rarity and playthrough, select wanted effects, search, then pick a result. "Modded" accepts any effects and values. Add items to the waiting list to insert several at once.	左側の一覧で追加する装備を選んでください。「合法」はゲームのアイテム付与規則を使い、敵や地域のドロップ補正は含みません。レベル、レアリティ、周回と欲しい効果を選び、検索結果から一つ選びます。「改造」では効果と数値を自由に入力できます。追加待ちリストに入れると複数件をまとめて追加できます。
+，第	, playthrough 	、
+周目生成	 generation	周目で生成
+按现在的设置，这件装备在稀有度	With these settings, at rarity	この設定では、この装備はレアリティ
 时无法生成有效装备：全部	, this item yields no valid equipment: all	で有効な装備を生成できません。全
 个种子得到的都是空装备。请换一个稀有度。	seeds give empty equipment. Choose another rarity.	個のシードすべてで空の装備になります。別のレアリティを選んでください。
-当前生成路线无匹配：第	No match under this generation route: difficulty	この生成経路に一致する結果はありません：難易度
-难度、稀有度	, rarity	、レアリティ
-时，没有任何种子能让这件装备同时带有所选的词条。可以减少词条，或换稀有度、难度后再查找。	, no seed gives this equipment all the chosen effects. Choose fewer effects, or another rarity or difficulty, and search again.	では、選んだ効果をすべて同時に持たせるシードはありません。効果を減らすか、レアリティや難易度を変えて検索し直してください。
+按现在的设置没有匹配：第	No match with these settings: playthrough	この設定に一致する結果はありません：
+周目、稀有度	, rarity	周目、レアリティ
+时，没有任何种子能让这件装备同时带有所选的词条。可以减少词条，或换稀有度、周目后再查找。	, no seed gives this equipment all the chosen effects. Choose fewer effects, or another rarity or playthrough, and search again.	では、選んだ効果をすべて同時に持たせるシードはありません。効果を減らすか、レアリティや周回を変えて検索し直してください。
 个种子中，有	seeds, 	個のシードのうち
 个（	 (	個（
 ）同时带有所选词条。	) carry all the chosen effects.	）が選んだ効果をすべて持ちます。
-当前生成路线下，这件装备有	Under this generation route, this item has	この生成経路では、この装備には
+按现在的设置，这件装备有	With these settings, this item has	この設定では、この装備には
 种种子结果。	seed outcomes.	通りのシード結果があります。
-下面按随机词条的分位和星级评分列出前	Below are the top	以下にランダム効果の値と星を考慮したスコア順で上位
+下面按随机词条的数值高低和星级列出前	Below are the top	以下にランダム効果の値と星を考慮したスコア順で上位
 个，点选一个后加入清单。	by random-effect rolls and star score; pick one and add it to the list.	件を表示します。一つ選んでリストに入れてください。
 想要的词条（可不选，最多 7 个）	Effects you want (optional, up to 7)	欲しい効果（任意、最大 7 個）
 点这里添加想要的词条	Click here to add an effect you want	ここを押して欲しい効果を追加
 查找	Search	検索
 生成结果	Generated results	生成結果
-合法：按游戏发放物品的规则生成，不包含敌人或地区掉落加成。选好词条后搜索全部 65536 个种子；“无匹配”仅表示当前难度、进度和稀有度下，这条生成路线没有符合条件的结果。选中的装备会按种子生成后写入存档。	Legal: uses the game's item-grant rules and excludes enemy and region drop bonuses. Choose effects and search all 65536 seeds. "No match" applies only to this route at the selected difficulty, progress and rarity. The selected equipment is generated from its seed and written to the save.	合法：ゲームのアイテム付与規則を使い、敵や地域のドロップ補正は含みません。効果を選び、65536 個のシードを検索します。「一致なし」は、選択した難易度・進行度・レアリティで、この生成経路に条件を満たす結果がないことだけを示します。選んだ装備はシードから生成され、セーブに書き込まれます。
-掉落难度	Drop difficulty	ドロップ難易度
-难度	difficulty	難易度
+合法：按游戏发放物品的规则生成，不包含敌人或地区掉落加成。选好词条后搜索全部 65536 个种子；“无匹配”仅表示当前周目、进度和稀有度下没有符合条件的结果。选中的装备会按种子生成后写入存档。	Legal: uses the game's item-grant rules and excludes enemy and region drop bonuses. Choose effects and search all 65536 seeds. "No match" applies only to the selected playthrough, progress and rarity. The selected equipment is generated from its seed and written to the save.	合法：ゲームのアイテム付与規則を使い、敵や地域のドロップ補正は含みません。効果を選び、65536 個のシードを検索します。「一致なし」は、選択した周回・進行度・レアリティで、条件を満たす結果がないことだけを示します。選んだ装備はシードから生成され、セーブに書き込まれます。
 （当前）	 (current)	（現在）
 这件物品不是装备，不能按游戏规则生成。请在列表里换一件武器、防具、饰品或魂核。	This item is not equipment and cannot be generated by the game's rules. Choose a weapon, armor, accessory or soul core from the list.	このアイテムは装備ではないため、ゲームの規則で生成できません。一覧から武器、防具、装飾品、魂代を選んでください。
-稀有度请填 0–5，难度请在下拉框里选择，然后重新查找。	Enter a rarity of 0–5 and choose the difficulty in the list, then search again.	レアリティは 0–5 を入力し、難易度は一覧から選んでから検索し直してください。
-这个角色还没有玩过所选难度，这个难度的掉落不算自然。请换一个难度后重新查找。	This character has not played the chosen difficulty, so its drops would not be natural. Choose another difficulty and search again.	このキャラクターは選んだ難易度をまだ遊んでいないため、その難易度のドロップは自然とみなされません。別の難易度を選んで検索し直してください。
+稀有度请填 0–5，周目请在下拉框里选择，然后重新查找。	Enter a rarity of 0–5 and choose the playthrough in the list, then search again.	レアリティは 0–5 を入力し、周回は一覧から選んでから検索し直してください。
+这个角色还没有玩过所选周目，这个周目的掉落不算自然。请换一个周目后重新查找。	This character has not played the chosen playthrough, so its drops would not be natural. Choose another playthrough and search again.	このキャラクターは選んだ周回をまだ遊んでいないため、その周回のドロップは自然とみなされません。別の周回を選んで検索し直してください。
 地狱武器不能按种子生成。请取消“地狱武器”，或改用“魔改”添加。	A Crucible weapon cannot be generated from a seed. Untick "Crucible weapon", or add it in "Modded" mode.	地獄武器はシードから生成できません。「地獄武器」を外すか、「改造」で追加してください。
-这个种子在当前生成路线下未生成有效装备。请重新查找并选择其他结果。	This seed produces no valid equipment under the current generation route. Search again and choose another result.	このシードでは現在の生成経路で有効な装備を生成できません。検索し直して別の結果を選んでください。
+按现在的设置，这个种子生成不出装备。请重新查找并选择其他结果。	This seed gives no valid equipment with these settings. Search again and choose another result.	この設定では、このシードから有効な装備を生成できません。検索し直して別の結果を選んでください。
 想要的词条最多 7 个。请去掉一些后重新查找。	At most 7 wanted effects. Remove some and search again.	欲しい効果は最大 7 個です。いくつか外してから検索し直してください。
 未检测到正在运行的仁王3。可以直接使用“修改存档文件”；实时修改需要启动游戏并读档。	No running Nioh 3 game was detected. You can use "Edit the save file" directly. Live editing requires starting the game and loading a character.	実行中の仁王3が見つかりません。「セーブファイルを編集」はそのまま利用できます。リアルタイム編集にはゲームを起動し、キャラクターをロードしてください。
 当前没有可读取的游戏角色。可以使用“修改存档文件”，或进入角色存档后点“重新读取”。	No game character is currently available to read. Use "Edit the save file", or load a character in game and click "Reload".	現在読み取れるゲーム内キャラクターがありません。「セーブファイルを編集」を使うか、ゲームでキャラクターをロードしてから「再読み込み」を押してください。
-分位	Percentile	分位
-目前仅支持当前游戏版本的三周目稀有度 4 绘卷。	Prediction currently supports NG3 rarity-4 scrolls on this game version.	現在のゲーム版の3周目・希少度4の絵巻に対応しています。
+数值评分	Roll score	数値評価
+目前仅支持当前游戏版本的三周目稀有度 4 绘卷。	Prediction currently supports playthrough 3 rarity-4 scrolls on this game version.	現在のゲーム版の3周目・希少度4の絵巻に対応しています。
 这张绘卷已没有挑战次数。	This scroll has no challenge attempts left.	この絵巻の挑戦回数は残っていません。
 这张绘卷的数据暂不能可靠预测。	This scroll's data cannot be predicted reliably yet.	この絵巻のデータはまだ確実に予測できません。
 未完成的杰作（	Unfinished Masterpiece (	未完の大作（
@@ -1180,9 +1178,9 @@ R5 预测 · 不洗词条	R5 · No rerolls	R5 予測・入れ替えなし
 从当前存档重新预测	Restart from the current save	現在のセーブから再予測
 已模拟五轮；可从当前存档重新开始。	Five rounds simulated; restart from the current save to begin again.	5回分を予測しました。現在のセーブからやり直せます。
 实时添加装备	Add equipment live	装備をリアルタイムで追加
-先由游戏按种子生成预览，确认后再加入背包。难度、进度和已习得信息由当前游戏角色决定。	Let the game generate a seeded preview, then confirm to add it to your inventory. The current character supplies difficulty, progress and learned state.	ゲームでシードからプレビューを生成し、確認後に所持品へ追加します。難易度・進行状況・習得情報は現在のキャラクターに従います。
+先由游戏按种子生成预览，确认后再加入背包。周目、进度和已习得信息由当前游戏角色决定。	Let the game generate a seeded preview, then confirm to add it to your inventory. The current character supplies playthrough, progress and learned state.	ゲームでシードからプレビューを生成し、確認後に所持品へ追加します。周回・進行状況・習得情報は現在のキャラクターに従います。
 请先读档进入角色，关闭「持有物品」和「装备」画面，停在游戏菜单再添加。添加后到神社存档即可保存。	Load your character, close Inventory and Equipment, and stay in the game menu while adding gear. Save at a shrine afterward.	キャラクターをロードし、「所持品」と「装備」を閉じてゲーム内メニューで追加してください。追加後は社でセーブしてください。
-装备已加入背包并回读核对。重新打开「持有物品」，在「新道具」中查看。到神社存档后即可保存。	Equipment added and verified. Reopen Inventory and select NEW ITEMS. Save at a shrine to keep it.	装備の追加を確認しました。「所持品」を開き直し、「新しいアイテム」を確認してください。社でセーブすると保存できます。
+装备已加入背包，并已核对。重新打开「持有物品」，在「新道具」中查看。到神社存档后即可保存。	Equipment added and verified. Reopen Inventory and select NEW ITEMS. Save at a shrine to keep it.	装備の追加を確認しました。「所持品」を開き直し、「新しいアイテム」を確認してください。社でセーブすると保存できます。
 装备已加入背包，当前没有「新道具」标记。请在背包中按名称查找，无需重复添加。	Equipment added without a NEW ITEMS marker. Look for it by name in Inventory. No need to add it again.	装備を追加しました。「新しいアイテム」の印はありません。所持品で名前を確認してください。再度追加する必要はありません。
 装备已加入背包，但未能确认「新道具」标记。请在背包中按名称查找，不要重复添加。	Equipment added. The NEW ITEMS marker could not be verified. Look for it by name in Inventory. Do not add it again.	装備を追加しましたが、「新しいアイテム」の印を確認できませんでした。所持品で名前を確認し、再度追加しないでください。
 搜索装备	Search equipment	装備を検索
@@ -1195,7 +1193,7 @@ R5 预测 · 不洗词条	R5 · No rerolls	R5 予測・入れ替えなし
 确认加入背包	Confirm and add to inventory	確認して所持品へ追加
 取消本次添加	Cancel this addition	今回の追加をキャンセル
 结果尚未确认。请读取状态或恢复核对，程序不会再次执行添加。	The result is unconfirmed. Read the status or recover verification; the addition will not be executed again.	結果が未確認です。状態の読み取りまたは復旧確認を行ってください。追加処理は再実行されません。
-装备已加入背包并回读核对。到神社存档后即可保存。	Equipment was added and verified by readback. Save at a shrine to keep it.	装備を所持品に追加し、再読み取りで確認しました。社でセーブすると保存できます。
+装备已加入背包，并已核对。到神社存档后即可保存。	Equipment was added and verified. Save at a shrine to keep it.	装備を所持品に追加し、確認しました。社でセーブすると保存できます。
 本次添加已取消。	This addition was cancelled.	今回の追加はキャンセルされました。
 本次添加未执行。可重新选择装备或种子。	This addition was not executed. Select equipment or a seed again.	今回の追加は実行されませんでした。装備またはシードを選び直せます。
 构造结果与预览不一致，装备没有加入背包。已核对背包未变，可重新准备。	The built item differed from the preview and was not added. The unchanged inventory was verified; prepare again.	構築結果がプレビューと異なるため追加されませんでした。所持品が変わっていないことを確認済みです。準備し直せます。
@@ -1223,7 +1221,7 @@ R5 预测 · 不洗词条	R5 · No rerolls	R5 予測・入れ替えなし
 游戏版本兼容提示	Game compatibility notice	ゲーム版の互換性について
 这份游戏程序与已验证的版本不完全相同，继续操作可能出错。请先备份存档，并确认备份可用。	This executable differs from the verified build. Continuing may cause errors. Back up your save first and confirm that the backup is usable.	この実行ファイルは検証済みのものと異なります。続行すると問題が起きる可能性があります。先にセーブをバックアップし、利用できることを確認してください。
 游戏版本：	Game version:	ゲーム版：
-自动备份已完成，并已回读核对。请确认下面的备份包含你的当前存档。	Automatic backup completed and readback matched. Confirm that the copies below contain your current save.	自動バックアップが完了し、読み戻しも一致しました。以下のコピーが現在のセーブを含むことを確認してください。
+自动备份已完成，并已核对。请确认下面的备份包含你的当前存档。	Automatic backup completed and verified. Confirm that the copies below contain your current save.	自動バックアップが完了し、確認しました。以下のコピーが現在のセーブを含むことを確認してください。
 自动备份没有完成。请先手动备份存档，再确认继续。	Automatic backup did not complete. Make a manual backup before confirming continuation.	自動バックアップは完了していません。手動でバックアップしてから続行を確認してください。
 此旧版本可以使用已有的绘卷搜索和存档功能；实时添加装备尚未完成版本核对。	Existing scroll search and save features are available for this older version. Live equipment addition has not been verified for it.	この旧版では既存の絵巻検索とセーブ機能を利用できます。装備のリアルタイム追加は未検証です。
 我已了解版本差异和可能出错的风险	I understand the version difference and possible errors	バージョンの違いと問題が起こる可能性を理解しました
@@ -1271,7 +1269,7 @@ R5 预测 · 不洗词条	R5 · No rerolls	R5 予測・入れ替えなし
 已验证的当前存档备份	Verified backup of the current save	現在のセーブデータの検証済みバックアップ
 单一写入者与并发保护	Single writer and concurrency protection	単一書き込みと同時実行の保護
 操作凭据与未知结果恢复	Operation receipts and uncertain outcome recovery	操作記録と結果不明時の復旧
-写入后的精确回读	Exact readback after writing	書き込み後の正確な再読み取り
+写入后的重新核对	Check after writing	書き込み後の再確認
 已验证基准	Verified reference	検証済みの基準
 按版本选择的实验性结构	Experimental layout selected by version	バージョン別に選択した試験的な構造
 发现一个结构候选	One structural candidate found	構造の候補が1つ見つかりました
@@ -1311,9 +1309,9 @@ R5 预测 · 不洗词条	R5 · No rerolls	R5 予測・入れ替えなし
 原生绘卷生成、搜索与恩宠查询	Native scroll generation, search and Grace queries	ネイティブ絵巻生成、検索、恩寵の照会
 临时辅助参数覆盖	Temporary auxiliary parameter override	補助パラメーターの一時的な上書き
 临时挑战容量覆盖	Temporary challenge capacity override	挑戦容量の一時的な上書き
-本次准备时的已验证备份快照	Verified save snapshot from this preparation	今回の準備時点の検証済みバックアップ
-已创建并回读核对本次准备时的存档备份。确认计划时会再次核对源存档；后续操作不会自动更新这份快照。	A backup of the save at preparation time was created and read back for verification. The source save will be checked again at confirmation; later operations do not automatically update this snapshot.	今回の準備時点のセーブデータをバックアップし、再読み取りで検証しました。プランへの同意時に元のセーブデータを再確認します。このスナップショットは、その後の操作で自動更新されません。
-我已确认上方备份对应本次准备时的存档快照	I confirm the backup above is the save snapshot from this preparation	上記のバックアップが今回の準備時点のセーブデータであることを確認しました
+本次准备时的存档备份（已核对）	Verified save backup from this preparation	今回の準備時点の検証済みバックアップ
+已备份本次准备时的存档，并已核对。确认计划时会再次核对原存档；之后的操作不会更新这份备份。	The save was backed up at preparation time and verified. The source save is checked again at confirmation; later operations do not update this backup.	準備時点のセーブデータをバックアップし、確認しました。プランへの同意時に元のセーブデータを再確認します。その後の操作でこのバックアップは更新されません。
+我已确认上方备份就是本次准备时的存档	I confirm the backup above is the save from this preparation	上記のバックアップが今回の準備時点のセーブデータであることを確認しました
 重新检测安装与版本	Detect installation and version again	インストールとバージョンを再検出
 需要本次风险确认	Risk confirmation required for this plan	今回のプランへのリスク確認が必要
 按此版本限制可用功能	Available features depend on this version	利用できる機能はこのバージョンに依存
@@ -1518,7 +1516,7 @@ NPC武器	NPC weapon	NPC武器
 修改方式	Edit mode	変更方法
 直接改正在运行的游戏，改完在游戏里存档（例如在神社休息）即可保存。	Changes the running game; save in game (for example, rest at a shrine) to keep it.	起動中のゲームを直接変更します。ゲーム内でセーブ（社で休むなど）すると保存されます。
 改存档文件，写入时让游戏停在标题界面。	Changes the save file; keep the game at the title screen while writing.	セーブファイルを変更します。書き込み中はゲームをタイトル画面にしてください。
-基础信息和主副词条会保存下来；副本内容只是临时改游戏，不会存进存档。传给其他玩家后，词条会按种子重新生成。	Basic details and effects are kept; mission details only change the game temporarily and are never saved. When shared with another player, effects regenerate from the seed.	基本情報と効果は保存されます。ミッション内容はゲームを一時的に変えるだけで、セーブには残りません。他のプレイヤーに渡すと、効果はシードから再生成されます。
+基础信息和主副词条会保存下来；副本内容只是临时改游戏，不会存进存档。传给其他玩家后，词条会按绘卷 ID 重新生成。	Basic details and effects are kept; mission details only change the game temporarily and are never saved. When shared with another player, effects regenerate from the scroll ID.	基本情報と効果は保存されます。ミッション内容はゲームを一時的に変えるだけで、セーブには残りません。他のプレイヤーに渡すと、効果は絵巻IDから再生成されます。
 基础信息	Basic details	基本情報
 副本内容 · 临时，不进存档	Mission details · Temporary, never saved	ミッション内容 · 一時的、保存されない
 正在核对游戏里的这张绘卷…	Checking this scroll in the game…	ゲーム内のこの絵巻を確認しています…
@@ -1637,18 +1635,18 @@ ID 或生成设置已变化，请重新查看；当前预览仍使用先前设�
 敌人信息暂未确认。	Enemy information has not been confirmed.	敵情報は未確認です。
 无敌人	No enemies	敵なし
 这件装备在游戏里不会变成地狱武器。请取消“地狱武器”，或换一把可以成为地狱武器的近战武器。	This equipment cannot become a Crucible weapon. Turn off Crucible weapon or choose an eligible melee weapon.	この装備は地獄武器になりません。「地獄武器」をオフにするか、対応する近接武器を選んでください。
-地狱武器的稀有度由所选难度的进度决定：进度靠后时是 4 或 3，较早时只能是 3（最早是 2）。请改稀有度后重新查找。	Crucible weapon rarity depends on progress at the selected difficulty: 4 or 3 later, 3 earlier, or 2 at the start. Adjust rarity and search again.	地獄武器の希少度は選んだ難易度の進行度で決まります。後半は4または3、序盤は3、最初期は2です。希少度を変更して再検索してください。
+地狱武器的稀有度由所选周目的进度决定：进度靠后时是 4 或 3，较早时只能是 3（最早是 2）。请改稀有度后重新查找。	Crucible weapon rarity depends on progress at the selected playthrough: 4 or 3 later, 3 earlier, or 2 at the start. Adjust rarity and search again.	地獄武器の希少度は選んだ周回の進行度で決まります。後半は4または3、序盤は3、最初期は2です。希少度を変更して再検索してください。
 请为这把地狱武器选择一个它在当前等级能出现的地狱武技，然后重新添加。	Choose a Crucible Art available to this weapon at its current level, then add it again.	この地獄武器で現在のレベルに対応する地獄武技を選び、追加し直してください。
 所选装备的搜索结果或生成条件已变化。请重新搜索并选择结果，再加入清单。	The selected equipment search result or generation conditions changed. Search again and choose a result before adding it.	選択した装備の検索結果または生成条件が変わりました。再検索して結果を選んでから、追加してください。
 按词条查找种子	Find seeds by effects	特殊効果からシードを検索
-搜索使用目标存档的难度和进度，不包含敌人或地区掉落加成；实际词条以游戏生成的预览为准。	Search uses the target save's difficulty and progress, without enemy or region drop bonuses. Check the effects in the game's preview.	検索には対象セーブの難易度と進行状況を使用します。敵や地域のドロップ補正は含まれません。実際の特殊効果はゲームのプレビューで確認してください。
+搜索使用目标存档的周目和进度，不包含敌人或地区掉落加成；实际词条以游戏生成的预览为准。	Search uses the target save's playthrough and progress, without enemy or region drop bonuses. Check the effects in the game's preview.	検索には対象セーブの周回と進行状況を使用します。敵や地域のドロップ補正は含まれません。実際の特殊効果はゲームのプレビューで確認してください。
 请先选择当前角色的目标存档，再按词条查找。	Select the current character's target save to search by effects.	特殊効果から検索するには、現在のキャラクターの対象セーブを選択してください。
 这件物品暂不支持按词条查找，可手动填写种子后生成实时预览。	Effect search is unavailable for this item. Enter a seed manually to generate a live preview.	このアイテムは特殊効果から検索できません。シードを手入力するとリアルタイムプレビューを生成できます。
 这件饰品可按恩宠查找种子，其他词条在游戏预览中显示。	Search for a grace on this accessory. The game preview shows its other effects.	この装飾品は恩寵でシードを検索できます。他の特殊効果はゲームのプレビューで確認できます。
 想要的恩宠	Desired grace	欲しい恩寵
 目标存档的生成条件下没有这个恩宠。可以换个恩宠，或在神社保存进度后重新读取存档。	This grace is unavailable with the selected save's generation conditions. Choose another grace or save at a shrine and reload the save.	対象セーブの生成条件ではこの恩寵は出現しません。別の恩寵を選ぶか、社で保存してからセーブを再読み込みしてください。
-无法读取目标存档的难度和进度，请重新读取后再查找。	Could not read the target save's difficulty and progress. Reload it and search again.	対象セーブの難易度と進行状況を読み取れませんでした。再読み込みしてから検索してください。
-目标存档难度	Target save difficulty	対象セーブの難易度
+无法读取目标存档的周目和进度，请重新读取后再查找。	Could not read the target save's playthrough and progress. Reload it and search again.	対象セーブの周回と進行状況を読み取れませんでした。再読み込みしてから検索してください。
+目标存档周目	Target save playthrough	対象セーブの周回
 匹配种子数	Matching seeds	一致したシード数
 目标存档已变化。请在上方点“重新读取”，再查找。	The target save has changed. Click Reload above, then search again.	対象セーブが更新されました。上の「再読み込み」を押してから再検索してください。
 目标存档的生成条件下没有匹配结果。可减少所选词条，或到神社保存当前进度后点“重新读取”，再查找。	No matches under the target save's generation conditions. Select fewer effects, or save at a shrine, click Reload above, and search again.	対象セーブの生成条件では一致する結果がありません。特殊効果を減らすか、社で進行状況を保存してから上の「再読み込み」を押し、再検索してください。
@@ -1659,7 +1657,7 @@ ID 或生成设置已变化，请重新查看；当前预览仍使用先前设�
 技能限定词条位置超过一个	More than one skill-restricted effect slot	スキル限定の特殊効果枠が複数あります
 词条数值尚未确认，请从合法范围选择数值。	The effect value is unverified. Choose a value from the legal range.	特殊効果の数値を確認できません。適正な範囲から選んでください。
 词条数值尚未确认	Effect value is unverified	特殊効果の値は未確認です
-没有从存档里读到难度和进度。可以重新读取存档，或直接填写词条。	Difficulty and progress could not be read. Reload the save or enter effects directly.	難易度と進行度を読み取れませんでした。「再読み込み」でセーブを読み直すか、特殊効果を直接入力してください。
+没有从存档里读到周目和进度。可以重新读取存档，或直接填写词条。	Playthrough and progress could not be read. Reload the save or enter effects directly.	周回と進行度を読み取れませんでした。「再読み込み」でセーブを読み直すか、特殊効果を直接入力してください。
 在左侧选择装备，填写词条或按词条查找种子，再加入待添加清单。	Select equipment on the left, enter effects or search seeds, then add it to the queue.	左側で装備を選び、特殊効果の入力かシード検索を行ってから追加リストに入れてください。
 把下面列出的收藏装备全部加入待添加清单	Queue all favorite equipment listed below	下に表示されたお気に入り装備をすべて追加リストに入れる
 填写词条或按种子生成	Enter effects or generate from a seed	特殊効果を入力するかシードから生成
@@ -1697,16 +1695,16 @@ PC 3.00.01 部分功能正在适配。写入前请关闭游戏，原存档会自
 修改挑战次数 · 正在适配	Attempts · In progress	挑戦回数の変更 · 対応中
 游戏已关闭	Game closed	ゲームは終了しています
 读取存档后可编辑已有绘卷。	Load a save to edit your scrolls.	セーブを読み込むと、所持している絵巻を編集できます。
-可以修改等级、转手次数、保护和词条。种子、周目和稀有度正在适配。	You can edit levels, transfers, locks and effects. Seed, difficulty and rarity changes are still in progress.	レベル、譲渡回数、保護、特殊効果を編集できます。シード、周回、希少度の変更は対応中です。
+可以修改等级、转手次数、保护和词条。绘卷 ID、周目和稀有度还不能改。	You can edit levels, transfers, locks and effects. Scroll ID, playthrough and rarity cannot be changed yet.	レベル、譲渡回数、保護、特殊効果を編集できます。絵巻ID、周回、希少度はまだ変更できません。
 洗词条与添画预测 · 正在适配	Reroll & Revision prediction · In progress	特殊効果の入れ替え・補筆予測 · 対応中
 游戏仍在运行。请完全关闭游戏后再写入，存档没有改动。	The game is running. Close the game before writing. Your save was not changed.	ゲームを終了してから書き込んでください。セーブデータは変更されていません。
 请先用 PC 3.00.01 载入这个角色并存档一次，然后重新读取。	Load this character in PC 3.00.01, save once, then reload the save here.	PC 3.00.01 でこのキャラクターを読み込んで一度セーブし、再読み込みしてください。
 这项功能正在适配当前游戏版本。	This feature is being updated for your game version.	この機能は現在のゲームバージョンに対応中です。
 游戏文件与 PC 3.00.01 不匹配，请检查游戏安装目录。	These files do not match PC 3.00.01. Check the selected game folder.	ゲームファイルが PC 3.00.01 と一致しません。インストール先を確認してください。
 四周目	Fourth playthrough	4周目
-绘卷修订	Scroll revision	絵巻の版
-修订 2（当前）	Revision 2 (current)	第2版（現行）
-修订 1（旧版）	Revision 1 (legacy)	第1版（旧版）
+绘卷版本	Scroll version	絵巻の版
+新版（当前）	New (current)	新版（現行）
+旧版	Old	旧版
 战界	Calamity	戦界
 普通战界（修罗 ≤20）	Normal Calamity (Shura ≤20)	通常戦界（修羅 ≤20）
 深层战界（修罗 >20，含新恩宠）	Deep Calamity (Shura >20, new Graces)	深層戦界（修羅 >20、新恩寵あり）
@@ -1749,7 +1747,7 @@ PC 3.01.01 尚未完成实机写入验收	Live writes have yet to be verified in
 已核对确认上次那张绘卷已经进入背包。现在可以点“核对添加”继续。	Confirmed that the previous scroll entered your bag. You can now click "Review addition".	前回の絵巻が所持品に追加されたことを確認しました。「追加内容を確認」をクリックして続行できます。
 已适配版本	Adapted version	対応済みバージョン
 张；其余操作中游戏已执行添加，但核对期间背包或游戏进程发生了变化。请先在游戏背包里查看是否已经收到对应绘卷，避免重复添加。	scrolls; the game acknowledged the remaining insertion, but the bag or process changed before verification. Check your in-game bag before adding again.	枚；残りの追加もゲーム側で実行されましたが、確認中に所持品またはプロセスが変化しました。重複を防ぐため、再追加前にゲーム内の所持品を確認してください。
-当前所选难度的主线进度不足以生成这个稀有度的地狱武器。请先切换到一个已有进度的难度（或推进当前难度进度）后再查找。	Story progress on the selected difficulty is not high enough for a Hell weapon of this rarity. Switch to a difficulty with progress or advance further and try again.	選択した難易度の進行度がこのレア度の地獄武器を生成する条件に達していません。進行済みの難易度に切り替えるか、進行度を進めてから再度検索してください。
+所选周目的主线进度还不够，生成不了这个稀有度的地狱武器。请换一个进度更靠后的周目，或先在游戏里推进这个周目，再查找。	Story progress on the selected playthrough is not high enough for a Hell weapon of this rarity. Switch to a playthrough with progress or advance further and try again.	選択した周回の進行度がこのレア度の地獄武器を生成する条件に達していません。進行済みの周回に切り替えるか、進行度を進めてから再度検索してください。
 当前检测到	Detected	検出されたバージョン
 当前游戏版本号不支持这项操作，继续使用可能出现 bug，操作前请先备份存档。请查看兼容提示中的功能范围，改用存档模式或等待工具更新。	This operation is not supported for your current game version. Bugs may occur, so back up your save first. Check the supported scope in the compatibility notice, switch to save mode, or wait for a tool update.	現在のゲームバージョンはこの操作に対応していません。不具合が発生する可能性があるため、先にセーブデータをバックアップしてください。互換性案内で対応範囲を確認し、セーブモードを使うかツールの更新をお待ちください。
 当前游戏版本号与本工具适配版本不一致，使用过程中可能出现 bug，操作前请务必先备份存档。	The running game version does not match the adapted version. Bugs may occur during use, so back up your save before proceeding.	実行中のゲームバージョンは対応バージョンと一致しません。使用中に不具合が発生する可能性があるため、操作前に必ずセーブデータをバックアップしてください。
@@ -1777,13 +1775,13 @@ PC 3.01.01 尚未完成实机写入验收	Live writes have yet to be verified in
 星号词条	Starred effect	星付き効果
 当前绘卷类型和稀有度无法生成星号词条。	This scroll type and rarity cannot generate a starred effect.	この絵巻の種類と希少度では星付き効果が出現しません。
 当前搜索服务不支持星号词条筛选。	The connected search worker does not support starred-effect filtering.	接続中の検索サービスでは星付き効果で絞り込めません。
-四周目 · 普通战绘卷	NG4 · Standard Battle Scroll	4周目 · 通常の戦絵巻
-四周目 · 战界绘卷	NG4 · Calamity Scroll	4周目 · 戦界の絵巻
+四周目 · 普通战绘卷	Playthrough 4 · Standard Battle Scroll	4周目 · 通常の戦絵巻
+四周目 · 战界绘卷	Playthrough 4 · Calamity Scroll	4周目 · 戦界の絵巻
 战界层级	Calamity tier	戦界の階層
 普通修罗（≤20）	Normal Shura (≤20)	通常修羅（≤20）
 深层修罗（>20）	Deep Shura (>20)	深層修羅（>20）
-四周目还有战界绘卷，在“周目”里选。	NG4 also has Calamity Scrolls. Choose them under Playthrough.	4周目には戦界の絵巻もあります。「周回」で選べます。
-战界绘卷也属于四周目。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。	Calamity Scrolls also belong to NG4. Shura floor 20 and below is Normal Shura. Deep Shura starts at floor 21.	戦界の絵巻も4周目のものです。修羅の20層以下は通常修羅、21層以降は深層修羅です。
+四周目还有战界绘卷，在“周目”里选。	Playthrough 4 also has Calamity Scrolls. Choose them under Playthrough.	4周目には戦界の絵巻もあります。「周回」で選べます。
+战界绘卷也属于四周目。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。	Calamity Scrolls also belong to playthrough 4. Shura floor 20 and below is Normal Shura. Deep Shura starts at floor 21.	戦界の絵巻も4周目のものです。修羅の20層以下は通常修羅、21層以降は深層修羅です。
 测试版启动提示	Beta startup notice	テスト版起動のお知らせ
 当前仍是 Beta 测试版本	This is still a Beta test build	現在はまだベータテスト版です
 本构建仍处于 Beta 测试阶段，部分功能仍在验证与完善中，使用过程中可能遇到异常。	This build is still in Beta testing. Some features are still being verified, and unexpected issues may occur.	このビルドはまだベータテスト中です。一部の機能は検証中のため、予期しない不具合が発生する可能性があります。
@@ -1801,7 +1799,7 @@ PC 3.01.01 尚未完成实机写入验收	Live writes have yet to be verified in
 该武技物理与属性 HP 伤害 +50%（独立乘区，不随爱用度变化）	Physical & elemental HP damage +50% (independent multiplier, unaffected by familiarity)	この武技の物理・属性HPダメージ +50%（独立乗算、愛用度非依存）
 精力伤害 +20%（含妖怪精力上限削减，不增加 HP 伤害）	Ki damage +20% (also boosts Yokai max Ki damage; no HP damage bonus)	気力ダメージ +20%（妖怪の気力上限削り含む、HPダメージ増加なし）
 可自然掉落，但会被地狱武技判定覆盖（额外战斗加成 +0%）	Can roll naturally, but overridden by Crucible Art check (+0% extra combat bonus).	自然に抽選されますが、地獄武技判定に上書きされます（追加戦闘ボーナス +0%）。
-角色实时快照已失效，实时写入已停止。可查看或复制未应用的修改，放弃草稿后可重新读取。	The live character snapshot expired and live writes are blocked. Review or copy your unapplied edits, then discard the draft to reload.	キャラクターのライブスナップショットが無効になり、書き込みが停止されました。未適用の変更を確認またはコピーし、下書きを破棄してから再読み込みしてください。
+之前读取的角色数据已过期，实时写入已停止。可查看或复制未应用的修改，放弃草稿后可重新读取。	The character data read earlier has expired and live writes are blocked. Review or copy your unapplied edits, then discard the draft to reload.	以前に読み取ったキャラクターデータが古くなったため、書き込みが停止されました。未適用の変更を確認またはコピーし、下書きを破棄してから再読み込みしてください。
 复制未应用的修改	Copy Unapplied Edits	未適用の変更をコピー
 重新读取实时状态（放弃草稿）	Reload Live State (Discard Draft)	ゲームの状態を再読み込み（下書きを破棄）
 角色编辑	Character Editor	キャラクター編集
@@ -1813,7 +1811,7 @@ PC 3.01.01 尚未完成实机写入验收	Live writes have yet to be verified in
 这项强化武技为地狱武技，额外伤害加成为 +0%。	This Enhanced Martial Art is a Hell Art and adds +0% extra damage.	この強化武技は地獄武技のため、追加ダメージは+0%です。
 需要更多规则或取得历史证据才能确认。	More evidence about the rules or the item's history is needed.	ルールや入手経路の追加確認が必要です。
 由种子决定	Determined by seed	シードで決定
-装备已加入背包，但强化武技未能回读确认。请在游戏中核对栏位	The equipment was added. The Enhanced Martial Art could not be verified. Check this inventory slot in the game	装備は所持品に追加されました。強化武技は確認できませんでした。ゲーム内で次の枠を確認してください
+装备已加入背包，但没能确认强化武技。请在游戏中核对栏位	The equipment was added. The Enhanced Martial Art could not be verified. Check this inventory slot in the game	装備は所持品に追加されました。強化武技は確認できませんでした。ゲーム内で次の枠を確認してください
 未命名武技	Unnamed Skill	名称未設定武技
 转换为地狱武器后，强化武技已从草稿中清除。	Switching to a Hell weapon cleared the Enhanced Martial Art from the draft.	地獄武器に切り替えたため、下書きから強化武技を解除しました。
 稀有度降到 5 以下后，强化武技已从草稿中清除。	Lowering the rarity below 5 cleared the Enhanced Martial Art from the draft.	レア度を5未満に下げたため、下書きから強化武技を解除しました。
@@ -1828,7 +1826,7 @@ PC 3.01.01 尚未完成实机写入验收	Live writes have yet to be verified in
 排除当前装备中的装备	Exclude currently equipped items	装備中のアイテムを除外
 同时移出喜好项目	Also remove from Favorites	お気に入りからも外す
 仓库布局尚未验证，暂仅支持解锁背包。	Only the Bag can be unlocked because the Storehouse layout could not be verified.	蔵のレイアウトを確認できないため、所持品のみ解除できます。
-解锁仅清除保护标记（+0x18 的 0x04 位）。词条、等级和强化武技保持原样。	Unlocking clears the protection flag (+0x18, bit mask 0x04). Effects, levels, and enhanced skills are preserved.	装備の保護フラグ（+0x18 の 0x04 ビット）を解除します。特殊効果、レベル、強化武技は維持されます。
+解锁只会取消保护。词条、等级和强化武技保持原样。	Unlocking only removes the protection. Effects, levels, and enhanced skills are preserved.	保護だけを解除します。特殊効果、レベル、強化武技は維持されます。
 到神社存档后，实时修改才会写入存档文件。	Save at a shrine to persist live changes.	リアルタイムの変更を保存するには、社でセーブしてください。
 正在处理装备保护状态…	Processing equipment protection…	装備の保護状態を処理中…
 生成解锁计划	Prepare Unlock Plan	解除プランを作成
@@ -1902,7 +1900,7 @@ PC 3.01.01 尚未完成实机写入验收	Live writes have yet to be verified in
 武家阶级	Clan rank	武家の役職
 未隶属武家	No clan joined	所属なし
 未能读取或修改人物数据。请确认已进入支持的 PC 2.0.2.0 / 3.0.2.0 / 3.1.1.0 游戏后重新读取。	Could not read or edit player data. Load a character in the supported PC 2.0.2.0 / 3.0.2.0 / 3.1.1.0 build, then reload.	人物データの読込・変更ができません。対応するPC 2.0.2.0 / 3.0.2.0 / 3.1.1.0でキャラクターを読み込んでから再読込してください。
-人物数据已写入并回读核对。请在游戏内确认效果，并正常存档。	Player data was written and read back. Check the result in the game and save normally.	人物データを書き込み、読戻しを確認しました。ゲーム内で結果を確認して通常どおり保存してください。
+人物数据已写入，并已核对。请在游戏内确认效果，并正常存档。	Player data was written and verified. Check the result in the game and save normally.	人物データを書き込み、確認しました。ゲーム内で結果を確認して通常どおり保存してください。
 当前仍为修改前的数据，未重新执行写入。	The current data matches the previous values. No write was replayed.	現在のデータは変更前の値です。書込は再実行していません。
 本次未执行新的写入，请重新读取数据后核对。	No new write was performed. Reload the data and review it.	新たな書込は行っていません。データを再読込して確認してください。
 请先到恩惠点数分区核对上次操作。	Check the previous operation in Prestige points first.	先に恩恵ポイントで前回の操作を確認してください。
@@ -2031,7 +2029,7 @@ PC 3.01.01 尚未完成实机写入验收	Live writes have yet to be verified in
 实时模式（PC 3.0.2.0 / 3.1.1.0）	Live mode (PC 3.0.2.0 / 3.1.1.0)	リアルタイムモード（PC 3.0.2.0 / 3.1.1.0）
 读取修罗血玉	Read Shura Blood Jade	修羅の血玉を読み込む
 上次实时写入尚待核对。	The last live write still needs to be checked.	前回のリアルタイム書き込みは確認待ちです。
-实时修改已通过回读验证。	Live changes were verified by readback.	読み戻しでリアルタイムの変更を確認しました。
+实时修改已生效，并已核对。	Live changes were applied and verified.	リアルタイムの変更を適用し、確認しました。
 实时操作核对已结束。	The live operation check has concluded.	リアルタイム操作の確認が完了しました。
 当前数值	Current values	現在の値
 修改数值	Edit value	値を編集
@@ -2166,7 +2164,7 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 未拾取收集品	Uncollected items	未回収のアイテム
 放置游戏记号	Place game marker	ゲーム内に目印を置く
 清除游戏记号	Clear game marker	ゲーム内の目印を消去
-本会话放置的记号	Markers placed this session	このセッションで置いた目印
+本次打开工具后放置的记号	Markers placed since the tool was opened	ツール起動後に置いた目印
 武人传书	Warrior's Scroll	武人の伝書
 武士传书	Samurai's Scroll	侍の伝書
 忍者传书	Ninja's Scroll	忍者の伝書
@@ -2324,8 +2322,8 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 重置地图	Reset map	マップをリセット
 探索等级 {level}/4 · 第 {tier} 阶	Exploration level {level}/4 · Tier {tier}	探索レベル {level}/4 · 第 {tier} 段階
 坐标	Coordinates	座標
-会话记号	Session markers	セッションの目印
-会话记号 ({count})	Session markers ({count})	セッションの目印（{count}）
+本次放置的记号	Markers placed this time	今回置いた目印
+本次放置的记号（{count}）	Markers placed this time ({count})	今回置いた目印（{count}）
 清除游戏记号：{era}，{reward}，{x}, {z}	Clear game marker: {era}, {reward}, {x}, {z}	ゲーム内の目印を消去：{era}、{reward}、{x}, {z}
 岛原敌人奖励	Shimabara enemy rewards	島原の敵の報酬
 领取状态未知	Claim status unknown	受取状況不明
@@ -2460,7 +2458,7 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 提高稀有度或掉落规则可解锁	Raise rarity or drop rules to unlock	希少度またはドロップ条件を上げると解放
 另有 {count} 项可能匹配	{count} more may match	ほかに {count} 件が一致する可能性
 正在请求游戏生成预览…	Requesting preview from the game…	ゲームにプレビュー生成を要求中…
-正在将装备加入背包并回读核对…	Adding equipment to inventory and verifying…	装備を所持品に追加して確認中…
+正在将装备加入背包并核对…	Adding equipment to inventory and verifying…	装備を所持品に追加して確認中…
 正在取消预览…	Cancelling preview…	プレビューを取り消し中…
 正在读取添加状态…	Reading addition status…	追加状態を読み込み中…
 正在恢复核对结果…	Recovering verification result…	確認結果を復旧中…
@@ -2472,7 +2470,7 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 在游戏里属于同一类词条，一件装备上这一类最多只有	share one category in the game, and one piece of equipment can hold at most	はゲーム内で同じ分類の効果で、1 つの装備に持てるのは最大
 在游戏里互相冲突，不会出现在同一件装备上。请去掉其中一个再搜索。	conflict with each other in the game and cannot appear on the same piece of equipment. Remove one and search again.	はゲーム内で競合し、同じ装備には同時に出現しません。どちらか 1 つを外して再検索してください。
 选的副词条太多了：这件装备最多只有	Too many secondary effects selected: this piece of equipment has at most	副効果の指定が多すぎます。この装備の通常枠は最大
-不会出现在当前难度和稀有度的装备上。请换一个难度或稀有度，或去掉这个词条。	cannot appear on equipment of the current difficulty and rarity. Change the difficulty or rarity, or remove this effect.	は現在の難易度・希少度の装備には出現しません。難易度か希少度を変えるか、この効果を外してください。
+不会出现在当前周目和稀有度的装备上。请换一个周目或稀有度，或去掉这个词条。	cannot appear on equipment of the current playthrough and rarity. Change the playthrough or rarity, or remove this effect.	は現在の周回・希少度の装備には出現しません。周回か希少度を変えるか、この効果を外してください。
 R5 装备只有一个深层词条位置，所以	An R5 piece of equipment has only one deep slot, so	R5 装備には深層枠が 1 つしかないため、
 当前装备类型和稀有度无法生成星号词条。	Star effects cannot roll for this equipment type and rarity.	この装備種別と希少度では星付き効果は出現しません。
 所选词条在游戏里无法组成一件合法的装备（无论哪个作为主词条，生成到一半都会冲突或无词条可抽）。请调整词条后再搜索。	The selected effects cannot form a valid piece of equipment in the game (every ordering hits a conflict or runs out of drawable effects). Adjust the effects and search again.	選択した効果ではゲーム内で正当な装備を構成できません（どの順番でも途中で競合または抽選枯渇になります）。効果を調整して再検索してください。
@@ -2528,8 +2526,8 @@ R5 初版	R5 First clear	R5 初版
 不在所选范围内（已保留原有词条）	Outside selected scope (preserved held effect)	選択範囲外（保持中の効果を維持）
 数值范围加载失败	Value range unavailable	数値範囲を読み込めません
 重试	Retry	再試行
-分位异常	Roll mismatch	数値評価の不整合
-修复分位	Repair roll	数値評価を修復
+数值评分异常	Roll mismatch	数値評価の不整合
+修复数值评分	Repair roll	数値評価を修復
 切换星号	Toggle star	星マーク切替
 恢复默认星号	Restore default star	既定の星マークに戻す
 星号：开	Star: On	星：あり
@@ -2566,11 +2564,11 @@ R5 初版	R5 First clear	R5 初版
 无法确认普通词条候选，请保护所有词条后重试。	Cannot verify regular effects. Protect all effects and try again.	通常効果の候補を確認できません。すべての効果を保護して再検索してください。
 搜索已取消。	Search cancelled.	検索を中止しました。
 存档已更新，请关闭窗口并重新读取装备。	The save changed. Close this window and reload your equipment.	セーブデータが更新されました。画面を閉じて装備を再読込してください。
-只支持难度字段为 4 的存档。	Only saves with difficulty field 4 are supported.	難易度フィールドが 4 のセーブデータのみ対応しています。
+只支持四周目的存档。请先在游戏里进入四周目并存档，再重新读取。	Only saves in playthrough 4 are supported. Enter playthrough 4 in the game, save, then reload.	4周目のセーブデータのみ対応しています。ゲームで4周目に入ってセーブし、再読込してください。
 恩宠搜索仅支持 PC 3.00.02 / 3.01.01。	Grace Seeker requires PC 3.00.02 / 3.01.01.	恩寵検索は PC 3.00.02 / 3.01.01 のみ対応しています。
 未识别到可预测的恩宠，请选择带有恩宠的武器或防具。	No supported grace found. Select a weapon or armor with a grace.	対応する恩寵がありません。恩寵付きの武器か防具を選んでください。
 读取失败，请重新读取存档后再试。	Could not read equipment. Reload the save and try again.	装備を読み取れませんでした。セーブデータを再読込してください。
-仅显示模型内的最短路径。候选不符时请停止并重读存档。	Shortest path within the model only. Stop and reload the save if offers differ.	モデル内の最短手順のみを表示します。候補が異なる場合は中止し、セーブデータを再読込してください。
+显示的是工具算出的最短做法。游戏里出现的选项对不上时，请停下并重新读取存档。	This is the shortest route the tool calculated. If the game offers something else, stop and reload the save.	ツールが計算した最短手順です。ゲーム内の候補と異なる場合は中止し、セーブデータを再読込してください。
 目标恩宠无效。	Invalid target grace.	目標の恩寵が無効です。
 保护设置无效。	Invalid protection settings.	保護設定が無効です。
 查看称号进度，修改恩惠点数、储存精华、武功、武家阶级、常世的残思与修罗血玉。	Inspect title progress and edit Prestige Points, stored Amrita, Glory, clan rank, Soul Fragments and Shura Blood Jade.	称号進捗の確認と、恩恵ポイント、貯蔵アムリタ、武功、武家の役職、常世の残思、修羅血玉の編集ができます。
@@ -2583,7 +2581,7 @@ R5 初版	R5 First clear	R5 初版
 当前游戏版本不支持称号进度查看。称号进度仅支持已验证的 PC 3.0.2.0 / 3.1.1.0。	Title progress inspection requires verified PC 3.0.2.0 / 3.1.1.0.	称号進捗の確認は検証済みの PC 3.0.2.0 / 3.1.1.0 のみ対応しています。
 已拒绝读取称号进度，请重新读取角色数据后重试。	Title progress read was refused. Reload character data and try again.	称号進捗の読み取りが拒否されました。キャラクターデータを再読込して再試行してください。
 游戏进程或角色状态已变化，请重新读取称号进度。	The game process or character changed. Refresh title progress.	ゲームプロセスまたはキャラクターが変わりました。称号進捗を再読込してください。
-未收到有效的称号进度快照，请重新读取。	Did not receive a valid title progress snapshot. Please reload.	有効な称号進捗スナップショットを受け取れませんでした。再読込してください。
+没有读到有效的称号进度，请重新读取。	No valid title progress was read. Please reload.	有効な称号の進捗を読み取れませんでした。再読込してください。
 称号与条件	Title and condition	称号と獲得条件
 完成进度	Progress	進捗
 取得状态	Acquisition	獲得状況
@@ -2621,7 +2619,7 @@ R5 初版	R5 First clear	R5 初版
 第 {slot} 槽位的词条编号无效，无法进行预测。	Slot {slot} has an invalid effect ID and cannot be predicted.	スロット {slot} の特殊効果IDが無効なため予測できません。
 第 {slot} 槽位的词条暂不支持预测。	Slot {slot} contains an effect that is not supported for prediction yet.	スロット {slot} の特殊効果は現在予測に対応していません。
 第 {slot} 槽位包含未知词条，无法进行预测。	Slot {slot} contains an unknown effect and cannot be predicted.	スロット {slot} に不明な特殊効果があるため予測できません。
-第 {slot} 槽位的分位超出允许范围（{roll}），无法进行预测。	Slot {slot} has a roll value outside the allowed range ({roll}) and cannot be predicted.	スロット {slot} の数値評価が許容範囲外（{roll}）のため予測できません。
+第 {slot} 槽位的数值评分超出允许范围（{roll}），无法进行预测。	Slot {slot} has a roll value outside the allowed range ({roll}) and cannot be predicted.	スロット {slot} の数値評価が許容範囲外（{roll}）のため予測できません。
 第 {slot} 槽位的词条类别超出允许范围（{category}），无法进行预测。	Slot {slot} has an effect category outside the allowed range ({category}) and cannot be predicted.	スロット {slot} の特殊効果カテゴリが許容範囲外（{category}）のため予測できません。
 全局文字大小	Global font size	全体の文字サイズ
 恢复默认	Reset default	デフォルトに戻す
@@ -2632,7 +2630,7 @@ R5 初版	R5 First clear	R5 初版
 已在已探索范围内找到最短普通通关路径。	Shortest ordinary-clear route found within the explored range.	探索済みの範囲内で最短の通常クリア手順が見つかりました。
 在当前游戏规则与锁定条件下，目标组合不可能同时达成。	The target combination cannot be achieved simultaneously under current rules and locks.	現在のルールとロック条件では、目標の組み合わせを同時に満たすことはできません。
 已穷举全部可达状态，未找到满足目标的路径；这仅反映当前锁定与次数限制。	All reachable states were exhausted without finding a matching route under the current locks and attempt limit.	到達可能な全状態を探索しましたが、現在のロックと回数制限のもとでは目標手順が見つかりませんでした。
-已达到最大通关深度上限，当前范围内未找到路径（不代表目标无法实现）。	Reached the maximum clear-depth limit without finding a route in range (this does not prove impossibility).	最大クリア深度の上限に達し、この範囲では手順が見つかりませんでした（達成不可を意味しません）。
+在设定的通关次数内没找到路线（不代表目标无法实现）。可以调高“最多通关次数”再试。	No route found within the set number of clears (this does not prove it impossible). Raise “Max clears” and try again.	設定したクリア回数以内では手順が見つかりませんでした（達成不可とは限りません）。「最大クリア回数」を増やして再試行してください。
 已发现的状态数（含初始状态）达到上限，当前范围内未找到路径（不代表目标无法实现）。	The discovered-state limit (including the initial state) was reached without finding a route. This does not prove impossibility.	初期状態を含む発見済み状態数が上限に達しました。手順は見つかりませんでしたが、達成不可を意味しません。
 已达到搜索时间上限，当前范围内未找到路径（不代表目标无法实现）。	Reached the time budget limit without finding a route in range (this does not prove impossibility).	探索時間の上限に達し、この範囲では手順が見つかりませんでした（達成不可を意味しません）。
 现有绘卷数据不足以继续可靠预测。	Insufficient scroll data to continue reliable prediction.	信頼できる予測を続けるための絵巻データが不足しています。
@@ -2654,14 +2652,14 @@ R5 初版	R5 First clear	R5 初版
 固定不可换	Fixed	固定・変更不可
 锁定	Locked	ロック
 可替换	Replaceable	入替可
-保留槽位会在搜索中禁止被替换；未锁定的槽位可作为过渡步骤暂时替换。	Kept slots cannot be replaced during search; unlocked slots may be temporarily swapped along the way.	保持スロットは探索中に入れ替え対象から除外されます。未ロックスロットは途中経過で変更可能です。
-最大通关深度	Max clear depth	最大クリア深度
-保留次数门槛	Attempt preservation threshold	回数保持しきい値
+保留的词条不会被替换；没保留的词条，中途可能会暂时换成别的。	Kept slots cannot be replaced during search; unlocked slots may be temporarily swapped along the way.	保持スロットは探索中に入れ替え対象から除外されます。未ロックスロットは途中経過で変更可能です。
+最多通关次数	Max clears	最大クリア回数
+通关不扣次数的概率（100 = 1%）	Chance a clear costs no attempt (100 = 1%)	クリアで回数が減らない確率（100 = 1%）
 最多方案数	Max solutions	最大候補数
 计算最短路径	Plan shortest route	最短ルートを計算
 相关词条	Related effects	関連効果
-已展开状态 {count}	Expanded states {count}	展開状態数 {count}
-完整搜索深度 {depth}	Complete depth {depth}	完全探索深度 {depth}
+已比较 {count} 种情况	Compared {count} cases	{count} 通りを比較
+已查完 {depth} 次通关以内	Fully checked up to {depth} clears	{depth} 回以内を確認済み
 耗时 {ms} ms	Elapsed {ms} ms	所要時間 {ms} ms
 已枚举全部等长解	All tied shortest routes enumerated	同じ最短手数の全解を列挙済み
 可能仍有未枚举的等长解	Additional tied shortest routes may exist	他に同手数の解が存在する可能性があります
@@ -2673,7 +2671,7 @@ R5 初版	R5 First clear	R5 初版
 挑战次数 {before} → {after}	Attempts {before} → {after}	挑戦回数 {before} → {after}
 保留了挑战次数	Attempt preserved	挑戦回数を温存
 数值 {value}	Value {value}	数値 {value}
-分位 {roll}	Roll {roll}	ロール {roll}
+评分 {roll}	Roll {roll}	評価 {roll}
 自动添画 · 槽位 #{slot}	Auto revision · slot #{slot}	自動補筆・スロット #{slot}
 步骤后词条	Effects after step	この手順後の効果
 该词条不在当前绘卷的可抽取范围内。	This effect cannot roll on this scroll.	この絵巻ではこの特殊効果を抽選できません。
@@ -2687,7 +2685,7 @@ R5 初版	R5 First clear	R5 初版
 符合游戏原生的地狱武器净化异常（已知游戏 Bug）：R4 升至 R5 时仅保留 5 条词条且恩宠位于第 5 槽，其他检查均通过。	Matches a game bug: R4 → R5 Crucible purification can retain 5 affixes with Grace in slot 5. All other checks passed.	地獄武器の浄化に関する既知の不具合に該当します。R4 から R5 への昇格時に特殊効果が 5 枠（恩寵は第 5 枠）のままになりますが、ほかの検査はすべて合格しています。
 最多可输入 {max}	Max {max}	上限 {max}
 目标可用点数不得超过 {max}。	Available points cannot exceed {max}.	使用可能ポイントの上限は {max} です。
-应用存档周目并移除不兼容条件	Apply save journey and remove incompatible filters	セーブの周回を適用し、非対応条件を解除
+应用存档周目并移除不兼容条件	Apply save playthrough and remove incompatible filters	セーブの周回を適用し、非対応条件を解除
 指定装备搜索	Search a specific item	指定装備検索
 通用装备词条搜索	Search across equipment	装備横断の特殊効果検索
 搜索方式	Search mode	検索方式
@@ -2720,7 +2718,7 @@ R5 初版	R5 First clear	R5 初版
 或者	or	または
 本轮搜索没有进展，已停止自动搜索。	Automatic search stopped because this pass made no progress.	今回の検索に進展がなかったため、自動検索を停止しました。
 已自动续搜 8 轮，可手动继续。	Automatic search stopped after 8 passes. You can continue manually.	自動検索を8回で停止しました。手動で続行できます。
-清单中有其他存档或旧快照的装备，请移除并重新核对。	Remove and reverify queued equipment from another save or an older snapshot.	別のセーブまたは古い読み込み時点の装備をリストから削除し、再確認してください。
+清单中有其他存档的装备，或存档重新读取前加入的装备。请移除并重新核对。	Remove and reverify queued equipment from another save or from before the save was reloaded.	別のセーブまたは古い読み込み時点の装備をリストから削除し、再確認してください。
 事件称号需在游戏中达成。	Complete this event in the game.	ゲーム内でイベントを達成してください。
 这项进度还会影响其他记录，仅供查看。	This counter also affects other records. View only.	他の記録にも影響するため閲覧のみです。
 首次提高进度时，将创建该敌人的讨伐记录，次数从 0 开始计算。	The first increase creates a defeat record for this enemy, starting at 0.	初めて進捗を増やすと、この敵の討伐記録が作成され、討伐数は 0 から加算されます。
@@ -2951,8 +2949,8 @@ R5 初版	R5 First clear	R5 初版
 已提交预设写入但未收到回执；切勿重复写入预设，请先检查或重新读取存档。	Preset write submitted without a receipt; do not write the preset again. Check the receipt or reload the save.	プリセット書き込みの応答を確認できませんでした。再書き込みせず、記録の確認またはセーブの再読み込みを行ってください。
 仓库{suffix}	Storehouse{suffix}	蔵{suffix}
 该稀有度的魂核不能带有星号标记	Soul cores of this rarity cannot carry star markers	この希少度の魂代には星マークを付けられません
-原件底层标记异常，将按干净标记重建	Source markers were dirty; will rebuild cleanly	元の内部マーカー異常（正常化して再構築）
-原件底层标记异常，已匹配本地干净物品	Source markers were dirty; matched clean local item	元の内部マーカー異常（正常な手持ち品に一致）
+原件的隐藏标记异常，会去掉异常后重建	Source markers were dirty; will rebuild cleanly	元の内部マーカー異常（正常化して再構築）
+原件的隐藏标记异常，已匹配到你持有的正常物品	Source markers were dirty; matched clean local item	元の内部マーカー異常（正常な手持ち品に一致）
 已导出配装文件：	Loadout exported:	装備構成を出力しました：
 已导出配装文件：{filename}（浏览器下载文件夹）	Loadout exported: {filename} (browser Downloads folder)	装備構成を出力しました：{filename}（ブラウザーのダウンロードフォルダ）
 打开所在文件夹	Open containing folder	保存先フォルダを開く
@@ -3131,7 +3129,7 @@ ReShade 已禁用插件。请检查 DisabledAddons，启用 RenoDX 后重新检�
 无法核实 ReShade.ini 的插件配置，请检查文件内容和读取权限后重新检测。	Could not verify the add-on configuration in ReShade.ini. Check the file contents and read permissions, then scan again.	ReShade.ini のアドオン設定を確認できません。ファイルの内容と読み取り権限を確認して再検出してください。
 修复缺失组件	Repair missing components	不足しているコンポーネントを修復
 安装护眼组件	Install Eye Comfort components	目に優しいモードのコンポーネントをインストール
-系统显示器快照	System display snapshot	システム全体のディスプレイ検出状況
+检测到的显示器	Detected displays	システム全体のディスプレイ検出状況
 已查询 {queried}/{active}，HDR 开启 {enabled}，状态不明 {unknown}。	Queried {queried}/{active} displays. HDR is on for {enabled}. Status is unknown for {unknown}.	{active} 台中 {queried} 台を照会しました。HDR オンは {enabled} 台、状態不明は {unknown} 台です。
 文件已提交，暂时无法核实最新状态，请重新检测。	File changes were committed. The latest status could not be verified. Scan again.	ファイルの変更は確定しました。最新の状態を確認できないため、再検出してください。
 请重新检测后再操作。	Scan again before continuing.	再検出してから操作してください。
@@ -3176,7 +3174,7 @@ ReShade 已禁用插件。请检查 DisabledAddons，启用 RenoDX 后重新检�
 非法或魔改	Invalid or modified	不正・改造
 绘卷无法这样重绘	Impossible reroll	絵巻の再抽選では再現不可
 重绘组合尚未查完	Reroll search incomplete	再抽選の調査未完了
-词条不在绘卷候选池中	Effect outside the scroll pool	絵巻の候補外の効果
+绘卷上不会出现这个词条	This effect never appears on scrolls	絵巻には出現しない効果
 绘卷词条冲突	Conflicting scroll effects	絵巻の効果が競合
 绘卷词条数值越界	Scroll effect value out of range	絵巻の効果値が範囲外
 绘卷固定栏位不符	Fixed scroll slot mismatch	絵巻の固定枠が不一致
@@ -3302,8 +3300,8 @@ ReShade 已禁用插件。请检查 DisabledAddons，启用 RenoDX 后重新检�
 预设会替换整个阵容，可撤销。首波只有三个出生点，多名敌人可能重叠。	Presets replace the lineup and can be undone. The first wave has three spawn points, so enemies may overlap.	プリセットは編成全体を置き換えます。元に戻せます。第1波の出現地点は3か所で、敵が重なることがあります。
 保留原地形	Original terrain locked	元の地形を維持
 更换地形可能导致神社和敌人消失。	Changing terrain can prevent the shrine and enemies from appearing.	地形を変えると社や敵が出現しない場合があります。
-按绘卷 ID、修订和难度匹配，同条件绘卷也受影响。不写入存档，触发次数不代表出场数量。	Applies to every scroll with the same ID, revision and difficulty. Saves stay unchanged. Hits count how often the override runs.	同じ絵巻 ID、改訂、難易度の絵巻すべてに適用。セーブは変更しません。発動回数と出現数は異なります。
-绘卷 ID 或周目已变化，请先按当前种子预览副本。	The scroll ID or playthrough changed. Preview the current seed first.	絵巻 ID または周回数が変わりました。現在のシードでプレビューしてください。
+绘卷 ID、绘卷版本和周目都相同的绘卷会一起受影响。不写入存档，触发次数不代表出场数量。	Applies to every scroll with the same ID, version and playthrough. Saves stay unchanged. Hits count how often the override runs.	同じ絵巻 ID・版・周回の絵巻すべてに適用。セーブは変更しません。発動回数と出現数は異なります。
+绘卷 ID 或周目已变化，请先按这个绘卷 ID 预览副本。	The scroll ID or playthrough changed. Preview the current scroll ID first.	絵巻 ID または周回数が変わりました。現在の絵巻IDでプレビューしてください。
 请至少选择一项临时修改。	Select at least one temporary change.	一時変更する項目を選択してください。
 请先停止临时修改，确认游戏状态后再试。	Stop temporary changes and check game status before retrying.	一時変更を停止し、ゲームの状態を確認してから再試行してください。
 临时修改已停止。已进入的挑战请退出任务后再核对。	Temporary changes stopped. Leave any active challenge before checking again.	一時変更を停止しました。挑戦中はミッションを終了してから再確認してください。
@@ -3319,7 +3317,7 @@ ReShade 已禁用插件。请检查 DisabledAddons，启用 RenoDX 后重新检�
 约每 {seconds} 秒一名	About every {seconds} s	約 {seconds} 秒ごとに1体
 清场后立即接下一波	Skip the wait between waves	全滅後すぐに次の組を開始
 绘卷 ID {seed} 的挑战已就绪。进入对应绘卷即可触发。停止后退出任务即可恢复。	Challenge ready for scroll ID {seed}. Enter that scroll to trigger it. Stop the override and exit the mission to restore normal play.	絵巻 ID {seed} のチャレンジを準備しました。対象の絵巻に入ると発動します。停止してミッションを退出すると元に戻ります。
-特殊规则按绘卷 ID 生效，次数上限按 ID 和修订生效，可能影响其他同 ID 绘卷。	Rules match the scroll ID. Attempt limits match the ID and revision. Other scrolls with the same ID may be affected.	特殊ルールは絵巻 ID、挑戦回数上限は ID と改訂で照合するため、同じ ID の絵巻にも影響する場合があります。
+特殊规则按绘卷 ID 生效，次数上限按 ID 和绘卷版本生效，可能影响其他同 ID 绘卷。	Rules match the scroll ID. Attempt limits match the ID and version. Other scrolls with the same ID may be affected.	特殊ルールは絵巻 ID、挑戦回数上限は ID と版で照合するため、同じ ID の絵巻にも影響する場合があります。
 无法安全解除当前配装中的引用。请先在游戏中卸下相关物品或魂核，保存后重新读取。	Studio can’t safely remove this item from the active loadout. Unequip the item or Soul Core in the game, save, then reload.	現在の装備から安全に外せません。ゲーム内で対象の装備や魂代を外してセーブし、再読み込みしてください。
 这份备份仍用于核对未完成的操作。请先查看操作回执，再刷新备份。	This backup is needed to check an unfinished operation. Review the receipt, then refresh the backups.	未完了の操作を確認するために必要なバックアップです。処理結果を確認してから一覧を更新してください。
 等待操作核对，暂时保留	Kept until the operation is checked	処理結果の確認まで保持
@@ -3340,7 +3338,7 @@ ReShade 已禁用插件。请检查 DisabledAddons，启用 RenoDX 后重新检�
 普通恩宠仍已选中。普通恩宠与升级目标满足任一项即可。	Current Graces remain selected. A match in either group counts.	元の恩寵も選択中です。元の恩寵か強化後の候補のどちらかが一致すれば対象になります。
 升级目标只筛恩宠。词条、星号和评分按首通结果筛选。	Only the Grace is predicted for this filter. Effects, stars and rolls use the first clear.	強化後を指定できるのは恩寵のみです。特殊効果・星・評価は初回クリア時の内容で絞り込みます。
 有玩家反馈，联机接收 R5 时可能变为 R4，恩宠和词条也可能变化。	Players report that co-op recipients may get an R4 instead of R5, with a different Grace and effects.	マルチプレイで R5 を受け取ると R4 になり、恩寵や特殊効果が変わる場合があるとの報告があります。
-想分享给队友，可在修订 2 的 R4 恩宠中勾选“只看升级目标”。	For co-op, try “Show upgrade targets only” in the R4 Grace list with revision 2.	共有する場合は改訂 2 の R4 の恩寵一覧で「強化後の候補だけ表示」をお試しください。
+想分享给队友，可选新版绘卷，在 R4 恩宠中勾选“只看升级目标”。	For co-op, choose the new scroll version and try “Show upgrade targets only” in the R4 Grace list.	共有する場合は新版の絵巻を選び、R4 の恩寵一覧で「強化後の候補だけ表示」をお試しください。
 添加的是 R4 未完成的杰作。请在画龙点睛前分享，由队友自行升级。预测按初始计数且不换词条计算，接收方的恩宠加成可能影响结果。	Adds the original R4 Unfinished Masterpiece. Share before Finishing Touches so your partner can upgrade it. Predictions assume fresh counters and no effect swaps. The recipient’s Grace bonuses may affect the result.	追加するのは R4 の未完の大作です。画竜点睛の前に共有し、受け取った側で強化してください。予測は初期カウントで特殊効果を入れ替えない場合です。相手の恩寵ボーナスで結果が変わる場合があります。
 从零开始且不换词条，预计第 {finish} 次画龙点睛、第 {paint} 次添画成功。	With fresh counters and no swaps, expect Finishing Touches on attempt {finish} and Revision on attempt {paint}.	初期カウントで効果を入れ替えない場合、画竜点睛は {finish} 回目、補筆は {paint} 回目に成功する予測です。
 画龙点睛目标	Finishing Touches target	画竜点睛の候補
@@ -3389,7 +3387,7 @@ R5 首通	R5 First clear	R5 初回クリア
 已预览完现有挑战次数。继续时只在模拟中补充次数。	This path uses all remaining attempts. Continue to simulate extra attempts.	残りの挑戦回数を使い切ります。続けると予測上でのみ回数を補充します。
 标为“模拟补充”的轮次假设你已在游戏中补充挑战次数。	Rounds marked “Extra attempt” assume you replenish attempts in game.	「補充想定」の回は、ゲーム内で挑戦回数を補充した場合の予測です。
 每轮可替换的词条	Available effects by round	各回の入れ替え候補
-左侧为位置，右侧为分位	Slot on the left, percentile on the right	左は枠番号、右は分位
+左侧为位置，右侧为数值评分（满分 100）	Slot on the left, roll score (out of 100) on the right	左は枠番号、右は数値評価（100点満点）
 观星路线	Forecast path	予測の流れ
 第 {n} 轮	Round {n}	{n}回目
 模拟补充	Extra attempt	補充想定
@@ -3468,11 +3466,11 @@ R5 首通	R5 First clear	R5 初回クリア
 魂核预测	Soul Core Forecast	魂代予測
 魂核预测规则尚未开放。	Soul Core forecasts are not available yet.	魂代予測はまだ利用できません。
 请在游戏背包中选中已保存的绘卷，然后重新读取。	Select a saved scroll in the game inventory and reload.	ゲーム内で保存済みの絵巻を選択して再読み込みしてください。
-+ 按种子模拟新绘卷	+ Simulate a scroll from a seed	+ シードから絵巻をシミュレート
-按种子模拟新绘卷	Simulate a scroll from a seed	シードから絵巻をシミュレート
-四周目·战界深层 · Rev 2	Journey 4 · Deep Shura · Rev 2	4周目・戦界深層 · Rev 2
++ 按绘卷 ID 模拟新绘卷	+ Simulate a scroll from its ID	+ 絵巻IDから絵巻をシミュレート
+按绘卷 ID 模拟新绘卷	Simulate a scroll from its ID	絵巻IDから絵巻をシミュレート
+四周目 · 深层修罗 · 新版绘卷	Playthrough 4 · Deep Shura · New version	4周目・深層修羅・新版
 模拟	Simulate	シミュレート
-请选择绘卷或按种子模拟新绘卷。	Select a scroll or simulate one from a seed.	絵巻を選択するかシードからシミュレートしてください。
+请选择绘卷，或按绘卷 ID 模拟新绘卷。	Select a scroll or simulate one from its ID.	絵巻を選択するか、絵巻IDからシミュレートしてください。
 读取装备	Load equipment	装備を読み込む
 没有可预测的装备。	No eligible equipment.	予測可能な装備がありません。
 剩余次数	Attempts left	残り回数
@@ -3485,7 +3483,6 @@ R5 首通	R5 First clear	R5 初回クリア
 最大步数	Step limit	最大手数
 允许百夜香续次	Allow Hundred Night Incense	百夜の香での回数回復を許可
 高级设置 ▾	Advanced ▾	詳細設定 ▾
-次数保留阈值	Attempt preservation threshold	回数維持のしきい値
 仅看下一轮候选	Next offers only	次の候補のみ
 点睛	Finishing Touches	画竜点睛
 百夜香	Hundred Night Incense	百夜の香
@@ -3529,7 +3526,7 @@ R5 首通	R5 First clear	R5 初回クリア
 点睛 → R	Finishing Touches → R	画竜点睛 → R
 添画：	Revision:	補筆：
 需百夜香	Needs incense	百夜の香が必要
-路线演化泳道图	Effects by step	手順ごとの効果
+每一步的词条变化	Effects by step	手順ごとの効果
 点睛 / 强化	Finishing Touches / Boost	画竜点睛・強化
 自动添画	Automatic Revision	自動補筆
 主动替换	Manual swap	手動で変更
@@ -3598,7 +3595,7 @@ R5 首通	R5 First clear	R5 初回クリア
 目标星号词条（	Target stars (	目標の星付き効果（
 魂核星号词条	Starred Soul Core effects	魂代の星付き効果
 已选满两项，移除一项后可更换目标。	Two targets selected. Remove one to choose another.	目標は2つまでです。変更するには1つ外してください。
-以下词条不在当前候选池，可能受魂核种类、品级、解锁进度或固定词条限制。	These effects are unavailable due to the Soul Core type, grade, unlocks or fixed effects.	以下は候補に含まれません。魂代の種類、品級、解放状況、固定効果などによる制限があります。
+以下词条现在洗不出来，可能受魂核种类、品级、解锁进度或固定词条限制。	These effects are unavailable due to the Soul Core type, grade, unlocks or fixed effects.	以下は候補に含まれません。魂代の種類、品級、解放状況、固定効果などによる制限があります。
 不可选	Unavailable	選択不可
 没有匹配的魂核星号词条	No matching starred effects	該当する星付き効果がありません
 请先选择至少一个目标星号词条。	Choose at least one starred effect.	目標の星付き効果を1つ以上選択してください。
@@ -3606,21 +3603,21 @@ R5 首通	R5 First clear	R5 初回クリア
 当前没有已解锁且适用的星号词条。	No eligible starred effects are unlocked.	現在使える星付き効果が解放されていません。
 神社搜索	Shrine search	社での検索
 搜索中	Searching	検索中
-· 深度	· Depth	・深さ
+· 已查到第几步：	· Steps so far:	・現在の手順数：
 状态 ·	states ·	状態・
-搜索深度	Search depth	検索の深さ
+最多找几步	Max steps	最大手順数
 正在取消…	Cancelling…	キャンセル中…
 最短	Shortest	最短
 步	steps	手
-· 完整深度	· Completed depth	・確認済みの深さ
+· 已查完步数	· Steps fully checked	・確認済みの手順数
 毫秒	ms	ミリ秒
 刷新候选	Refresh offers	候補を更新
 只刷新，不替换词条	Refresh only, keep all effects	候補だけ更新し、効果は変更しない
 ✦ 达成	✦ Reached	✦ 達成
 保护槽位（固定词条会立即标明）	Protected slots (fixed effects marked)	保護する枠（固定効果を表示）
-四周目 · 战界绘卷 · 首通后	NG4 · Calamity Scroll after first clear	4周目・戦界の絵巻（初回クリア後）
+四周目 · 战界绘卷 · 首通后	Playthrough 4 · Calamity Scroll after first clear	4周目・戦界の絵巻（初回クリア後）
 自动识别（无标记按深层）	Auto (untagged seeds use Deep Shura)	自動判定（指定がない場合は深層修羅）
-种子与所选战界层级不符，请使用自动识别。	This seed specifies a different tier. Select Auto.	シードと戦界の階層が異なります。自動判定を選択してください。
+绘卷 ID 与所选战界层级不符，请使用自动识别。	This scroll ID belongs to a different tier. Select Auto.	絵巻IDと戦界の階層が異なります。自動判定を選択してください。
 按首通揭示后的词条模拟，不会添加绘卷。	Simulates the revealed effects after the first clear. No scroll will be added.	初回クリアで判明した効果を使って予測します。絵巻は追加されません。
 已保留次数	Attempt preserved	挑戦回数を維持
 预测的是交换后的位置，当前词条保持原样。	Shows the position after reordering. Current effects stay in place.	並べ替え後の位置を表示します。現在の効果は変更されません。
@@ -3628,7 +3625,7 @@ R5 首通	R5 First clear	R5 初回クリア
 剩余 {count} 次	{count} attempts left	残り{count}回
 共 {steps} 步 · 替换 {swaps} 次	{steps} steps · {swaps} swaps	全{steps}手・変更{swaps}回
 保留当前词条，预计第 {step} 轮添画至 #{slot}	Keep all effects for Revision on step {step} in slot #{slot}	変更なしの場合は{step}回目に枠#{slot}に補筆
-已选定战界种子 {seed}	Calamity seed {seed}	戦界のシード {seed}
+已选定战界绘卷 ID {seed}	Calamity Scroll ID {seed}	戦界の絵巻 ID {seed}
 未知魂核	Unknown Soul Core	不明な魂代
 可洗 {slots} 槽 · 最多 {limit} 颗星	Editable slots {slots} · Star limit {limit}	変更可能な枠 {slots}・星は{limit}つまで
 目标星号词条（{count}/{limit}）	Target stars ({count}/{limit})	目標の星付き効果（{count}/{limit}）

@@ -1259,8 +1259,8 @@ test("Wave 3D: markers_repaired notices, export filename helper, export error ma
 
   const missingNote = markerRepairedText("missing");
   const matchedNote = markerRepairedText("equivalent_local_recipe");
-  assert.equal(missingNote, "原件底层标记异常，将按干净标记重建");
-  assert.equal(matchedNote, "原件底层标记异常，已匹配本地干净物品");
+  assert.equal(missingNote, "原件的隐藏标记异常，会去掉异常后重建");
+  assert.equal(matchedNote, "原件的隐藏标记异常，已匹配到你持有的正常物品");
   assert.equal(markerRepairedText("storage_only"), matchedNote);
   assert.equal(markerRepairedText("ambiguous"), matchedNote);
 
@@ -1276,8 +1276,8 @@ test("Wave 3D: markers_repaired notices, export filename helper, export error ma
   (globalThis as { document?: { documentElement: { lang: string } } }).document = { documentElement: { lang: "zh-CN" } };
   try {
     for (const key of [
-      "原件底层标记异常，将按干净标记重建",
-      "原件底层标记异常，已匹配本地干净物品",
+      "原件的隐藏标记异常，会去掉异常后重建",
+      "原件的隐藏标记异常，已匹配到你持有的正常物品",
       "已导出配装文件：",
       "已导出配装文件：{filename}（浏览器下载文件夹）",
       "打开所在文件夹",

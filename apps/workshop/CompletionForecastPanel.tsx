@@ -14,7 +14,7 @@ function EffectResult({ effect, name }: { effect: Offer; name: Names }) {
   return <>
     <ScrollEffectLabel effect={{ id: effect.effect_id, name: name(effect.effect_id) }} />
     <small>原始数值</small><span>{effect.value}</span>
-    <small>分位</small><small>{effect.roll}</small>
+    <small>数值评分</small><small>{effect.roll}</small>
   </>;
 }
 
@@ -155,7 +155,7 @@ export function CompletionForecastPanel({ engine, state, name, disabled, recordH
       <div className="forecast-overview">
       <div className="forecast-head">
         <strong>{localize("每轮可替换的词条")}</strong>
-        <small>{localize("左侧为位置，右侧为分位")}</small>
+        <small>{localize("左侧为位置，右侧为数值评分（满分 100）")}</small>
         <small className="forecast-assumptions">{localize("普通通关 · 默认不替换，每轮消耗 1 次")}</small>
       </div>
       <div className="forecast-trail" role="group" aria-label={localize("观星路线")}>

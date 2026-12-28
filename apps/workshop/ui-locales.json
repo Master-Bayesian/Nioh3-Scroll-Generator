@@ -468,13 +468,13 @@
       "Any",
       "指定なし"
     ],
-    "使用已有映射缓存": [
-      "Use saved mapping",
-      "保存済み対応表を使用"
+    "使用上次的读取结果": [
+      "Use the previous reading",
+      "前回の読み取り結果を使用"
     ],
-    "采集并使用映射缓存": [
-      "Capture and use mapping",
-      "対応表を取得して使用"
+    "重新从游戏读取": [
+      "Read from the game again",
+      "ゲームから読み取り直す"
     ],
     "游戏已停在标题界面（当前周目使用游戏原生生成）": [
       "Game is at the title screen (this playthrough uses native generation)",
@@ -483,6 +483,10 @@
     "周目": [
       "Playthrough",
       "周回"
+    ],
+    "五周目（未确认）": [
+      "Playthrough 5 (unconfirmed)",
+      "5周目（未確認）"
     ],
     "一周目": [
       "First playthrough",
@@ -572,13 +576,13 @@
       "Known scroll ID",
       "既知の絵巻ID"
     ],
-    "输入种子，单点查看": [
-      "Enter seed to preview",
-      "シードを入力して確認"
+    "输入绘卷 ID，单独查看": [
+      "Enter a scroll ID to preview",
+      "絵巻IDを入力して確認"
     ],
-    "已知种子预览": [
-      "Seed preview",
-      "シードのプレビュー"
+    "已知绘卷 ID 预览": [
+      "Scroll ID preview",
+      "絵巻IDのプレビュー"
     ],
     "已找到该绘卷。": [
       "Scroll found.",
@@ -868,10 +872,6 @@
       "This save has no scrolls.",
       "このセーブに絵巻はありません。"
     ],
-    "绘卷 ID（种子）": [
-      "Scroll ID (seed)",
-      "絵巻ID（シード）"
-    ],
     "请填写有效整数": [
       "Enter a valid integer",
       "有効な整数を入力してください"
@@ -912,9 +912,9 @@
       "Enter a valid scroll ID and playthrough.",
       "有効な絵巻IDと周回を入力してください。"
     ],
-    "已预览当前种子的副本内容。": [
-      "Mission preview updated for this seed.",
-      "現在のシードのミッション内容を表示しました。"
+    "已预览这个绘卷 ID 的副本内容。": [
+      "Mission preview updated for this scroll ID.",
+      "この絵巻IDのミッション内容を表示しました。"
     ],
     "临时修改：": [
       "Temporary override: ",
@@ -1108,13 +1108,13 @@
       "Redo",
       "やり直す"
     ],
-    "选择购物车中绘卷种子": [
-      "Choose a seed from the cart",
-      "カートの絵巻シードを選択"
+    "从购物车选择绘卷 ID": [
+      "Choose a scroll ID from the cart",
+      "カートの絵巻IDを選択"
     ],
-    "主副词条修改可以长期保存，重启游戏仍保留。传给其他玩家后，词条会按种子重新生成。": [
-      "Effect edits persist after restarting the game. When shared with another player, effects regenerate from the seed.",
-      "主・副効果の変更は再起動後も残ります。他のプレイヤーに渡すと、効果はシードから再生成されます。"
+    "主副词条修改可以长期保存，重启游戏仍保留。传给其他玩家后，词条会按绘卷 ID 重新生成。": [
+      "Effect edits persist after restarting the game. When shared with another player, effects regenerate from the scroll ID.",
+      "主・副効果の変更は再起動後も残ります。他のプレイヤーに渡すと、効果は絵巻IDから再生成されます。"
     ],
     "切换绘卷会放弃当前修改。": [
       "Switching scrolls discards the current edits.",
@@ -1216,9 +1216,9 @@
       "Changes only game memory. Stop changes and reopen the scroll, or exit the game, to restore the original.",
       "ゲームのメモリだけを変更します。変更を停止して絵巻を開き直すか、ゲームを終了すると元に戻ります。"
     ],
-    "按当前种子预览副本": [
-      "Preview mission for this seed",
-      "現在のシードのミッションを表示"
+    "按这个绘卷 ID 预览副本": [
+      "Preview the mission for this scroll ID",
+      "この絵巻IDのミッションを表示"
     ],
     "检查生效状态": [
       "Check override status",
@@ -1376,13 +1376,13 @@
       "Sample scrolls · No save writes",
       "サンプル絵巻 · セーブには書き込みません"
     ],
-    "关闭种子选择": [
-      "Close seed picker",
-      "シード選択を閉じる"
+    "关闭绘卷 ID 选择": [
+      "Close scroll ID picker",
+      "絵巻IDの選択を閉じる"
     ],
-    "已选用绘卷种子": [
-      "Selected scroll seed",
-      "選択した絵巻シード"
+    "已选用绘卷 ID": [
+      "Selected scroll ID",
+      "選択した絵巻ID"
     ],
     "每类最多支持 8 组筛选条件，请合并或减少条件。": [
       "At most 8 groups per category. Merge or reduce conditions.",
@@ -1880,9 +1880,9 @@
       "Confirm the game is at the title screen first.",
       "先にゲームがタイトル画面にあることを確認してください。"
     ],
-    "已连接当前存档的映射缓存，可离线搜索。": [
-      "Mapping loaded for this save. Offline search is available.",
-      "このセーブの対応表を読み込みました。オフライン検索が可能です。"
+    "已载入当前存档的读取结果，可离线搜索。": [
+      "Data for this save is loaded. Offline search is available.",
+      "このセーブの読み取り結果を読み込みました。オフライン検索が可能です。"
     ],
     "正在启动…": [
       "Starting…",
@@ -1960,9 +1960,9 @@
       "This playthrough uses native generation and effect matching. Roll scores are unavailable, so values are unrestricted.",
       "この周回はゲーム内生成と効果条件に対応しています。数値評価は未対応のため数値不問になります。"
     ],
-    "种子预览": [
-      "Seed preview",
-      "シードのプレビュー"
+    "绘卷 ID 预览": [
+      "Scroll ID preview",
+      "絵巻IDのプレビュー"
     ],
     "原生搜索结果": [
       "Native search results",
@@ -2028,9 +2028,9 @@
       "Leave the primary effect unrestricted, or use the first 1–3 choices as alternatives. Reorder to change their roles. Require unchosen alternatives as secondary effects to match either order.",
       "主効果を指定しないか、先頭1～3件を主効果の候補にします。並べ替えで役割を変更できます。選ばれなかった候補を副効果に必須とすることもできます。"
     ],
-    "低／中／高指敌人生成池，不代表难度。添加敌人表示结果中至少包含它；游戏仍可能生成其他敌人。只有原生规则允许的低手敌人才提供地狱附身开关。": [
-      "Low / middle / high are enemy generation pools, not difficulty levels. Adding an enemy requires it to appear, but other enemies may also appear. The Crucible Wraith switch is shown only for low-pool enemies allowed by the native rules.",
-      "低・中・高は敵の生成枠であり、難易度ではありません。敵を追加すると結果にその敵が必須になりますが、ほかの敵も出現できます。地獄憑きスイッチは、ゲーム本来の規則で許可された低位枠の敵にだけ表示されます。"
+    "低／中／高是游戏给敌人分的组，不代表强弱。添加敌人表示结果中至少包含它；游戏仍可能生成其他敌人。只有原生规则允许的低手敌人才提供地狱附身开关。": [
+      "Low / middle / high are the game's enemy groups, not enemy strength. Adding an enemy requires it to appear, but other enemies may also appear. The Crucible Wraith switch is shown only for low-pool enemies allowed by the native rules.",
+      "低・中・高はゲーム内の敵の分類で、強さではありません。敵を追加すると結果にその敵が必須になりますが、ほかの敵も出現できます。地獄憑きスイッチは、ゲーム本来の規則で許可された低位枠の敵にだけ表示されます。"
     ],
     "敌人列表": [
       "Enemy list",
@@ -2048,9 +2048,9 @@
       "Find a category, then choose a target and value. Any variant accepts all values. A specific variant replaces the previous choice. Combine up to three rules.",
       "分類から対象と数値を選択します。種類不問なら全数値を許可し、特定の種類を選ぶと以前の選択を置き換えます。最大3ルールです。"
     ],
-    "地形条件之间取任一；精确项代表完整结果，不是地图场景。挑战次数筛选种子决定的初始上限，不是剩余次数。": [
-      "Any selected terrain combination may match; these are terrain effects, not locations. Attempts filter the seed-derived capacity, not the remaining count.",
-      "地形条件はいずれか一つに一致すれば対象です。地図の場所ではなく地形効果の組み合わせです。挑戦回数は残り回数ではなくシード由来の初期上限を指定します。"
+    "地形条件之间取任一；精确项代表完整结果，不是地图场景。挑战次数筛选的是绘卷一开始的上限，不是剩余次数。": [
+      "Any selected terrain combination may match; these are terrain effects, not locations. Attempts filter the scroll's starting limit, not the remaining count.",
+      "地形条件はいずれか一つに一致すれば対象です。地図の場所ではなく地形効果の組み合わせです。挑戦回数は残り回数ではなく、絵巻の初期上限を指定します。"
     ],
     "想刷某个敌人：添加它并选“必含”。几个敌人都可以：把它们设为同一个“任选组”，出现其中一个就算符合。": [
       "For one specific enemy, add it as Required. To accept any of several enemies, put them in the same any-of group.",
@@ -2421,7 +2421,7 @@
       "常世同行でのみ追加される敵には、常世同行プレビューを使用してください。"
     ],
     "敌人状态与常世同行预览目前仅支持三周目。": [
-      "Enemy states and Expedition previews are currently supported only in NG+2.",
+      "Enemy states and Expedition previews are currently supported only in playthrough 3.",
       "敵の状態と常世同行プレビューは現在3周目のみ対応しています。"
     ],
     "正在核对修改…": [
@@ -3056,9 +3056,9 @@
       "Scroll generation check (experimental)",
       "絵巻生成チェック（実験）"
     ],
-    "仅支持当前版本 NG3 R3/R4 已实现的字段投影。": [
-      "Only the implemented field projection for the current NG3 R3/R4 version is supported.",
-      "現バージョン NG3 R3/R4 で実装済みのフィールド投影のみ対応します。"
+    "仅支持当前版本的三周目 R3/R4 绘卷。": [
+      "Supports only playthrough 3 R3/R4 scrolls on this version.",
+      "現バージョンの3周目 R3/R4 絵巻のみ対応します。"
     ],
     "匹配不代表完整规则判定，且不会修改存档。": [
       "A match is diagnostic only; it is not a complete rule verdict, and the save is not modified.",
@@ -3144,9 +3144,9 @@
       "Save:",
       "セーブ："
     ],
-    "快照：": [
-      "Snapshot:",
-      "スナップショット："
+    "读取编号：": [
+      "Reading ID:",
+      "読み取り番号："
     ],
     "源摘要：": [
       "Source digest:",
@@ -3201,7 +3201,7 @@
       "生の理由コード"
     ],
     "用于核对 PC v2.02 三周目 R3/R4 绘卷词条是否与当前生成器一致。": [
-      "Checks whether PC v2.02 NG+2 R3/R4 scroll effects match the current generator.",
+      "Checks whether PC v2.02 playthrough 3 R3/R4 scroll effects match the current generator.",
       "PC v2.02の3周目R3/R4絵巻効果が現在の生成器と一致するかを確認します。"
     ],
     "技术范围与摘要": [
@@ -3536,9 +3536,9 @@
       "Value cannot occur naturally",
       "自然には出ない数値"
     ],
-    "分位超出该稀有度范围": [
+    "数值评分超出该稀有度的范围": [
       "Roll is outside this rarity's range",
-      "ロールがこのレア度の範囲外"
+      "数値評価がこのレア度の範囲外"
     ],
     "地狱武技不属于该武器": [
       "These Crucible Arts do not belong to this weapon",
@@ -4148,9 +4148,9 @@
       "middle and high total at most three (three highs are possible, four are not), and at most two middle.",
       "中位と高位は合計 3 体まで（高位 3 体は可、4 体は不可）、中位は最大 2 体です。"
     ],
-    "低／中／高指敌人生成池，不代表难度。必含敌人违反这些规则时会直接提示，不必等搜索跑完；符合规则也只代表“有可能”，是否真有这样的绘卷仍以搜索结果为准。任选组和常世同行追加的敌人不参与这项检查。": [
-      "Low/middle/high name the enemy generation pools, not difficulty. Required enemies that break these rules are flagged at once, without waiting for a search; passing only means the combination is possible, and the search still decides whether such a scroll exists. Either-group enemies and co-op additions are not checked.",
-      "低／中／高は敵の生成枠で、難易度ではありません。必須の敵がこの規則に反する場合はすぐに表示され、検索を待つ必要はありません。規則を満たしても「可能性がある」だけで、実際にその絵巻があるかは検索結果で確認してください。任意グループと常世同行で追加される敵はこの確認の対象外です。"
+    "低／中／高是游戏给敌人分的组，不代表强弱。必含敌人违反这些规则时会直接提示，不必等搜索跑完；符合规则也只代表“有可能”，是否真有这样的绘卷仍以搜索结果为准。任选组和常世同行追加的敌人不参与这项检查。": [
+      "Low/middle/high are the game's enemy groups, not enemy strength. Required enemies that break these rules are flagged at once, without waiting for a search; passing only means the combination is possible, and the search still decides whether such a scroll exists. Either-group enemies and co-op additions are not checked.",
+      "低／中／高はゲーム内の敵の分類で、強さではありません。必須の敵がこの規則に反する場合はすぐに表示され、検索を待つ必要はありません。規則を満たしても「可能性がある」だけで、実際にその絵巻があるかは検索結果で確認してください。任意グループと常世同行で追加される敵はこの確認の対象外です。"
     ],
     "移除 ": [
       "Remove ",
@@ -4444,37 +4444,37 @@
       "The game wrote the save after the plan was created (it may not have been at the title screen), so nothing was written and the save is unchanged. Return the game to the title screen, click \"Reload\", then create the plan again.",
       "計画を作成した後にゲームがセーブを書き込みました（タイトル画面に戻っていなかった可能性があります）。今回は書き込んでおらず、セーブは変更されていません。ゲームをタイトル画面に戻し、「再読み込み」を押してから計画を作り直してください。"
     ],
-    "没有从存档里读到难度和进度，不能按游戏规则生成。请点“重新读取”后再试；仍然不行的话，可以改用“魔改”添加。": [
-      "The save's difficulty and progress could not be read, so the item cannot be generated by the game's rules. Click \"Reload\" and try again; if it still fails, add it in \"Modded\" mode.",
-      "セーブから難易度と進行度を読み取れなかったため、ゲームの規則で生成できません。「再読み込み」を押してからもう一度試してください。それでも駄目な場合は「改造」で追加できます。"
+    "没有从存档里读到周目和进度，不能按游戏规则生成。请点“重新读取”后再试；仍然不行的话，可以改用“魔改”添加。": [
+      "The save's playthrough and progress could not be read, so the item cannot be generated by the game's rules. Click \"Reload\" and try again; if it still fails, add it in \"Modded\" mode.",
+      "セーブから周回と進行度を読み取れなかったため、ゲームの規則で生成できません。「再読み込み」を押してからもう一度試してください。それでも駄目な場合は「改造」で追加できます。"
     ],
     "请填写有效的等级（1–180）、+ 数值和稀有度（0–5）。": [
       "Enter a valid level (1–180), + value and rarity (0–5).",
       "有効なレベル（1–180）、+ の値、レアリティ（0–5）を入力してください。"
     ],
-    "存档里没有这个难度的进度。请换一个难度后重新查找。": [
-      "The save has no progress on this difficulty. Choose another difficulty and search again.",
-      "セーブにこの難易度の進行度がありません。別の難易度を選んで検索し直してください。"
+    "存档里没有这个周目的进度。请换一个周目后重新查找。": [
+      "The save has no progress on this playthrough. Choose another playthrough and search again.",
+      "セーブにこの周回の進行度がありません。別の周回を選んで検索し直してください。"
     ],
     "，按游戏发放物品的规则生成": [
       ", generated by the game's item-grant rules",
       "、ゲームのアイテム付与規則で生成"
     ],
-    "在左侧列表中点选要添加的装备。“合法”按游戏发放物品的规则生成，不包含敌人或地区掉落加成：选等级、稀有度和难度，挑想要的词条后查找，再选一个结果；“魔改”可以随意填写词条和数值。设置好后加入待添加清单，可以一次添加多件。": [
-      "Pick equipment from the list on the left. \"Legal\" uses the game's item-grant rules and excludes enemy and region drop bonuses: choose the level, rarity and difficulty, select wanted effects, search, then pick a result. \"Modded\" accepts any effects and values. Add items to the waiting list to insert several at once.",
-      "左側の一覧で追加する装備を選んでください。「合法」はゲームのアイテム付与規則を使い、敵や地域のドロップ補正は含みません。レベル、レアリティ、難易度と欲しい効果を選び、検索結果から一つ選びます。「改造」では効果と数値を自由に入力できます。追加待ちリストに入れると複数件をまとめて追加できます。"
+    "在左侧列表中点选要添加的装备。“合法”按游戏发放物品的规则生成，不包含敌人或地区掉落加成：选等级、稀有度和周目，挑想要的词条后查找，再选一个结果；“魔改”可以随意填写词条和数值。设置好后加入待添加清单，可以一次添加多件。": [
+      "Pick equipment from the list on the left. \"Legal\" uses the game's item-grant rules and excludes enemy and region drop bonuses: choose the level, rarity and playthrough, select wanted effects, search, then pick a result. \"Modded\" accepts any effects and values. Add items to the waiting list to insert several at once.",
+      "左側の一覧で追加する装備を選んでください。「合法」はゲームのアイテム付与規則を使い、敵や地域のドロップ補正は含みません。レベル、レアリティ、周回と欲しい効果を選び、検索結果から一つ選びます。「改造」では効果と数値を自由に入力できます。追加待ちリストに入れると複数件をまとめて追加できます。"
     ],
     "，第": [
-      ", difficulty ",
-      "、難易度 "
+      ", playthrough ",
+      "、"
     ],
-    "难度生成": [
+    "周目生成": [
       " generation",
-      "で生成"
+      "周目で生成"
     ],
-    "当前生成路线下，这件装备在稀有度": [
-      "Under this generation route, at rarity",
-      "この生成経路では、この装備はレアリティ"
+    "按现在的设置，这件装备在稀有度": [
+      "With these settings, at rarity",
+      "この設定では、この装備はレアリティ"
     ],
     "时无法生成有效装备：全部": [
       ", this item yields no valid equipment: all",
@@ -4484,17 +4484,17 @@
       "seeds give empty equipment. Choose another rarity.",
       "個のシードすべてで空の装備になります。別のレアリティを選んでください。"
     ],
-    "当前生成路线无匹配：第": [
-      "No match under this generation route: difficulty",
-      "この生成経路に一致する結果はありません：難易度"
+    "按现在的设置没有匹配：第": [
+      "No match with these settings: playthrough",
+      "この設定に一致する結果はありません："
     ],
-    "难度、稀有度": [
+    "周目、稀有度": [
       ", rarity",
-      "、レアリティ"
+      "周目、レアリティ"
     ],
-    "时，没有任何种子能让这件装备同时带有所选的词条。可以减少词条，或换稀有度、难度后再查找。": [
-      ", no seed gives this equipment all the chosen effects. Choose fewer effects, or another rarity or difficulty, and search again.",
-      "では、選んだ効果をすべて同時に持たせるシードはありません。効果を減らすか、レアリティや難易度を変えて検索し直してください。"
+    "时，没有任何种子能让这件装备同时带有所选的词条。可以减少词条，或换稀有度、周目后再查找。": [
+      ", no seed gives this equipment all the chosen effects. Choose fewer effects, or another rarity or playthrough, and search again.",
+      "では、選んだ効果をすべて同時に持たせるシードはありません。効果を減らすか、レアリティや周回を変えて検索し直してください。"
     ],
     "个种子中，有": [
       "seeds, ",
@@ -4508,15 +4508,15 @@
       ") carry all the chosen effects.",
       "）が選んだ効果をすべて持ちます。"
     ],
-    "当前生成路线下，这件装备有": [
-      "Under this generation route, this item has",
-      "この生成経路では、この装備には"
+    "按现在的设置，这件装备有": [
+      "With these settings, this item has",
+      "この設定では、この装備には"
     ],
     "种种子结果。": [
       "seed outcomes.",
       "通りのシード結果があります。"
     ],
-    "下面按随机词条的分位和星级评分列出前": [
+    "下面按随机词条的数值高低和星级列出前": [
       "Below are the top",
       "以下にランダム効果の値と星を考慮したスコア順で上位"
     ],
@@ -4540,17 +4540,9 @@
       "Generated results",
       "生成結果"
     ],
-    "合法：按游戏发放物品的规则生成，不包含敌人或地区掉落加成。选好词条后搜索全部 65536 个种子；“无匹配”仅表示当前难度、进度和稀有度下，这条生成路线没有符合条件的结果。选中的装备会按种子生成后写入存档。": [
-      "Legal: uses the game's item-grant rules and excludes enemy and region drop bonuses. Choose effects and search all 65536 seeds. \"No match\" applies only to this route at the selected difficulty, progress and rarity. The selected equipment is generated from its seed and written to the save.",
-      "合法：ゲームのアイテム付与規則を使い、敵や地域のドロップ補正は含みません。効果を選び、65536 個のシードを検索します。「一致なし」は、選択した難易度・進行度・レアリティで、この生成経路に条件を満たす結果がないことだけを示します。選んだ装備はシードから生成され、セーブに書き込まれます。"
-    ],
-    "掉落难度": [
-      "Drop difficulty",
-      "ドロップ難易度"
-    ],
-    "难度": [
-      "difficulty",
-      "難易度"
+    "合法：按游戏发放物品的规则生成，不包含敌人或地区掉落加成。选好词条后搜索全部 65536 个种子；“无匹配”仅表示当前周目、进度和稀有度下没有符合条件的结果。选中的装备会按种子生成后写入存档。": [
+      "Legal: uses the game's item-grant rules and excludes enemy and region drop bonuses. Choose effects and search all 65536 seeds. \"No match\" applies only to the selected playthrough, progress and rarity. The selected equipment is generated from its seed and written to the save.",
+      "合法：ゲームのアイテム付与規則を使い、敵や地域のドロップ補正は含みません。効果を選び、65536 個のシードを検索します。「一致なし」は、選択した周回・進行度・レアリティで、条件を満たす結果がないことだけを示します。選んだ装備はシードから生成され、セーブに書き込まれます。"
     ],
     "（当前）": [
       " (current)",
@@ -4560,21 +4552,21 @@
       "This item is not equipment and cannot be generated by the game's rules. Choose a weapon, armor, accessory or soul core from the list.",
       "このアイテムは装備ではないため、ゲームの規則で生成できません。一覧から武器、防具、装飾品、魂代を選んでください。"
     ],
-    "稀有度请填 0–5，难度请在下拉框里选择，然后重新查找。": [
-      "Enter a rarity of 0–5 and choose the difficulty in the list, then search again.",
-      "レアリティは 0–5 を入力し、難易度は一覧から選んでから検索し直してください。"
+    "稀有度请填 0–5，周目请在下拉框里选择，然后重新查找。": [
+      "Enter a rarity of 0–5 and choose the playthrough in the list, then search again.",
+      "レアリティは 0–5 を入力し、周回は一覧から選んでから検索し直してください。"
     ],
-    "这个角色还没有玩过所选难度，这个难度的掉落不算自然。请换一个难度后重新查找。": [
-      "This character has not played the chosen difficulty, so its drops would not be natural. Choose another difficulty and search again.",
-      "このキャラクターは選んだ難易度をまだ遊んでいないため、その難易度のドロップは自然とみなされません。別の難易度を選んで検索し直してください。"
+    "这个角色还没有玩过所选周目，这个周目的掉落不算自然。请换一个周目后重新查找。": [
+      "This character has not played the chosen playthrough, so its drops would not be natural. Choose another playthrough and search again.",
+      "このキャラクターは選んだ周回をまだ遊んでいないため、その周回のドロップは自然とみなされません。別の周回を選んで検索し直してください。"
     ],
     "地狱武器不能按种子生成。请取消“地狱武器”，或改用“魔改”添加。": [
       "A Crucible weapon cannot be generated from a seed. Untick \"Crucible weapon\", or add it in \"Modded\" mode.",
       "地獄武器はシードから生成できません。「地獄武器」を外すか、「改造」で追加してください。"
     ],
-    "这个种子在当前生成路线下未生成有效装备。请重新查找并选择其他结果。": [
-      "This seed produces no valid equipment under the current generation route. Search again and choose another result.",
-      "このシードでは現在の生成経路で有効な装備を生成できません。検索し直して別の結果を選んでください。"
+    "按现在的设置，这个种子生成不出装备。请重新查找并选择其他结果。": [
+      "This seed gives no valid equipment with these settings. Search again and choose another result.",
+      "この設定では、このシードから有効な装備を生成できません。検索し直して別の結果を選んでください。"
     ],
     "想要的词条最多 7 个。请去掉一些后重新查找。": [
       "At most 7 wanted effects. Remove some and search again.",
@@ -4588,12 +4580,12 @@
       "No game character is currently available to read. Use \"Edit the save file\", or load a character in game and click \"Reload\".",
       "現在読み取れるゲーム内キャラクターがありません。「セーブファイルを編集」を使うか、ゲームでキャラクターをロードしてから「再読み込み」を押してください。"
     ],
-    "分位": [
-      "Percentile",
-      "分位"
+    "数值评分": [
+      "Roll score",
+      "数値評価"
     ],
     "目前仅支持当前游戏版本的三周目稀有度 4 绘卷。": [
-      "Prediction currently supports NG3 rarity-4 scrolls on this game version.",
+      "Prediction currently supports playthrough 3 rarity-4 scrolls on this game version.",
       "現在のゲーム版の3周目・希少度4の絵巻に対応しています。"
     ],
     "这张绘卷已没有挑战次数。": [
@@ -4728,15 +4720,15 @@
       "Add equipment live",
       "装備をリアルタイムで追加"
     ],
-    "先由游戏按种子生成预览，确认后再加入背包。难度、进度和已习得信息由当前游戏角色决定。": [
-      "Let the game generate a seeded preview, then confirm to add it to your inventory. The current character supplies difficulty, progress and learned state.",
-      "ゲームでシードからプレビューを生成し、確認後に所持品へ追加します。難易度・進行状況・習得情報は現在のキャラクターに従います。"
+    "先由游戏按种子生成预览，确认后再加入背包。周目、进度和已习得信息由当前游戏角色决定。": [
+      "Let the game generate a seeded preview, then confirm to add it to your inventory. The current character supplies playthrough, progress and learned state.",
+      "ゲームでシードからプレビューを生成し、確認後に所持品へ追加します。周回・進行状況・習得情報は現在のキャラクターに従います。"
     ],
     "请先读档进入角色，关闭「持有物品」和「装备」画面，停在游戏菜单再添加。添加后到神社存档即可保存。": [
       "Load your character, close Inventory and Equipment, and stay in the game menu while adding gear. Save at a shrine afterward.",
       "キャラクターをロードし、「所持品」と「装備」を閉じてゲーム内メニューで追加してください。追加後は社でセーブしてください。"
     ],
-    "装备已加入背包并回读核对。重新打开「持有物品」，在「新道具」中查看。到神社存档后即可保存。": [
+    "装备已加入背包，并已核对。重新打开「持有物品」，在「新道具」中查看。到神社存档后即可保存。": [
       "Equipment added and verified. Reopen Inventory and select NEW ITEMS. Save at a shrine to keep it.",
       "装備の追加を確認しました。「所持品」を開き直し、「新しいアイテム」を確認してください。社でセーブすると保存できます。"
     ],
@@ -4788,9 +4780,9 @@
       "The result is unconfirmed. Read the status or recover verification; the addition will not be executed again.",
       "結果が未確認です。状態の読み取りまたは復旧確認を行ってください。追加処理は再実行されません。"
     ],
-    "装备已加入背包并回读核对。到神社存档后即可保存。": [
-      "Equipment was added and verified by readback. Save at a shrine to keep it.",
-      "装備を所持品に追加し、再読み取りで確認しました。社でセーブすると保存できます。"
+    "装备已加入背包，并已核对。到神社存档后即可保存。": [
+      "Equipment was added and verified. Save at a shrine to keep it.",
+      "装備を所持品に追加し、確認しました。社でセーブすると保存できます。"
     ],
     "本次添加已取消。": [
       "This addition was cancelled.",
@@ -4900,9 +4892,9 @@
       "Game version:",
       "ゲーム版："
     ],
-    "自动备份已完成，并已回读核对。请确认下面的备份包含你的当前存档。": [
-      "Automatic backup completed and readback matched. Confirm that the copies below contain your current save.",
-      "自動バックアップが完了し、読み戻しも一致しました。以下のコピーが現在のセーブを含むことを確認してください。"
+    "自动备份已完成，并已核对。请确认下面的备份包含你的当前存档。": [
+      "Automatic backup completed and verified. Confirm that the copies below contain your current save.",
+      "自動バックアップが完了し、確認しました。以下のコピーが現在のセーブを含むことを確認してください。"
     ],
     "自动备份没有完成。请先手动备份存档，再确认继续。": [
       "Automatic backup did not complete. Make a manual backup before confirming continuation.",
@@ -5092,9 +5084,9 @@
       "Operation receipts and uncertain outcome recovery",
       "操作記録と結果不明時の復旧"
     ],
-    "写入后的精确回读": [
-      "Exact readback after writing",
-      "書き込み後の正確な再読み取り"
+    "写入后的重新核对": [
+      "Check after writing",
+      "書き込み後の再確認"
     ],
     "已验证基准": [
       "Verified reference",
@@ -5252,16 +5244,16 @@
       "Temporary challenge capacity override",
       "挑戦容量の一時的な上書き"
     ],
-    "本次准备时的已验证备份快照": [
-      "Verified save snapshot from this preparation",
+    "本次准备时的存档备份（已核对）": [
+      "Verified save backup from this preparation",
       "今回の準備時点の検証済みバックアップ"
     ],
-    "已创建并回读核对本次准备时的存档备份。确认计划时会再次核对源存档；后续操作不会自动更新这份快照。": [
-      "A backup of the save at preparation time was created and read back for verification. The source save will be checked again at confirmation; later operations do not automatically update this snapshot.",
-      "今回の準備時点のセーブデータをバックアップし、再読み取りで検証しました。プランへの同意時に元のセーブデータを再確認します。このスナップショットは、その後の操作で自動更新されません。"
+    "已备份本次准备时的存档，并已核对。确认计划时会再次核对原存档；之后的操作不会更新这份备份。": [
+      "The save was backed up at preparation time and verified. The source save is checked again at confirmation; later operations do not update this backup.",
+      "準備時点のセーブデータをバックアップし、確認しました。プランへの同意時に元のセーブデータを再確認します。その後の操作でこのバックアップは更新されません。"
     ],
-    "我已确认上方备份对应本次准备时的存档快照": [
-      "I confirm the backup above is the save snapshot from this preparation",
+    "我已确认上方备份就是本次准备时的存档": [
+      "I confirm the backup above is the save from this preparation",
       "上記のバックアップが今回の準備時点のセーブデータであることを確認しました"
     ],
     "重新检测安装与版本": [
@@ -6080,9 +6072,9 @@
       "Changes the save file; keep the game at the title screen while writing.",
       "セーブファイルを変更します。書き込み中はゲームをタイトル画面にしてください。"
     ],
-    "基础信息和主副词条会保存下来；副本内容只是临时改游戏，不会存进存档。传给其他玩家后，词条会按种子重新生成。": [
-      "Basic details and effects are kept; mission details only change the game temporarily and are never saved. When shared with another player, effects regenerate from the seed.",
-      "基本情報と効果は保存されます。ミッション内容はゲームを一時的に変えるだけで、セーブには残りません。他のプレイヤーに渡すと、効果はシードから再生成されます。"
+    "基础信息和主副词条会保存下来；副本内容只是临时改游戏，不会存进存档。传给其他玩家后，词条会按绘卷 ID 重新生成。": [
+      "Basic details and effects are kept; mission details only change the game temporarily and are never saved. When shared with another player, effects regenerate from the scroll ID.",
+      "基本情報と効果は保存されます。ミッション内容はゲームを一時的に変えるだけで、セーブには残りません。他のプレイヤーに渡すと、効果は絵巻IDから再生成されます。"
     ],
     "基础信息": [
       "Basic details",
@@ -6556,9 +6548,9 @@
       "This equipment cannot become a Crucible weapon. Turn off Crucible weapon or choose an eligible melee weapon.",
       "この装備は地獄武器になりません。「地獄武器」をオフにするか、対応する近接武器を選んでください。"
     ],
-    "地狱武器的稀有度由所选难度的进度决定：进度靠后时是 4 或 3，较早时只能是 3（最早是 2）。请改稀有度后重新查找。": [
-      "Crucible weapon rarity depends on progress at the selected difficulty: 4 or 3 later, 3 earlier, or 2 at the start. Adjust rarity and search again.",
-      "地獄武器の希少度は選んだ難易度の進行度で決まります。後半は4または3、序盤は3、最初期は2です。希少度を変更して再検索してください。"
+    "地狱武器的稀有度由所选周目的进度决定：进度靠后时是 4 或 3，较早时只能是 3（最早是 2）。请改稀有度后重新查找。": [
+      "Crucible weapon rarity depends on progress at the selected playthrough: 4 or 3 later, 3 earlier, or 2 at the start. Adjust rarity and search again.",
+      "地獄武器の希少度は選んだ周回の進行度で決まります。後半は4または3、序盤は3、最初期は2です。希少度を変更して再検索してください。"
     ],
     "请为这把地狱武器选择一个它在当前等级能出现的地狱武技，然后重新添加。": [
       "Choose a Crucible Art available to this weapon at its current level, then add it again.",
@@ -6572,9 +6564,9 @@
       "Find seeds by effects",
       "特殊効果からシードを検索"
     ],
-    "搜索使用目标存档的难度和进度，不包含敌人或地区掉落加成；实际词条以游戏生成的预览为准。": [
-      "Search uses the target save's difficulty and progress, without enemy or region drop bonuses. Check the effects in the game's preview.",
-      "検索には対象セーブの難易度と進行状況を使用します。敵や地域のドロップ補正は含まれません。実際の特殊効果はゲームのプレビューで確認してください。"
+    "搜索使用目标存档的周目和进度，不包含敌人或地区掉落加成；实际词条以游戏生成的预览为准。": [
+      "Search uses the target save's playthrough and progress, without enemy or region drop bonuses. Check the effects in the game's preview.",
+      "検索には対象セーブの周回と進行状況を使用します。敵や地域のドロップ補正は含まれません。実際の特殊効果はゲームのプレビューで確認してください。"
     ],
     "请先选择当前角色的目标存档，再按词条查找。": [
       "Select the current character's target save to search by effects.",
@@ -6596,13 +6588,13 @@
       "This grace is unavailable with the selected save's generation conditions. Choose another grace or save at a shrine and reload the save.",
       "対象セーブの生成条件ではこの恩寵は出現しません。別の恩寵を選ぶか、社で保存してからセーブを再読み込みしてください。"
     ],
-    "无法读取目标存档的难度和进度，请重新读取后再查找。": [
-      "Could not read the target save's difficulty and progress. Reload it and search again.",
-      "対象セーブの難易度と進行状況を読み取れませんでした。再読み込みしてから検索してください。"
+    "无法读取目标存档的周目和进度，请重新读取后再查找。": [
+      "Could not read the target save's playthrough and progress. Reload it and search again.",
+      "対象セーブの周回と進行状況を読み取れませんでした。再読み込みしてから検索してください。"
     ],
-    "目标存档难度": [
-      "Target save difficulty",
-      "対象セーブの難易度"
+    "目标存档周目": [
+      "Target save playthrough",
+      "対象セーブの周回"
     ],
     "匹配种子数": [
       "Matching seeds",
@@ -6644,9 +6636,9 @@
       "Effect value is unverified",
       "特殊効果の値は未確認です"
     ],
-    "没有从存档里读到难度和进度。可以重新读取存档，或直接填写词条。": [
-      "Difficulty and progress could not be read. Reload the save or enter effects directly.",
-      "難易度と進行度を読み取れませんでした。「再読み込み」でセーブを読み直すか、特殊効果を直接入力してください。"
+    "没有从存档里读到周目和进度。可以重新读取存档，或直接填写词条。": [
+      "Playthrough and progress could not be read. Reload the save or enter effects directly.",
+      "周回と進行度を読み取れませんでした。「再読み込み」でセーブを読み直すか、特殊効果を直接入力してください。"
     ],
     "在左侧选择装备，填写词条或按词条查找种子，再加入待添加清单。": [
       "Select equipment on the left, enter effects or search seeds, then add it to the queue.",
@@ -6796,9 +6788,9 @@
       "Load a save to edit your scrolls.",
       "セーブを読み込むと、所持している絵巻を編集できます。"
     ],
-    "可以修改等级、转手次数、保护和词条。种子、周目和稀有度正在适配。": [
-      "You can edit levels, transfers, locks and effects. Seed, difficulty and rarity changes are still in progress.",
-      "レベル、譲渡回数、保護、特殊効果を編集できます。シード、周回、希少度の変更は対応中です。"
+    "可以修改等级、转手次数、保护和词条。绘卷 ID、周目和稀有度还不能改。": [
+      "You can edit levels, transfers, locks and effects. Scroll ID, playthrough and rarity cannot be changed yet.",
+      "レベル、譲渡回数、保護、特殊効果を編集できます。絵巻ID、周回、希少度はまだ変更できません。"
     ],
     "洗词条与添画预测 · 正在适配": [
       "Reroll & Revision prediction · In progress",
@@ -6824,17 +6816,17 @@
       "Fourth playthrough",
       "4周目"
     ],
-    "绘卷修订": [
-      "Scroll revision",
+    "绘卷版本": [
+      "Scroll version",
       "絵巻の版"
     ],
-    "修订 2（当前）": [
-      "Revision 2 (current)",
-      "第2版（現行）"
+    "新版（当前）": [
+      "New (current)",
+      "新版（現行）"
     ],
-    "修订 1（旧版）": [
-      "Revision 1 (legacy)",
-      "第1版（旧版）"
+    "旧版": [
+      "Old",
+      "旧版"
     ],
     "战界": [
       "Calamity",
@@ -7004,9 +6996,9 @@
       "scrolls; the game acknowledged the remaining insertion, but the bag or process changed before verification. Check your in-game bag before adding again.",
       "枚；残りの追加もゲーム側で実行されましたが、確認中に所持品またはプロセスが変化しました。重複を防ぐため、再追加前にゲーム内の所持品を確認してください。"
     ],
-    "当前所选难度的主线进度不足以生成这个稀有度的地狱武器。请先切换到一个已有进度的难度（或推进当前难度进度）后再查找。": [
-      "Story progress on the selected difficulty is not high enough for a Hell weapon of this rarity. Switch to a difficulty with progress or advance further and try again.",
-      "選択した難易度の進行度がこのレア度の地獄武器を生成する条件に達していません。進行済みの難易度に切り替えるか、進行度を進めてから再度検索してください。"
+    "所选周目的主线进度还不够，生成不了这个稀有度的地狱武器。请换一个进度更靠后的周目，或先在游戏里推进这个周目，再查找。": [
+      "Story progress on the selected playthrough is not high enough for a Hell weapon of this rarity. Switch to a playthrough with progress or advance further and try again.",
+      "選択した周回の進行度がこのレア度の地獄武器を生成する条件に達していません。進行済みの周回に切り替えるか、進行度を進めてから再度検索してください。"
     ],
     "当前检测到": [
       "Detected",
@@ -7117,11 +7109,11 @@
       "接続中の検索サービスでは星付き効果で絞り込めません。"
     ],
     "四周目 · 普通战绘卷": [
-      "NG4 · Standard Battle Scroll",
+      "Playthrough 4 · Standard Battle Scroll",
       "4周目 · 通常の戦絵巻"
     ],
     "四周目 · 战界绘卷": [
-      "NG4 · Calamity Scroll",
+      "Playthrough 4 · Calamity Scroll",
       "4周目 · 戦界の絵巻"
     ],
     "战界层级": [
@@ -7137,11 +7129,11 @@
       "深層修羅（>20）"
     ],
     "四周目还有战界绘卷，在“周目”里选。": [
-      "NG4 also has Calamity Scrolls. Choose them under Playthrough.",
+      "Playthrough 4 also has Calamity Scrolls. Choose them under Playthrough.",
       "4周目には戦界の絵巻もあります。「周回」で選べます。"
     ],
     "战界绘卷也属于四周目。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。": [
-      "Calamity Scrolls also belong to NG4. Shura floor 20 and below is Normal Shura. Deep Shura starts at floor 21.",
+      "Calamity Scrolls also belong to playthrough 4. Shura floor 20 and below is Normal Shura. Deep Shura starts at floor 21.",
       "戦界の絵巻も4周目のものです。修羅の20層以下は通常修羅、21層以降は深層修羅です。"
     ],
     "测试版启动提示": [
@@ -7212,9 +7204,9 @@
       "Can roll naturally, but overridden by Crucible Art check (+0% extra combat bonus).",
       "自然に抽選されますが、地獄武技判定に上書きされます（追加戦闘ボーナス +0%）。"
     ],
-    "角色实时快照已失效，实时写入已停止。可查看或复制未应用的修改，放弃草稿后可重新读取。": [
-      "The live character snapshot expired and live writes are blocked. Review or copy your unapplied edits, then discard the draft to reload.",
-      "キャラクターのライブスナップショットが無効になり、書き込みが停止されました。未適用の変更を確認またはコピーし、下書きを破棄してから再読み込みしてください。"
+    "之前读取的角色数据已过期，实时写入已停止。可查看或复制未应用的修改，放弃草稿后可重新读取。": [
+      "The character data read earlier has expired and live writes are blocked. Review or copy your unapplied edits, then discard the draft to reload.",
+      "以前に読み取ったキャラクターデータが古くなったため、書き込みが停止されました。未適用の変更を確認またはコピーし、下書きを破棄してから再読み込みしてください。"
     ],
     "复制未应用的修改": [
       "Copy Unapplied Edits",
@@ -7260,7 +7252,7 @@
       "Determined by seed",
       "シードで決定"
     ],
-    "装备已加入背包，但强化武技未能回读确认。请在游戏中核对栏位": [
+    "装备已加入背包，但没能确认强化武技。请在游戏中核对栏位": [
       "The equipment was added. The Enhanced Martial Art could not be verified. Check this inventory slot in the game",
       "装備は所持品に追加されました。強化武技は確認できませんでした。ゲーム内で次の枠を確認してください"
     ],
@@ -7320,9 +7312,9 @@
       "Only the Bag can be unlocked because the Storehouse layout could not be verified.",
       "蔵のレイアウトを確認できないため、所持品のみ解除できます。"
     ],
-    "解锁仅清除保护标记（+0x18 的 0x04 位）。词条、等级和强化武技保持原样。": [
-      "Unlocking clears the protection flag (+0x18, bit mask 0x04). Effects, levels, and enhanced skills are preserved.",
-      "装備の保護フラグ（+0x18 の 0x04 ビット）を解除します。特殊効果、レベル、強化武技は維持されます。"
+    "解锁只会取消保护。词条、等级和强化武技保持原样。": [
+      "Unlocking only removes the protection. Effects, levels, and enhanced skills are preserved.",
+      "保護だけを解除します。特殊効果、レベル、強化武技は維持されます。"
     ],
     "到神社存档后，实时修改才会写入存档文件。": [
       "Save at a shrine to persist live changes.",
@@ -7616,9 +7608,9 @@
       "Could not read or edit player data. Load a character in the supported PC 2.0.2.0 / 3.0.2.0 / 3.1.1.0 build, then reload.",
       "人物データの読込・変更ができません。対応するPC 2.0.2.0 / 3.0.2.0 / 3.1.1.0でキャラクターを読み込んでから再読込してください。"
     ],
-    "人物数据已写入并回读核对。请在游戏内确认效果，并正常存档。": [
-      "Player data was written and read back. Check the result in the game and save normally.",
-      "人物データを書き込み、読戻しを確認しました。ゲーム内で結果を確認して通常どおり保存してください。"
+    "人物数据已写入，并已核对。请在游戏内确认效果，并正常存档。": [
+      "Player data was written and verified. Check the result in the game and save normally.",
+      "人物データを書き込み、確認しました。ゲーム内で結果を確認して通常どおり保存してください。"
     ],
     "当前仍为修改前的数据，未重新执行写入。": [
       "The current data matches the previous values. No write was replayed.",
@@ -8132,9 +8124,9 @@
       "The last live write still needs to be checked.",
       "前回のリアルタイム書き込みは確認待ちです。"
     ],
-    "实时修改已通过回读验证。": [
-      "Live changes were verified by readback.",
-      "読み戻しでリアルタイムの変更を確認しました。"
+    "实时修改已生效，并已核对。": [
+      "Live changes were applied and verified.",
+      "リアルタイムの変更を適用し、確認しました。"
     ],
     "实时操作核对已结束。": [
       "The live operation check has concluded.",
@@ -8672,9 +8664,9 @@
       "Clear game marker",
       "ゲーム内の目印を消去"
     ],
-    "本会话放置的记号": [
-      "Markers placed this session",
-      "このセッションで置いた目印"
+    "本次打开工具后放置的记号": [
+      "Markers placed since the tool was opened",
+      "ツール起動後に置いた目印"
     ],
     "武人传书": [
       "Warrior's Scroll",
@@ -9304,13 +9296,13 @@
       "Coordinates",
       "座標"
     ],
-    "会话记号": [
-      "Session markers",
-      "セッションの目印"
+    "本次放置的记号": [
+      "Markers placed this time",
+      "今回置いた目印"
     ],
-    "会话记号 ({count})": [
-      "Session markers ({count})",
-      "セッションの目印（{count}）"
+    "本次放置的记号（{count}）": [
+      "Markers placed this time ({count})",
+      "今回置いた目印（{count}）"
     ],
     "清除游戏记号：{era}，{reward}，{x}, {z}": [
       "Clear game marker: {era}, {reward}, {x}, {z}",
@@ -9848,7 +9840,7 @@
       "Requesting preview from the game…",
       "ゲームにプレビュー生成を要求中…"
     ],
-    "正在将装备加入背包并回读核对…": [
+    "正在将装备加入背包并核对…": [
       "Adding equipment to inventory and verifying…",
       "装備を所持品に追加して確認中…"
     ],
@@ -9896,9 +9888,9 @@
       "Too many secondary effects selected: this piece of equipment has at most",
       "副効果の指定が多すぎます。この装備の通常枠は最大"
     ],
-    "不会出现在当前难度和稀有度的装备上。请换一个难度或稀有度，或去掉这个词条。": [
-      "cannot appear on equipment of the current difficulty and rarity. Change the difficulty or rarity, or remove this effect.",
-      "は現在の難易度・希少度の装備には出現しません。難易度か希少度を変えるか、この効果を外してください。"
+    "不会出现在当前周目和稀有度的装备上。请换一个周目或稀有度，或去掉这个词条。": [
+      "cannot appear on equipment of the current playthrough and rarity. Change the playthrough or rarity, or remove this effect.",
+      "は現在の周回・希少度の装備には出現しません。周回か希少度を変えるか、この効果を外してください。"
     ],
     "R5 装备只有一个深层词条位置，所以": [
       "An R5 piece of equipment has only one deep slot, so",
@@ -10120,11 +10112,11 @@
       "Retry",
       "再試行"
     ],
-    "分位异常": [
+    "数值评分异常": [
       "Roll mismatch",
       "数値評価の不整合"
     ],
-    "修复分位": [
+    "修复数值评分": [
       "Repair roll",
       "数値評価を修復"
     ],
@@ -10272,9 +10264,9 @@
       "The save changed. Close this window and reload your equipment.",
       "セーブデータが更新されました。画面を閉じて装備を再読込してください。"
     ],
-    "只支持难度字段为 4 的存档。": [
-      "Only saves with difficulty field 4 are supported.",
-      "難易度フィールドが 4 のセーブデータのみ対応しています。"
+    "只支持四周目的存档。请先在游戏里进入四周目并存档，再重新读取。": [
+      "Only saves in playthrough 4 are supported. Enter playthrough 4 in the game, save, then reload.",
+      "4周目のセーブデータのみ対応しています。ゲームで4周目に入ってセーブし、再読込してください。"
     ],
     "恩宠搜索仅支持 PC 3.00.02 / 3.01.01。": [
       "Grace Seeker requires PC 3.00.02 / 3.01.01.",
@@ -10288,9 +10280,9 @@
       "Could not read equipment. Reload the save and try again.",
       "装備を読み取れませんでした。セーブデータを再読込してください。"
     ],
-    "仅显示模型内的最短路径。候选不符时请停止并重读存档。": [
-      "Shortest path within the model only. Stop and reload the save if offers differ.",
-      "モデル内の最短手順のみを表示します。候補が異なる場合は中止し、セーブデータを再読込してください。"
+    "显示的是工具算出的最短做法。游戏里出现的选项对不上时，请停下并重新读取存档。": [
+      "This is the shortest route the tool calculated. If the game offers something else, stop and reload the save.",
+      "ツールが計算した最短手順です。ゲーム内の候補と異なる場合は中止し、セーブデータを再読込してください。"
     ],
     "目标恩宠无效。": [
       "Invalid target grace.",
@@ -10340,9 +10332,9 @@
       "The game process or character changed. Refresh title progress.",
       "ゲームプロセスまたはキャラクターが変わりました。称号進捗を再読込してください。"
     ],
-    "未收到有效的称号进度快照，请重新读取。": [
-      "Did not receive a valid title progress snapshot. Please reload.",
-      "有効な称号進捗スナップショットを受け取れませんでした。再読込してください。"
+    "没有读到有效的称号进度，请重新读取。": [
+      "No valid title progress was read. Please reload.",
+      "有効な称号の進捗を読み取れませんでした。再読込してください。"
     ],
     "称号与条件": [
       "Title and condition",
@@ -10492,7 +10484,7 @@
       "Slot {slot} contains an unknown effect and cannot be predicted.",
       "スロット {slot} に不明な特殊効果があるため予測できません。"
     ],
-    "第 {slot} 槽位的分位超出允许范围（{roll}），无法进行预测。": [
+    "第 {slot} 槽位的数值评分超出允许范围（{roll}），无法进行预测。": [
       "Slot {slot} has a roll value outside the allowed range ({roll}) and cannot be predicted.",
       "スロット {slot} の数値評価が許容範囲外（{roll}）のため予測できません。"
     ],
@@ -10536,9 +10528,9 @@
       "All reachable states were exhausted without finding a matching route under the current locks and attempt limit.",
       "到達可能な全状態を探索しましたが、現在のロックと回数制限のもとでは目標手順が見つかりませんでした。"
     ],
-    "已达到最大通关深度上限，当前范围内未找到路径（不代表目标无法实现）。": [
-      "Reached the maximum clear-depth limit without finding a route in range (this does not prove impossibility).",
-      "最大クリア深度の上限に達し、この範囲では手順が見つかりませんでした（達成不可を意味しません）。"
+    "在设定的通关次数内没找到路线（不代表目标无法实现）。可以调高“最多通关次数”再试。": [
+      "No route found within the set number of clears (this does not prove it impossible). Raise “Max clears” and try again.",
+      "設定したクリア回数以内では手順が見つかりませんでした（達成不可とは限りません）。「最大クリア回数」を増やして再試行してください。"
     ],
     "已发现的状态数（含初始状态）达到上限，当前范围内未找到路径（不代表目标无法实现）。": [
       "The discovered-state limit (including the initial state) was reached without finding a route. This does not prove impossibility.",
@@ -10624,17 +10616,17 @@
       "Replaceable",
       "入替可"
     ],
-    "保留槽位会在搜索中禁止被替换；未锁定的槽位可作为过渡步骤暂时替换。": [
+    "保留的词条不会被替换；没保留的词条，中途可能会暂时换成别的。": [
       "Kept slots cannot be replaced during search; unlocked slots may be temporarily swapped along the way.",
       "保持スロットは探索中に入れ替え対象から除外されます。未ロックスロットは途中経過で変更可能です。"
     ],
-    "最大通关深度": [
-      "Max clear depth",
-      "最大クリア深度"
+    "最多通关次数": [
+      "Max clears",
+      "最大クリア回数"
     ],
-    "保留次数门槛": [
-      "Attempt preservation threshold",
-      "回数保持しきい値"
+    "通关不扣次数的概率（100 = 1%）": [
+      "Chance a clear costs no attempt (100 = 1%)",
+      "クリアで回数が減らない確率（100 = 1%）"
     ],
     "最多方案数": [
       "Max solutions",
@@ -10648,13 +10640,13 @@
       "Related effects",
       "関連効果"
     ],
-    "已展开状态 {count}": [
-      "Expanded states {count}",
-      "展開状態数 {count}"
+    "已比较 {count} 种情况": [
+      "Compared {count} cases",
+      "{count} 通りを比較"
     ],
-    "完整搜索深度 {depth}": [
-      "Complete depth {depth}",
-      "完全探索深度 {depth}"
+    "已查完 {depth} 次通关以内": [
+      "Fully checked up to {depth} clears",
+      "{depth} 回以内を確認済み"
     ],
     "耗时 {ms} ms": [
       "Elapsed {ms} ms",
@@ -10700,9 +10692,9 @@
       "Value {value}",
       "数値 {value}"
     ],
-    "分位 {roll}": [
+    "评分 {roll}": [
       "Roll {roll}",
-      "ロール {roll}"
+      "評価 {roll}"
     ],
     "自动添画 · 槽位 #{slot}": [
       "Auto revision · slot #{slot}",
@@ -10757,7 +10749,7 @@
       "使用可能ポイントの上限は {max} です。"
     ],
     "应用存档周目并移除不兼容条件": [
-      "Apply save journey and remove incompatible filters",
+      "Apply save playthrough and remove incompatible filters",
       "セーブの周回を適用し、非対応条件を解除"
     ],
     "指定装备搜索": [
@@ -10888,8 +10880,8 @@
       "Automatic search stopped after 8 passes. You can continue manually.",
       "自動検索を8回で停止しました。手動で続行できます。"
     ],
-    "清单中有其他存档或旧快照的装备，请移除并重新核对。": [
-      "Remove and reverify queued equipment from another save or an older snapshot.",
+    "清单中有其他存档的装备，或存档重新读取前加入的装备。请移除并重新核对。": [
+      "Remove and reverify queued equipment from another save or from before the save was reloaded.",
       "別のセーブまたは古い読み込み時点の装備をリストから削除し、再確認してください。"
     ],
     "事件称号需在游戏中达成。": [
@@ -11812,11 +11804,11 @@
       "Soul cores of this rarity cannot carry star markers",
       "この希少度の魂代には星マークを付けられません"
     ],
-    "原件底层标记异常，将按干净标记重建": [
+    "原件的隐藏标记异常，会去掉异常后重建": [
       "Source markers were dirty; will rebuild cleanly",
       "元の内部マーカー異常（正常化して再構築）"
     ],
-    "原件底层标记异常，已匹配本地干净物品": [
+    "原件的隐藏标记异常，已匹配到你持有的正常物品": [
       "Source markers were dirty; matched clean local item",
       "元の内部マーカー異常（正常な手持ち品に一致）"
     ],
@@ -12532,8 +12524,8 @@
       "Install Eye Comfort components",
       "目に優しいモードのコンポーネントをインストール"
     ],
-    "系统显示器快照": [
-      "System display snapshot",
+    "检测到的显示器": [
+      "Detected displays",
       "システム全体のディスプレイ検出状況"
     ],
     "已查询 {queried}/{active}，HDR 开启 {enabled}，状态不明 {unknown}。": [
@@ -12712,9 +12704,9 @@
       "Reroll search incomplete",
       "再抽選の調査未完了"
     ],
-    "词条不在绘卷候选池中": [
-      "Effect outside the scroll pool",
-      "絵巻の候補外の効果"
+    "绘卷上不会出现这个词条": [
+      "This effect never appears on scrolls",
+      "絵巻には出現しない効果"
     ],
     "绘卷词条冲突": [
       "Conflicting scroll effects",
@@ -13216,13 +13208,13 @@
       "Changing terrain can prevent the shrine and enemies from appearing.",
       "地形を変えると社や敵が出現しない場合があります。"
     ],
-    "按绘卷 ID、修订和难度匹配，同条件绘卷也受影响。不写入存档，触发次数不代表出场数量。": [
-      "Applies to every scroll with the same ID, revision and difficulty. Saves stay unchanged. Hits count how often the override runs.",
-      "同じ絵巻 ID、改訂、難易度の絵巻すべてに適用。セーブは変更しません。発動回数と出現数は異なります。"
+    "绘卷 ID、绘卷版本和周目都相同的绘卷会一起受影响。不写入存档，触发次数不代表出场数量。": [
+      "Applies to every scroll with the same ID, version and playthrough. Saves stay unchanged. Hits count how often the override runs.",
+      "同じ絵巻 ID・版・周回の絵巻すべてに適用。セーブは変更しません。発動回数と出現数は異なります。"
     ],
-    "绘卷 ID 或周目已变化，请先按当前种子预览副本。": [
-      "The scroll ID or playthrough changed. Preview the current seed first.",
-      "絵巻 ID または周回数が変わりました。現在のシードでプレビューしてください。"
+    "绘卷 ID 或周目已变化，请先按这个绘卷 ID 预览副本。": [
+      "The scroll ID or playthrough changed. Preview the current scroll ID first.",
+      "絵巻 ID または周回数が変わりました。現在の絵巻IDでプレビューしてください。"
     ],
     "请至少选择一项临时修改。": [
       "Select at least one temporary change.",
@@ -13284,9 +13276,9 @@
       "Challenge ready for scroll ID {seed}. Enter that scroll to trigger it. Stop the override and exit the mission to restore normal play.",
       "絵巻 ID {seed} のチャレンジを準備しました。対象の絵巻に入ると発動します。停止してミッションを退出すると元に戻ります。"
     ],
-    "特殊规则按绘卷 ID 生效，次数上限按 ID 和修订生效，可能影响其他同 ID 绘卷。": [
-      "Rules match the scroll ID. Attempt limits match the ID and revision. Other scrolls with the same ID may be affected.",
-      "特殊ルールは絵巻 ID、挑戦回数上限は ID と改訂で照合するため、同じ ID の絵巻にも影響する場合があります。"
+    "特殊规则按绘卷 ID 生效，次数上限按 ID 和绘卷版本生效，可能影响其他同 ID 绘卷。": [
+      "Rules match the scroll ID. Attempt limits match the ID and version. Other scrolls with the same ID may be affected.",
+      "特殊ルールは絵巻 ID、挑戦回数上限は ID と版で照合するため、同じ ID の絵巻にも影響する場合があります。"
     ],
     "无法安全解除当前配装中的引用。请先在游戏中卸下相关物品或魂核，保存后重新读取。": [
       "Studio can’t safely remove this item from the active loadout. Unequip the item or Soul Core in the game, save, then reload.",
@@ -13368,9 +13360,9 @@
       "Players report that co-op recipients may get an R4 instead of R5, with a different Grace and effects.",
       "マルチプレイで R5 を受け取ると R4 になり、恩寵や特殊効果が変わる場合があるとの報告があります。"
     ],
-    "想分享给队友，可在修订 2 的 R4 恩宠中勾选“只看升级目标”。": [
-      "For co-op, try “Show upgrade targets only” in the R4 Grace list with revision 2.",
-      "共有する場合は改訂 2 の R4 の恩寵一覧で「強化後の候補だけ表示」をお試しください。"
+    "想分享给队友，可选新版绘卷，在 R4 恩宠中勾选“只看升级目标”。": [
+      "For co-op, choose the new scroll version and try “Show upgrade targets only” in the R4 Grace list.",
+      "共有する場合は新版の絵巻を選び、R4 の恩寵一覧で「強化後の候補だけ表示」をお試しください。"
     ],
     "添加的是 R4 未完成的杰作。请在画龙点睛前分享，由队友自行升级。预测按初始计数且不换词条计算，接收方的恩宠加成可能影响结果。": [
       "Adds the original R4 Unfinished Masterpiece. Share before Finishing Touches so your partner can upgrade it. Predictions assume fresh counters and no effect swaps. The recipient’s Grace bonuses may affect the result.",
@@ -13564,9 +13556,9 @@
       "Available effects by round",
       "各回の入れ替え候補"
     ],
-    "左侧为位置，右侧为分位": [
-      "Slot on the left, percentile on the right",
-      "左は枠番号、右は分位"
+    "左侧为位置，右侧为数值评分（满分 100）": [
+      "Slot on the left, roll score (out of 100) on the right",
+      "左は枠番号、右は数値評価（100点満点）"
     ],
     "观星路线": [
       "Forecast path",
@@ -13880,25 +13872,25 @@
       "Select a saved scroll in the game inventory and reload.",
       "ゲーム内で保存済みの絵巻を選択して再読み込みしてください。"
     ],
-    "+ 按种子模拟新绘卷": [
-      "+ Simulate a scroll from a seed",
-      "+ シードから絵巻をシミュレート"
+    "+ 按绘卷 ID 模拟新绘卷": [
+      "+ Simulate a scroll from its ID",
+      "+ 絵巻IDから絵巻をシミュレート"
     ],
-    "按种子模拟新绘卷": [
-      "Simulate a scroll from a seed",
-      "シードから絵巻をシミュレート"
+    "按绘卷 ID 模拟新绘卷": [
+      "Simulate a scroll from its ID",
+      "絵巻IDから絵巻をシミュレート"
     ],
-    "四周目·战界深层 · Rev 2": [
-      "Journey 4 · Deep Shura · Rev 2",
-      "4周目・戦界深層 · Rev 2"
+    "四周目 · 深层修罗 · 新版绘卷": [
+      "Playthrough 4 · Deep Shura · New version",
+      "4周目・深層修羅・新版"
     ],
     "模拟": [
       "Simulate",
       "シミュレート"
     ],
-    "请选择绘卷或按种子模拟新绘卷。": [
-      "Select a scroll or simulate one from a seed.",
-      "絵巻を選択するかシードからシミュレートしてください。"
+    "请选择绘卷，或按绘卷 ID 模拟新绘卷。": [
+      "Select a scroll or simulate one from its ID.",
+      "絵巻を選択するか、絵巻IDからシミュレートしてください。"
     ],
     "读取装备": [
       "Load equipment",
@@ -13947,10 +13939,6 @@
     "高级设置 ▾": [
       "Advanced ▾",
       "詳細設定 ▾"
-    ],
-    "次数保留阈值": [
-      "Attempt preservation threshold",
-      "回数維持のしきい値"
     ],
     "仅看下一轮候选": [
       "Next offers only",
@@ -14124,7 +14112,7 @@
       "Needs incense",
       "百夜の香が必要"
     ],
-    "路线演化泳道图": [
+    "每一步的词条变化": [
       "Effects by step",
       "手順ごとの効果"
     ],
@@ -14400,7 +14388,7 @@
       "Two targets selected. Remove one to choose another.",
       "目標は2つまでです。変更するには1つ外してください。"
     ],
-    "以下词条不在当前候选池，可能受魂核种类、品级、解锁进度或固定词条限制。": [
+    "以下词条现在洗不出来，可能受魂核种类、品级、解锁进度或固定词条限制。": [
       "These effects are unavailable due to the Soul Core type, grade, unlocks or fixed effects.",
       "以下は候補に含まれません。魂代の種類、品級、解放状況、固定効果などによる制限があります。"
     ],
@@ -14432,17 +14420,17 @@
       "Searching",
       "検索中"
     ],
-    "· 深度": [
-      "· Depth",
-      "・深さ"
+    "· 已查到第几步：": [
+      "· Steps so far:",
+      "・現在の手順数："
     ],
     "状态 ·": [
       "states ·",
       "状態・"
     ],
-    "搜索深度": [
-      "Search depth",
-      "検索の深さ"
+    "最多找几步": [
+      "Max steps",
+      "最大手順数"
     ],
     "正在取消…": [
       "Cancelling…",
@@ -14456,9 +14444,9 @@
       "steps",
       "手"
     ],
-    "· 完整深度": [
-      "· Completed depth",
-      "・確認済みの深さ"
+    "· 已查完步数": [
+      "· Steps fully checked",
+      "・確認済みの手順数"
     ],
     "毫秒": [
       "ms",
@@ -14481,16 +14469,16 @@
       "保護する枠（固定効果を表示）"
     ],
     "四周目 · 战界绘卷 · 首通后": [
-      "NG4 · Calamity Scroll after first clear",
+      "Playthrough 4 · Calamity Scroll after first clear",
       "4周目・戦界の絵巻（初回クリア後）"
     ],
     "自动识别（无标记按深层）": [
       "Auto (untagged seeds use Deep Shura)",
       "自動判定（指定がない場合は深層修羅）"
     ],
-    "种子与所选战界层级不符，请使用自动识别。": [
-      "This seed specifies a different tier. Select Auto.",
-      "シードと戦界の階層が異なります。自動判定を選択してください。"
+    "绘卷 ID 与所选战界层级不符，请使用自动识别。": [
+      "This scroll ID belongs to a different tier. Select Auto.",
+      "絵巻IDと戦界の階層が異なります。自動判定を選択してください。"
     ],
     "按首通揭示后的词条模拟，不会添加绘卷。": [
       "Simulates the revealed effects after the first clear. No scroll will be added.",
@@ -14520,9 +14508,9 @@
       "Keep all effects for Revision on step {step} in slot #{slot}",
       "変更なしの場合は{step}回目に枠#{slot}に補筆"
     ],
-    "已选定战界种子 {seed}": [
-      "Calamity seed {seed}",
-      "戦界のシード {seed}"
+    "已选定战界绘卷 ID {seed}": [
+      "Calamity Scroll ID {seed}",
+      "戦界の絵巻 ID {seed}"
     ],
     "未知魂核": [
       "Unknown Soul Core",

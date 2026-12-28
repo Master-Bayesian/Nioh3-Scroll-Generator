@@ -308,14 +308,14 @@ export function ScrollCompletion({ recordHex, identity, draftChanged = false, pe
                 })}
               </div>
               <p className="scroll-route-note">
-                {localize("保留槽位会在搜索中禁止被替换；未锁定的槽位可作为过渡步骤暂时替换。")}
+                {localize("保留的词条不会被替换；没保留的词条，中途可能会暂时换成别的。")}
               </p>
             </div>
           )}
 
           <div className="scroll-route-params">
             <label>
-              <span>{localize("最大通关深度")}</span>
+              <span>{localize("最多通关次数")}</span>
               <input
                 type="number"
                 data-route-param="depth"
@@ -327,7 +327,7 @@ export function ScrollCompletion({ recordHex, identity, draftChanged = false, pe
               />
             </label>
             <label>
-              <span>{localize("保留次数门槛")}</span>
+              <span>{localize("通关不扣次数的概率（100 = 1%）")}</span>
               <input
                 type="number"
                 data-route-param="threshold"
@@ -390,8 +390,8 @@ export function ScrollCompletion({ recordHex, identity, draftChanged = false, pe
                 </div>
               )}
               <div className="scroll-route-metrics" data-testid="scroll-route-metrics">
-                <span>{localizeFormat("已展开状态 {count}", { count: shownRoute.metrics.expanded_states })}</span>
-                <span>{localizeFormat("完整搜索深度 {depth}", { depth: shownRoute.metrics.deepest_complete_depth })}</span>
+                <span>{localizeFormat("已比较 {count} 种情况", { count: shownRoute.metrics.expanded_states })}</span>
+                <span>{localizeFormat("已查完 {depth} 次通关以内", { depth: shownRoute.metrics.deepest_complete_depth })}</span>
                 <span>{localizeFormat("耗时 {ms} ms", { ms: shownRoute.metrics.elapsed_ms })}</span>
                 <span>
                   {localize(shownRoute.metrics.all_ties_enumerated ? "已枚举全部等长解" : "可能仍有未枚举的等长解")}
@@ -445,7 +445,7 @@ export function ScrollCompletion({ recordHex, identity, draftChanged = false, pe
                       )}
                       <ScrollEffectLabel metadata={selectedTargetMeta.get(step.gained_effect_id)} effect={{ id: step.gained_effect_id, name: effectName(step.gained_effect_id) }} />
                       {step.gained_value !== null && <small>{localizeFormat("数值 {value}", { value: step.gained_value })}</small>}
-                      {step.gained_roll !== null && <small>{localizeFormat("分位 {roll}", { roll: step.gained_roll })}</small>}
+                      {step.gained_roll !== null && <small>{localizeFormat("评分 {roll}", { roll: step.gained_roll })}</small>}
                     </div>
                   )}
                   {step.finishing_success && step.finishing_grace_effect_id != null && step.finishing_new_rarity != null && (

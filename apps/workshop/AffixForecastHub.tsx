@@ -128,7 +128,7 @@ function Workspace({ equipment }: { equipment: boolean }) {
     const tag = (seed >>> 28) & 3;
     const deep = tier === "auto" ? tag !== 1 : tier === "deep";
     if (tag !== 0 && deep !== !!(tag & 2)) {
-      report("种子与所选战界层级不符，请使用自动识别。");
+      report("绘卷 ID 与所选战界层级不符，请使用自动识别。");
       return;
     }
     const current = ++intent.current;
@@ -217,12 +217,12 @@ function Workspace({ equipment }: { equipment: boolean }) {
               dialog.current?.showModal();
             }}
           >
-            + 按种子模拟新绘卷
+            + 按绘卷 ID 模拟新绘卷
           </button>
         </footer>
         <dialog ref={dialog} className="af-card" onCancel={cancelPending} aria-labelledby="af-simulation-title">
           <form onSubmit={preview}>
-            <h3 id="af-simulation-title">按种子模拟新绘卷</h3>
+            <h3 id="af-simulation-title">按绘卷 ID 模拟新绘卷</h3>
             <strong>四周目 · 战界绘卷 · 首通后</strong>
             <p>按首通揭示后的词条模拟，不会添加绘卷。</p>
             <label>
@@ -263,7 +263,7 @@ function Workspace({ equipment }: { equipment: boolean }) {
         {record && parseScrollRecordSlots(record) ? (
           <Planner key={JSON.stringify([...owner, record])} record={record} seed={simulation?.seed} />
         ) : (
-          <p className="empty-state">请选择绘卷或按种子模拟新绘卷。</p>
+          <p className="empty-state">请选择绘卷，或按绘卷 ID 模拟新绘卷。</p>
         )}
       </section>
     </div>
@@ -564,7 +564,7 @@ function Planner({ record, seed }: { record: string; seed?: number }) {
         <div className="af-bar af-summary-bar">
           <div className="af-bar">
             <strong>
-              {seed === undefined ? "我的绘卷" : localizeFormat("已选定战界种子 {seed}", {seed: String(seed)})}
+              {seed === undefined ? "我的绘卷" : localizeFormat("已选定战界绘卷 ID {seed}", {seed: String(seed)})}
             </strong>
             <span className="af-pill af-pill-gold">R{rarity}</span>
             <span className="af-pill">{localizeFormat("剩余 {count} 次", {count: root.attempts})}</span>
@@ -703,7 +703,7 @@ function Planner({ record, seed }: { record: string; seed?: number }) {
                   </select>
                 </label>
                 <label>
-                  次数保留阈值
+                  通关不扣次数的概率（100 = 1%）
                   <input
                     type="number"
                     min={0}
@@ -931,7 +931,7 @@ function Results({
       <section className="af-card">
         <div className="af-section-head">
           <div className="af-bar">
-            <strong>路线演化泳道图</strong>
+            <strong>每一步的词条变化</strong>
             {steps.length > 10 && (
               <div className="af-pager">
                 <button disabled={!page} onClick={() => select(0)}>

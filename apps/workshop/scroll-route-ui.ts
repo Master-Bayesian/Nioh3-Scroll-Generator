@@ -110,7 +110,7 @@ export const SCROLL_ROUTE_STATUS_LABELS: Record<ScrollRouteStatus, string> = {
   found: "已在已探索范围内找到最短普通通关路径。",
   impossible: "在当前游戏规则与锁定条件下，目标组合不可能同时达成。",
   exhausted: "已穷举全部可达状态，未找到满足目标的路径；这仅反映当前锁定与次数限制。",
-  depth_limit: "已达到最大通关深度上限，当前范围内未找到路径（不代表目标无法实现）。",
+  depth_limit: "在设定的通关次数内没找到路线（不代表目标无法实现）。可以调高“最多通关次数”再试。",
   state_limit: "已发现的状态数（含初始状态）达到上限，当前范围内未找到路径（不代表目标无法实现）。",
   time_limit: "已达到搜索时间上限，当前范围内未找到路径（不代表目标无法实现）。",
   cancelled: "搜索已取消。",

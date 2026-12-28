@@ -163,7 +163,7 @@ export function EquipmentUnlockModal(props: Props) {
             </label>
           </div>
           {!preview.storehouse_verified && <p>仓库布局尚未验证，暂仅支持解锁背包。</p>}
-          <p>解锁仅清除保护标记（+0x18 的 0x04 位）。词条、等级和强化武技保持原样。</p>
+          <p>解锁只会取消保护。词条、等级和强化武技保持原样。</p>
           {props.mode === "live" && <>
             <SavePicker compact refresh={false} />
             <p>解锁前会备份选中的存档。请选择当前游戏角色的存档。</p>

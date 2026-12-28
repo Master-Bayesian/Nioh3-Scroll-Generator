@@ -704,7 +704,7 @@ test("typed notices have explicit severity and translate only once in all three 
   for (const locale of ["zh-CN", "en-US", "ja-JP"] as const) {
     setUiLocale(locale);
     for (const [source, tone] of [[pending, "warning"], [denied, "error"], [title, "error"],
-      ["人物数据已写入并回读核对。请在游戏内确认效果，并正常存档。", "success"]] as const) {
+      ["人物数据已写入，并已核对。请在游戏内确认效果，并正常存档。", "success"]] as const) {
       const expected = locale === "zh-CN" ? source : rows[source][locale === "en-US" ? 0 : 1];
       for (const text of [source, expected]) {
         const notice = noticeContent({ text });

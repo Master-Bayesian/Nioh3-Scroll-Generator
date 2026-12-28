@@ -378,7 +378,7 @@ function GraceDirectory({current, rows, selected, find, showIds, onToggle, shari
       {sharing !== "local" && <details className="grace-hint" data-coop-sharing="r5">
         <summary>联机接收 R5 可能变为 R4</summary>
         <p>有玩家反馈，联机接收 R5 时可能变为 R4，恩宠和词条也可能变化。</p>
-        {sharing === "r5-with-route" && <p data-coop-route>想分享给队友，可在修订 2 的 R4 恩宠中勾选“只看升级目标”。</p>}
+        {sharing === "r5-with-route" && <p data-coop-route>想分享给队友，可选新版绘卷，在 R4 恩宠中勾选“只看升级目标”。</p>}
       </details>}
       {explain && <details className="grace-hint" data-upgrade-match>
         <summary>{selected.some(id => !target(id)) ? "混选恩宠时，匹配任一项即可"
@@ -703,7 +703,7 @@ function App() {
       }
       const bound = await window.operations.bindCachedSearch(params);
       setCache({ id: bound.cache_id, key: cacheKey() });
-      setStatus("已连接当前存档的映射缓存，可离线搜索。");
+      setStatus("已载入当前存档的读取结果，可离线搜索。");
     } catch (error) {
       setStatus(String(error));
     } finally {
@@ -1997,8 +1997,8 @@ function App() {
                   onChange={(e) => change("count", e.target.valueAsNumber)}
                 />
               </label>
-              {pc30001 && <label>绘卷修订<Select label="绘卷修订" value={q.revision ?? 2}
-                options={[["2","修订 2（当前）"],["1","修订 1（旧版）"]]}
+              {pc30001 && <label>绘卷版本<Select label="绘卷版本" value={q.revision ?? 2}
+                options={[["2","新版（当前）"],["1","旧版"]]}
                 onChange={v=>swapContext(q.ng,q.rarity,q.calamityExtra,v==="1"?1:2)} /></label>}
               </div>
             </Disclosure>
@@ -2133,7 +2133,7 @@ function App() {
                   matches={enemyRows.length + elsewhereMatches("enemies").length}
                   hiddenRows={enemyRows.length + elsewhereMatches("enemies").length - PREVIEW_ROWS}
                   tone="blue"
-                  help={pc30001 ? "敌人分组来自当前绘卷目录。只有游戏规则允许的敌人才可选择地狱附身。" : "低／中／高指敌人生成池，不代表难度。添加敌人表示结果中至少包含它；游戏仍可能生成其他敌人。只有原生规则允许的低手敌人才提供地狱附身开关。"}
+                  help={pc30001 ? "敌人分组来自当前绘卷目录。只有游戏规则允许的敌人才可选择地狱附身。" : "低／中／高是游戏给敌人分的组，不代表强弱。添加敌人表示结果中至少包含它；游戏仍可能生成其他敌人。只有原生规则允许的低手敌人才提供地狱附身开关。"}
                   extra={
                     <button className="subtle" onClick={() => open("敌人组合")}>
                       组合说明
@@ -2372,7 +2372,7 @@ function App() {
                   title="地形影响与挑战次数"
                   matches={terrainMatches.length}
                   tone="teal"
-                  help="地形条件之间取任一；精确项代表完整结果，不是地图场景。挑战次数筛选种子决定的初始上限，不是剩余次数。"
+                  help="地形条件之间取任一；精确项代表完整结果，不是地图场景。挑战次数筛选的是绘卷一开始的上限，不是剩余次数。"
                 >
                   <div className="terrain-options">
                     {(pool ? terrainMatches : []).map(({name,ids}) => {
@@ -2797,13 +2797,13 @@ function App() {
                     disabled={busy}
                     onClick={() => void useMeasuredCache(false)}
                   >
-                    使用已有映射缓存
+                    使用上次的读取结果
                   </button>
                   <button
                     disabled={busy || !nativeConfirmed}
                     onClick={() => void useMeasuredCache(true)}
                   >
-                    采集并使用映射缓存
+                    重新从游戏读取
                   </button>
                 </div>
               )}
@@ -2875,7 +2875,7 @@ function App() {
                   ? "层级由 ID 指定，其他设置沿用上方选择" : "按 ID 查看沿用上方设置"}</strong>
               <div className="known-id-values">
                 <span>生成：</span>{draftType ? <span>{draftType.type}</span> : <span><b>周目</b> {q.ng}</span>}
-                {pc30001 && <span>{q.revision===1 ? "修订 1（旧版）" : "修订 2（当前）"}</span>}
+                {pc30001 && <span>{q.revision===1 ? "旧版" : "新版（当前）"}</span>}
                 {draftType?.tier && <span>{draftType.tier}</span>}<span><b>稀有度</b> R{q.rarity}</span><span><b>绘卷等级</b> {q.level}</span>
               </div>
               <div className="known-id-values">
@@ -3670,7 +3670,7 @@ function App() {
               <li>中手和高手合计最多 3 个（例如三个高手可以，四个不行），中手最多 2 个。</li>
             </ul>
             <p className="muted">
-              低／中／高指敌人生成池，不代表难度。必含敌人违反这些规则时会直接提示，不必等搜索跑完；符合规则也只代表“有可能”，是否真有这样的绘卷仍以搜索结果为准。任选组和常世同行追加的敌人不参与这项检查。
+              低／中／高是游戏给敌人分的组，不代表强弱。必含敌人违反这些规则时会直接提示，不必等搜索跑完；符合规则也只代表“有可能”，是否真有这样的绘卷仍以搜索结果为准。任选组和常世同行追加的敌人不参与这项检查。
             </p>
           </div>
         ) : (

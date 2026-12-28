@@ -190,7 +190,7 @@ function infeasibleConditions(
   }
   if (/cannot be generated for this scroll type|weight 0 for this playthrough and rarity|not in the native parameter table/.test(detail)) {
     return isEquipment
-      ? `${effectNames(detail, namesCtx)} 不会出现在当前难度和稀有度的装备上。请换一个难度或稀有度，或去掉这个词条。`
+      ? `${effectNames(detail, namesCtx)} 不会出现在当前周目和稀有度的装备上。请换一个周目或稀有度，或去掉这个词条。`
       : `${effectNames(detail, namesCtx)} 不会出现在当前周目和稀有度的绘卷上。请换一个周目或稀有度，或去掉这个词条。`;
   }
   if (/rarity 5 has a single deep slot/.test(detail)) {
@@ -248,7 +248,7 @@ const SCROLL_COMPLETION_ERROR_TEMPLATES = {
   invalid_effect_id: "第 {slot} 槽位的词条编号无效，无法进行预测。",
   unsupported_effect_id: "第 {slot} 槽位的词条暂不支持预测。",
   unknown_effect_id: "第 {slot} 槽位包含未知词条，无法进行预测。",
-  roll_out_of_range: "第 {slot} 槽位的分位超出允许范围（{roll}），无法进行预测。",
+  roll_out_of_range: "第 {slot} 槽位的数值评分超出允许范围（{roll}），无法进行预测。",
   category_out_of_range: "第 {slot} 槽位的词条类别超出允许范围（{category}），无法进行预测。",
 } as const;
 
@@ -346,7 +346,7 @@ export function parseScrollCompletionError(message: string): {
     const slot = Number(zhUnknown[1]);
     return { template: SCROLL_COMPLETION_ERROR_TEMPLATES.unknown_effect_id, values: { slot }, detail: { kind: "unknown_effect_id", slot: slot - 1 } };
   }
-  const zhRoll = cleaned.match(/^第 (\d+) 槽位的分位超出允许范围（(\d+)），无法进行预测。$/);
+  const zhRoll = cleaned.match(/^第 (\d+) 槽位的(?:数值评分|分位)超出允许范围（(\d+)），无法进行预测。$/);
   if (zhRoll) {
     const slot = Number(zhRoll[1]);
     const value = Number(zhRoll[2]);
@@ -521,7 +521,7 @@ const titleReadMessages: Record<string, string> = {
   TITLE_PROGRESS_REFUSED: "已拒绝读取称号进度，请重新读取角色数据后重试。",
   TITLE_PROGRESS_STALE: "游戏进程或角色状态已变化，请重新读取称号进度。",
   TITLE_PROGRESS_UNAVAILABLE: "暂时无法读取称号进度。可重新读取人物数据。",
-  TITLE_PROGRESS_SNAPSHOT_EXPECTED: "未收到有效的称号进度快照，请重新读取。",
+  TITLE_PROGRESS_SNAPSHOT_EXPECTED: "没有读到有效的称号进度，请重新读取。",
 };
 
 const interfaceStrings = new Set(Object.values(resources.ui).flat());
@@ -625,7 +625,7 @@ function legacyMessage(message: string, subject: ErrorSubject, namesCtx?: ErrorN
     [/\bEQUIPMENT_EFFECT_SLOT_INVALID\b/, "词条槽位无效或重复。"],
     [/\bCHARACTER_EQUIPMENT_STALE\b/, "装备在游戏中已变化，请重新读取角色后再修改。"],
     [/EQUIPMENT_INVENTORY_FULL/, "背包里的装备已满（2000 件）。请先在游戏里分解、出售或存入仓库，空出位置后再添加。"],
-    [/Hell grade exceeds progress/i, "当前所选难度的主线进度不足以生成这个稀有度的地狱武器。请先切换到一个已有进度的难度（或推进当前难度进度）后再查找。"],
+    [/Hell grade exceeds progress/i, "所选周目的主线进度还不够，生成不了这个稀有度的地狱武器。请换一个进度更靠后的周目，或先在游戏里推进这个周目，再查找。"],
     [/RESIGN_LAYOUT_MISMATCH/, "当前游戏版本无法读取较新版本的存档。"],
     [/RESIGN_ACCOUNT_INVALID/, "账号目录或来源账号无效，请检查所选的存档文件和目标目录。"],
     [/RESIGN_UNKNOWN_RECORD/, "来源存档含有暂不支持的绘卷，未改签。"],
@@ -649,7 +649,7 @@ function legacyMessage(message: string, subject: ErrorSubject, namesCtx?: ErrorN
     [/\bAFFIX_BUSY\b/, "正在处理存档，请稍后重试。"],
     [/\b(?:UNSUPPORTED_ROUTE|GENERATION_UNAVAILABLE|PROGRESS_UNAVAILABLE|SKILL_STATE_UNKNOWN)\b/, "无法验证此存档的装备生成条件。"],
     [/\bGRACE_STALE\b/, "存档已更新，请关闭窗口并重新读取装备。"],
-    [/\bGRACE_DIFFICULTY\b/, "只支持难度字段为 4 的存档。"],
+    [/\bGRACE_DIFFICULTY\b/, "只支持四周目的存档。请先在游戏里进入四周目并存档，再重新读取。"],
     [/\bGRACE_VERSION\b/, "恩宠搜索仅支持 PC 3.00.02 / 3.01.01。"],
     [/\bGRACE_ITEM\b/, "未识别到可预测的恩宠，请选择带有恩宠的武器或防具。"],
     [/\bGRACE_MENU\b/, "无法确认普通词条候选，请保护所有词条后重试。"],
@@ -952,15 +952,15 @@ function legacyMessage(message: string, subject: ErrorSubject, namesCtx?: ErrorN
     ],
     [
       /This item cannot be generated at this rarity|The difficulty must be 1 to 5/,
-      "稀有度请填 0–5，难度请在下拉框里选择，然后重新查找。",
+      "稀有度请填 0–5，周目请在下拉框里选择，然后重新查找。",
     ],
     [
       /The save's difficulty and progress could not be read/,
-      "没有从存档里读到难度和进度，不能按游戏规则生成。请点“重新读取”后再试；仍然不行的话，可以改用“魔改”添加。",
+      "没有从存档里读到周目和进度，不能按游戏规则生成。请点“重新读取”后再试；仍然不行的话，可以改用“魔改”添加。",
     ],
     [
       /The character has not played this difficulty/,
-      "这个角色还没有玩过所选难度，这个难度的掉落不算自然。请换一个难度后重新查找。",
+      "这个角色还没有玩过所选周目，这个周目的掉落不算自然。请换一个周目后重新查找。",
     ],
     [
       /This item never becomes a hell weapon/,
@@ -968,7 +968,7 @@ function legacyMessage(message: string, subject: ErrorSubject, namesCtx?: ErrorN
     ],
     [
       /A hell weapon has the rarity the character's progress gives it/,
-      "地狱武器的稀有度由所选难度的进度决定：进度靠后时是 4 或 3，较早时只能是 3（最早是 2）。请改稀有度后重新查找。",
+      "地狱武器的稀有度由所选周目的进度决定：进度靠后时是 4 或 3，较早时只能是 3（最早是 2）。请改稀有度后重新查找。",
     ],
     [
       /Choose a hell martial skill this weapon can have at this level/,
@@ -980,7 +980,7 @@ function legacyMessage(message: string, subject: ErrorSubject, namesCtx?: ErrorN
     ],
     [
       /This seed gives the item no effects/,
-      "这个种子在当前生成路线下未生成有效装备。请重新查找并选择其他结果。",
+      "按现在的设置，这个种子生成不出装备。请重新查找并选择其他结果。",
     ],
     [
       /Ask for at most seven effects/,
@@ -1043,7 +1043,7 @@ registerTone("warning", pendingWrite, playerResourceMessages.PLAYER_RESOURCE_REF
   "当前仍为修改前的数据，未重新执行写入。", titleMutationMessages.TITLE_PROGRESS_RECOVERY_REQUIRED,
   titleMutationMessages.TITLE_PROGRESS_DISPATCH_UNCERTAIN);
 registerTone("info", playerResourceMessages.PLAYER_RESOURCE_NO_CHANGE);
-registerTone("success", "人物数据已写入并回读核对。请在游戏内确认效果，并正常存档。");
+registerTone("success", "人物数据已写入，并已核对。请在游戏内确认效果，并正常存档。");
 
 export function outcomeTone(text: string): FailureTone | undefined {
   return outcomeTones.get(text);

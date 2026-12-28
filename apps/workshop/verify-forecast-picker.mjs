@@ -194,7 +194,7 @@ try {
   await step.waitFor();
   assert.equal(await p.evaluate(() => window.plans.at(-1).lock_default_painting), true);
   await expand.click();
-  const simulate = p.getByRole("button", {name:/按种子模拟新绘卷/});
+  const simulate = p.getByRole("button", {name:/按绘卷 ID 模拟新绘卷/});
   const dialog = p.locator(".af-body dialog");
   const submit = dialog.getByRole("button", {name:"模拟", exact:true});
   await simulate.click();

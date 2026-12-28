@@ -199,7 +199,7 @@ export function ScrollGenerationAudit({ active = true }: { active?: boolean }) {
           <div className="scroll-audit-summary">
             <span>状态：{result.status}</span>
             <span>存档：{result.save_id}</span>
-            <span>快照：{result.snapshot_id}</span>
+            <span>读取编号：{result.snapshot_id}</span>
           </div>
           <details className="scroll-audit-technical">
             <summary>技术范围与摘要</summary>

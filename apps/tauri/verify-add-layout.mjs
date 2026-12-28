@@ -514,7 +514,7 @@ try {
   check('Cart, favorites, and history cards keep equal geometry, complete enemy labels, and reachable action rows', true);
 
   await page.getByRole('button', { name: '绘卷编辑', exact: true }).click();
-  await page.getByRole('button', { name: '选择购物车中绘卷种子', exact: true }).click();
+  await page.getByRole('button', { name: '从购物车选择绘卷 ID', exact: true }).click();
   const seedDialog = page.locator('dialog.seed-cart-dialog[open]');
   const seedDialogPoints = await dialogPoints(seedDialog);
   await page.mouse.click(seedDialogPoints.outside.x, seedDialogPoints.outside.y);

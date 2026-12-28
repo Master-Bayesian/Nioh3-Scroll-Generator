@@ -478,7 +478,7 @@ export function VisualAddonPanel() {
           {info.hdr && <>
             <dt>Windows HDR</dt>
             <dd className={hdrStateTone(windowsHdr)}>{hdrStateLabel(windowsHdr)}</dd>
-            <dt>系统显示器快照</dt>
+            <dt>检测到的显示器</dt>
             <dd data-testid="hdr-coverage">{localizeFormat("已查询 {queried}/{active}，HDR 开启 {enabled}，状态不明 {unknown}。", {
               queried: info.hdr.queried_displays, active: info.hdr.active_displays,
               enabled: info.hdr.hdr_displays, unknown: info.hdr.indeterminate_displays,

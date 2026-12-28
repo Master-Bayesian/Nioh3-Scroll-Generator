@@ -1,3 +1,4 @@
+import { journeyLabel } from "./journey";
 import {selectEquipment, type SelectionView} from "./equipment-reads";
 import {pc30001} from "../tauri/pc30001-data";
 import {DropMode, type DropMask} from "./DropMode";
@@ -11,7 +12,7 @@ import {findHigherTierHint, PickerUnlockHint, TierGuidanceStrip} from "./equipme
 import {formatDisabledOptionReason, effectTierRequirement, type TierRuleSnapshot} from "./equipment-conflict-diagnostics";
 import {data} from "./model";
 import {Notice} from "./Notice";
-import {localizeFormat, useUiLocale} from "./presentation";
+import {localize, localizeFormat, useUiLocale} from "./presentation";
 import {errorText, publicError, stripErrorPrefix} from "./public-errors";
 import {runtimeObserver, saveObserver} from "./save-workspace";
 
@@ -231,13 +232,13 @@ export function LiveEquipmentSeedSearch({
       if (!isCurrent()) return;
       if (!saved || !("save_id" in saved) || saved.save_id !== saveId || !("generation" in saved) ||
           typeof saved.source_sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(saved.source_sha256)) {
-        throw Error("无法读取目标存档的难度和进度，请重新读取后再查找。");
+        throw Error("无法读取目标存档的周目和进度，请重新读取后再查找。");
       }
       if (saved.source_sha256 !== source) {
         throw Error("目标存档已变化。请在上方点“重新读取”，再查找。");
       }
       const state = saved.generation?.difficulties.find(entry => entry.difficulty === saved.generation?.difficulty);
-      if (!state) throw Error("无法读取目标存档的难度和进度，请重新读取后再查找。");
+      if (!state) throw Error("无法读取目标存档的周目和进度，请重新读取后再查找。");
       const admittedSkills = saved.generation?.admitted_skills;
       const seedParams = {...modeParams, item_id: item, rarity, difficulty: state.difficulty, progress: state.progress, limit: 40};
       const graces = new Set(rules?.graces ?? []);
@@ -283,7 +284,7 @@ export function LiveEquipmentSeedSearch({
     <legend>按词条查找种子</legend>
     <div className="live-equipment-seed-body">
     {pc30001 && !onDropMaskChange && <DropMode value={dropMask} disabled={locked || searching} onChange={changeDropMask} />}
-    <p className="equipment-notes">搜索使用目标存档的难度和进度，不包含敌人或地区掉落加成；实际词条以游戏生成的预览为准。</p>
+    <p className="equipment-notes">搜索使用目标存档的周目和进度，不包含敌人或地区掉落加成；实际词条以游戏生成的预览为准。</p>
     {!saveId && <p className="equipment-notes">请先选择当前角色的目标存档，再按词条查找。</p>}
     {rules && !searchSupported && <p className="equipment-notes">这件物品暂不支持按词条查找，可手动填写种子后生成实时预览。</p>}
     {pc30001 && item !== null && (
@@ -316,7 +317,7 @@ export function LiveEquipmentSeedSearch({
     <button type="button" data-action="find-equipment-seeds" onClick={() => void find()} disabled={locked || !saveId || !source || !canSearch || plus === null}>{searching ? "查找中…" : "查找"}</button>
     <Notice text={message} technical={messageTech} subject="equipment"/>
     {result && <>
-      <p className="seed-summary"><span>目标存档难度</span> {result.difficulty} · <span>匹配种子数</span> {result.matches} / {result.seeds}</p>
+      <p className="seed-summary"><span>目标存档周目</span> {localize(journeyLabel(result.difficulty))} · <span>匹配种子数</span> {result.matches} / {result.seeds}</p>
       {result.matches === 0 && <p className="equipment-notes">{"candidate_seeds" in result ? "目标存档的生成条件下没有这个恩宠。可以换个恩宠，或在神社保存进度后重新读取存档。" : "目标存档的生成条件下没有匹配结果。可减少所选词条，或到神社保存当前进度后点“重新读取”，再查找。"}</p>}
       {outcomes && outcomes.length > 0 && (
         <div className="seed-results-box">

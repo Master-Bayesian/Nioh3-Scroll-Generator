@@ -501,7 +501,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     else choose(s);
   }
   const fields: [keyof Omit<Draft, "slots" | "locked" | "favorite">, string][] = [
-    ["seed", "绘卷 ID（种子）"],
+    ["seed", "绘卷 ID"],
     ["ng", "周目"],
     ["rarity", "稀有度"],
     ["level", "绘卷等级"],
@@ -725,7 +725,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
         }
       }
       setTemporary(loaded);
-      setMessage("已预览当前种子的副本内容。");
+      setMessage("已预览这个绘卷 ID 的副本内容。");
     } catch (e) {
       setMessage(errorText(e));
     } finally {
@@ -957,7 +957,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
           (pc30001 && usesPreview && (readingEncounter || !temporary.previewMatches)))
         throw Error("副本预览与绘卷不匹配，请核对绘卷 ID 和周目。");
       if (pc30001 && usesPreview && (temporary.seed !== seed || temporary.ng !== ng))
-        throw Error("绘卷 ID 或周目已变化，请先按当前种子预览副本。");
+        throw Error("绘卷 ID 或周目已变化，请先按这个绘卷 ID 预览副本。");
       const encounter = encounterRequest(temporary.challenge, current.revision, ng, encounterEnemies);
       const replaceEnemies = !encounter && temporary.enemyEnabled !== false;
       if (replaceEnemies && !temporary.enemies.length)
@@ -1383,7 +1383,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
             disabled={!cart.length}
             onClick={() => cartDialog.current?.showModal()}
           >
-            选择购物车中绘卷种子
+            从购物车选择绘卷 ID
           </button>
         </div>
         {desktop && (
@@ -1404,7 +1404,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
           </div>
         )}
         <p className="editor-info">
-          基础信息和主副词条会保存下来；副本内容只是临时改游戏，不会存进存档。传给其他玩家后，词条会按种子重新生成。
+          基础信息和主副词条会保存下来；副本内容只是临时改游戏，不会存进存档。传给其他玩家后，词条会按绘卷 ID 重新生成。
         </p>
         {pending && (
           <div className="editor-prompt">
@@ -1628,7 +1628,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
           <summary>副本内容 · 临时，不进存档</summary>
           <div className="editor-section-body">
             <p className="temporary-warning">
-              {custom ? localize("按绘卷 ID、修订和难度匹配，同条件绘卷也受影响。不写入存档，触发次数不代表出场数量。") : localize("只修改游戏内存，不保存进绘卷。停止修改后重新打开绘卷，或退出游戏即可恢复。")}
+              {custom ? localize("绘卷 ID、绘卷版本和周目都相同的绘卷会一起受影响。不写入存档，触发次数不代表出场数量。") : localize("只修改游戏内存，不保存进绘卷。停止修改后重新打开绘卷，或退出游戏即可恢复。")}
             </p>
             <div className="temporary-fields">
               {desktop && (
@@ -1637,7 +1637,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
                     disabled={backendBusy || readingEncounter}
                     onClick={() => void previewDraft()}
                   >
-                    按当前种子预览副本
+                    按这个绘卷 ID 预览副本
                   </button>
                   <button
                     disabled={backendBusy}
@@ -1660,7 +1660,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
                 </div>
               )}
               {custom && (rulesEnabled || temporary.capacityEnabled) && (
-                <p className="encounter-warning">{localize("特殊规则按绘卷 ID 生效，次数上限按 ID 和修订生效，可能影响其他同 ID 绘卷。")}</p>
+                <p className="encounter-warning">{localize("特殊规则按绘卷 ID 生效，次数上限按 ID 和绘卷版本生效，可能影响其他同 ID 绘卷。")}</p>
               )}
               {custom ? (
                 <EncounterComposer value={temporary.challenge} disabled={backendBusy} showIds={showIds}
@@ -1986,9 +1986,9 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
         {...cartDialogBackdropDismiss}
       >
         <header>
-          <h2>选择购物车中绘卷种子</h2>
+          <h2>从购物车选择绘卷 ID</h2>
           <button
-            aria-label="关闭种子选择"
+            aria-label="关闭绘卷 ID 选择"
             onClick={() => cartDialog.current?.close()}
           >
             ×
@@ -2001,7 +2001,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
               onClick={() => {
                 setDraft({ ...draft, seed: s.seed });
                 cartDialog.current?.close();
-                setMessage("已选用绘卷种子 " + s.seed);
+                setMessage("已选用绘卷 ID " + s.seed);
               }}
             >
               <b>绘卷 ID {s.seed}</b>

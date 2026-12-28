@@ -19,7 +19,7 @@ export const legalityLabels: Record<LoadoutLegality, string> = {
 export const legalityReasons: Record<LoadoutLegalityReason, string> = {
   scroll_reroll_impossible: "绘卷无法这样重绘",
   scroll_reroll_unexhausted: "重绘组合尚未查完",
-  scroll_effect_pool_invalid: "词条不在绘卷候选池中",
+  scroll_effect_pool_invalid: "绘卷上不会出现这个词条",
   scroll_conflict_group: "绘卷词条冲突",
   scroll_value_out_of_range: "绘卷词条数值越界",
   scroll_fixed_slot_mismatch: "绘卷固定栏位不符",
@@ -135,8 +135,8 @@ export function suggestedExportName(selection: LoadoutDetail["selection"]): stri
 }
 export function markerRepairedText(status: Binding): string {
   return status === "missing"
-    ? "原件底层标记异常，将按干净标记重建"
-    : "原件底层标记异常，已匹配本地干净物品";
+    ? "原件的隐藏标记异常，会去掉异常后重建"
+    : "原件的隐藏标记异常，已匹配到你持有的正常物品";
 }
 export const byteLimit = 1 << 20;
 export const selectionLimit = 16;

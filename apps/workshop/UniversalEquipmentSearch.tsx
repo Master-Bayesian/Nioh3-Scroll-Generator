@@ -1,3 +1,4 @@
+import { journeyLabel } from "./journey";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { pc30001 } from "../tauri/pc30001-data";
 import { affixQueryVersion } from "./desktop-bridge";
@@ -452,10 +453,10 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, hasPageRe
               </label>
             )}
             <label>
-              难度
+              周目
               <select value={ng} onChange={(e) => update({ difficulty: Number(e.target.value) })}>
                 {[1, 2, 3, 4, 5].map((d) => (
-                  <option key={d}>{d}</option>
+                  <option key={d} value={d}>{localize(journeyLabel(d))}</option>
                 ))}
               </select>
             </label>

@@ -1,3 +1,4 @@
+import { journeyLabel } from "./journey";
 import {UniversalEquipmentSearch,wantedLabel,type WantedRows} from "./UniversalEquipmentSearch";
 import {groups as affixGroups, sameFields, affixOwner, ownsAffix, type AffixOwner, type Adoption} from "../../packages/contracts/equipment-affix";
 import {rememberGeneration} from "./scroll-defaults";
@@ -294,7 +295,7 @@ const FINDING_LABEL: Record<string, string> = {
   category_capacity: "同类词条超过自然生成上限",
   value_not_natural: "数值不是自然生成能出现的值",
   value_above_formula: "数值高于公式（可能有额外加成）",
-  roll_out_of_range: "分位超出该稀有度范围",
+  roll_out_of_range: "数值评分超出该稀有度的范围",
   replaced_effect: "词条被替换过，游戏自己生成不会留下这种痕迹",
 };
 const VERDICT_LABEL: Record<string, string> = { natural: "自然", unverified: "待确认", unnatural: "非自然" };
@@ -2611,7 +2612,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       if (level === null || level < 1 || plus === null || rarity === null) throw new Error(pc30001 ? "请填写有效的等级（1–200）、+ 数值和稀有度（0–5）。" : "请填写有效的等级（1–180）、+ 数值和稀有度（0–5）。");
       if (pc30001 && plus > pc3PlusCap(rarity)) throw new Error(PC3_RANGE_LABELS.plus);
       const chosen = generation.difficulties.find(entry => entry.difficulty === (difficulty ?? generation.difficulty));
-      if (!chosen) throw new Error("存档里没有这个难度的进度。请换一个难度后重新查找。");
+      if (!chosen) throw new Error("存档里没有这个周目的进度。请换一个周目后重新查找。");
       const params = {
         item_id: row.item_id, rarity, level, plus,
         ...(pc30001 ? {mode_mask:dropMask} : {}),
@@ -3416,7 +3417,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
 
   const addHint = (
     <p className="character-empty">
-      在左侧列表中点选要添加的装备。“合法”按游戏发放物品的规则生成，不包含敌人或地区掉落加成：选等级、稀有度和难度，挑想要的词条后查找，再选一个结果；“魔改”可以随意填写词条和数值。设置好后加入待添加清单，可以一次添加多件。
+      在左侧列表中点选要添加的装备。“合法”按游戏发放物品的规则生成，不包含敌人或地区掉落加成：选等级、稀有度和周目，挑想要的词条后查找，再选一个结果；“魔改”可以随意填写词条和数值。设置好后加入待添加清单，可以一次添加多件。
     </p>
   );
 
@@ -3430,7 +3431,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
             data-seeded-candidate={entry.candidate ? JSON.stringify(entry.candidate) : undefined}>
             {itemLabel(entry.request.item_id)}（Lv.{entry.request.level}，稀有度 {entry.request.rarity}
             {entry.request.hell ? "，地狱武器" : ""}
-            {entry.request.seed != null ? "，第 " + entry.request.difficulty + " 难度生成" : ""}）
+            {entry.request.seed != null ? "，第 " + entry.request.difficulty + " 周目生成" : ""}）
             {entry.request.hell ? <span> 地狱武技：{skillText(entry.request.hell_skill ?? 0)}</span> : null}
             {!entry.request.hell && (entry.request.enhanced_skill ?? 0) > 0 ? <span> 强化武技：{skillText(entry.request.enhanced_skill ?? 0)}</span> : null}
             {entry.modded ? <span className="character-unnatural">魔改</span> : <span className="character-muted">合法</span>}
@@ -3439,7 +3440,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
           </li>
         ))}
       </ul>
-      {staleQueue(save) && <p role="alert">清单中有其他存档或旧快照的装备，请移除并重新核对。</p>}
+      {staleQueue(save) && <p role="alert">清单中有其他存档的装备，或存档重新读取前加入的装备。请移除并重新核对。</p>}
       <button className="primary" onClick={planQueue} disabled={busy || !!plan || !!save?.busy || staleQueue(save)}>生成修改计划</button>
       <button onClick={() => setQueue([])} disabled={busy || !!plan}>清空</button>
     </section>
@@ -3448,13 +3449,13 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   const seedSummary = !seedResult
     ? ""
     : seedResult.empty === seedResult.seeds
-      ? "当前生成路线下，这件装备在稀有度 " + seedResult.rarity + " 时无法生成有效装备：全部 " + seedResult.seeds + " 个种子得到的都是空装备。请换一个稀有度。"
+      ? "按现在的设置，这件装备在稀有度 " + seedResult.rarity + " 时无法生成有效装备：全部 " + seedResult.seeds + " 个种子得到的都是空装备。请换一个稀有度。"
       : seedResult.matches === 0
-        ? "当前生成路线无匹配：第 " + seedResult.difficulty + " 难度、稀有度 " + seedResult.rarity + " 时，没有任何种子能让这件装备同时带有所选的词条。可以减少词条，或换稀有度、难度后再查找。"
+        ? "按现在的设置没有匹配：第 " + seedResult.difficulty + " 周目、稀有度 " + seedResult.rarity + " 时，没有任何种子能让这件装备同时带有所选的词条。可以减少词条，或换稀有度、周目后再查找。"
         : (wanted.length
           ? "全部 " + seedResult.seeds + " 个种子中，有 " + seedResult.matches + " 个（" + percent(seedResult.matches / seedResult.seeds) + "）同时带有所选词条。"
-          : "当前生成路线下，这件装备有 " + seedResult.matches + " 种种子结果。") +
-          "下面按随机词条的分位和星级评分列出前 " + seedResult.outcomes.length + " 个，点选一个后加入清单。";
+          : "按现在的设置，这件装备有 " + seedResult.matches + " 种种子结果。") +
+          "下面按随机词条的数值高低和星级列出前 " + seedResult.outcomes.length + " 个，点选一个后加入清单。";
   const handleQuickTier = (nextRarity: 5, nextDropMask: DropMask) => {
     setDropMask(nextDropMask);
     if (!draft) return;
@@ -3476,7 +3477,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       {templateNeedsSkillState && !Array.isArray(admittedSkills) ? (
         <p className="equipment-notes">没有从存档里读到技能状态，暂无法按词条查找这件饰品。可以重新读取存档，或切换到“魔改”添加。</p>
       ) : !generation ? (
-        <p className="character-remove-note">没有从存档里读到难度和进度，不能按游戏规则生成。请点“重新读取”后再试；仍然不行的话，可以改用“魔改”添加。</p>
+        <p className="character-remove-note">没有从存档里读到周目和进度，不能按游戏规则生成。请点“重新读取”后再试；仍然不行的话，可以改用“魔改”添加。</p>
       ) : null}
       {pc30001 && (
         <TierGuidanceStrip rarity={rarity} dropMask={dropMask} disabled={busy} onQuickTier={handleQuickTier} />
@@ -3615,7 +3616,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         {pc30001 && modded ? "魔改允许自定义词条和数值，结果可能无法自然获得。" : modded
           ? "魔改：任何词条、任何数值都可以填写，不受游戏生成规则约束，结果可能无法自然获得。同名词条后面的〔〕注明它会出现在哪类装备的哪种位置，以及它的数值（稀有度 4、等级 180 时）；“非装备掉落”表示掉落的装备上不会出现。"
           : adding
-            ? "合法：按游戏发放物品的规则生成，不包含敌人或地区掉落加成。选好词条后搜索全部 65536 个种子；“无匹配”仅表示当前难度、进度和稀有度下，这条生成路线没有符合条件的结果。选中的装备会按种子生成后写入存档。"
+            ? "合法：按游戏发放物品的规则生成，不包含敌人或地区掉落加成。选好词条后搜索全部 65536 个种子；“无匹配”仅表示当前周目、进度和稀有度下没有符合条件的结果。选中的装备会按种子生成后写入存档。"
             : "合法修改：每个位置只列出这件装备能自然出现的词条，数值填在合法范围内。"}
       </p>
       {adding && rules && !rules.known ? (
@@ -3661,11 +3662,11 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         })}
         {seedMode && seedSearchSupported && generation ? (
           <label>
-            <span>掉落难度</span>
+            <span>周目</span>
             <select value={difficulty ?? generation.difficulty} onChange={event => setDifficulty(Number(event.target.value))}>
               {generation.difficulties.map(entry => (
                 <option key={entry.difficulty} value={entry.difficulty}>
-                  第 {entry.difficulty} 难度{entry.difficulty === generation.difficulty ? "（当前）" : ""}
+                  {localize(journeyLabel(entry.difficulty))}{entry.difficulty === generation.difficulty ? localize("（当前）") : ""}
                 </option>
               ))}
             </select>
@@ -3971,7 +3972,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
                           )}
                           {rollMismatch?.kind === "repair" && slotReady ? (
                             <button type="button" data-action="repair-roll" data-slot={index} onClick={() => setEffect(index, { roll: rollMismatch.roll })}>
-                              {localize("修复分位")}
+                              {localize("修复数值评分")}
                             </button>
                           ) : null}
                           {policy.showModdedRawValueHint && (
@@ -4005,7 +4006,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
                       {chosen
                         ? <small>{" · 前 " + percent(chosen.top_fraction)}</small>
                         : <small className="character-unnatural">{" · 非自然值"}</small>}
-                      {rollMismatch ? <small className="character-unnatural">{" · " + localize("分位异常")}</small> : null}
+                      {rollMismatch ? <small className="character-unnatural">{" · " + localize("数值评分异常")}</small> : null}
                     </>
                   )}
                 </td>
@@ -4306,7 +4307,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       )}
       {reviewLiveDraft && (
         <div className="character-draft-review">
-          <Notice tone="warning" text="角色实时快照已失效，实时写入已停止。可查看或复制未应用的修改，放弃草稿后可重新读取。" />
+          <Notice tone="warning" text="之前读取的角色数据已过期，实时写入已停止。可查看或复制未应用的修改，放弃草稿后可重新读取。" />
           <button data-action="copy-stale-live-draft" onClick={() => void copyText(JSON.stringify({
             currencies: currencyDraft,
             equipment: row && draft ? { slot_index: row.slot_index, item_id: row.item_id, draft } : null,

@@ -25,7 +25,7 @@ const labels:Record<string,string>={
  unsupported_version:"此版本没有受支持的运行配置",backup_required:"需要重新创建并验证备份",backup_unverified:"备份未通过验证",consent_audit_failed:"确认记录未能安全保存",
  live_prestige:"实时称号恩惠",live_title_progress:"实时称号进度",live_player_resources:"实时人物资源",live_shura_jade:"实时修罗血玉",live_skill_capacity_markers:"实时技能容量标记",
  live_character:"实时角色读取与编辑",live_scroll_add:"实时添加绘卷",live_equipment_add:"实时添加装备",live_count_edit:"实时修改绘卷次数",native_generation:"原生绘卷生成、搜索与恩宠查询",temporary_override:"临时辅助参数覆盖",challenge_capacity_override:"临时挑战容量覆盖",
- process_identity:"当前游戏进程身份",code_and_layout:"原生代码位置与数据结构",ownership_and_bounds:"目标归属、范围与唯一性",verified_backup:"本次准备时的已验证备份快照",single_writer:"单一写入者与并发保护",recovery_receipts:"操作凭据与未知结果恢复",readback:"写入后的精确回读",
+ process_identity:"当前游戏进程身份",code_and_layout:"原生代码位置与数据结构",ownership_and_bounds:"目标归属、范围与唯一性",verified_backup:"本次准备时的存档备份（已核对）",single_writer:"单一写入者与并发保护",recovery_receipts:"操作凭据与未知结果恢复",readback:"写入后的重新核对",
  verified_reference:"已验证基准",experimental_version_selected:"按版本选择的实验性结构",
 };
 const probeNames={unique:"发现一个结构候选",multiple:"发现多个结构候选，无法唯一判断",none:"没有匹配的结构候选",unavailable:"结构检查不可用",not_needed:"无需结构检查"};
@@ -229,7 +229,7 @@ export function RuntimeCompatibility({hideMismatchBanner=false}:{hideMismatchBan
     </section>}
     {!referenceMatched&&(busy||report?.backup?.verified)&&<section><h3>已验证备份</h3>
      {busy?<p role="status">正在核对兼容计划和备份，请稍候。</p>:report?.backup?.verified?<>
-      <p>已创建并回读核对本次准备时的存档备份。确认计划时会再次核对源存档；后续操作不会自动更新这份快照。</p>
+      <p>已备份本次准备时的存档，并已核对。确认计划时会再次核对原存档；之后的操作不会更新这份备份。</p>
       {report.backup.files?.length?report.backup.files.map(file=><dl className="game-install-profile" key={file.source}><dt>源存档</dt><dd>{technical(file.source)}</dd><dt>备份副本</dt><dd>{technical(file.copy)}</dd></dl>):report.backup.paths.map(path=><React.Fragment key={path}>{technical(path)}</React.Fragment>)}
      </>:<><p>自动备份尚未通过验证，不能继续。请解决备份问题后重试；勾选确认不能跳过此限制。</p>{report?.backup?.error&&technical(report.backup.error)}</>}
     </section>}
@@ -241,7 +241,7 @@ export function RuntimeCompatibility({hideMismatchBanner=false}:{hideMismatchBan
      <details><summary>计划标识</summary>{technical(report.plan.plan_id)}</details>
     </section>}
     {!referenceMatched&&<><label><input data-action="compatibility-risk" type="checkbox" checked={risk} disabled={busy||closing||!canAccept} onChange={event=>setRisk(event.target.checked)}/>我已核对本次计划，了解跳过检查的范围和风险</label>
-    <label><input data-action="compatibility-backup" type="checkbox" checked={backed} disabled={busy||closing||!canAccept} onChange={event=>setBacked(event.target.checked)}/>我已确认上方备份对应本次准备时的存档快照</label>
+    <label><input data-action="compatibility-backup" type="checkbox" checked={backed} disabled={busy||closing||!canAccept} onChange={event=>setBacked(event.target.checked)}/>我已确认上方备份就是本次准备时的存档</label>
     {!requiresReview(report) && <label><input data-action="compatibility-skip" type="checkbox" checked={skip} disabled={busy||closing||!report?.game_version} onChange={event=>setSkip(event.target.checked)}/>此游戏版本不再提示（之后自动备份并进入兼容模式；游戏更新后会重新提示）</label>}</>}
     <Notice text={message}/>
     {closing&&<p role="status">正在关闭工具，请等待当前操作安全结束。</p>}

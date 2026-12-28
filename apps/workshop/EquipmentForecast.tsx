@@ -32,7 +32,7 @@ const OUTCOMES: Record<GraceSearch["status"], string> = {
 
 const GRACE_ERRORS: Record<string, string> = {
   GRACE_STALE: "存档已更新，请重新读取存档。",
-  GRACE_DIFFICULTY: "只支持难度字段为 4 的存档。",
+  GRACE_DIFFICULTY: "只支持四周目的存档。请先在游戏里进入四周目并存档，再重新读取。",
   GRACE_VERSION: "恩宠搜索仅支持 PC 3.00.02 / 3.01.01。",
   GRACE_ITEM: "未识别到可预测的恩宠，请选择带有恩宠的武器或防具。",
   GRACE_MENU: "无法确认普通词条候选，请保护所有词条后重试。",

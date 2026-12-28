@@ -560,7 +560,7 @@ try {
         check(id + ' short ID returns to configured depth', await card.locator('footer strong').innerText(), String(0x10000000 | 42));
       }
     }
-    for (const [label, value, reset] of [['稀有度', '5', '4'], ['绘卷修订', '1', '2']]) {
+    for (const [label, value, reset] of [['稀有度', '5', '4'], ['绘卷版本', '1', '2']]) {
       const setting = page.getByRole('combobox', name(label));
       await openSearchSettings(page);
       await setting.selectOption(value);
@@ -641,7 +641,7 @@ try {
 
     const coop = await open(locale,viewports[1],{current:true,theme:index===1?'dark':'light'});
     const rarity = coop.getByRole('combobox',name('稀有度'));
-    const revision = coop.getByRole('combobox',name('绘卷修订'));
+    const revision = coop.getByRole('combobox',name('绘卷版本'));
     await coop.getByRole('combobox',name('周目')).selectOption('5');
     await openSearchSettings(coop);
     await revision.selectOption('2');
@@ -761,7 +761,7 @@ try {
     check(locale+' local R5 choice in view',await reachable(choice('16')));
     await r5Guide.click();
     await coop.locator('.grace-list [data-coop-route]').waitFor();
-    check(locale+' R5 sharing guidance localized',(await coop.locator('.grace-list [data-coop-route]').innerText()).includes(t('想分享给队友，可在修订 2 的 R4 恩宠中勾选“只看升级目标”。')));
+    check(locale+' R5 sharing guidance localized',(await coop.locator('.grace-list [data-coop-route]').innerText()).includes(t('想分享给队友，可选新版绘卷，在 R4 恩宠中勾选“只看升级目标”。')));
     await r5Guide.click();
     const r5start = await requestCount(coop);
     await submit.click();

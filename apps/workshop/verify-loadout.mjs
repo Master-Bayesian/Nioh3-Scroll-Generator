@@ -104,12 +104,12 @@ const samplePresetName = {
 };
 const dirtyMarkerCopy = {
   missing: {
-    "zh-CN": "原件底层标记异常，将按干净标记重建",
+    "zh-CN": "原件的隐藏标记异常，会去掉异常后重建",
     "en-US": "Source markers were dirty; will rebuild cleanly",
     "ja-JP": "元の内部マーカー異常（正常化して再構築）",
   },
   matched: {
-    "zh-CN": "原件底层标记异常，已匹配本地干净物品",
+    "zh-CN": "原件的隐藏标记异常，已匹配到你持有的正常物品",
     "en-US": "Source markers were dirty; matched clean local item",
     "ja-JP": "元の内部マーカー異常（正常な手持ち品に一致）",
   },

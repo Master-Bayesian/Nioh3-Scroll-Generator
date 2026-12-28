@@ -290,7 +290,7 @@ try {
   }
   await select('周目','5')
   await openSearchSettings(page)
-  await select('绘卷修订','2')
+  await select('绘卷版本','2')
   await select('稀有度','5')
   await select('战界层级','1')
   const searchLevel=search.locator('input[aria-label="绘卷等级"]')
