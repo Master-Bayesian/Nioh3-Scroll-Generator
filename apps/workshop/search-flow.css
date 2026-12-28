@@ -207,3 +207,12 @@ html .search-page .result-deck .scroll .enemy-lines>span{width:auto;max-width:10
   html .search-page .result-deck .scroll>footer button{height:22px;min-height:0}
 }
 html .search-page .result-deck .scroll .enemy-preview-note{flex:1 1 100%}
+html .search-page .deck-card:not(.result-detail) .empty-line{visibility:inherit}
+@media (max-width:1180px){
+  html .search-page .result-choice,html .search-page .result-browser,html .search-page .result-scroll{flex:1 0 auto}
+  html .search-page .result-deck{flex:1 0 190px}
+  html .shell>.search-page>.result-pane{overflow-y:auto}
+}
+@container (max-height:470px){html .search-page .result-deck .scroll>header h2.scroll-title{font-size:.9375rem}}
+/* The smallest window scrolls this column; adding stays in reach. */
+@media (max-width:1180px){html .search-page .result-pane>.install-mode:not(.install-save){position:sticky;bottom:0;z-index:20}}
