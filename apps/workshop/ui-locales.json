@@ -14672,9 +14672,9 @@
       "Condition type",
       "条件の種類"
     ],
-    "只看这一类": [
-      "Show only this",
-      "この種類だけ表示"
+    "展开其余 {count} 项": [
+      "Show {count} more",
+      "残り {count} 件を表示"
     ],
     "没有叫这个名字的条件。换个词试试。": [
       "No condition has this name. Try another word.",

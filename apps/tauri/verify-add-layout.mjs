@@ -212,7 +212,10 @@ try {
     await page.getByRole('button', { name: '选择购物车中的绘卷添加', exact: true }).count() === 0);
 
   const maximize = page.getByRole('button', { name: '最大化或还原', exact: true });
-  const nativeStart = await viewportSnapshot(page);
+  const nativeLaunch = await viewportSnapshot(page);
+  check('The window opens maximized', Math.abs(nativeLaunch.outerWidth - nativeLaunch.screen.availWidth) <= 2);
+  await maximize.click();
+  const nativeStart = await waitForViewportChange(page, nativeLaunch);
   await maximize.click();
   const nativeMaximized = await waitForViewportChange(page, nativeStart);
   const nativeMaximizedGeometry = await verifyViewportReachability(page, 'native-maximized');

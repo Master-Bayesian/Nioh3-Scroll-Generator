@@ -5,7 +5,7 @@
   "identifier": "io.github.master-bayesian.nioh3-studio",
   "build": { "frontendDist": "../dist" },
   "app": {
-    "windows": [{ "label": "main", "create": false, "title": "独脚踏鞴工作室", "width": 1600, "height": 1000, "minWidth": 1100, "minHeight": 740, "decorations": false }],
+    "windows": [{ "label": "main", "create": false, "title": "独脚踏鞴工作室", "width": 1600, "height": 1000, "minWidth": 1100, "minHeight": 740, "maximized": true, "decorations": false }],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src ipc: http://ipc.localhost; frame-src 'none'; object-src 'none'; base-uri 'none'"
     }

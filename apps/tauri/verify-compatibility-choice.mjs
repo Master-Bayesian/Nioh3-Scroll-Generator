@@ -111,7 +111,10 @@ try {
       check('reference return does not accept a plan', await page.evaluate(() => window.__choice.events === 1));
       await page.evaluate(() => { window.__choice.reference = false; }); await open();
       if (exit === 'footer') {
-        const before = evidence.viewport;
+        const launched = evidence.viewport;
+        await page.evaluate(() => window.review.windowAction('maximize'));
+        await page.waitForFunction(width => innerWidth < width, launched.width);
+        const before = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
         await page.evaluate(() => window.review.windowAction('maximize'));
         await page.waitForFunction(width => innerWidth > width, before.width);
         evidence.maximized = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio }));

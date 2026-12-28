@@ -5,6 +5,11 @@ import type { Elsewhere, Relaxation, Scope } from "./search-scope";
 
 const JOURNEYS = ["", "一周目", "二周目", "三周目", "四周目", "四周目 · 战界绘卷"];
 
+/** Text whose numbers stand out. */
+export function Figures({ text }: { text: string }) {
+  return <>{text.split(/(\d+)/).map((part, i) => i % 2 ? <b className="figure" key={i}>{part}</b> : part)}</>;
+}
+
 /** Button text naming only the settings that a switch would change. */
 export function scopeChange(current: Scope, target: Scope): string {
   const parts = [

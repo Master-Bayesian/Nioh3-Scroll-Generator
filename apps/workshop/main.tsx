@@ -94,7 +94,8 @@ import { runtimeObserver, saveSession } from "./save-workspace";
 import { terminal } from "../desktop/src/search-controller";
 import { searchStartParams, searchStatusText } from "./search-policy";
 import { conditionsElsewhere, droppedConditions, relaxations, type Elsewhere, type Scope } from "./search-scope";
-import { Disclosure, ElsewhereRows, NoResults, ScopeNotice, scopeChange } from "./SearchFlow";
+import { Disclosure, ElsewhereRows, Figures, NoResults, ScopeNotice, scopeChange } from "./SearchFlow";
+import { wheelSteps } from "./wheel-steps";
 import { useTopbarLayout } from "./topbar-layout";
 import { isKnownIdPreview, knownIdDeepShura, knownIdPreviewState, knownIdUseBlocked, parseKnownScrollId } from "./known-id-preview";
 import { resultSourceLabel, type ResultOrigin } from "./result-source";
@@ -214,8 +215,11 @@ function ToggleSwitch({
     </label>
   );
 }
-/** The picker shows one category, or every category in one list. */
+/** The picker shows one category, or the first rows of every category. */
 type CatalogTab = "全部" | "主副词条" | "恩宠" | "敌人" | "特殊规则" | "地形影响与挑战次数";
+const elsewhereTab = { effects: "主副词条", enemies: "敌人", rules: "特殊规则" } as const;
+/** Rows a category shows in the overview until it is expanded in place. */
+const PREVIEW_ROWS = 6;
 const catalogFinder: Record<CatalogTab, string> = {
   "全部": "搜词条、恩宠、敌人、规则",
   "主副词条": "搜索词条名称或 ID",
@@ -227,7 +231,8 @@ const catalogFinder: Record<CatalogTab, string> = {
 const PanelContext = createContext({
   tab: "全部" as CatalogTab,
   find: "",
-  show: (_tab: CatalogTab) => {},
+  opened: [] as CatalogTab[],
+  toggle: (_tab: CatalogTab) => {},
 });
 function Panel({
   title,
@@ -236,6 +241,7 @@ function Panel({
   children,
   extra,
   matches,
+  hiddenRows = 0,
 }: {
   title: Exclude<CatalogTab, "全部">;
   tone: string;
@@ -244,8 +250,11 @@ function Panel({
   extra?: React.ReactNode;
   /** Rows the current search text leaves; an empty category is not shown. */
   matches: number;
+  /** Rows the overview leaves out until this category is expanded. */
+  hiddenRows?: number;
 }) {
-  const { tab, find, show } = useContext(PanelContext);
+  const section = useRef<HTMLElement>(null);
+  const { tab, find, opened, toggle } = useContext(PanelContext);
   const group = ["主副词条", "恩宠"].includes(title) ? "equipment" : "dungeon";
   const all = tab === "全部";
   const expanded = tab === title || (all && (!find || matches > 0));
@@ -257,12 +266,19 @@ function Panel({
     setScrolled(false);
   }
   const inlineTop = title === "恩宠";
+  const expandable = all && !find && hiddenRows > 0;
+  const full = opened.includes(title);
+  function collapse() {
+    toggle(title);
+    // The rows above the button vanish, so return to this category's heading.
+    requestAnimationFrame(() => section.current?.scrollIntoView({ block: "nearest" }));
+  }
   return (
-    <section className={"module " + tone + (expanded ? " is-open" : "")} hidden={!expanded} data-group={group}>
+    <section ref={section} className={"module " + tone + (expanded ? " is-open" : "")} hidden={!expanded} data-group={group}>
       <header>
         <h2 className="panel-title">{title}</h2>
         {extra}
-        {all && <button type="button" className="subtle" onClick={() => show(title)}>只看这一类</button>}
+        {expandable && full && <button type="button" className="subtle" onClick={collapse}>收起</button>}
         {inlineTop && expanded && scrolled && <button type="button" className="back-top"
           aria-label={title+"返回顶部"} onClick={returnToTop}>↑</button>}
         <SectionHelp key={String(expanded)} title={title + "说明"}>
@@ -278,6 +294,10 @@ function Panel({
         }
       >
         {children}
+        {expandable && <button type="button" className="category-toggle" aria-expanded={full}
+          onClick={() => full ? collapse() : toggle(title)}>
+          {full ? "收起" : localizeFormat("展开其余 {count} 项", { count: hiddenRows })}
+        </button>}
       </div>
       {!inlineTop && !all && expanded && scrolled && (
         <button
@@ -323,7 +343,7 @@ const graceMatches = (row: GraceRow, find: string) =>
   [row.name,localize(row.name),graceId(row)].join(" ").toLowerCase().includes(find.toLowerCase());
 type GraceDirectoryScope = "all" | "targets";
 
-function GraceDirectory({current, rows, selected, find, showIds, onToggle, sharing, rarity, elsewhere, onSwitch}: {
+function GraceDirectory({current, rows, selected, find, showIds, onToggle, sharing, rarity, elsewhere, onSwitch, limit}: {
   current: Scope;
   elsewhere: Elsewhere<"graces">[];
   onSwitch: (choice: Elsewhere) => void;
@@ -334,6 +354,7 @@ function GraceDirectory({current, rows, selected, find, showIds, onToggle, shari
   showIds: boolean;
   onToggle: (id: string) => void;
   sharing: "local" | "r5" | "r5-with-route";
+  limit?: number;
 }) {
   const [scope, setScope] = useState<GraceDirectoryScope>("all");
   const target = (id: string) => masterpieceTarget(id) !== undefined;
@@ -342,10 +363,11 @@ function GraceDirectory({current, rows, selected, find, showIds, onToggle, shari
   const explain = hasTargets && (targetsOnly || selected.some(target));
   const matching = rows.filter(row => (!targetsOnly || target(row.id)) && graceMatches(row, find));
   // What can be picked now comes first; the rest says which setting it needs.
-  const visible = [...matching.filter(row => !row.disabledReason), ...matching.filter(row => row.disabledReason)];
+  const visible = [...matching.filter(row => !row.disabledReason), ...matching.filter(row => row.disabledReason)]
+    .slice(0, limit);
   const firstRestricted = visible.find(row => row.disabledReason)?.id;
   return <>
-    {hasTargets && <label className="grace-scope">
+    {hasTargets && limit === undefined && <label className="grace-scope">
       <input type="checkbox" checked={targetsOnly} data-upgrade-only
         onChange={event => setScope(event.target.checked ? "targets" : "all")} />
       只看升级目标
@@ -587,6 +609,7 @@ function App() {
     [index, setIndex] = useState(0);
   const [find, setFind] = useState(""),
     [catalogTab, setCatalogTab] = useState<CatalogTab>("全部"),
+    [openedCategories, setOpenedCategories] = useState<CatalogTab[]>([]),
     [tier, setTier] = useState("全部"),
     [favoriteFind, setFavoriteFind] = useState("");
   const accentChoices = useAppearance("accent");
@@ -834,10 +857,10 @@ function App() {
   const { popup } = shellMenu;
   const resultBrowser = useRef<HTMLDivElement>(null);
   const resultDetail = useRef<HTMLDivElement>(null);
-  const wheelTime = useRef(0);
   useEffect(() => {
     const area = resultBrowser.current;
     if (!area) return;
+    const stepsOf = wheelSteps();
     const wheel = (e: Event) => {
       const event = e as WheelEvent;
       // The wheel reads a scroll that is taller than its frame. Over the numbers,
@@ -845,15 +868,8 @@ function App() {
       const detail = (event.target as HTMLElement).closest(".result-detail");
       if (detail && detail.scrollHeight > detail.clientHeight + 1) return;
       event.preventDefault();
-      if (Math.abs(event.deltaY) > 4 && Date.now() - wheelTime.current > 120) {
-        wheelTime.current = Date.now();
-        setIndex((i) =>
-          Math.max(
-            0,
-            Math.min(results.length - 1, i + (event.deltaY > 0 ? 1 : -1)),
-          ),
-        );
-      }
+      const steps = stepsOf(event.deltaY, event.timeStamp);
+      if (steps) setIndex((i) => Math.max(0, Math.min(results.length - 1, i + steps)));
     };
     area.addEventListener("wheel", wheel, { passive: false });
     return () => area.removeEventListener("wheel", wheel);
@@ -1661,8 +1677,10 @@ function App() {
     (elsewhere[kind] as Elsewhere[]).filter((choice) =>
       `${choice.name} ${elsewhereName(choice)} ${choice.kind === "rules" ? "" : hex(choice.item.id)}`
         .toLowerCase().includes(find.trim().toLowerCase()));
+  const previewOf = (tab: CatalogTab) =>
+    catalogTab === "全部" && !find.trim() && !openedCategories.includes(tab) ? PREVIEW_ROWS : undefined;
   const elsewhereRows = (kind: "effects" | "enemies" | "rules") =>
-    <ElsewhereRows current={scope} rows={elsewhereMatches(kind)} nameOf={elsewhereName} onSwitch={switchScope} />;
+    previewOf(elsewhereTab[kind]) === undefined && <ElsewhereRows current={scope} rows={elsewhereMatches(kind)} nameOf={elsewhereName} onSwitch={switchScope} />;
   const foundAnywhere = !!(effectRows.length + enemyRows.length + ruleRows.length + terrainMatches.length +
     elsewhereMatches("effects").length + elsewhereMatches("enemies").length + elsewhereMatches("rules").length) ||
     graceRoster.some((row) => graceMatches(row, find.trim()));
@@ -1926,16 +1944,16 @@ function App() {
               </label>
             </div>
             <div className="scope-summary">
-              <p>{localizeFormat(selectableGraces ? "这个范围有 {effects} 种词条、{graces} 个恩宠可选" : "这个范围有 {effects} 种词条可选，没有恩宠", {
+              <p><Figures text={localizeFormat(selectableGraces ? "这个范围有 {effects} 种词条、{graces} 个恩宠可选" : "这个范围有 {effects} 种词条可选，没有恩宠", {
                 effects: new Set(context.effects.map((e) => e.name)).size, graces: selectableGraces,
-              })}</p>
+              })} /></p>
               {pc30001 && q.ng===4 && <p className="scroll-type-help">四周目还有战界绘卷，在“周目”里选。</p>}
               {pc30001 && q.ng===5 && <p className="scroll-type-help">战界绘卷也属于四周目。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。</p>}
             </div>
             <Disclosure className="search-more" label="更多设置"
-              summary={localizeFormat("更多设置：绘卷 {level} 级 · 敌人 {enemy} 级 · 找 {count} 张", {
+              summary={<Figures text={localizeFormat("更多设置：绘卷 {level} 级 · 敌人 {enemy} 级 · 找 {count} 张", {
                 level: q.level || "—", enemy: q.recommended || "—", count: q.count || "—",
-              })}>
+              })} />}>
               <div className="search-fields">
               <label>
                 绘卷等级
@@ -1989,7 +2007,8 @@ function App() {
               </div>
             </Disclosure>
           </section>
-          <PanelContext.Provider value={{ tab: catalogTab, find: find.trim(), show: setCatalogTab }}>
+          <PanelContext.Provider value={{ tab: catalogTab, find: find.trim(), opened: openedCategories,
+            toggle: (tab) => setOpenedCategories((now) => now.includes(tab) ? now.filter((x) => x !== tab) : [...now, tab]) }}>
             <aside className="catalog" aria-label="条件目录">
               <header className="catalog-head">
                 <h2><span className="step" aria-hidden="true">2</span>想要什么</h2>
@@ -2027,6 +2046,7 @@ function App() {
                 <Panel
                   title="主副词条"
                   matches={effectRows.length + elsewhereMatches("effects").length}
+                  hiddenRows={effectRows.length + elsewhereMatches("effects").length - PREVIEW_ROWS}
                   tone="sand"
                   help="支持主词条不限或前 1–3 项主词条备选择一。上下移动已选项可改变主副角色。未当选时副词条必含可表达 A主+B副 或 B主+A副。"
                   extra={
@@ -2034,7 +2054,7 @@ function App() {
                   }
                 >
                   <div className="catalog-list effects-list">
-                    {effectRows.map((e) => {
+                    {effectRows.slice(0, previewOf("主副词条")).map((e) => {
                       const detail = effectMetadata.get(Number(e.id));
                       const journey = scrollEffectJourney(Number(e.id));
                       const guidanceBlocked = !effectChosen(e.id) && !q.unrestricted && q.effects.length < q.primaryCount && !canBePrimary(e);
@@ -2092,13 +2112,14 @@ function App() {
                   key={JSON.stringify([q.ng,q.rarity,q.calamityExtra,q.revision])}
                   title="恩宠"
                   matches={graceRoster.filter(row => graceMatches(row, find.trim())).length}
+                  hiddenRows={graceRoster.length - PREVIEW_ROWS}
                   tone="purple"
                   help="可以添加多个恩宠，结果有其中一个即可。不添加时不限制恩宠。"
                 >
                   <GraceDirectory
                     rarity={q.rarity}
                     rows={graceRoster}
-                    current={scope} elsewhere={elsewhere.graces} onSwitch={switchScope}
+                    current={scope} elsewhere={elsewhere.graces} onSwitch={switchScope} limit={previewOf("恩宠")}
                     selected={q.graces} find={find.trim()} showIds={showIds}
                     sharing={showSharingAdvice && q.rarity === 5 ? (r4Targets ? "r5-with-route" : "r5") : "local"}
                     onToggle={id => change("graces", q.graces.includes(id)
@@ -2114,6 +2135,7 @@ function App() {
                 <Panel
                   title="敌人"
                   matches={enemyRows.length + elsewhereMatches("enemies").length}
+                  hiddenRows={enemyRows.length + elsewhereMatches("enemies").length - PREVIEW_ROWS}
                   tone="blue"
                   help={pc30001 ? "敌人分组来自当前绘卷目录。只有游戏规则允许的敌人才可选择地狱附身。" : "低／中／高指敌人生成池，不代表难度。添加敌人表示结果中至少包含它；游戏仍可能生成其他敌人。只有原生规则允许的低手敌人才提供地狱附身开关。"}
                   extra={
@@ -2135,7 +2157,7 @@ function App() {
                   </div>
                   <div className="enemy-list-frame">
                     <div className="catalog-list enemy-list">
-                      {enemyRows.map((e) => (
+                      {enemyRows.slice(0, previewOf("敌人")).map((e) => (
                         <div
                           className={"catalog-row " + (enemyChosen(e.id) ? "chosen" : "")}
                           key={e.id}
@@ -2183,12 +2205,13 @@ function App() {
                 <Panel
                   title="特殊规则"
                   matches={ruleRows.length + elsewhereMatches("rules").length}
+                  hiddenRows={categories.length + elsewhereMatches("rules").length - PREVIEW_ROWS}
                   tone="rose"
                   help="按类型查找，再选择具体对象与数值。任意变体覆盖该项全部数值；选择精确变体会替换该项旧选择。最多组合三项特殊规则。"
                   extra={<span className="count">{catalog.rules.length} 组</span>}
                 >
                   <div className="rule-tree">
-                    {categories.map((category) => (
+                    {categories.slice(0, previewOf("特殊规则")).map((category) => (
                       <div key={category}>
                         <button
                           className="rule-category"

@@ -3666,7 +3666,7 @@ R5 首通	R5 First clear	R5 初回クリア
 搜词条、恩宠、敌人、规则	Search effects, graces, enemies, rules	効果・恩寵・敵・ルールを検索
 搜索地形	Search terrain	地形を検索
 条件类型	Condition type	条件の種類
-只看这一类	Show only this	この種類だけ表示
+展开其余 {count} 项	Show {count} more	残り {count} 件を表示
 没有叫这个名字的条件。换个词试试。	No condition has this name. Try another word.	この名前の条件はありません。別の語で検索してください。
 没有匹配的规则	No matching rules	一致するルールはありません
 当前周目和稀有度没有的	Not available for this playthrough and rarity	現在の周回とレア度にはないもの
