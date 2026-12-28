@@ -1,6 +1,6 @@
 # Product feature catalog
 
-## [v0.8.32](releases/v0.8.32.md) (candidate)
+## [v0.8.32](releases/v0.8.32.md) (published stable)
 
 - **[Affix forecasts](../../spec/scroll_forecast/README.md) (PR #86, RUAAVICTOR).** Plan scroll, equipment and Soul Core changes in one workspace. A scroll seed can preview its revealed form without changing what gets added. A locked painting must occur in the proposed route. The forecast follows the effect through any slot exchange.
 - **[Scroll search](../../spec/seed_search/README.md) (PR #87).** Run supported PC 3.x projections and early filtering on the GPU. Reuse matching plans, split large DirectCompute workloads and keep continuation results ordered. The CPU checks returned matches. Search and addition reviews show the transfer count as entered, including `-1`.
