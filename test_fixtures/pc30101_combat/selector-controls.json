@@ -1,0 +1,9919 @@
+{
+  "scope": "All historical requests resolved to neutral candidates. One generated primary per style and match class. Buff-specific directions are retained as metadata only. Includes the learned Water Sword continuation. No accumulated receiver loss, buff qualification, action timing, encounter or collision claim.",
+  "counts": {
+    "fixed": 117,
+    "other_held": 11,
+    "water_full": 7,
+    "water_opening": 9
+  },
+  "fixed": {
+    "prepared_actor": 155,
+    "unimbued_owner_projectile": 4,
+    "owner_weapon_projectile": 12
+  },
+  "classes": 15,
+  "water": [
+    {
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "weapon": "0x4167",
+      "attack": 2647,
+      "rows": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25332-0",
+          "0x60000019f/25332/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25332-1",
+          "0x60000019f/25332/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25333-0",
+          "0x60000019f/25333/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25333-1",
+          "0x60000019f/25333/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25334-0",
+          "0x60000019f/25334/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-1",
+          "0x60000019f/25334/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-0",
+          "0x60000019f/25335/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-1",
+          "0x60000019f/25335/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-0",
+          "0x60000019f/25334/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-1",
+          "0x60000019f/25334/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-0",
+          "0x60000019f/25335/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-1",
+          "0x60000019f/25335/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25338-0",
+          "0x60000019f/25338/0",
+          [
+            521,
+            0,
+            521
+          ]
+        ],
+        [
+          "25338-1",
+          "0x60000019f/25338/1",
+          [
+            613,
+            0,
+            613
+          ]
+        ]
+      ],
+      "ki": 1149,
+      "ending": -142.99996948242188,
+      "charges": [
+        136.0,
+        47.60000228881836,
+        54.400001525878906,
+        47.60000228881836,
+        54.400001525878906,
+        47.60000228881836,
+        54.400001525878906,
+        47.60000228881836,
+        54.400001525878906,
+        47.60000228881836,
+        54.400001525878906,
+        47.60000228881836,
+        54.400001525878906,
+        47.60000228881836,
+        54.400001525878906,
+        47.60000228881836,
+        54.400001525878906,
+        47.60000228881836,
+        54.400001525878906,
+        47.60000228881836,
+        54.400001525878906,
+        136.0
+      ]
+    },
+    {
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "weapon": "0x4167",
+      "attack": 2647,
+      "rows": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ]
+      ],
+      "ki": 1149,
+      "ending": 911.0,
+      "charges": [
+        136.0,
+        47.60000228881836,
+        54.400001525878906
+      ]
+    }
+  ],
+  "contact_columns": [
+    "template",
+    "hit",
+    "split"
+  ],
+  "rows": {
+    "katana-light": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 681.0,
+      "contacts": [
+        [
+          "katana-light:0",
+          "0x600000184/25036/0",
+          [
+            573,
+            108,
+            681
+          ]
+        ]
+      ]
+    },
+    "katana-light-absorb": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 681.0,
+      "contacts": [
+        [
+          "katana-light:0",
+          "0x600000184/25036/0",
+          [
+            573,
+            108,
+            681
+          ]
+        ]
+      ]
+    },
+    "katana-light-absorb-defense": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 681.0,
+      "contacts": [
+        [
+          "katana-light:0",
+          "0x600000184/25036/0",
+          [
+            573,
+            108,
+            681
+          ]
+        ]
+      ]
+    },
+    "katana-light-deflect-damage": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 681.0,
+      "contacts": [
+        [
+          "katana-light:0",
+          "0x600000184/25036/0",
+          [
+            573,
+            108,
+            681
+          ]
+        ]
+      ]
+    },
+    "katana-light-peak": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 681.0,
+      "contacts": [
+        [
+          "katana-light:0",
+          "0x600000184/25036/0",
+          [
+            573,
+            108,
+            681
+          ]
+        ]
+      ]
+    },
+    "katana-light-peak-fire": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 681.0,
+      "contacts": [
+        [
+          "katana-light:0",
+          "0x600000184/25036/0",
+          [
+            573,
+            108,
+            681
+          ]
+        ]
+      ]
+    },
+    "katana-light-peak-lightning": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 681.0,
+      "contacts": [
+        [
+          "katana-light:0",
+          "0x600000184/25036/0",
+          [
+            573,
+            108,
+            681
+          ]
+        ]
+      ]
+    },
+    "katana-light-peak-water": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 681.0,
+      "contacts": [
+        [
+          "katana-light:0",
+          "0x600000184/25036/0",
+          [
+            573,
+            108,
+            681
+          ]
+        ]
+      ]
+    },
+    "katana-light-peak-wind": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 681.0,
+      "contacts": [
+        [
+          "katana-light:0",
+          "0x600000184/25036/0",
+          [
+            573,
+            108,
+            681
+          ]
+        ]
+      ]
+    },
+    "katana-mid-strong-current": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1021.0,
+      "contacts": [
+        [
+          "katana-mid-strong-current:0",
+          "0x600000184/25040/0",
+          [
+            859,
+            162,
+            1021
+          ]
+        ]
+      ]
+    },
+    "katana-mid-strong-current-absorb": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1021.0,
+      "contacts": [
+        [
+          "katana-mid-strong-current:0",
+          "0x600000184/25040/0",
+          [
+            859,
+            162,
+            1021
+          ]
+        ]
+      ]
+    },
+    "katana-mid-strong-current-absorb-defense": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1021.0,
+      "contacts": [
+        [
+          "katana-mid-strong-current:0",
+          "0x600000184/25040/0",
+          [
+            859,
+            162,
+            1021
+          ]
+        ]
+      ]
+    },
+    "katana-mid-strong-current-deflect-damage": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1021.0,
+      "contacts": [
+        [
+          "katana-mid-strong-current:0",
+          "0x600000184/25040/0",
+          [
+            859,
+            162,
+            1021
+          ]
+        ]
+      ]
+    },
+    "katana-mid-strong-current-peak": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1021.0,
+      "contacts": [
+        [
+          "katana-mid-strong-current:0",
+          "0x600000184/25040/0",
+          [
+            859,
+            162,
+            1021
+          ]
+        ]
+      ]
+    },
+    "katana-mid-strong-current-peak-fire": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1021.0,
+      "contacts": [
+        [
+          "katana-mid-strong-current:0",
+          "0x600000184/25040/0",
+          [
+            859,
+            162,
+            1021
+          ]
+        ]
+      ]
+    },
+    "katana-mid-strong-current-peak-lightning": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1021.0,
+      "contacts": [
+        [
+          "katana-mid-strong-current:0",
+          "0x600000184/25040/0",
+          [
+            859,
+            162,
+            1021
+          ]
+        ]
+      ]
+    },
+    "katana-mid-strong-current-peak-water": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1021.0,
+      "contacts": [
+        [
+          "katana-mid-strong-current:0",
+          "0x600000184/25040/0",
+          [
+            859,
+            162,
+            1021
+          ]
+        ]
+      ]
+    },
+    "katana-mid-strong-current-peak-wind": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1021.0,
+      "contacts": [
+        [
+          "katana-mid-strong-current:0",
+          "0x600000184/25040/0",
+          [
+            859,
+            162,
+            1021
+          ]
+        ]
+      ]
+    },
+    "katana-mid-strong-current-shift-absorb": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1021.0,
+      "contacts": [
+        [
+          "katana-mid-strong-current:0",
+          "0x600000184/25040/0",
+          [
+            859,
+            162,
+            1021
+          ]
+        ]
+      ]
+    },
+    "katana-mid-sword-ki-current": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 516.0,
+      "contacts": [
+        [
+          "katana-mid-sword-ki-current:0",
+          "0x600000184/25278/0",
+          [
+            369,
+            147,
+            516
+          ]
+        ]
+      ]
+    },
+    "katana-mid-sword-ki-current-absorb": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 516.0,
+      "contacts": [
+        [
+          "katana-mid-sword-ki-current:0",
+          "0x600000184/25278/0",
+          [
+            369,
+            147,
+            516
+          ]
+        ]
+      ]
+    },
+    "katana-mid-sword-ki-current-absorb-defense": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 516.0,
+      "contacts": [
+        [
+          "katana-mid-sword-ki-current:0",
+          "0x600000184/25278/0",
+          [
+            369,
+            147,
+            516
+          ]
+        ]
+      ]
+    },
+    "katana-mid-sword-ki-current-deflect-damage": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 516.0,
+      "contacts": [
+        [
+          "katana-mid-sword-ki-current:0",
+          "0x600000184/25278/0",
+          [
+            369,
+            147,
+            516
+          ]
+        ]
+      ]
+    },
+    "katana-mid-sword-ki-current-peak": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 516.0,
+      "contacts": [
+        [
+          "katana-mid-sword-ki-current:0",
+          "0x600000184/25278/0",
+          [
+            369,
+            147,
+            516
+          ]
+        ]
+      ]
+    },
+    "katana-mid-sword-ki-current-peak-fire": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 516.0,
+      "contacts": [
+        [
+          "katana-mid-sword-ki-current:0",
+          "0x600000184/25278/0",
+          [
+            369,
+            147,
+            516
+          ]
+        ]
+      ]
+    },
+    "katana-mid-sword-ki-current-peak-lightning": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 516.0,
+      "contacts": [
+        [
+          "katana-mid-sword-ki-current:0",
+          "0x600000184/25278/0",
+          [
+            369,
+            147,
+            516
+          ]
+        ]
+      ]
+    },
+    "katana-mid-sword-ki-current-peak-water": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 516.0,
+      "contacts": [
+        [
+          "katana-mid-sword-ki-current:0",
+          "0x600000184/25278/0",
+          [
+            369,
+            147,
+            516
+          ]
+        ]
+      ]
+    },
+    "katana-mid-sword-ki-current-peak-wind": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 516.0,
+      "contacts": [
+        [
+          "katana-mid-sword-ki-current:0",
+          "0x600000184/25278/0",
+          [
+            369,
+            147,
+            516
+          ]
+        ]
+      ]
+    },
+    "katana-mid-tsubame-gaeshi-water": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 3,
+      "contact_count": 3,
+      "total": 1062.0,
+      "contacts": [
+        [
+          "katana-mid-tsubame-gaeshi-water:0",
+          "0x600000184/25358/0",
+          [
+            158,
+            266,
+            424
+          ]
+        ],
+        [
+          "katana-mid-tsubame-gaeshi-water:1",
+          "0x600000184/25517/2",
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        [
+          "katana-mid-tsubame-gaeshi-water:2",
+          "0x600000184/25517/1",
+          [
+            0,
+            638,
+            638
+          ]
+        ]
+      ]
+    },
+    "katana-mid-tsubame-gaeshi-water-peak": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 3,
+      "contact_count": 3,
+      "total": 1062.0,
+      "contacts": [
+        [
+          "katana-mid-tsubame-gaeshi-water:0",
+          "0x600000184/25358/0",
+          [
+            158,
+            266,
+            424
+          ]
+        ],
+        [
+          "katana-mid-tsubame-gaeshi-water:1",
+          "0x600000184/25517/2",
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        [
+          "katana-mid-tsubame-gaeshi-water:2",
+          "0x600000184/25517/1",
+          [
+            0,
+            638,
+            638
+          ]
+        ]
+      ]
+    },
+    "kusarigama-reaper-held": {
+      "requested_mode": {
+        "kind": "held_reaper"
+      },
+      "coating_permission": [],
+      "weapon": "0xe75f",
+      "inventory": "8079a9cca31a44ad9b325c05a3168ffd4d642add22057220ef76964285c5592f",
+      "attack": 2572,
+      "template_count": 3,
+      "contact_count": 14,
+      "total": 6470.0,
+      "contacts": [
+        [
+          "kusarigama-reaper-held:0",
+          "0x6000001ea/25192/0",
+          [
+            347,
+            43,
+            390
+          ]
+        ],
+        [
+          "kusarigama-reaper-held:1",
+          "0x6000001ea/25193/0",
+          [
+            405,
+            47,
+            452
+          ]
+        ],
+        [
+          "kusarigama-reaper-held:2",
+          "0x6000001ea/25194/0",
+          [
+            434,
+            52,
+            486
+          ]
+        ],
+        [
+          "kusarigama-reaper-held:1",
+          "0x6000001ea/25193/0",
+          [
+            405,
+            47,
+            452
+          ]
+        ],
+        [
+          "kusarigama-reaper-held:2",
+          "0x6000001ea/25194/0",
+          [
+            434,
+            52,
+            486
+          ]
+        ],
+        [
+          "kusarigama-reaper-held:1",
+          "0x6000001ea/25193/0",
+          [
+            405,
+            47,
+            452
+          ]
+        ],
+        [
+          "kusarigama-reaper-held:2",
+          "0x6000001ea/25194/0",
+          [
+            434,
+            52,
+            486
+          ]
+        ],
+        [
+          "kusarigama-reaper-held:1",
+          "0x6000001ea/25193/0",
+          [
+            405,
+            47,
+            452
+          ]
+        ],
+        [
+          "kusarigama-reaper-held:2",
+          "0x6000001ea/25194/0",
+          [
+            434,
+            52,
+            486
+          ]
+        ],
+        [
+          "kusarigama-reaper-held:1",
+          "0x6000001ea/25193/0",
+          [
+            405,
+            47,
+            452
+          ]
+        ],
+        [
+          "kusarigama-reaper-held:2",
+          "0x6000001ea/25194/0",
+          [
+            434,
+            52,
+            486
+          ]
+        ],
+        [
+          "kusarigama-reaper-held:1",
+          "0x6000001ea/25193/0",
+          [
+            405,
+            47,
+            452
+          ]
+        ],
+        [
+          "kusarigama-reaper-held:2",
+          "0x6000001ea/25194/0",
+          [
+            434,
+            52,
+            486
+          ]
+        ],
+        [
+          "kusarigama-reaper-held:1",
+          "0x6000001ea/25193/0",
+          [
+            405,
+            47,
+            452
+          ]
+        ]
+      ]
+    },
+    "kusarigama-strong": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xe75f",
+      "inventory": "8079a9cca31a44ad9b325c05a3168ffd4d642add22057220ef76964285c5592f",
+      "attack": 2572,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 660.0,
+      "contacts": [
+        [
+          "kusarigama-strong:0",
+          "0x6000001ea/25047/0",
+          [
+            608,
+            52,
+            660
+          ]
+        ]
+      ]
+    },
+    "kusarigama-strong-absorb": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xe75f",
+      "inventory": "8079a9cca31a44ad9b325c05a3168ffd4d642add22057220ef76964285c5592f",
+      "attack": 2572,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 660.0,
+      "contacts": [
+        [
+          "kusarigama-strong:0",
+          "0x6000001ea/25047/0",
+          [
+            608,
+            52,
+            660
+          ]
+        ]
+      ]
+    },
+    "kusarigama-strong-absorb-defense": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xe75f",
+      "inventory": "8079a9cca31a44ad9b325c05a3168ffd4d642add22057220ef76964285c5592f",
+      "attack": 2572,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 660.0,
+      "contacts": [
+        [
+          "kusarigama-strong:0",
+          "0x6000001ea/25047/0",
+          [
+            608,
+            52,
+            660
+          ]
+        ]
+      ]
+    },
+    "kusarigama-strong-evade": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xe75f",
+      "inventory": "8079a9cca31a44ad9b325c05a3168ffd4d642add22057220ef76964285c5592f",
+      "attack": 2572,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 660.0,
+      "contacts": [
+        [
+          "kusarigama-strong:0",
+          "0x6000001ea/25047/0",
+          [
+            608,
+            52,
+            660
+          ]
+        ]
+      ]
+    },
+    "kusarigama-strong-peak": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xe75f",
+      "inventory": "8079a9cca31a44ad9b325c05a3168ffd4d642add22057220ef76964285c5592f",
+      "attack": 2572,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 660.0,
+      "contacts": [
+        [
+          "kusarigama-strong:0",
+          "0x6000001ea/25047/0",
+          [
+            608,
+            52,
+            660
+          ]
+        ]
+      ]
+    },
+    "kusarigama-strong-peak-fire": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0xe75f",
+      "inventory": "8079a9cca31a44ad9b325c05a3168ffd4d642add22057220ef76964285c5592f",
+      "attack": 2572,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 660.0,
+      "contacts": [
+        [
+          "kusarigama-strong:0",
+          "0x6000001ea/25047/0",
+          [
+            608,
+            52,
+            660
+          ]
+        ]
+      ]
+    },
+    "kusarigama-strong-peak-lightning": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0xe75f",
+      "inventory": "8079a9cca31a44ad9b325c05a3168ffd4d642add22057220ef76964285c5592f",
+      "attack": 2572,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 660.0,
+      "contacts": [
+        [
+          "kusarigama-strong:0",
+          "0x6000001ea/25047/0",
+          [
+            608,
+            52,
+            660
+          ]
+        ]
+      ]
+    },
+    "kusarigama-strong-peak-water": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0xe75f",
+      "inventory": "8079a9cca31a44ad9b325c05a3168ffd4d642add22057220ef76964285c5592f",
+      "attack": 2572,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 660.0,
+      "contacts": [
+        [
+          "kusarigama-strong:0",
+          "0x6000001ea/25047/0",
+          [
+            608,
+            52,
+            660
+          ]
+        ]
+      ]
+    },
+    "kusarigama-strong-peak-wind": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0xe75f",
+      "inventory": "8079a9cca31a44ad9b325c05a3168ffd4d642add22057220ef76964285c5592f",
+      "attack": 2572,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 660.0,
+      "contacts": [
+        [
+          "kusarigama-strong:0",
+          "0x6000001ea/25047/0",
+          [
+            608,
+            52,
+            660
+          ]
+        ]
+      ]
+    },
+    "ninja-dual-swords-water-sword-held": {
+      "requested_mode": {
+        "kind": "held_ninja_water_sword",
+        "variant": "base"
+      },
+      "coating_permission": [],
+      "weapon": "0xe31b",
+      "inventory": "53ef9b7036b026937baecc5ac3cd0ff349cc5ccd0c9853ebfbeaf2a7c4aac807",
+      "attack": 2465,
+      "template_count": 20,
+      "contact_count": 44,
+      "total": 7433.0,
+      "contacts": [
+        [
+          "25238-0",
+          "0x600000099/25238/0",
+          [
+            228,
+            46,
+            274
+          ]
+        ],
+        [
+          "25238-1",
+          "0x600000099/25238/1",
+          [
+            176,
+            35,
+            211
+          ]
+        ],
+        [
+          "25239-0",
+          "0x600000099/25239/0",
+          [
+            102,
+            21,
+            123
+          ]
+        ],
+        [
+          "25239-1",
+          "0x600000099/25239/1",
+          [
+            102,
+            21,
+            123
+          ]
+        ],
+        [
+          "25240-0",
+          "0x600000099/25240/0",
+          [
+            102,
+            21,
+            123
+          ]
+        ],
+        [
+          "25240-1",
+          "0x600000099/25240/1",
+          [
+            102,
+            21,
+            123
+          ]
+        ],
+        [
+          "25241-0",
+          "0x600000099/25241/0",
+          [
+            114,
+            21,
+            135
+          ]
+        ],
+        [
+          "25241-1",
+          "0x600000099/25241/1",
+          [
+            102,
+            21,
+            123
+          ]
+        ],
+        [
+          "25242-0",
+          "0x600000099/25242/0",
+          [
+            102,
+            21,
+            123
+          ]
+        ],
+        [
+          "25242-1",
+          "0x600000099/25242/1",
+          [
+            114,
+            21,
+            135
+          ]
+        ],
+        [
+          "25243-0",
+          "0x600000099/25243/0",
+          [
+            126,
+            24,
+            150
+          ]
+        ],
+        [
+          "25243-1",
+          "0x600000099/25243/1",
+          [
+            102,
+            21,
+            123
+          ]
+        ],
+        [
+          "25244-0",
+          "0x600000099/25244/0",
+          [
+            102,
+            21,
+            123
+          ]
+        ],
+        [
+          "25244-1",
+          "0x600000099/25244/1",
+          [
+            126,
+            24,
+            150
+          ]
+        ],
+        [
+          "25243-0",
+          "0x600000099/25243/0",
+          [
+            126,
+            24,
+            150
+          ]
+        ],
+        [
+          "25243-1",
+          "0x600000099/25243/1",
+          [
+            102,
+            21,
+            123
+          ]
+        ],
+        [
+          "25244-0",
+          "0x600000099/25244/0",
+          [
+            102,
+            21,
+            123
+          ]
+        ],
+        [
+          "25244-1",
+          "0x600000099/25244/1",
+          [
+            126,
+            24,
+            150
+          ]
+        ],
+        [
+          "25245-0",
+          "0x600000099/25245/0",
+          [
+            164,
+            31,
+            195
+          ]
+        ],
+        [
+          "25245-1",
+          "0x600000099/25245/1",
+          [
+            126,
+            24,
+            150
+          ]
+        ],
+        [
+          "25246-0",
+          "0x600000099/25246/0",
+          [
+            126,
+            24,
+            150
+          ]
+        ],
+        [
+          "25246-1",
+          "0x600000099/25246/1",
+          [
+            164,
+            31,
+            195
+          ]
+        ],
+        [
+          "25245-0",
+          "0x600000099/25245/0",
+          [
+            164,
+            31,
+            195
+          ]
+        ],
+        [
+          "25245-1",
+          "0x600000099/25245/1",
+          [
+            126,
+            24,
+            150
+          ]
+        ],
+        [
+          "25246-0",
+          "0x600000099/25246/0",
+          [
+            126,
+            24,
+            150
+          ]
+        ],
+        [
+          "25246-1",
+          "0x600000099/25246/1",
+          [
+            164,
+            31,
+            195
+          ]
+        ],
+        [
+          "25245-0",
+          "0x600000099/25245/0",
+          [
+            164,
+            31,
+            195
+          ]
+        ],
+        [
+          "25245-1",
+          "0x600000099/25245/1",
+          [
+            126,
+            24,
+            150
+          ]
+        ],
+        [
+          "25246-0",
+          "0x600000099/25246/0",
+          [
+            126,
+            24,
+            150
+          ]
+        ],
+        [
+          "25246-1",
+          "0x600000099/25246/1",
+          [
+            164,
+            31,
+            195
+          ]
+        ],
+        [
+          "25245-0",
+          "0x600000099/25245/0",
+          [
+            164,
+            31,
+            195
+          ]
+        ],
+        [
+          "25245-1",
+          "0x600000099/25245/1",
+          [
+            126,
+            24,
+            150
+          ]
+        ],
+        [
+          "25246-0",
+          "0x600000099/25246/0",
+          [
+            126,
+            24,
+            150
+          ]
+        ],
+        [
+          "25246-1",
+          "0x600000099/25246/1",
+          [
+            164,
+            31,
+            195
+          ]
+        ],
+        [
+          "25245-0",
+          "0x600000099/25245/0",
+          [
+            164,
+            31,
+            195
+          ]
+        ],
+        [
+          "25245-1",
+          "0x600000099/25245/1",
+          [
+            126,
+            24,
+            150
+          ]
+        ],
+        [
+          "25246-0",
+          "0x600000099/25246/0",
+          [
+            126,
+            24,
+            150
+          ]
+        ],
+        [
+          "25246-1",
+          "0x600000099/25246/1",
+          [
+            164,
+            31,
+            195
+          ]
+        ],
+        [
+          "25245-0",
+          "0x600000099/25245/0",
+          [
+            164,
+            31,
+            195
+          ]
+        ],
+        [
+          "25245-1",
+          "0x600000099/25245/1",
+          [
+            126,
+            24,
+            150
+          ]
+        ],
+        [
+          "25246-0",
+          "0x600000099/25246/0",
+          [
+            126,
+            24,
+            150
+          ]
+        ],
+        [
+          "25246-1",
+          "0x600000099/25246/1",
+          [
+            164,
+            31,
+            195
+          ]
+        ],
+        [
+          "25247-0",
+          "0x600000099/25247/0",
+          [
+            253,
+            54,
+            307
+          ]
+        ],
+        [
+          "25247-1",
+          "0x600000099/25247/1",
+          [
+            333,
+            68,
+            401
+          ]
+        ]
+      ]
+    },
+    "ninja-dual-swords-water-sword-water-held": {
+      "requested_mode": {
+        "kind": "held_ninja_water_sword",
+        "variant": "water"
+      },
+      "coating_permission": [],
+      "weapon": "0xe31b",
+      "inventory": "53ef9b7036b026937baecc5ac3cd0ff349cc5ccd0c9853ebfbeaf2a7c4aac807",
+      "attack": 2465,
+      "template_count": 20,
+      "contact_count": 44,
+      "total": 6202.0,
+      "contacts": [
+        [
+          "25248-0",
+          "0x600000099/25248/0",
+          [
+            102,
+            293,
+            395
+          ]
+        ],
+        [
+          "25248-1",
+          "0x600000099/25248/1",
+          [
+            102,
+            202,
+            304
+          ]
+        ],
+        [
+          "25249-0",
+          "0x600000099/25249/0",
+          [
+            34,
+            67,
+            101
+          ]
+        ],
+        [
+          "25249-1",
+          "0x600000099/25249/1",
+          [
+            34,
+            67,
+            101
+          ]
+        ],
+        [
+          "25250-0",
+          "0x600000099/25250/0",
+          [
+            34,
+            67,
+            101
+          ]
+        ],
+        [
+          "25250-1",
+          "0x600000099/25250/1",
+          [
+            34,
+            67,
+            101
+          ]
+        ],
+        [
+          "25251-0",
+          "0x600000099/25251/0",
+          [
+            34,
+            78,
+            112
+          ]
+        ],
+        [
+          "25251-1",
+          "0x600000099/25251/1",
+          [
+            34,
+            78,
+            112
+          ]
+        ],
+        [
+          "25252-0",
+          "0x600000099/25252/0",
+          [
+            34,
+            78,
+            112
+          ]
+        ],
+        [
+          "25252-1",
+          "0x600000099/25252/1",
+          [
+            34,
+            78,
+            112
+          ]
+        ],
+        [
+          "25253-0",
+          "0x600000099/25253/0",
+          [
+            44,
+            78,
+            122
+          ]
+        ],
+        [
+          "25253-1",
+          "0x600000099/25253/1",
+          [
+            56,
+            44,
+            100
+          ]
+        ],
+        [
+          "25254-0",
+          "0x600000099/25254/0",
+          [
+            44,
+            56,
+            100
+          ]
+        ],
+        [
+          "25254-1",
+          "0x600000099/25254/1",
+          [
+            44,
+            67,
+            111
+          ]
+        ],
+        [
+          "25253-0",
+          "0x600000099/25253/0",
+          [
+            44,
+            78,
+            122
+          ]
+        ],
+        [
+          "25253-1",
+          "0x600000099/25253/1",
+          [
+            56,
+            44,
+            100
+          ]
+        ],
+        [
+          "25254-0",
+          "0x600000099/25254/0",
+          [
+            44,
+            56,
+            100
+          ]
+        ],
+        [
+          "25254-1",
+          "0x600000099/25254/1",
+          [
+            44,
+            67,
+            111
+          ]
+        ],
+        [
+          "25255-0",
+          "0x600000099/25255/0",
+          [
+            67,
+            90,
+            157
+          ]
+        ],
+        [
+          "25255-1",
+          "0x600000099/25255/1",
+          [
+            44,
+            67,
+            111
+          ]
+        ],
+        [
+          "25256-0",
+          "0x600000099/25256/0",
+          [
+            44,
+            67,
+            111
+          ]
+        ],
+        [
+          "25256-1",
+          "0x600000099/25256/1",
+          [
+            67,
+            90,
+            157
+          ]
+        ],
+        [
+          "25255-0",
+          "0x600000099/25255/0",
+          [
+            67,
+            90,
+            157
+          ]
+        ],
+        [
+          "25255-1",
+          "0x600000099/25255/1",
+          [
+            44,
+            67,
+            111
+          ]
+        ],
+        [
+          "25256-0",
+          "0x600000099/25256/0",
+          [
+            44,
+            67,
+            111
+          ]
+        ],
+        [
+          "25256-1",
+          "0x600000099/25256/1",
+          [
+            67,
+            90,
+            157
+          ]
+        ],
+        [
+          "25255-0",
+          "0x600000099/25255/0",
+          [
+            67,
+            90,
+            157
+          ]
+        ],
+        [
+          "25255-1",
+          "0x600000099/25255/1",
+          [
+            44,
+            67,
+            111
+          ]
+        ],
+        [
+          "25256-0",
+          "0x600000099/25256/0",
+          [
+            44,
+            67,
+            111
+          ]
+        ],
+        [
+          "25256-1",
+          "0x600000099/25256/1",
+          [
+            67,
+            90,
+            157
+          ]
+        ],
+        [
+          "25255-0",
+          "0x600000099/25255/0",
+          [
+            67,
+            90,
+            157
+          ]
+        ],
+        [
+          "25255-1",
+          "0x600000099/25255/1",
+          [
+            44,
+            67,
+            111
+          ]
+        ],
+        [
+          "25256-0",
+          "0x600000099/25256/0",
+          [
+            44,
+            67,
+            111
+          ]
+        ],
+        [
+          "25256-1",
+          "0x600000099/25256/1",
+          [
+            67,
+            90,
+            157
+          ]
+        ],
+        [
+          "25255-0",
+          "0x600000099/25255/0",
+          [
+            67,
+            90,
+            157
+          ]
+        ],
+        [
+          "25255-1",
+          "0x600000099/25255/1",
+          [
+            44,
+            67,
+            111
+          ]
+        ],
+        [
+          "25256-0",
+          "0x600000099/25256/0",
+          [
+            44,
+            67,
+            111
+          ]
+        ],
+        [
+          "25256-1",
+          "0x600000099/25256/1",
+          [
+            67,
+            90,
+            157
+          ]
+        ],
+        [
+          "25255-0",
+          "0x600000099/25255/0",
+          [
+            67,
+            90,
+            157
+          ]
+        ],
+        [
+          "25255-1",
+          "0x600000099/25255/1",
+          [
+            44,
+            67,
+            111
+          ]
+        ],
+        [
+          "25256-0",
+          "0x600000099/25256/0",
+          [
+            44,
+            67,
+            111
+          ]
+        ],
+        [
+          "25256-1",
+          "0x600000099/25256/1",
+          [
+            67,
+            90,
+            157
+          ]
+        ],
+        [
+          "25257-0",
+          "0x600000099/25257/0",
+          [
+            102,
+            139,
+            241
+          ]
+        ],
+        [
+          "25257-1",
+          "0x600000099/25257/1",
+          [
+            139,
+            189,
+            328
+          ]
+        ]
+      ]
+    },
+    "ninja-hatchets-wild-wolves-ii": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4355",
+      "inventory": "b446e01484129c236614024d7eb5c00f1424851014abca3cf91434772b1d1510",
+      "attack": 2537,
+      "template_count": 4,
+      "contact_count": 4,
+      "total": 2936.0,
+      "contacts": [
+        [
+          "ninja-hatchets-wild-wolves-ii:0",
+          "0x600000158/25299/1",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:1",
+          "0x600000158/25299/3",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:2",
+          "0x600000158/25299/5",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:3",
+          "0x600000158/25299/7",
+          [
+            702,
+            32,
+            734
+          ]
+        ]
+      ]
+    },
+    "ninja-hatchets-wild-wolves-ii-peak": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4355",
+      "inventory": "b446e01484129c236614024d7eb5c00f1424851014abca3cf91434772b1d1510",
+      "attack": 2537,
+      "template_count": 4,
+      "contact_count": 4,
+      "total": 2936.0,
+      "contacts": [
+        [
+          "ninja-hatchets-wild-wolves-ii:0",
+          "0x600000158/25299/1",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:1",
+          "0x600000158/25299/3",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:2",
+          "0x600000158/25299/5",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:3",
+          "0x600000158/25299/7",
+          [
+            702,
+            32,
+            734
+          ]
+        ]
+      ]
+    },
+    "ninja-hatchets-wild-wolves-ii-peak-fire": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "weapon": "0x4355",
+      "inventory": "b446e01484129c236614024d7eb5c00f1424851014abca3cf91434772b1d1510",
+      "attack": 2537,
+      "template_count": 4,
+      "contact_count": 4,
+      "total": 2936.0,
+      "contacts": [
+        [
+          "ninja-hatchets-wild-wolves-ii:0",
+          "0x600000158/25299/1",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:1",
+          "0x600000158/25299/3",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:2",
+          "0x600000158/25299/5",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:3",
+          "0x600000158/25299/7",
+          [
+            702,
+            32,
+            734
+          ]
+        ]
+      ]
+    },
+    "ninja-hatchets-wild-wolves-ii-peak-lightning": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "weapon": "0x4355",
+      "inventory": "b446e01484129c236614024d7eb5c00f1424851014abca3cf91434772b1d1510",
+      "attack": 2537,
+      "template_count": 4,
+      "contact_count": 4,
+      "total": 2936.0,
+      "contacts": [
+        [
+          "ninja-hatchets-wild-wolves-ii:0",
+          "0x600000158/25299/1",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:1",
+          "0x600000158/25299/3",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:2",
+          "0x600000158/25299/5",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:3",
+          "0x600000158/25299/7",
+          [
+            702,
+            32,
+            734
+          ]
+        ]
+      ]
+    },
+    "ninja-hatchets-wild-wolves-ii-peak-water": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "weapon": "0x4355",
+      "inventory": "b446e01484129c236614024d7eb5c00f1424851014abca3cf91434772b1d1510",
+      "attack": 2537,
+      "template_count": 4,
+      "contact_count": 4,
+      "total": 2936.0,
+      "contacts": [
+        [
+          "ninja-hatchets-wild-wolves-ii:0",
+          "0x600000158/25299/1",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:1",
+          "0x600000158/25299/3",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:2",
+          "0x600000158/25299/5",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:3",
+          "0x600000158/25299/7",
+          [
+            702,
+            32,
+            734
+          ]
+        ]
+      ]
+    },
+    "ninja-hatchets-wild-wolves-ii-peak-wind": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "weapon": "0x4355",
+      "inventory": "b446e01484129c236614024d7eb5c00f1424851014abca3cf91434772b1d1510",
+      "attack": 2537,
+      "template_count": 4,
+      "contact_count": 4,
+      "total": 2936.0,
+      "contacts": [
+        [
+          "ninja-hatchets-wild-wolves-ii:0",
+          "0x600000158/25299/1",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:1",
+          "0x600000158/25299/3",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:2",
+          "0x600000158/25299/5",
+          [
+            702,
+            32,
+            734
+          ]
+        ],
+        [
+          "ninja-hatchets-wild-wolves-ii:3",
+          "0x600000158/25299/7",
+          [
+            702,
+            32,
+            734
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-flying-circle-early": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 953.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-flying-circle-early",
+          "0x6000000fd/25244/0",
+          [
+            953,
+            0,
+            953
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-flying-circle-early-absorb": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 953.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-flying-circle-early",
+          "0x6000000fd/25244/0",
+          [
+            953,
+            0,
+            953
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-flying-circle-early-absorb-defense": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 953.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-flying-circle-early",
+          "0x6000000fd/25244/0",
+          [
+            953,
+            0,
+            953
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-flying-circle-early-evade": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 953.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-flying-circle-early",
+          "0x6000000fd/25244/0",
+          [
+            953,
+            0,
+            953
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-flying-circle-early-peak": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 953.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-flying-circle-early",
+          "0x6000000fd/25244/0",
+          [
+            953,
+            0,
+            953
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-flying-circle-full": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1826.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-flying-circle-full",
+          "0x6000000fd/25244/1",
+          [
+            1826,
+            0,
+            1826
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-flying-circle-full-absorb": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1826.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-flying-circle-full",
+          "0x6000000fd/25244/1",
+          [
+            1826,
+            0,
+            1826
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-flying-circle-full-absorb-defense": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1826.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-flying-circle-full",
+          "0x6000000fd/25244/1",
+          [
+            1826,
+            0,
+            1826
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-flying-circle-full-evade": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1826.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-flying-circle-full",
+          "0x6000000fd/25244/1",
+          [
+            1826,
+            0,
+            1826
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-flying-circle-full-peak": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1826.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-flying-circle-full",
+          "0x6000000fd/25244/1",
+          [
+            1826,
+            0,
+            1826
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-flying-kick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 953.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-flying-kick",
+          "0x6000000fd/25244/0",
+          [
+            953,
+            0,
+            953
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-flying-kick-peak": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 953.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-flying-kick",
+          "0x6000000fd/25244/0",
+          [
+            953,
+            0,
+            953
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-kick-flash": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 272.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-kick-flash:0",
+          "0x6000000fd/25050/0",
+          [
+            272,
+            0,
+            272
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-kick-flash-peak": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 272.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-kick-flash:0",
+          "0x6000000fd/25050/0",
+          [
+            272,
+            0,
+            272
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-rising-frenzy": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 3,
+      "contact_count": 3,
+      "total": 2323.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-rising-frenzy:0",
+          "0x6000000fd/25163/0",
+          [
+            631,
+            0,
+            631
+          ]
+        ],
+        [
+          "ninja-shield-spear-rising-frenzy:1",
+          "0x6000000fd/25163/1",
+          [
+            672,
+            0,
+            672
+          ]
+        ],
+        [
+          "ninja-shield-spear-rising-frenzy:2",
+          "0x6000000fd/25163/2",
+          [
+            1020,
+            0,
+            1020
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-rising-frenzy-peak": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 3,
+      "contact_count": 3,
+      "total": 2323.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-rising-frenzy:0",
+          "0x6000000fd/25163/0",
+          [
+            631,
+            0,
+            631
+          ]
+        ],
+        [
+          "ninja-shield-spear-rising-frenzy:1",
+          "0x6000000fd/25163/1",
+          [
+            672,
+            0,
+            672
+          ]
+        ],
+        [
+          "ninja-shield-spear-rising-frenzy:2",
+          "0x6000000fd/25163/2",
+          [
+            1020,
+            0,
+            1020
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-spiral-thrust": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 4,
+      "contact_count": 4,
+      "total": 1306.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-spiral-thrust:0",
+          "0x6000000fd/25047/0",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:1",
+          "0x6000000fd/25047/1",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:2",
+          "0x6000000fd/25047/2",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:3",
+          "0x6000000fd/25047/3",
+          [
+            367,
+            0,
+            367
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-spiral-thrust-peak": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 4,
+      "contact_count": 4,
+      "total": 1306.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-spiral-thrust:0",
+          "0x6000000fd/25047/0",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:1",
+          "0x6000000fd/25047/1",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:2",
+          "0x6000000fd/25047/2",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:3",
+          "0x6000000fd/25047/3",
+          [
+            367,
+            0,
+            367
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-spiral-thrust-peak-fire": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 4,
+      "contact_count": 4,
+      "total": 1306.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-spiral-thrust:0",
+          "0x6000000fd/25047/0",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:1",
+          "0x6000000fd/25047/1",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:2",
+          "0x6000000fd/25047/2",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:3",
+          "0x6000000fd/25047/3",
+          [
+            367,
+            0,
+            367
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-spiral-thrust-peak-lightning": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 4,
+      "contact_count": 4,
+      "total": 1306.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-spiral-thrust:0",
+          "0x6000000fd/25047/0",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:1",
+          "0x6000000fd/25047/1",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:2",
+          "0x6000000fd/25047/2",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:3",
+          "0x6000000fd/25047/3",
+          [
+            367,
+            0,
+            367
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-spiral-thrust-peak-water": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 4,
+      "contact_count": 4,
+      "total": 1306.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-spiral-thrust:0",
+          "0x6000000fd/25047/0",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:1",
+          "0x6000000fd/25047/1",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:2",
+          "0x6000000fd/25047/2",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:3",
+          "0x6000000fd/25047/3",
+          [
+            367,
+            0,
+            367
+          ]
+        ]
+      ]
+    },
+    "ninja-shield-spear-spiral-thrust-peak-wind": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 4,
+      "contact_count": 4,
+      "total": 1306.0,
+      "contacts": [
+        [
+          "ninja-shield-spear-spiral-thrust:0",
+          "0x6000000fd/25047/0",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:1",
+          "0x6000000fd/25047/1",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:2",
+          "0x6000000fd/25047/2",
+          [
+            313,
+            0,
+            313
+          ]
+        ],
+        [
+          "ninja-shield-spear-spiral-thrust:3",
+          "0x6000000fd/25047/3",
+          [
+            367,
+            0,
+            367
+          ]
+        ]
+      ]
+    },
+    "ninja-splitstaff-soryu-held": {
+      "requested_mode": {
+        "kind": "held_soryu"
+      },
+      "coating_permission": [],
+      "weapon": "0xd2fd",
+      "inventory": "c7f27adae0256625fb202c555f5fb4bc12a7ffa041a0610c649e7876cd4c97a7",
+      "attack": 2647,
+      "template_count": 7,
+      "contact_count": 15,
+      "total": 6846.0,
+      "contacts": [
+        [
+          "soryu-25198-8-0",
+          "0x600000100/25198/8",
+          [
+            468,
+            0,
+            468
+          ]
+        ],
+        [
+          "soryu-25199-5-1",
+          "0x600000100/25199/5",
+          [
+            468,
+            0,
+            468
+          ]
+        ],
+        [
+          "soryu-25199-2-2",
+          "0x600000100/25199/2",
+          [
+            468,
+            0,
+            468
+          ]
+        ],
+        [
+          "soryu-25199-11-3",
+          "0x600000100/25199/11",
+          [
+            468,
+            0,
+            468
+          ]
+        ],
+        [
+          "soryu-25198-8-0",
+          "0x600000100/25198/8",
+          [
+            468,
+            0,
+            468
+          ]
+        ],
+        [
+          "soryu-25199-5-1",
+          "0x600000100/25199/5",
+          [
+            468,
+            0,
+            468
+          ]
+        ],
+        [
+          "soryu-25199-2-2",
+          "0x600000100/25199/2",
+          [
+            468,
+            0,
+            468
+          ]
+        ],
+        [
+          "soryu-25199-11-3",
+          "0x600000100/25199/11",
+          [
+            468,
+            0,
+            468
+          ]
+        ],
+        [
+          "soryu-25198-8-0",
+          "0x600000100/25198/8",
+          [
+            468,
+            0,
+            468
+          ]
+        ],
+        [
+          "soryu-25199-5-1",
+          "0x600000100/25199/5",
+          [
+            468,
+            0,
+            468
+          ]
+        ],
+        [
+          "soryu-25199-2-2",
+          "0x600000100/25199/2",
+          [
+            468,
+            0,
+            468
+          ]
+        ],
+        [
+          "soryu-25199-11-3",
+          "0x600000100/25199/11",
+          [
+            468,
+            0,
+            468
+          ]
+        ],
+        [
+          "soryu-25200-8-4",
+          "0x600000100/25200/8",
+          [
+            410,
+            0,
+            410
+          ]
+        ],
+        [
+          "soryu-25200-11-5",
+          "0x600000100/25200/11",
+          [
+            410,
+            0,
+            410
+          ]
+        ],
+        [
+          "soryu-25200-10-6",
+          "0x600000100/25200/10",
+          [
+            410,
+            0,
+            410
+          ]
+        ]
+      ]
+    },
+    "ninja-splitstaff-uzushio-held": {
+      "requested_mode": {
+        "kind": "held_uzushio"
+      },
+      "coating_permission": [],
+      "weapon": "0xd2fd",
+      "inventory": "c7f27adae0256625fb202c555f5fb4bc12a7ffa041a0610c649e7876cd4c97a7",
+      "attack": 2647,
+      "template_count": 6,
+      "contact_count": 13,
+      "total": 4794.0,
+      "contacts": [
+        [
+          "uzushio-25263-2-0",
+          "0x600000100/25263/2",
+          [
+            375,
+            0,
+            375
+          ]
+        ],
+        [
+          "uzushio-25263-2-1",
+          "0x600000100/25263/2",
+          [
+            375,
+            0,
+            375
+          ]
+        ],
+        [
+          "uzushio-25263-3-2",
+          "0x600000100/25263/3",
+          [
+            375,
+            0,
+            375
+          ]
+        ],
+        [
+          "uzushio-25264-5-3",
+          "0x600000100/25264/5",
+          [
+            375,
+            0,
+            375
+          ]
+        ],
+        [
+          "uzushio-25264-5-3",
+          "0x600000100/25264/5",
+          [
+            375,
+            0,
+            375
+          ]
+        ],
+        [
+          "uzushio-25264-5-3",
+          "0x600000100/25264/5",
+          [
+            375,
+            0,
+            375
+          ]
+        ],
+        [
+          "uzushio-25264-5-3",
+          "0x600000100/25264/5",
+          [
+            375,
+            0,
+            375
+          ]
+        ],
+        [
+          "uzushio-25264-5-3",
+          "0x600000100/25264/5",
+          [
+            375,
+            0,
+            375
+          ]
+        ],
+        [
+          "uzushio-25264-5-3",
+          "0x600000100/25264/5",
+          [
+            375,
+            0,
+            375
+          ]
+        ],
+        [
+          "uzushio-25264-5-3",
+          "0x600000100/25264/5",
+          [
+            375,
+            0,
+            375
+          ]
+        ],
+        [
+          "uzushio-25264-5-3",
+          "0x600000100/25264/5",
+          [
+            375,
+            0,
+            375
+          ]
+        ],
+        [
+          "uzushio-25265-3-4",
+          "0x600000100/25265/3",
+          [
+            375,
+            0,
+            375
+          ]
+        ],
+        [
+          "uzushio-25265-4-5",
+          "0x600000100/25265/4",
+          [
+            294,
+            0,
+            294
+          ]
+        ]
+      ]
+    },
+    "ninja-talons-ranretsu-held": {
+      "requested_mode": {
+        "kind": "held_ranretsu",
+        "variant": "base"
+      },
+      "coating_permission": [],
+      "weapon": "0x8c65",
+      "inventory": "716332de8393cc15ef3c8f57fc4de4b0630c3848d09ed07699d50b170af3a134",
+      "attack": 2435,
+      "template_count": 6,
+      "contact_count": 30,
+      "total": 7886.0,
+      "contacts": [
+        [
+          "25192-0",
+          "0x600000139/25192/0",
+          [
+            217,
+            33,
+            250
+          ]
+        ],
+        [
+          "25192-1",
+          "0x600000139/25192/1",
+          [
+            227,
+            37,
+            264
+          ]
+        ],
+        [
+          "25192-2",
+          "0x600000139/25192/2",
+          [
+            238,
+            30,
+            268
+          ]
+        ],
+        [
+          "25192-3",
+          "0x600000139/25192/3",
+          [
+            217,
+            33,
+            250
+          ]
+        ],
+        [
+          "25192-0",
+          "0x600000139/25192/0",
+          [
+            217,
+            33,
+            250
+          ]
+        ],
+        [
+          "25192-1",
+          "0x600000139/25192/1",
+          [
+            227,
+            37,
+            264
+          ]
+        ],
+        [
+          "25192-2",
+          "0x600000139/25192/2",
+          [
+            238,
+            30,
+            268
+          ]
+        ],
+        [
+          "25192-3",
+          "0x600000139/25192/3",
+          [
+            217,
+            33,
+            250
+          ]
+        ],
+        [
+          "25192-0",
+          "0x600000139/25192/0",
+          [
+            217,
+            33,
+            250
+          ]
+        ],
+        [
+          "25192-1",
+          "0x600000139/25192/1",
+          [
+            227,
+            37,
+            264
+          ]
+        ],
+        [
+          "25192-2",
+          "0x600000139/25192/2",
+          [
+            238,
+            30,
+            268
+          ]
+        ],
+        [
+          "25192-3",
+          "0x600000139/25192/3",
+          [
+            217,
+            33,
+            250
+          ]
+        ],
+        [
+          "25192-0",
+          "0x600000139/25192/0",
+          [
+            217,
+            33,
+            250
+          ]
+        ],
+        [
+          "25192-1",
+          "0x600000139/25192/1",
+          [
+            227,
+            37,
+            264
+          ]
+        ],
+        [
+          "25192-2",
+          "0x600000139/25192/2",
+          [
+            238,
+            30,
+            268
+          ]
+        ],
+        [
+          "25192-3",
+          "0x600000139/25192/3",
+          [
+            217,
+            33,
+            250
+          ]
+        ],
+        [
+          "25192-0",
+          "0x600000139/25192/0",
+          [
+            217,
+            33,
+            250
+          ]
+        ],
+        [
+          "25192-1",
+          "0x600000139/25192/1",
+          [
+            227,
+            37,
+            264
+          ]
+        ],
+        [
+          "25192-2",
+          "0x600000139/25192/2",
+          [
+            238,
+            30,
+            268
+          ]
+        ],
+        [
+          "25192-3",
+          "0x600000139/25192/3",
+          [
+            217,
+            33,
+            250
+          ]
+        ],
+        [
+          "25192-0",
+          "0x600000139/25192/0",
+          [
+            217,
+            33,
+            250
+          ]
+        ],
+        [
+          "25192-1",
+          "0x600000139/25192/1",
+          [
+            227,
+            37,
+            264
+          ]
+        ],
+        [
+          "25192-2",
+          "0x600000139/25192/2",
+          [
+            238,
+            30,
+            268
+          ]
+        ],
+        [
+          "25192-3",
+          "0x600000139/25192/3",
+          [
+            217,
+            33,
+            250
+          ]
+        ],
+        [
+          "25192-0",
+          "0x600000139/25192/0",
+          [
+            217,
+            33,
+            250
+          ]
+        ],
+        [
+          "25192-1",
+          "0x600000139/25192/1",
+          [
+            227,
+            37,
+            264
+          ]
+        ],
+        [
+          "25192-2",
+          "0x600000139/25192/2",
+          [
+            238,
+            30,
+            268
+          ]
+        ],
+        [
+          "25192-3",
+          "0x600000139/25192/3",
+          [
+            217,
+            33,
+            250
+          ]
+        ],
+        [
+          "25194-0",
+          "0x600000139/25194/0",
+          [
+            177,
+            30,
+            207
+          ]
+        ],
+        [
+          "25194-1",
+          "0x600000139/25194/1",
+          [
+            386,
+            69,
+            455
+          ]
+        ]
+      ]
+    },
+    "ninja-talons-ranretsu-ren-held": {
+      "requested_mode": {
+        "kind": "held_ranretsu",
+        "variant": "ren"
+      },
+      "coating_permission": [],
+      "weapon": "0x8c65",
+      "inventory": "716332de8393cc15ef3c8f57fc4de4b0630c3848d09ed07699d50b170af3a134",
+      "attack": 2435,
+      "template_count": 6,
+      "contact_count": 50,
+      "total": 10175.0,
+      "contacts": [
+        [
+          "25309-0",
+          "0x600000139/25309/0",
+          [
+            177,
+            26,
+            203
+          ]
+        ],
+        [
+          "25309-1",
+          "0x600000139/25309/1",
+          [
+            197,
+            26,
+            223
+          ]
+        ],
+        [
+          "25309-2",
+          "0x600000139/25309/2",
+          [
+            166,
+            24,
+            190
+          ]
+        ],
+        [
+          "25309-3",
+          "0x600000139/25309/3",
+          [
+            156,
+            26,
+            182
+          ]
+        ],
+        [
+          "25309-0",
+          "0x600000139/25309/0",
+          [
+            177,
+            26,
+            203
+          ]
+        ],
+        [
+          "25309-1",
+          "0x600000139/25309/1",
+          [
+            197,
+            26,
+            223
+          ]
+        ],
+        [
+          "25309-2",
+          "0x600000139/25309/2",
+          [
+            166,
+            24,
+            190
+          ]
+        ],
+        [
+          "25309-3",
+          "0x600000139/25309/3",
+          [
+            156,
+            26,
+            182
+          ]
+        ],
+        [
+          "25309-0",
+          "0x600000139/25309/0",
+          [
+            177,
+            26,
+            203
+          ]
+        ],
+        [
+          "25309-1",
+          "0x600000139/25309/1",
+          [
+            197,
+            26,
+            223
+          ]
+        ],
+        [
+          "25309-2",
+          "0x600000139/25309/2",
+          [
+            166,
+            24,
+            190
+          ]
+        ],
+        [
+          "25309-3",
+          "0x600000139/25309/3",
+          [
+            156,
+            26,
+            182
+          ]
+        ],
+        [
+          "25309-0",
+          "0x600000139/25309/0",
+          [
+            177,
+            26,
+            203
+          ]
+        ],
+        [
+          "25309-1",
+          "0x600000139/25309/1",
+          [
+            197,
+            26,
+            223
+          ]
+        ],
+        [
+          "25309-2",
+          "0x600000139/25309/2",
+          [
+            166,
+            24,
+            190
+          ]
+        ],
+        [
+          "25309-3",
+          "0x600000139/25309/3",
+          [
+            156,
+            26,
+            182
+          ]
+        ],
+        [
+          "25309-0",
+          "0x600000139/25309/0",
+          [
+            177,
+            26,
+            203
+          ]
+        ],
+        [
+          "25309-1",
+          "0x600000139/25309/1",
+          [
+            197,
+            26,
+            223
+          ]
+        ],
+        [
+          "25309-2",
+          "0x600000139/25309/2",
+          [
+            166,
+            24,
+            190
+          ]
+        ],
+        [
+          "25309-3",
+          "0x600000139/25309/3",
+          [
+            156,
+            26,
+            182
+          ]
+        ],
+        [
+          "25309-0",
+          "0x600000139/25309/0",
+          [
+            177,
+            26,
+            203
+          ]
+        ],
+        [
+          "25309-1",
+          "0x600000139/25309/1",
+          [
+            197,
+            26,
+            223
+          ]
+        ],
+        [
+          "25309-2",
+          "0x600000139/25309/2",
+          [
+            166,
+            24,
+            190
+          ]
+        ],
+        [
+          "25309-3",
+          "0x600000139/25309/3",
+          [
+            156,
+            26,
+            182
+          ]
+        ],
+        [
+          "25309-0",
+          "0x600000139/25309/0",
+          [
+            177,
+            26,
+            203
+          ]
+        ],
+        [
+          "25309-1",
+          "0x600000139/25309/1",
+          [
+            197,
+            26,
+            223
+          ]
+        ],
+        [
+          "25309-2",
+          "0x600000139/25309/2",
+          [
+            166,
+            24,
+            190
+          ]
+        ],
+        [
+          "25309-3",
+          "0x600000139/25309/3",
+          [
+            156,
+            26,
+            182
+          ]
+        ],
+        [
+          "25309-0",
+          "0x600000139/25309/0",
+          [
+            177,
+            26,
+            203
+          ]
+        ],
+        [
+          "25309-1",
+          "0x600000139/25309/1",
+          [
+            197,
+            26,
+            223
+          ]
+        ],
+        [
+          "25309-2",
+          "0x600000139/25309/2",
+          [
+            166,
+            24,
+            190
+          ]
+        ],
+        [
+          "25309-3",
+          "0x600000139/25309/3",
+          [
+            156,
+            26,
+            182
+          ]
+        ],
+        [
+          "25309-0",
+          "0x600000139/25309/0",
+          [
+            177,
+            26,
+            203
+          ]
+        ],
+        [
+          "25309-1",
+          "0x600000139/25309/1",
+          [
+            197,
+            26,
+            223
+          ]
+        ],
+        [
+          "25309-2",
+          "0x600000139/25309/2",
+          [
+            166,
+            24,
+            190
+          ]
+        ],
+        [
+          "25309-3",
+          "0x600000139/25309/3",
+          [
+            156,
+            26,
+            182
+          ]
+        ],
+        [
+          "25309-0",
+          "0x600000139/25309/0",
+          [
+            177,
+            26,
+            203
+          ]
+        ],
+        [
+          "25309-1",
+          "0x600000139/25309/1",
+          [
+            197,
+            26,
+            223
+          ]
+        ],
+        [
+          "25309-2",
+          "0x600000139/25309/2",
+          [
+            166,
+            24,
+            190
+          ]
+        ],
+        [
+          "25309-3",
+          "0x600000139/25309/3",
+          [
+            156,
+            26,
+            182
+          ]
+        ],
+        [
+          "25309-0",
+          "0x600000139/25309/0",
+          [
+            177,
+            26,
+            203
+          ]
+        ],
+        [
+          "25309-1",
+          "0x600000139/25309/1",
+          [
+            197,
+            26,
+            223
+          ]
+        ],
+        [
+          "25309-2",
+          "0x600000139/25309/2",
+          [
+            166,
+            24,
+            190
+          ]
+        ],
+        [
+          "25309-3",
+          "0x600000139/25309/3",
+          [
+            156,
+            26,
+            182
+          ]
+        ],
+        [
+          "25309-0",
+          "0x600000139/25309/0",
+          [
+            177,
+            26,
+            203
+          ]
+        ],
+        [
+          "25309-1",
+          "0x600000139/25309/1",
+          [
+            197,
+            26,
+            223
+          ]
+        ],
+        [
+          "25309-2",
+          "0x600000139/25309/2",
+          [
+            166,
+            24,
+            190
+          ]
+        ],
+        [
+          "25309-3",
+          "0x600000139/25309/3",
+          [
+            156,
+            26,
+            182
+          ]
+        ],
+        [
+          "25311-0",
+          "0x600000139/25311/0",
+          [
+            187,
+            24,
+            211
+          ]
+        ],
+        [
+          "25311-1",
+          "0x600000139/25311/1",
+          [
+            333,
+            55,
+            388
+          ]
+        ]
+      ]
+    },
+    "ninja-type-0-none-quick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xb9c8",
+      "inventory": "8cf54ccf2d92dffceb5f6e63ad2182a082ff3bc8d421af1fe82ca617d7aecf11",
+      "attack": 2670,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 493.0,
+      "contacts": [
+        [
+          "ninja-type-0-none-quick:0",
+          "0x60000005d/25042/0",
+          [
+            399,
+            94,
+            493
+          ]
+        ]
+      ]
+    },
+    "ninja-type-0-none-strong": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xb9c8",
+      "inventory": "8cf54ccf2d92dffceb5f6e63ad2182a082ff3bc8d421af1fe82ca617d7aecf11",
+      "attack": 2670,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 876.0,
+      "contacts": [
+        [
+          "ninja-type-0-none-strong:0",
+          "0x60000005d/25047/0",
+          [
+            701,
+            175,
+            876
+          ]
+        ]
+      ]
+    },
+    "ninja-type-13-none-quick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x275d",
+      "inventory": "fc2058ba8d3e594745a9b2e249d675152d33977aa112d578dcc879b3b742c3aa",
+      "attack": 2689,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 526.0,
+      "contacts": [
+        [
+          "ninja-type-13-none-quick:0",
+          "0x600000010/25041/0",
+          [
+            392,
+            134,
+            526
+          ]
+        ]
+      ]
+    },
+    "ninja-type-17-none-quick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x3d07",
+      "inventory": "26f2ea7f1bd61314ad5bbdc486cb931f3d41eb4f4baf94cd33a44fa6c64c6534",
+      "attack": 2520,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 340.0,
+      "contacts": [
+        [
+          "ninja-type-17-none-quick:0",
+          "0x6000000fd/25042/0",
+          [
+            340,
+            0,
+            340
+          ]
+        ]
+      ]
+    },
+    "ninja-type-6-none-quick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x8c65",
+      "inventory": "716332de8393cc15ef3c8f57fc4de4b0630c3848d09ed07699d50b170af3a134",
+      "attack": 2435,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 295.0,
+      "contacts": [
+        [
+          "ninja-type-6-none-quick:0",
+          "0x600000139/25042/0",
+          [
+            248,
+            47,
+            295
+          ]
+        ]
+      ]
+    },
+    "ninja-type-6-none-strong": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x8c65",
+      "inventory": "716332de8393cc15ef3c8f57fc4de4b0630c3848d09ed07699d50b170af3a134",
+      "attack": 2435,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 514.0,
+      "contacts": [
+        [
+          "ninja-type-6-none-strong:0",
+          "0x600000139/25048/0",
+          [
+            429,
+            85,
+            514
+          ]
+        ]
+      ]
+    },
+    "samurai-axe-gouatsu-held": {
+      "requested_mode": {
+        "kind": "held_gouatsu"
+      },
+      "coating_permission": [],
+      "weapon": "0x4007",
+      "inventory": "24d11131eb5ccc3a90798b315242060f9a1b77acc41fd5af19e697b379bfb254",
+      "attack": 2662,
+      "template_count": 2,
+      "contact_count": 10,
+      "total": 2996.0,
+      "contacts": [
+        [
+          "25293-1",
+          "0x600000131/25293/1",
+          [
+            252,
+            0,
+            252
+          ]
+        ],
+        [
+          "25293-1",
+          "0x600000131/25293/1",
+          [
+            252,
+            0,
+            252
+          ]
+        ],
+        [
+          "25293-1",
+          "0x600000131/25293/1",
+          [
+            252,
+            0,
+            252
+          ]
+        ],
+        [
+          "25293-1",
+          "0x600000131/25293/1",
+          [
+            252,
+            0,
+            252
+          ]
+        ],
+        [
+          "25293-1",
+          "0x600000131/25293/1",
+          [
+            252,
+            0,
+            252
+          ]
+        ],
+        [
+          "25293-1",
+          "0x600000131/25293/1",
+          [
+            252,
+            0,
+            252
+          ]
+        ],
+        [
+          "25293-1",
+          "0x600000131/25293/1",
+          [
+            252,
+            0,
+            252
+          ]
+        ],
+        [
+          "25293-1",
+          "0x600000131/25293/1",
+          [
+            252,
+            0,
+            252
+          ]
+        ],
+        [
+          "25293-1",
+          "0x600000131/25293/1",
+          [
+            252,
+            0,
+            252
+          ]
+        ],
+        [
+          "25294-0",
+          "0x600000131/25294/0",
+          [
+            561,
+            167,
+            728
+          ]
+        ]
+      ]
+    },
+    "samurai-axe-madspinner-held": {
+      "requested_mode": {
+        "kind": "held_mad_spinner",
+        "variant": "base"
+      },
+      "coating_permission": [],
+      "weapon": "0x4007",
+      "inventory": "24d11131eb5ccc3a90798b315242060f9a1b77acc41fd5af19e697b379bfb254",
+      "attack": 2662,
+      "template_count": 13,
+      "contact_count": 11,
+      "total": 14348.0,
+      "contacts": [
+        [
+          "25262-0",
+          "0x600000131/25262/0",
+          [
+            829,
+            352,
+            1181
+          ]
+        ],
+        [
+          "25263-0",
+          "0x600000131/25263/0",
+          [
+            829,
+            352,
+            1181
+          ]
+        ],
+        [
+          "25264-0",
+          "0x600000131/25264/0",
+          [
+            851,
+            359,
+            1210
+          ]
+        ],
+        [
+          "25265-0",
+          "0x600000131/25265/0",
+          [
+            873,
+            374,
+            1247
+          ]
+        ],
+        [
+          "25266-0",
+          "0x600000131/25266/0",
+          [
+            896,
+            382,
+            1278
+          ]
+        ],
+        [
+          "25267-0",
+          "0x600000131/25267/0",
+          [
+            918,
+            390,
+            1308
+          ]
+        ],
+        [
+          "25268-0",
+          "0x600000131/25268/0",
+          [
+            940,
+            397,
+            1337
+          ]
+        ],
+        [
+          "25269-0",
+          "0x600000131/25269/0",
+          [
+            963,
+            405,
+            1368
+          ]
+        ],
+        [
+          "25270-0",
+          "0x600000131/25270/0",
+          [
+            963,
+            412,
+            1375
+          ]
+        ],
+        [
+          "25276-0",
+          "0x600000131/25276/0",
+          [
+            963,
+            405,
+            1368
+          ]
+        ],
+        [
+          "25276-4",
+          "0x600000131/25276/4",
+          [
+            1052,
+            443,
+            1495
+          ]
+        ]
+      ]
+    },
+    "samurai-axe-madspinner-wind-held": {
+      "requested_mode": {
+        "kind": "held_mad_spinner",
+        "variant": "wind"
+      },
+      "coating_permission": [],
+      "weapon": "0x4007",
+      "inventory": "24d11131eb5ccc3a90798b315242060f9a1b77acc41fd5af19e697b379bfb254",
+      "attack": 2662,
+      "template_count": 13,
+      "contact_count": 11,
+      "total": 14237.0,
+      "contacts": [
+        [
+          "25544-0",
+          "0x600000131/25544/0",
+          [
+            539,
+            561,
+            1100
+          ]
+        ],
+        [
+          "25545-0",
+          "0x600000131/25545/0",
+          [
+            539,
+            583,
+            1122
+          ]
+        ],
+        [
+          "25546-0",
+          "0x600000131/25546/0",
+          [
+            561,
+            606,
+            1167
+          ]
+        ],
+        [
+          "25547-0",
+          "0x600000131/25547/0",
+          [
+            561,
+            628,
+            1189
+          ]
+        ],
+        [
+          "25548-0",
+          "0x600000131/25548/0",
+          [
+            583,
+            672,
+            1255
+          ]
+        ],
+        [
+          "25549-0",
+          "0x600000131/25549/0",
+          [
+            606,
+            695,
+            1301
+          ]
+        ],
+        [
+          "25550-0",
+          "0x600000131/25550/0",
+          [
+            628,
+            695,
+            1323
+          ]
+        ],
+        [
+          "25551-0",
+          "0x600000131/25551/0",
+          [
+            650,
+            717,
+            1367
+          ]
+        ],
+        [
+          "25552-0",
+          "0x600000131/25552/0",
+          [
+            650,
+            739,
+            1389
+          ]
+        ],
+        [
+          "25558-0",
+          "0x600000131/25558/0",
+          [
+            650,
+            784,
+            1434
+          ]
+        ],
+        [
+          "25558-4",
+          "0x600000131/25558/4",
+          [
+            717,
+            873,
+            1590
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-high-water-sword": {
+      "requested_mode": {
+        "kind": "held_water_sword",
+        "current_effect": false
+      },
+      "coating_permission": [],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 20,
+      "contact_count": 44,
+      "total": 12627.0,
+      "contacts": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25332-0",
+          "0x60000019f/25332/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25332-1",
+          "0x60000019f/25332/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25333-0",
+          "0x60000019f/25333/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25333-1",
+          "0x60000019f/25333/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25334-0",
+          "0x60000019f/25334/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-1",
+          "0x60000019f/25334/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-0",
+          "0x60000019f/25335/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-1",
+          "0x60000019f/25335/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-0",
+          "0x60000019f/25334/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-1",
+          "0x60000019f/25334/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-0",
+          "0x60000019f/25335/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-1",
+          "0x60000019f/25335/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25338-0",
+          "0x60000019f/25338/0",
+          [
+            521,
+            0,
+            521
+          ]
+        ],
+        [
+          "25338-1",
+          "0x60000019f/25338/1",
+          [
+            613,
+            0,
+            613
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-high-water-sword-current": {
+      "requested_mode": {
+        "kind": "held_water_sword",
+        "current_effect": true
+      },
+      "coating_permission": [],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 20,
+      "contact_count": 44,
+      "total": 12627.0,
+      "contacts": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25332-0",
+          "0x60000019f/25332/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25332-1",
+          "0x60000019f/25332/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25333-0",
+          "0x60000019f/25333/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25333-1",
+          "0x60000019f/25333/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25334-0",
+          "0x60000019f/25334/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-1",
+          "0x60000019f/25334/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-0",
+          "0x60000019f/25335/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-1",
+          "0x60000019f/25335/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-0",
+          "0x60000019f/25334/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-1",
+          "0x60000019f/25334/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-0",
+          "0x60000019f/25335/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-1",
+          "0x60000019f/25335/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25338-0",
+          "0x60000019f/25338/0",
+          [
+            521,
+            0,
+            521
+          ]
+        ],
+        [
+          "25338-1",
+          "0x60000019f/25338/1",
+          [
+            613,
+            0,
+            613
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-high-water-sword-opening": {
+      "requested_mode": {
+        "kind": "held_water_sword",
+        "arts": "untriggered",
+        "objective": "opening_three_actions"
+      },
+      "coating_permission": [],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 20,
+      "contact_count": 6,
+      "total": 1687.0,
+      "contacts": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-high-water-sword-opening-arts": {
+      "requested_mode": {
+        "kind": "held_water_sword",
+        "arts": "full_gauge_activation",
+        "objective": "opening_three_actions"
+      },
+      "coating_permission": [],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 20,
+      "contact_count": 6,
+      "total": 1687.0,
+      "contacts": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-high-water-sword-opening-arts-deflect": {
+      "requested_mode": {
+        "kind": "held_water_sword",
+        "arts": "full_gauge_activation",
+        "objective": "opening_three_actions"
+      },
+      "coating_permission": [],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 20,
+      "contact_count": 6,
+      "total": 1687.0,
+      "contacts": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-high-water-sword-opening-current": {
+      "requested_mode": {
+        "kind": "held_water_sword",
+        "arts": "current",
+        "objective": "opening_three_actions"
+      },
+      "coating_permission": [],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 20,
+      "contact_count": 6,
+      "total": 1687.0,
+      "contacts": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-high-water-sword-opening-peak": {
+      "requested_mode": {
+        "kind": "held_water_sword",
+        "arts": "theoretical_peak",
+        "objective": "opening_three_actions"
+      },
+      "coating_permission": [],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 20,
+      "contact_count": 6,
+      "total": 1687.0,
+      "contacts": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-high-water-sword-opening-peak-fire": {
+      "requested_mode": {
+        "kind": "held_water_sword",
+        "arts": "theoretical_peak",
+        "objective": "opening_three_actions"
+      },
+      "coating_permission": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 20,
+      "contact_count": 6,
+      "total": 1687.0,
+      "contacts": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-high-water-sword-opening-peak-lightning": {
+      "requested_mode": {
+        "kind": "held_water_sword",
+        "arts": "theoretical_peak",
+        "objective": "opening_three_actions"
+      },
+      "coating_permission": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 20,
+      "contact_count": 6,
+      "total": 1687.0,
+      "contacts": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-high-water-sword-opening-peak-water": {
+      "requested_mode": {
+        "kind": "held_water_sword",
+        "arts": "theoretical_peak",
+        "objective": "opening_three_actions"
+      },
+      "coating_permission": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 20,
+      "contact_count": 6,
+      "total": 1687.0,
+      "contacts": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-high-water-sword-opening-peak-wind": {
+      "requested_mode": {
+        "kind": "held_water_sword",
+        "arts": "theoretical_peak",
+        "objective": "opening_three_actions"
+      },
+      "coating_permission": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 20,
+      "contact_count": 6,
+      "total": 1687.0,
+      "contacts": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-high-water-sword-peak": {
+      "requested_mode": {
+        "kind": "held_water_sword",
+        "arts": "theoretical_peak"
+      },
+      "coating_permission": [],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 20,
+      "contact_count": 44,
+      "total": 12627.0,
+      "contacts": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25332-0",
+          "0x60000019f/25332/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25332-1",
+          "0x60000019f/25332/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25333-0",
+          "0x60000019f/25333/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25333-1",
+          "0x60000019f/25333/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25334-0",
+          "0x60000019f/25334/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-1",
+          "0x60000019f/25334/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-0",
+          "0x60000019f/25335/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-1",
+          "0x60000019f/25335/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-0",
+          "0x60000019f/25334/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-1",
+          "0x60000019f/25334/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-0",
+          "0x60000019f/25335/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-1",
+          "0x60000019f/25335/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25338-0",
+          "0x60000019f/25338/0",
+          [
+            521,
+            0,
+            521
+          ]
+        ],
+        [
+          "25338-1",
+          "0x60000019f/25338/1",
+          [
+            613,
+            0,
+            613
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-high-water-sword-peak-fire": {
+      "requested_mode": {
+        "kind": "held_water_sword",
+        "arts": "theoretical_peak"
+      },
+      "coating_permission": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 20,
+      "contact_count": 44,
+      "total": 12627.0,
+      "contacts": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25332-0",
+          "0x60000019f/25332/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25332-1",
+          "0x60000019f/25332/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25333-0",
+          "0x60000019f/25333/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25333-1",
+          "0x60000019f/25333/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25334-0",
+          "0x60000019f/25334/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-1",
+          "0x60000019f/25334/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-0",
+          "0x60000019f/25335/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-1",
+          "0x60000019f/25335/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-0",
+          "0x60000019f/25334/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-1",
+          "0x60000019f/25334/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-0",
+          "0x60000019f/25335/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-1",
+          "0x60000019f/25335/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25338-0",
+          "0x60000019f/25338/0",
+          [
+            521,
+            0,
+            521
+          ]
+        ],
+        [
+          "25338-1",
+          "0x60000019f/25338/1",
+          [
+            613,
+            0,
+            613
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-high-water-sword-peak-lightning": {
+      "requested_mode": {
+        "kind": "held_water_sword",
+        "arts": "theoretical_peak"
+      },
+      "coating_permission": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 20,
+      "contact_count": 44,
+      "total": 12627.0,
+      "contacts": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25332-0",
+          "0x60000019f/25332/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25332-1",
+          "0x60000019f/25332/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25333-0",
+          "0x60000019f/25333/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25333-1",
+          "0x60000019f/25333/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25334-0",
+          "0x60000019f/25334/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-1",
+          "0x60000019f/25334/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-0",
+          "0x60000019f/25335/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-1",
+          "0x60000019f/25335/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-0",
+          "0x60000019f/25334/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-1",
+          "0x60000019f/25334/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-0",
+          "0x60000019f/25335/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-1",
+          "0x60000019f/25335/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25338-0",
+          "0x60000019f/25338/0",
+          [
+            521,
+            0,
+            521
+          ]
+        ],
+        [
+          "25338-1",
+          "0x60000019f/25338/1",
+          [
+            613,
+            0,
+            613
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-high-water-sword-peak-water": {
+      "requested_mode": {
+        "kind": "held_water_sword",
+        "arts": "theoretical_peak"
+      },
+      "coating_permission": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 20,
+      "contact_count": 44,
+      "total": 12627.0,
+      "contacts": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25332-0",
+          "0x60000019f/25332/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25332-1",
+          "0x60000019f/25332/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25333-0",
+          "0x60000019f/25333/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25333-1",
+          "0x60000019f/25333/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25334-0",
+          "0x60000019f/25334/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-1",
+          "0x60000019f/25334/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-0",
+          "0x60000019f/25335/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-1",
+          "0x60000019f/25335/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-0",
+          "0x60000019f/25334/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-1",
+          "0x60000019f/25334/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-0",
+          "0x60000019f/25335/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-1",
+          "0x60000019f/25335/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25338-0",
+          "0x60000019f/25338/0",
+          [
+            521,
+            0,
+            521
+          ]
+        ],
+        [
+          "25338-1",
+          "0x60000019f/25338/1",
+          [
+            613,
+            0,
+            613
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-high-water-sword-peak-wind": {
+      "requested_mode": {
+        "kind": "held_water_sword",
+        "arts": "theoretical_peak"
+      },
+      "coating_permission": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 20,
+      "contact_count": 44,
+      "total": 12627.0,
+      "contacts": [
+        [
+          "25329-0",
+          "0x60000019f/25329/0",
+          [
+            428,
+            0,
+            428
+          ]
+        ],
+        [
+          "25329-1",
+          "0x60000019f/25329/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ],
+        [
+          "25330-0",
+          "0x60000019f/25330/0",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25330-1",
+          "0x60000019f/25330/1",
+          [
+            219,
+            0,
+            219
+          ]
+        ],
+        [
+          "25331-0",
+          "0x60000019f/25331/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25331-1",
+          "0x60000019f/25331/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25332-0",
+          "0x60000019f/25332/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25332-1",
+          "0x60000019f/25332/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25333-0",
+          "0x60000019f/25333/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25333-1",
+          "0x60000019f/25333/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25334-0",
+          "0x60000019f/25334/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-1",
+          "0x60000019f/25334/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-0",
+          "0x60000019f/25335/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-1",
+          "0x60000019f/25335/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-0",
+          "0x60000019f/25334/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25334-1",
+          "0x60000019f/25334/1",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-0",
+          "0x60000019f/25335/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "25335-1",
+          "0x60000019f/25335/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-0",
+          "0x60000019f/25336/0",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25336-1",
+          "0x60000019f/25336/1",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-0",
+          "0x60000019f/25337/0",
+          [
+            266,
+            0,
+            266
+          ]
+        ],
+        [
+          "25337-1",
+          "0x60000019f/25337/1",
+          [
+            289,
+            0,
+            289
+          ]
+        ],
+        [
+          "25338-0",
+          "0x60000019f/25338/0",
+          [
+            521,
+            0,
+            521
+          ]
+        ],
+        [
+          "25338-1",
+          "0x60000019f/25338/1",
+          [
+            613,
+            0,
+            613
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-mid-quick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 2,
+      "contact_count": 2,
+      "total": 578.0,
+      "contacts": [
+        [
+          "samurai-dual-swords-mid-quick:0",
+          "0x60000019f/25036/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "samurai-dual-swords-mid-quick:1",
+          "0x60000019f/25036/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-mid-quick-peak": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 2,
+      "contact_count": 2,
+      "total": 578.0,
+      "contacts": [
+        [
+          "samurai-dual-swords-mid-quick:0",
+          "0x60000019f/25036/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "samurai-dual-swords-mid-quick:1",
+          "0x60000019f/25036/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-mid-quick-peak-fire": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0,
+        1
+      ],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 2,
+      "contact_count": 2,
+      "total": 578.0,
+      "contacts": [
+        [
+          "samurai-dual-swords-mid-quick:0",
+          "0x60000019f/25036/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "samurai-dual-swords-mid-quick:1",
+          "0x60000019f/25036/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-mid-quick-peak-lightning": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0,
+        1
+      ],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 2,
+      "contact_count": 2,
+      "total": 578.0,
+      "contacts": [
+        [
+          "samurai-dual-swords-mid-quick:0",
+          "0x60000019f/25036/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "samurai-dual-swords-mid-quick:1",
+          "0x60000019f/25036/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-mid-quick-peak-water": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0,
+        1
+      ],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 2,
+      "contact_count": 2,
+      "total": 578.0,
+      "contacts": [
+        [
+          "samurai-dual-swords-mid-quick:0",
+          "0x60000019f/25036/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "samurai-dual-swords-mid-quick:1",
+          "0x60000019f/25036/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ]
+      ]
+    },
+    "samurai-dual-swords-mid-quick-peak-wind": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0,
+        1
+      ],
+      "weapon": "0x4167",
+      "inventory": "3ce269c14f01677e1de73a02527e5a3f406c09b83e83d67ee140497a3623ef39",
+      "attack": 2647,
+      "template_count": 2,
+      "contact_count": 2,
+      "total": 578.0,
+      "contacts": [
+        [
+          "samurai-dual-swords-mid-quick:0",
+          "0x60000019f/25036/0",
+          [
+            243,
+            0,
+            243
+          ]
+        ],
+        [
+          "samurai-dual-swords-mid-quick:1",
+          "0x60000019f/25036/1",
+          [
+            335,
+            0,
+            335
+          ]
+        ]
+      ]
+    },
+    "samurai-katana-high-crescent-moon": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 3,
+      "contact_count": 3,
+      "total": 4903.0,
+      "contacts": [
+        [
+          "samurai-katana-high-crescent-moon:0",
+          "0x600000184/25281/0",
+          [
+            771,
+            279,
+            1050
+          ]
+        ],
+        [
+          "samurai-katana-high-crescent-moon:1",
+          "0x600000184/25281/1",
+          [
+            1433,
+            637,
+            2070
+          ]
+        ],
+        [
+          "samurai-katana-high-crescent-moon:2",
+          "0x600000184/25281/2",
+          [
+            1146,
+            637,
+            1783
+          ]
+        ]
+      ]
+    },
+    "samurai-katana-high-crescent-moon-peak": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 3,
+      "contact_count": 3,
+      "total": 4903.0,
+      "contacts": [
+        [
+          "samurai-katana-high-crescent-moon:0",
+          "0x600000184/25281/0",
+          [
+            771,
+            279,
+            1050
+          ]
+        ],
+        [
+          "samurai-katana-high-crescent-moon:1",
+          "0x600000184/25281/1",
+          [
+            1433,
+            637,
+            2070
+          ]
+        ],
+        [
+          "samurai-katana-high-crescent-moon:2",
+          "0x600000184/25281/2",
+          [
+            1146,
+            637,
+            1783
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-quick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 990.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-quick:0",
+          "0x60000010f/25036/0",
+          [
+            788,
+            202,
+            990
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-quick-absorb": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 990.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-quick:0",
+          "0x60000010f/25036/0",
+          [
+            788,
+            202,
+            990
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-quick-absorb-defense": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 990.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-quick:0",
+          "0x60000010f/25036/0",
+          [
+            788,
+            202,
+            990
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-quick-deflect-damage": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 990.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-quick:0",
+          "0x60000010f/25036/0",
+          [
+            788,
+            202,
+            990
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-quick-peak": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 990.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-quick:0",
+          "0x60000010f/25036/0",
+          [
+            788,
+            202,
+            990
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-quick-peak-fire": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 990.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-quick:0",
+          "0x60000010f/25036/0",
+          [
+            788,
+            202,
+            990
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-quick-peak-lightning": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 990.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-quick:0",
+          "0x60000010f/25036/0",
+          [
+            788,
+            202,
+            990
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-quick-peak-water": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 990.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-quick:0",
+          "0x60000010f/25036/0",
+          [
+            788,
+            202,
+            990
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-quick-peak-wind": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 990.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-quick:0",
+          "0x60000010f/25036/0",
+          [
+            788,
+            202,
+            990
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-strong": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1465.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-strong:0",
+          "0x60000010f/25040/0",
+          [
+            1202,
+            263,
+            1465
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-strong-absorb": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1465.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-strong:0",
+          "0x60000010f/25040/0",
+          [
+            1202,
+            263,
+            1465
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-strong-absorb-defense": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1465.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-strong:0",
+          "0x60000010f/25040/0",
+          [
+            1202,
+            263,
+            1465
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-strong-deflect-damage": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1465.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-strong:0",
+          "0x60000010f/25040/0",
+          [
+            1202,
+            263,
+            1465
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-strong-peak": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1465.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-strong:0",
+          "0x60000010f/25040/0",
+          [
+            1202,
+            263,
+            1465
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-strong-peak-fire": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1465.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-strong:0",
+          "0x60000010f/25040/0",
+          [
+            1202,
+            263,
+            1465
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-strong-peak-lightning": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1465.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-strong:0",
+          "0x60000010f/25040/0",
+          [
+            1202,
+            263,
+            1465
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-strong-peak-water": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1465.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-strong:0",
+          "0x60000010f/25040/0",
+          [
+            1202,
+            263,
+            1465
+          ]
+        ]
+      ]
+    },
+    "samurai-odachi-mid-strong-peak-wind": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [
+        0
+      ],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1465.0,
+      "contacts": [
+        [
+          "samurai-odachi-mid-strong:0",
+          "0x60000010f/25040/0",
+          [
+            1202,
+            263,
+            1465
+          ]
+        ]
+      ]
+    },
+    "samurai-switchglaive-moushin-held": {
+      "requested_mode": {
+        "kind": "held_moushin"
+      },
+      "coating_permission": [],
+      "weapon": "0x8a92",
+      "inventory": "b160ef09542dc68f1bf09a0c74a9db6342b98d244507b772f2f3aa91a4842fe8",
+      "attack": 2551,
+      "template_count": 4,
+      "contact_count": 12,
+      "total": 7260.0,
+      "contacts": [
+        [
+          "25599-0",
+          "0x6000000c5/25599/0",
+          [
+            605,
+            0,
+            605
+          ]
+        ],
+        [
+          "25599-1",
+          "0x6000000c5/25599/1",
+          [
+            605,
+            0,
+            605
+          ]
+        ],
+        [
+          "25600-0",
+          "0x6000000c5/25600/0",
+          [
+            605,
+            0,
+            605
+          ]
+        ],
+        [
+          "25600-1",
+          "0x6000000c5/25600/1",
+          [
+            605,
+            0,
+            605
+          ]
+        ],
+        [
+          "25600-0",
+          "0x6000000c5/25600/0",
+          [
+            605,
+            0,
+            605
+          ]
+        ],
+        [
+          "25600-1",
+          "0x6000000c5/25600/1",
+          [
+            605,
+            0,
+            605
+          ]
+        ],
+        [
+          "25600-0",
+          "0x6000000c5/25600/0",
+          [
+            605,
+            0,
+            605
+          ]
+        ],
+        [
+          "25600-1",
+          "0x6000000c5/25600/1",
+          [
+            605,
+            0,
+            605
+          ]
+        ],
+        [
+          "25600-0",
+          "0x6000000c5/25600/0",
+          [
+            605,
+            0,
+            605
+          ]
+        ],
+        [
+          "25600-1",
+          "0x6000000c5/25600/1",
+          [
+            605,
+            0,
+            605
+          ]
+        ],
+        [
+          "25600-0",
+          "0x6000000c5/25600/0",
+          [
+            605,
+            0,
+            605
+          ]
+        ],
+        [
+          "25600-1",
+          "0x6000000c5/25600/1",
+          [
+            605,
+            0,
+            605
+          ]
+        ]
+      ]
+    },
+    "samurai-type-0-high-quick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1208.0,
+      "contacts": [
+        [
+          "samurai-type-0-high-quick:0",
+          "0x600000184/25098/0",
+          [
+            1033,
+            175,
+            1208
+          ]
+        ]
+      ]
+    },
+    "samurai-type-0-high-strong": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1749.0,
+      "contacts": [
+        [
+          "samurai-type-0-high-strong:0",
+          "0x600000184/25102/0",
+          [
+            1389,
+            360,
+            1749
+          ]
+        ]
+      ]
+    },
+    "samurai-type-0-low-quick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 409.0,
+      "contacts": [
+        [
+          "samurai-type-0-low-quick:0",
+          "0x600000184/25160/0",
+          [
+            345,
+            64,
+            409
+          ]
+        ]
+      ]
+    },
+    "samurai-type-0-low-strong": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4bf7",
+      "inventory": "957e1b7bfd7bd378a7f7af3321e9afd4ecd29bf0c72c8b23928b6094316d0e0c",
+      "attack": 2613,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 595.0,
+      "contacts": [
+        [
+          "samurai-type-0-low-strong:0",
+          "0x600000184/25165/0",
+          [
+            506,
+            89,
+            595
+          ]
+        ]
+      ]
+    },
+    "samurai-type-3-low-quick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x4007",
+      "inventory": "24d11131eb5ccc3a90798b315242060f9a1b77acc41fd5af19e697b379bfb254",
+      "attack": 2662,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 838.0,
+      "contacts": [
+        [
+          "samurai-type-3-low-quick:0",
+          "0x600000131/25164/0",
+          [
+            631,
+            207,
+            838
+          ]
+        ]
+      ]
+    },
+    "samurai-type-4-high-quick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1395.0,
+      "contacts": [
+        [
+          "samurai-type-4-high-quick:0",
+          "0x60000010f/25097/0",
+          [
+            1113,
+            282,
+            1395
+          ]
+        ]
+      ]
+    },
+    "samurai-type-4-high-strong": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1838.0,
+      "contacts": [
+        [
+          "samurai-type-4-high-strong:0",
+          "0x60000010f/25101/0",
+          [
+            1469,
+            369,
+            1838
+          ]
+        ]
+      ]
+    },
+    "samurai-type-4-low-quick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 710.0,
+      "contacts": [
+        [
+          "samurai-type-4-low-quick:0",
+          "0x60000010f/25158/0",
+          [
+            532,
+            178,
+            710
+          ]
+        ]
+      ]
+    },
+    "samurai-type-4-low-strong": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xccbb",
+      "inventory": "569354de818043a3a643430727686d2567dbe6e3ac4174e4f757c67d94c1a5ee",
+      "attack": 2657,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1086.0,
+      "contacts": [
+        [
+          "samurai-type-4-low-strong:0",
+          "0x60000010f/25163/0",
+          [
+            823,
+            263,
+            1086
+          ]
+        ]
+      ]
+    },
+    "samurai-type-5-low-quick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x8a92",
+      "inventory": "b160ef09542dc68f1bf09a0c74a9db6342b98d244507b772f2f3aa91a4842fe8",
+      "attack": 2551,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 293.0,
+      "contacts": [
+        [
+          "samurai-type-5-low-quick:0",
+          "0x6000000c5/25144/0",
+          [
+            293,
+            0,
+            293
+          ]
+        ]
+      ]
+    },
+    "samurai-type-6-high-quick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xcebb",
+      "inventory": "6075254d93f9a63a436c6e1c44117a6d4a3e0611665ba7bbaea6e2b7e1fd9f36",
+      "attack": 2634,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 601.0,
+      "contacts": [
+        [
+          "samurai-type-6-high-quick:0",
+          "0x600000110/25091/0",
+          [
+            601,
+            0,
+            601
+          ]
+        ]
+      ]
+    },
+    "samurai-type-6-high-strong": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xcebb",
+      "inventory": "6075254d93f9a63a436c6e1c44117a6d4a3e0611665ba7bbaea6e2b7e1fd9f36",
+      "attack": 2634,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 938.0,
+      "contacts": [
+        [
+          "samurai-type-6-high-strong:0",
+          "0x600000110/25095/0",
+          [
+            938,
+            0,
+            938
+          ]
+        ]
+      ]
+    },
+    "samurai-type-6-mid-strong": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0xcebb",
+      "inventory": "6075254d93f9a63a436c6e1c44117a6d4a3e0611665ba7bbaea6e2b7e1fd9f36",
+      "attack": 2634,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 725.0,
+      "contacts": [
+        [
+          "samurai-type-6-mid-strong:0",
+          "0x600000110/25039/0",
+          [
+            725,
+            0,
+            725
+          ]
+        ]
+      ]
+    },
+    "samurai-type-7-high-quick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x1d33",
+      "inventory": "66d6f6845d9a7671844d7c7d9017f8a58178ed1836db56d2d7a610e368160e90",
+      "attack": 2496,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 838.0,
+      "contacts": [
+        [
+          "samurai-type-7-high-quick:0",
+          "0x60000000d/25098/0",
+          [
+            838,
+            0,
+            838
+          ]
+        ]
+      ]
+    },
+    "samurai-type-7-high-strong": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x1d33",
+      "inventory": "66d6f6845d9a7671844d7c7d9017f8a58178ed1836db56d2d7a610e368160e90",
+      "attack": 2496,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1171.0,
+      "contacts": [
+        [
+          "samurai-type-7-high-strong:0",
+          "0x60000000d/25102/0",
+          [
+            1171,
+            0,
+            1171
+          ]
+        ]
+      ]
+    },
+    "samurai-type-7-low-quick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x1d33",
+      "inventory": "66d6f6845d9a7671844d7c7d9017f8a58178ed1836db56d2d7a610e368160e90",
+      "attack": 2496,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 590.0,
+      "contacts": [
+        [
+          "samurai-type-7-low-quick:0",
+          "0x60000000d/25160/0",
+          [
+            590,
+            0,
+            590
+          ]
+        ]
+      ]
+    },
+    "samurai-type-7-mid-quick": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x1d33",
+      "inventory": "66d6f6845d9a7671844d7c7d9017f8a58178ed1836db56d2d7a610e368160e90",
+      "attack": 2496,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 632.0,
+      "contacts": [
+        [
+          "samurai-type-7-mid-quick:0",
+          "0x60000000d/25036/0",
+          [
+            632,
+            0,
+            632
+          ]
+        ]
+      ]
+    },
+    "samurai-type-7-mid-strong": {
+      "requested_mode": {
+        "kind": "fixed_contacts"
+      },
+      "coating_permission": [],
+      "weapon": "0x1d33",
+      "inventory": "66d6f6845d9a7671844d7c7d9017f8a58178ed1836db56d2d7a610e368160e90",
+      "attack": 2496,
+      "template_count": 1,
+      "contact_count": 1,
+      "total": 1003.0,
+      "contacts": [
+        [
+          "samurai-type-7-mid-strong:0",
+          "0x60000000d/25040/0",
+          [
+            1003,
+            0,
+            1003
+          ]
+        ]
+      ]
+    }
+  }
+}

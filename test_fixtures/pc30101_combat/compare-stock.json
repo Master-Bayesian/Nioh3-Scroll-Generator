@@ -1,0 +1,349 @@
+{
+  "scope": "Illustrative three katana rows. Positive-column lists capped at 128 with a deterministic local tie policy. The weighted total is unnormalized. No claim of default UI selection or general completeness.",
+  "source": "22401a04d481ac1bd721a5fb2c6727b867a5475ccd1c9f43e66e484f5e7ecd84",
+  "scenes": [
+    "katana-mid-sword-ki-current",
+    "katana-light",
+    "katana-mid-strong-current"
+  ],
+  "distinct_vectors": 132,
+  "cases": [
+    {
+      "weights": [
+        100,
+        0,
+        0
+      ],
+      "complete": 384,
+      "union": 128,
+      "exact": 130300.0,
+      "shortlist": 130300.0,
+      "ties": [
+        [
+          0,
+          27,
+          1
+        ],
+        [
+          0,
+          27,
+          4
+        ]
+      ],
+      "retained": [
+        [
+          0,
+          27,
+          1
+        ],
+        [
+          0,
+          27,
+          4
+        ]
+      ],
+      "models": [
+        [
+          1303.0,
+          1386.0,
+          2123.0
+        ],
+        [
+          1303.0,
+          1386.0,
+          2123.0
+        ]
+      ],
+      "display_per_100": 1303.0,
+      "top_twenty_match": true
+    },
+    {
+      "weights": [
+        0,
+        100,
+        0
+      ],
+      "complete": 384,
+      "union": 128,
+      "exact": 141100.0,
+      "shortlist": 141100.0,
+      "ties": [
+        [
+          0,
+          31,
+          1
+        ],
+        [
+          0,
+          31,
+          4
+        ]
+      ],
+      "retained": [
+        [
+          0,
+          31,
+          1
+        ],
+        [
+          0,
+          31,
+          4
+        ]
+      ],
+      "models": [
+        [
+          1214.0,
+          1411.0,
+          1966.0
+        ],
+        [
+          1214.0,
+          1411.0,
+          1966.0
+        ]
+      ],
+      "display_per_100": 1411.0,
+      "top_twenty_match": true
+    },
+    {
+      "weights": [
+        0,
+        0,
+        100
+      ],
+      "complete": 384,
+      "union": 128,
+      "exact": 231600.0,
+      "shortlist": 231600.0,
+      "ties": [
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          4
+        ]
+      ],
+      "retained": [
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          4
+        ]
+      ],
+      "models": [
+        [
+          1096.0,
+          1254.0,
+          2316.0
+        ],
+        [
+          1096.0,
+          1254.0,
+          2316.0
+        ]
+      ],
+      "display_per_100": 2316.0,
+      "top_twenty_match": true
+    },
+    {
+      "weights": [
+        60,
+        40,
+        0
+      ],
+      "complete": 384,
+      "union": 148,
+      "exact": 133620.0,
+      "shortlist": 133620.0,
+      "ties": [
+        [
+          0,
+          27,
+          1
+        ],
+        [
+          0,
+          27,
+          4
+        ]
+      ],
+      "retained": [
+        [
+          0,
+          27,
+          1
+        ],
+        [
+          0,
+          27,
+          4
+        ]
+      ],
+      "models": [
+        [
+          1303.0,
+          1386.0,
+          2123.0
+        ],
+        [
+          1303.0,
+          1386.0,
+          2123.0
+        ]
+      ],
+      "display_per_100": 1336.2,
+      "top_twenty_match": true
+    },
+    {
+      "weights": [
+        45,
+        35,
+        20
+      ],
+      "complete": 384,
+      "union": 250,
+      "exact": 149605.0,
+      "shortlist": 149605.0,
+      "ties": [
+        [
+          0,
+          27,
+          1
+        ],
+        [
+          0,
+          27,
+          4
+        ]
+      ],
+      "retained": [
+        [
+          0,
+          27,
+          1
+        ],
+        [
+          0,
+          27,
+          4
+        ]
+      ],
+      "models": [
+        [
+          1303.0,
+          1386.0,
+          2123.0
+        ],
+        [
+          1303.0,
+          1386.0,
+          2123.0
+        ]
+      ],
+      "display_per_100": 1496.05,
+      "top_twenty_match": true
+    },
+    {
+      "weights": [
+        0,
+        15,
+        85
+      ],
+      "complete": 384,
+      "union": 232,
+      "exact": 215670.0,
+      "shortlist": 215670.0,
+      "ties": [
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          4
+        ]
+      ],
+      "retained": [
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          4
+        ]
+      ],
+      "models": [
+        [
+          1096.0,
+          1254.0,
+          2316.0
+        ],
+        [
+          1096.0,
+          1254.0,
+          2316.0
+        ]
+      ],
+      "display_per_100": 2156.7,
+      "top_twenty_match": true
+    }
+  ],
+  "cut_ties": [
+    [
+      0,
+      1165.0,
+      10
+    ],
+    [
+      1,
+      1340.0,
+      6
+    ],
+    [
+      2,
+      2074.0,
+      6
+    ]
+  ],
+  "sweep": 5151,
+  "missing_best_ties": [],
+  "winning_masks": [
+    0,
+    27,
+    31
+  ],
+  "control": {
+    "complete_case": {
+      "complete": 257,
+      "union": 256,
+      "exact": 9000.0,
+      "shortlist": 6040.0,
+      "ties": [
+        [
+          2,
+          0,
+          0
+        ]
+      ]
+    },
+    "zero_weight_exclusion": [
+      257,
+      255
+    ]
+  }
+}
