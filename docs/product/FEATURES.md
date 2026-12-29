@@ -1,5 +1,11 @@
 # Product feature catalog
 
+## [v0.8.34](releases/v0.8.34.md) (candidate)
+
+- **[Loadout import](../engineering/LOADOUT_AND_PRESETS.md) (`LOADOUT-PRESETS`).** List missing gear, Soul Cores and scrolls together with one "select all" control. Write them in reviewed batches of 16 and keep the rest selected. A Yin slot uses an owned purified core that gives the same talisman. Direct equip keeps the worn scroll while the requested one is not revealed.
+- **Scroll search.** Every condition category uses two columns at full row height.
+- **Item editing.** The Amrita and gold fields share one height and middle line with their buttons.
+
 ## [v0.8.33](releases/v0.8.33.md) (published stable)
 
 - **[Live additions](../../spec/live_add/README.md) (issue #89, RUAAVICTOR).** The worker and the desktop host compile one definition of the PC 3.x reply fields, so a verified addition is accepted and a stuck record settles on the next status check. A v0.7.0-0.7.2 receipt owns only the process it names. If a settled record still blocks an addition, Studio says what to do.

@@ -19,6 +19,15 @@ WebView2 Runtime, normally already present on Windows.
 [Download the latest release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [Read the current release notes](packaging/release-notes.md)
 
+## 0.8.34 highlights
+
+[Release details](docs/product/releases/v0.8.34.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.34/Nioh3Studio-0.8.34-win-x64.exe)
+
+- **Import a build with one selection.** Missing gear, Soul Cores and scrolls share one list with a "select all" box. More than 16 items are written in batches, and the rest stay selected.
+- **Yin slots use the cores you own.** If you have a core with the same talisman and at least as many uses, Studio uses the strongest one instead of adding a copy.
+- **A sealed scroll no longer blocks your gear.** Direct equip keeps the scroll you wear now and changes everything else. Equip the new scroll in game after revealing it.
+- **Layout.** Search conditions always use two columns, and the Amrita and gold fields line up with their buttons.
+
 ## 0.8.33 highlights
 
 [Release details](docs/product/releases/v0.8.33.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.33/Nioh3Studio-0.8.33-win-x64.exe)

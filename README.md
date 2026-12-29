@@ -15,6 +15,15 @@
 [下载最新版本](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [查看当前发布说明](packaging/release-notes.md)
 
+## 0.8.34 更新内容
+
+[查看版本说明](docs/product/releases/v0.8.34.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.34/Nioh3Studio-0.8.34-win-x64.exe)
+
+- **导入配装，一次选完。** 缺少的装备、魂核和绘卷列在同一张表里，可以一键全选，不用再切换类别。超过 16 件会自动分批写入，剩下的保持选中。
+- **阴之座魂核优先用现有的。** 有同符咒、使用次数不少于原件的魂核，就直接用最强的那颗，不再复制一颗新的。
+- **绘卷没揭秘也能先换装备。** 直接应用配装时，先保留现在戴的绘卷，其他装备照常换上。揭秘后在游戏里换上新绘卷即可。
+- **界面调整。** 搜索条件统一用两列显示，精华和金钱的输入框与按钮对齐。
+
 ## 0.8.33 更新内容
 
 [查看版本说明](docs/product/releases/v0.8.33.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.33/Nioh3Studio-0.8.33-win-x64.exe)
