@@ -2,7 +2,7 @@
 // Inputs use synthetic records. No inventory, keys or game installation needed.
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
-import {writeFileSync} from "node:fs";
+import {readFileSync,writeFileSync} from "node:fs";
 import {createScorer, goals, positions, search, type Result} from "../../apps/workshop/water-search";
 import type {WaterItem,WaterPool,WaterReport} from "../../packages/contracts/loadout";
 import tables from "../../apps/workshop/set-bonuses.json";
@@ -84,20 +84,47 @@ function brute(p:WaterPool){
   visit(0);
   return {leaves,hands};
 }
+// Retain actual slot conflicts and set gates in deterministic inventory cuts.
+function cuts(folder:string):WaterPool[]{
+  const input:WaterPool=JSON.parse(readFileSync(folder+"/pool.json","utf8"));
+  const fixture:{report:WaterReport;reference:number}=JSON.parse(readFileSync(folder+"/expected.json","utf8"));
+  const result:WaterPool[]=[];
+  const hands=fixture.report.hands;
+  const held=hands.find(h=>h.weapon===fixture.reference)!;
+  for (let index=0;index<6;index++) {
+    const keep=new Set(held.goals[index%3].picks.filter(id=>id!==null));
+    const count=(i:number)=>[...keep].filter(id=>input.rows[id].mask&(1<<i)).length;
+    for(const i of [1,0,2,3,4,5,6,7,8,10,11]){
+      const maximum=[3,2,2,3,3,3,3,3,3,0,2,3][i];
+      const remaining=input.rows.flatMap((r,id)=>(r.mask&(1<<i))&&!keep.has(id)&&(i!==0||r.mask===1)?[id]:[]);
+      while(count(i)<maximum){
+        assert(remaining.length>0);
+        const j=draw(remaining.length);
+        keep.add(remaining[j]);remaining.splice(j,1);
+      }
+    }
+    const rows=input.rows.map((r,i)=>keep.has(i)?r:{...r,mask:0});
+    result.push({current:input.current,rows,held:rows.length,scrolls:0});
+  }
+  return result;
+}
 async function main(){
-  const [path,output,n]=process.argv.slice(2);
+  const [path,output,n,folder]=process.argv.slice(2);
   const samples=Number(n??384);
   assert(Number.isSafeInteger(samples)&&samples>0&&samples<=4096);
   const cases=Array.from({length:samples},(_,i)=>make(i));
+  if(folder)cases.push(...cuts(folder));
   const processResult=spawnSync(path,[],{input:JSON.stringify(cases),encoding:"utf8",maxBuffer:128*1024*1024,windowsHide:true});
   assert.equal(processResult.status,0,processResult.stderr??String(processResult.error));
   const reports:WaterReport[]=JSON.parse(processResult.stdout);
-  assert.equal(reports.length,samples);
+  assert.equal(reports.length,cases.length);
+  const projectedCuts:number[]=[];
   let assignments=0,witnesses=0,finals=0,largest=0;
   for(const [i,p] of cases.entries()){
     const report=reports[i];
     const {leaves,hands}=brute(p);
     assignments+=leaves;
+    if(i>=samples)projectedCuts.push(leaves);
     finals+=report.evaluated;
     largest=Math.max(largest,leaves);
     assert.equal(report.covered,String(leaves),"coverage "+i);
@@ -121,7 +148,7 @@ async function main(){
       for(const {top} of hands.values())assert(!better(top[g],winner,g)||rank(top[g],g).slice(0,5).every((v,k)=>v===rank(winner,g)[k]));
     }
   }
-  const result={seed:initial,samples,assignments,largest,witnesses,finals,disagreements:0};
+  const result={seed:initial,samples,projectedCuts,assignments,largest,witnesses,finals,disagreements:0};
   writeFileSync(output,JSON.stringify(result,null,2)+"\n");
   console.log(result);
 }

@@ -34,6 +34,14 @@ try {
   session = await connect(port,child);
   const {page,diagnostics} = session;
   page.setDefaultTimeout(18000);
+  // A more recent stable release can be offered to this pinned local build.
+  // Use the ordinary defer action in the isolated profile, never install it.
+  const update=page.locator("dialog[open]").filter({hasText:"检查更新"})
+    .getByRole("button",{name:"稍后",exact:true});
+  await page.addLocatorHandler(update,async button=>{
+    await button.click();
+    report.checks.push("Deferred the optional stable update in the isolated profile");
+  });
   page.on("pageerror", error => report.errors.push(error.message.slice(0,180)));
   check("Packaged 0.8.33 verified",diagnostics.version==="0.8.33" && diagnostics.packageVerification.ok);
   const install = await page.evaluate(() => window.review.gameInstallation("inspect"));
