@@ -457,6 +457,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "nioh3-save",
+ "nioh3-water",
  "serde",
  "serde_json",
 ]

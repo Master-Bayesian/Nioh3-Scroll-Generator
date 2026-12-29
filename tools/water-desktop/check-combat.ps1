@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $null = New-Item -Type Directory $ReceiptDirectory -Force
 $root = (Resolve-Path -LiteralPath $ReceiptDirectory).Path
 $spec = Get-Content -Raw -LiteralPath "$PSScriptRoot/CombatCompare.cfg"
-$cases = [ordered]@{none=''; late='NoStale'; skip='NoUnverified'; overclaim='NoOverclaim'; yin='FrozenSlots'; route='SameObjective'; repeat='DistinctIncoming'}
+$cases = [ordered]@{none=''; late='NoStale'; skip='NoUnverified'; overclaim='NoOverclaim'; yin='FrozenSlots'; route='SameObjective'; repeat='DistinctIncoming'; proof='NoMissingProof'; weapon='AttackingHand'}
 $rows = foreach ($pair in $cases.GetEnumerator()) {
     $case = $pair.Key
     $folder = Join-Path $root $case

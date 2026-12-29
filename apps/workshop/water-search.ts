@@ -79,7 +79,7 @@ export type Result = ReturnType<typeof modifiers> & {
 };
 export type Comparison = {
   actual: Result; baseline: Result; choices: Record<Goal, Result>;
-  pools: number[][]; evaluations: number; hand: number | null; covered?: string;
+  pools: number[][]; evaluations: number; hand: number | null; covered: string;
 };
 const effects = new Map<number, string>();
 
@@ -233,7 +233,7 @@ export async function search(pool: WaterPool, weapon: number | null, stopped: ()
   if (!pools[1].length) throw Error("NO_DUAL");
   if (stopped()) return null;
   const evaluator = createScorer(pool);
-  const {score, markers, rowVecs} = evaluator;
+  const {score} = evaluator;
   // Normalize the held dual to position 2 without duplicating a physical copy.
   const hand = [1,0].find(i => current[i] !== null && (rows[current[i]!].mask & 2)) ?? null;
   const actualPicks = current.slice();
@@ -254,73 +254,7 @@ export async function search(pool: WaterPool, weapon: number | null, stopped: ()
     }
     case "no_dual": return invalid();
     case "bounded":
-    case undefined: break;
+    case undefined: throw Error("INCOMPLETE_WATER_PROOF");
     default: return invalid();
   }
-  // The bounded fallback visits every eligible row in retained neighborhoods.
-  const markersInPool = new Set<number>();
-  const hints = rowVecs.map(vec => {
-    const m = modifiersFromVec(vec);
-    return (1000 + m.arts + m.melee) / m.factor;
-  });
-  for (const [bit, candidates] of pools.entries()) {
-    if (bit < 10) for (const id of candidates) if (markers[id]) markersInPool.add(markers[id]!);
-    candidates.sort((a,b) => (bit === 0 || bit === 2 ? 0 : hints[b]-hints[a])
-      || rows[b].plus-rows[a].plus || rows[b].level-rows[a].level);
-  }
-  const seeds: Result[] = [];
-  for (const target of [undefined, ...markersInPool]) {
-    const picks = current.slice();
-    const used = new Set<number>();
-    for (const bit of [1,0,2,3,4,5,6,7,8,9,10,11,12]) {
-      const available = (id: number) => !used.has(id);
-      const same = target && bit < 10 ? pools[bit].find(i => markers[i] === target && available(i)) : undefined;
-      const id = same ?? pools[bit].find(available) ?? null;
-      picks[positions[bit]] = id;
-      if (id !== null) used.add(id);
-    }
-    seeds.push(score(picks));
-  }
-  const poolSets = pools.map(ids => new Set(ids));
-  const valid = (picks: Picks) => {
-    const picked = new Set(positions.map(s => picks[s]));
-    return positions.every((s,bit) => {
-      const id = picks[s];
-      return id === null ? !pools[bit].some(i => !picked.has(i)) : poolSets[bit].has(id);
-    });
-  };
-  if (valid(initial)) seeds.push(baseline);
-  const choices: Record<Goal, Result> = {均衡:seeds[0], 伤害词条优先:seeds[0], 节省精力优先:seeds[0]};
-  function consider(result: Result) {
-    for (const goal of goals) {
-      if (prefer(result,choices[goal],goal)) choices[goal] = result;
-    }
-  }
-  for (const seed of seeds) consider(seed);
-  for (const goal of goals) {
-    seeds.sort((a,b) => Number(prefer(b,a,goal)) - Number(prefer(a,b,goal)));
-    for (let best of new Set([choices[goal], ...seeds.slice(0, 3)])) {
-      for (let pass = 0; pass < 3; pass++) {
-        const before = best;
-        for (const [bit, slot] of positions.entries()) {
-          for (const id of pools[bit]) {
-            const occupied = positions.findIndex(s => best.picks[s] === id);
-            if (occupied === bit) continue;
-            const previous = best.picks[slot];
-            if (occupied >= 0 && (previous === null || !poolSets[occupied].has(previous))) continue;
-            const picks = best.picks.slice();
-            if (occupied >= 0) picks[positions[occupied]] = previous;
-            picks[slot] = id;
-            const result = score(picks);
-            consider(result);
-            if (prefer(result, best, goal)) best = result;
-          }
-        }
-        await new Promise(resolve => setTimeout(resolve, 0));
-        if (stopped()) return null;
-        if (before === best) break;
-      }
-    }
-  }
-  return {actual, baseline, choices, pools, evaluations: evaluator.evaluations, hand};
 }

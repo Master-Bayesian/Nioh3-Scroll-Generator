@@ -147,6 +147,12 @@ pub struct Program<'a> {
     phases: Vec<Option<Bound<'a>>>,
 }
 impl Program<'_> {
+    pub(super) fn contacts(&self) -> impl Iterator<Item = (&Action, &Contact)> {
+        self.phases
+            .iter()
+            .flatten()
+            .flat_map(|b| b.hits.iter().map(|&h| (b.action, h)))
+    }
     pub fn actions(&self) -> impl Iterator<Item = &Action> {
         self.phases
             .iter()

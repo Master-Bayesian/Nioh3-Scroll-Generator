@@ -1,5 +1,4 @@
-//! Ranking is defined exclusively by settled integer packets. Single-slot
-//! differences in the planner are proposal weights, never the displayed score.
+//! Each direct or fixed-route objective ranks settled integer damage only.
 use super::{
     action::{Action, Contact},
     contact::rate,
@@ -9,7 +8,6 @@ use super::{
     water::{History, Water},
     Result,
 };
-use std::cmp::Reverse;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Goal {
@@ -39,26 +37,6 @@ impl Line {
             Goal::Window => self.window,
             Goal::Length => self.hits,
         }
-    }
-    pub(super) fn priority(
-        self,
-        goal: Goal,
-        changes: u8,
-    ) -> (u32, u32, Reverse<u8>, u32, u32, u32) {
-        let pair = match goal {
-            Goal::Opening => (self.six, self.total),
-            Goal::Duration => (self.total, self.six),
-            Goal::Window => (self.window, self.six),
-            Goal::Length => (self.hits, self.total),
-        };
-        (
-            pair.0,
-            pair.1,
-            Reverse(changes),
-            self.agility,
-            self.hp,
-            self.defense,
-        )
     }
 }
 

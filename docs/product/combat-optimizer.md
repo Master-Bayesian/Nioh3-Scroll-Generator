@@ -1,12 +1,12 @@
 # Studio 0.8.33 · combat comparisons on an owned inventory
 
-Local read-only extension of the independently repaired optimizer at ae43834c.
+Local, unpublished read-only extension of the independently repaired optimizer at ae43834c.
 Use the PC 3.01.01 [porting contract](../knowledge/versions/pc-v3.01.01/optimizer-port.md).
 Preserve the original modifier search as a separate objective. Objective identity
 includes style, family, action, row or phase, initial state and scoring scope.
 Changing a weapon is a scenario choice. In a simulated baseline replace only the
 held position (use an empty hand first), retaining even empty positions elsewhere.
-Compare like-for-like prefix damage and the full paid route independently. Show
+Optimize a single contact or all contacts of a fixed, ordered sequence. Show
 hit count, attack, maximum HP and defenses where reconstructed. Keep physical
 records separate even when names coincide. All changes are advice only.
 
@@ -18,7 +18,7 @@ records separate even when names coincide. All changes are advice only.
 | Reading | Valid menu, no weapons | Current owner | Unavailable | Do not construct a synthetic baseline |
 | Reading | Valid menu and weapon | Current owner | Searching | Automatic first query using the current snapshot |
 | Reading | Invalid menu or worker failure | Current owner | Failed | Typed diagnosis, no scores |
-| Searching | Result | Snapshot, objective, membership, channel sums, limits and winners validated | Ready | Result for this query only |
+| Searching | Result | Snapshot, objective, membership, channel sums, hand, proof and winners validated | Ready | Result for this query only |
 | Searching | Invalid result or failure | Current owner | Rejected | Retain query and menu, allow correction or retry |
 | Ready, Editing, Rejected | Edit | Current owner | Editing | Discard all visible scores |
 | Editing, Rejected | Run | Current owner | Searching | Serialize typed query, disable edits |
@@ -26,10 +26,9 @@ records separate even when names coincide. All changes are advice only.
 | Any | Close or change snapshot | Always | Closed | Drop all calculated data and ignore late completion |
 | Any | Other | No guard enabled | Same | No state change or write |
 
-The offline reference follows Read → Validate → Build both pages → Bind action →
-Score ordered contacts → Verify cost, attribution and sums → Compare. A failed
-prerequisite rejects that observation. A preview never commits a replacement.
-No new game session, updater, mutable settings or live operation.
+The result belongs only to the active snapshot. Rebuilding a different snapshot,
+changing a constraint, or changing the action invalidates the previous display.
+There is no new write operation, live session, update feed or mutable setting.
 
 ## Single source of truth
 
@@ -39,8 +38,8 @@ No new game session, updater, mutable settings or live operation.
 | Weapon | Family 0..15 and matching style, slot and token | No inferred conversions | Two melee hands per page | equipment_rules and PC3 item table | Unavailable | Baseline, eligibility and ranking |
 | Core | Only Yang 22 and 23 may vary, no aliases | None | Six ordered Yin positions 24..29 immutable | Original identity and role | Invalid selection | Both styles |
 | Character | Seven allocated attributes, verified stage, skills, spirits, title ranks | No editing | Read-only active snapshot | Existing save projection and profile study | Unsupported input | Offline reference |
-| Damage | Nonnegative integer HP, sum of settled physical and elemental channels, ordered | None | Checked arithmetic, bounded contact vector | PC3 contact research | Incomplete trace | Baseline, primary and prefix scores |
-| Search | Never score a missing result as zero | None | Exhaustion explicit per eligible set | Evaluated candidate identity | Incomplete coverage | Comparison and ties |
+| Damage | Nonnegative integer HP, sum of settled physical and elemental channels, ordered | None | Checked arithmetic, 1 to 6 contacts | PC3 contact research | Incomplete trace | Each witness |
+| Search | Never score a missing result as zero | None | Checked u128 volume and four disjoint counts | Slot cardinalities and native proof | Incomplete coverage | Comparison and ties |
 
 ## Evidence and unknowns
 
@@ -52,18 +51,7 @@ No new game session, updater, mutable settings or live operation.
 | 3.1.1.0 | 351 +18, +1C, +AC, +B9 and 1094 | [Passive skills](../knowledge/versions/pc-v3.01.01/passive-skills-and-mystic-dyad.md) | Learned enabled ordinary sources by style | No automatic Mystic Art or peak claim |
 | 3.1.1.0 | Action +0C, +DC, local hit ordinal, 192 byte row +10/+12, target branch | [Collision catalog](../knowledge/versions/pc-v3.01.01/action-catalog-and-collisions.md), [action inputs](../knowledge/versions/pc-v3.01.01/attack-inputs-and-style.md) | Keep reference order and target variants | Never add mutually exclusive rows |
 | 3.1.1.0 | Packet +8, +190 and receiver +1C8 | [Attack correction](../knowledge/versions/pc-v3.01.01/attack-defense-and-motion.md), [contact](../knowledge/versions/pc-v3.01.01/full-contact-and-survival.md) | Ordered binary32 stages, settled integer channels | Refuse unavailable scope or channel |
-| 3.1.1.0 | Energy +14/+18, charge and phase | [Held routes](../knowledge/versions/pc-v3.01.01/held-contacts.md), [Water Sword](../knowledge/versions/pc-v3.01.01/water-sword.md) | Start at full Ki, no recovery, all selected contacts land | Do not infer duration or DPS |
-
-## Player experience
-
-| Scenario | Intended outcome | Integrated result | Locale and evidence |
-| --- | --- | --- | --- |
-| Local change, no community PR | Existing Loadouts entry, automatic save, choose a weapon and move, keep old search | Review scope and current or simulated baseline before equipping anything | Chinese first, test real outer EXE and an unmatched snapshot |
-
-Acceptance requires native controls, independent sum and ordering checks, valid
-equipment witnesses, action and family coverage counts, current-version packaged
-read and save-switch checks, a hash comparison before and after, and explicit
-limitations. Keep private materials, binaries and saves outside the repository.
+| 3.1.1.0 | Energy +14/+18, charge and phase | [Held routes](../knowledge/versions/pc-v3.01.01/held-contacts.md), [Water Sword](../knowledge/versions/pc-v3.01.01/water-sword.md) | Sustained objectives deferred | Do not infer duration or DPS |
 
 ## Numeric stages (PC 3.1.1.0 only)
 
@@ -76,7 +64,7 @@ The equipment input and contact calculator are native Rust. The reference labora
 | Loadout | Held weapon and matching style, current opposite page, Yang choices, fixed Yin | Rebuild additive sources and gated contributions for this exact set | Do not use a different weapon as its baseline |
 | Contact | Bound family, action, local row, motion, attack and defense | Interpolate at attack, apply the signed contracting defense correction, then the ordered multiplier pools | No inferred hits for mutually exclusive rows |
 | Channels | Independent physical and elemental values, explicit minimum flags | Truncate each positive component separately, using the channel minimum when allowed, then sum the integers | Unknown or non-finite inputs are unavailable |
-| Comparison | Same inputs other than eligible equipment, same objective | Keep separate per-contact, fixed-template and Ki-paid outcomes | A missing contact is never replaced with another motion or a zero-padded prefix |
+| Comparison | Same inputs other than eligible equipment, same objective | Bind the chosen contact or fixed sequence | A missing contact is never replaced with another motion or a zero-padded prefix |
 
 References: [growth](../knowledge/versions/pc-v3.01.01/item-combat-values.md), [equipment order](../knowledge/versions/pc-v3.01.01/equipment-assembly-and-scrolls.md), [spirit](../knowledge/versions/pc-v3.01.01/guardian-spirit-contributions.md), [cores](../knowledge/versions/pc-v3.01.01/soul-core-contributions.md), [attack](../knowledge/versions/pc-v3.01.01/attack-inputs-and-style.md), [correction](../knowledge/versions/pc-v3.01.01/attack-defense-and-motion.md), [channels](../knowledge/versions/pc-v3.01.01/martial-arts-and-hit-channels.md). Keep the canonical neutral defender at 2636 separate from any named enemy. A controlled isolated contact does not establish a timed combo, skill availability, peak buffs, frame windows or live parity.
 
@@ -91,11 +79,11 @@ explicit entry and is never interpreted as a damage score.
 
 | Input | Scope | Rule | Failure |
 | --- | --- | --- | --- |
-| Family and attack | Family 0 to 15, one local action and contact, Water Sword or an authored sequence | Validate archive, family, contact ownership and route acquisition. A hypothetical single contact can be marked unavailable in the live skill layout | LOADOUT_OPT_ACTION or unavailable |
+| Family and attack | Family 0 to 15, one local contact or one of five authored fixed sequences | Validate archive, family, contact ownership and route acquisition. A hypothetical single contact can be marked unavailable in the live skill layout | LOADOUT_OPT_ACTION or unavailable |
 | Prior distinct arts | Integer 0 to 9, 0 only on neutral sequences | Count previous distinct, different arts still in effect. Start at zero by default. Grant no stacks to an unqualified build | Reject invalid count |
 | Slots | Active style, two Yang, immutable other style and six Yin | Resolve physical bag rows. Pin a selected weapon, preserve already occupied equipment or Yang on request. A new reinforcement limit does not remove the baseline | Reject illegal references and unbound active rows |
 | Set and Grace | Independent per page including the active scroll | Count unique named members and qualifying upgraded members. The reduction is a presence flag per page, never a sum. Drop one reward at a time and rebuild its entire plan to show conditional impact | No invented contribution when a recomputation fails |
-| Coverage | Exact, partial or bounded | Exact requires all feasible plans scored. Partial retains unscorable counts, bounded has no proof of global optimality | Never turn an unknown or a short route into an estimated complete route |
+| Coverage | Exact or restricted | Exact requires a verified proof and no ambiguous or excluded items. Restricted covers only the recognized rows | Incomplete proof refuses the result |
 
 For the reduction, use the installed PC 3.01.01 effect mapping for alias
 0x53D4 and group 0x38BA and the page-local rule in the set projection.
@@ -106,25 +94,121 @@ boosts, no recovery, no prior guard or evasive reactions and no target
 ailments. Timed buff uptime and damage per second are outside the scope.
 A mixed set can win. Do not assign a score to an item merely for completing a tier.
 
-Each goal retains a highest scorer, a minimum-change option reaching 99%
-of that value, a fixed-equipment option, a fixed-Yang option and a plan
-retaining every active set reward on the baseline page. The last option
-requires the same set, threshold and grade even when an item or the
-requirement reduction changes. Reward magnitudes are recalculated at the
-actual levels. A separate counterfactual removes the single requirement
-credit on this page and rebuilds both eligibility and level-based values.
-Neither it nor the single-reward deltas are summed. One-contact
-goals compare that contact. The Samurai Water Sword goals compare the first six contacts, the
-same prefix length as the baseline (requires reaching it), and total damage
-through the finishing phase. Retain hit counts when comparing totals.
+## Domain and scoring
 
-The native CPU solver exhausts small domains (at most 80,000), then uses
-a budget of up to 420,000 scored plans for large domains. It constructs
-set-count proposals including pairs, discounts and upgraded thresholds,
-checks alternatives in each slot and refines promising complete plans by
-exchanges. It scores the actual assembled loadout for every retained candidate.
-The proposal ordering and any completed set are never a substitute for that
-score. The bounded search has no global optimality certificate.
+- Build the comparison from the selected style. Prefer the equipped member of
+  the requested class. If absent, use an empty weapon position first, otherwise
+  the second position. For an automatic substitution, higher reinforcement
+  precedes level, then the earlier physical row. Keep all other references intact.
+  The comparison is a reference, not a filter on the optimizer's weapon choices.
+- The search uses equipable owned inventory and wearable scrolls. The storehouse,
+  generated rows and allocation, reforging or skill edits are outside this domain.
+  A missing active row is an error. A row that cannot be assigned safely restricts
+  coverage. The read count is the number recognized, before request filters.
+- Search both attacking positions. The active hand must hold the requested family
+  and the explicitly chosen physical weapon if any. Never reuse a physical row in
+  one page or across core seats. Permit removal in unlocked positions. Keep-worn
+  locks occupied positions of the reference page. Freeze-cores locks both Yang
+  even when empty. A cap on incoming reinforcement never removes a reference item
+  from its current position. The optional type filter excludes each incoming core
+  matching any occupied core type. The unchanged original pair remains admissible.
+- Each valid (13 physical positions, attacking hand) is one assignment. Changing
+  the active hand with unchanged rows costs zero replacements. Adding, removing
+  or substituting one physical row costs one. The other 17 references are fixed.
+  Affix legality on natural drops and simultaneous engine acceptance of repeated
+  core types remain unverified. The request explicitly controls the latter.
+- Rank by settled integer damage, breaking ties by fewer changes. Any remaining
+  tie is an equivalent winner. The five outputs are the unconstrained maximum,
+  the fewest changes attaining at least 99 percent (then greatest damage),
+  the original equipment and hand with Yang free, fixed Yang with equipment free,
+  and retention of every eligible original active tier. A retained tier preserves
+  marker, threshold and enhanced gate. Recompute amounts at the new levels.
+  Compare the threshold using integer cross-products, with no rounded percentage.
+- Rebuild each marginal once with the specified reward omitted, retaining
+  other sources of its group. Removing the requirement credit instead rebuilds
+  the page, including threshold-dependent level averages. Do not sum these deltas.
+  A tier may confer defense, require a missing trigger or have no implemented
+  effect in this scenario. A zero delta alone does not identify its cause.
+- Single contacts are independent simulations. Zero to nine prior different arts
+  can activate qualifying gear. Five fixed sequences use the declared order,
+  zero prior layers and no subsequent transient gains. Neither the menu nor the
+  native exact solver accepts Ki-paid or duration objectives in this trial.
+  The isolated earlier modifier comparison is not a damage result and cannot
+  fall back to a local search. Offline cost and trace research stays available.
+
+## Exact search argument
+
+1. **Partition.** The repaired `nioh3-water` mask join and group representation
+   are shared with the combat solver. `combat/search.rs` binds an immutable
+   data set. For each eligible attacking row and hand, partition by the actual
+   presence of the single page-local requirement credit. A fixed source forces
+   the positive case. A potential source needs a witness on its path.
+2. **Local factors.** `parts.rs` assigns every member of a relevant named set
+   or Grace to a single factor, including the weapon in reserve and the scroll.
+   Rebuild membership in position order before merging candidates. Preserve
+   named-member identity, duplicate resolution, upgrade state, levels whenever
+   needed, occupancy mask, reduction bit, change count and original-tier loss.
+   Independent rows enter neutral factors. Both accessory positions are closed
+   before discarding identity. Yang choices are checked against the fixed Yin
+   and each other before projection. A second guardian unlocked by group 8508
+   is included once before the cores, including a present zero-valued reward.
+3. **Shared suffix.** `nioh3-water/src/exact.rs` builds a layered diagram keyed
+   by the next factor, occupied 11-bit mask and credit. Edges join only disjoint
+   masks. Only a complete mask and the required credit reach the terminal.
+   Bucket multiplicities count physical rows even when their projected state
+   agrees. Since every row belongs to one factor, each eligible assignment
+   has exactly one decomposition. No global Cartesian list is constructed.
+4. **Equivalence and dominance.** `partition.rs` keeps all selected contact
+   operands, including trigger presence, additive raw totals, rank maximum
+   plus multiplicity, weight and flat attack. `dominance.rs` compares only
+   prefixes at a common suffix in the same weapon and credit partition.
+   Require no more changes or lost requirements and equality on uncertain
+   axes. Use a directional comparison for a grade only after checking all
+   rank columns and integer inputs through its last knot. Beyond that the
+   table clamps. Attack ordering requires both channels of every contact
+   to be nondecreasing over the entire attainable power interval. A full
+   memo stops caching additional prefixes, never their exploration.
+5. **Envelopes.** `curves.rs` takes nonnegative prefix maxima over integer
+   knots and grades. Rank zero and absence differ. On each attribute curve
+   let U be the upward-rounded prefix maximum and let M(d) be the largest
+   U(i+d)-U(i) over starting indices, with clamping. Adding a factor can
+   advance by at most its local maximum raw plus source count. The telescoping
+   sum is therefore bounded by the initial value plus the sum of M for its
+   factors. The minimum of that support and the independent interval maximum
+   is still an upper bound. Additive credits use units of 1/100000 and round
+   upward. Unrepresentable coordinates fail or saturate to an infinite bound.
+6. **Packets.** `packets.rs` takes independent physical and elemental prefix
+   maxima of the actual attack correction at every reachable integer power.
+   This allows decreases and differing maximizers. Each dynamic positive term
+   is included at most once in a given outgoing pool for each contact. A possible
+   new penalty is relaxed to neutral. Fixed penalties only reduce variable
+   increases. The direct evaluator's nonnegative channel operations are
+   monotone after the raw correction. Per-pool binary32 widening is
+   (1 + sum) × 512 × EPSILON. This supplies 1024 unit roundoffs for the two
+   evaluations and unit conversion. Each side has fewer than 128 scalar
+   operations, with at most one subtraction of a unit from each additive
+   factor. The extra unit covers rounding near a neutral factor. For a
+   positive sum the relative accumulation bound for 256 operations is
+   256u/(1-256u), with u = 2^-24. The enlarged pools are used only for
+   rejection. The original binary32 evaluator settles each surviving contact
+   and truncates the channels independently.
+7. **Five objectives.** `solver.rs` maintains incumbents for every change
+   budget, the two lock cases and retained tiers. Discard a branch only if
+   its upper bound cannot improve any eligible incumbent or tie with fewer
+   changes. The 99 percent threshold only rises. For that objective a branch
+   below the current threshold or unable to beat an existing score at its
+   minimum change count cannot improve the final choice. Sorting and parallel
+   scheduling do not authorize a discard. There is no time limit, beam,
+   proposal cap, proxy regressor or budget-result fallback.
+8. **Accounting and replay.** The independent volume multiplies valid ordered
+   weapon/hand placements, accessory pairs, Yang pairs and singleton counts.
+   Count witnesses, their merged equivalents, dominated subtrees and upper-bound
+   rejections as four disjoint sets. Use checked 128-bit cardinality, compare
+   against the independent volume at native completion, then validate decimal
+   strings again with BigInt. Re-evaluate the selected hand and every witness
+   against the original physical rows. A conflict, arithmetic refusal, unsupported
+   layout or unknown variable coating cannot produce an exact result. Counts
+   alone cannot validate the scoring model or a numerical inequality.
 
 ## Lifecycle checks
 
@@ -135,100 +219,37 @@ requires the validator in combat-model.ts. Close is the unmount of the
 snapshot-keyed dialog. A late promise sees a disposed owner. NoStale
 protects that binding, NoUnsupported covers absent or invalid input,
 NoUnverified excludes invalid previews, NoOverclaim protects coverage
-and FrozenSlots protects immutable references. SameObjective separates two distinct held routes, a fixed sequence,
-a single contact and the original Water Sword. DistinctIncoming applies
-only to changed Yang choices with the filter enabled. A reply with the
-wrong objective or a conflicting incoming type cannot enter Ready. The
-model does not verify numeric formulas. Run `tools/water-desktop/check-combat.ps1` with a local
-Java runtime and TLC archive to exercise the good model and the deliberate
-late, skip, overclaim, yin, route and repeat faults. Use the packaged acceptance script
-with a disposable copy for actual UI and worker coverage.
+and FrozenSlots protects immutable references. SameObjective requires the selected single or
+fixed attack, DistinctIncoming applies to replacement cores, AttackingHand
+rejects empty, wrong-family and locked-out weapons, and NoMissingProof
+requires complete accounting even for restricted coverage. The model
+checks state transitions only. Run `tools/water-desktop/check-combat.ps1`
+with Java, TLC and a private receipt directory. The good model must pass,
+and each deliberate late, skip, overclaim, yin, route, repeat, proof or
+weapon fault must fail its named invariant.
 
-## Acceptance and reproduction
+## Reproduction
 
-| Existing workflow | Trial behavior | Status |
-| --- | --- | --- |
-| Select a save and the active character in Studio | Reuse the existing automatic profile and installation selection | Preserved |
-| Compare modifiers and switch among equivalent candidates | Use the legacy modifier button and return to damage comparison | Preserved |
-| First optimizer view | Compare settled damage and show activation sources before the modifier view | Changed for this local Chinese test |
-| Edit, save, publish or apply a build | No new write, update, automatic upload or live operation | Preserved |
-| Unsupported timings, projectile releases and enemy response | Do not infer them from a contact label | Deferred |
+Use disposable, hash-checked copies on a verified PC 3.1.1.0 installation.
+Keep raw references and arithmetic vectors outside the deliverable.
 
-1. Use a private fixture with a PC 3.1.1.0 snapshot and its editor-bound
-   inventory projection. Compile the `bag_compare` example in the normal
-   external project build root. Its positional arguments are the installed
-   game executable, private projection, JSON array of cases and a new JSON
-   file. The first case must be `{"family":2}` for the following two
-   retained controls. The harness accepts an optional reinforcement cap,
-   pinned weapon, distinct previous art count and alignment controls.
-2. Independently verify the physical rows, paid route and each ordered
-   physical and elemental channel, using the research controls for the same
-   build. A private input or raw witness must never be included in a package.
-3. Run `node apps/tauri/verify-studio-combat.mjs EXE COPY NEW_DIRECTORY PROFILE WITNESS --all`.
-   PROFILE is 537 or 639. WITNESS is the private result from step one.
-   Use isolated output paths on the external build volume. This check
-   creates both slots, strips the development environment, loads the
-   outer executable, observes its normal worker replies, verifies the
-   selected placements and totals, and compares both slot hashes.
-4. Re-run the older modifier checks through the legacy control. A zero
-   test failure count is bounded evidence. The production tag, update feed
-   and public release are unchanged. The PC 2.02 retained scoreboard
-   requires separate historical artifacts and cannot attest to this formula.
-
-## Additional routes and the incoming core constraint
-
-The optional `different_cores` request flag defaults to false for earlier
-callers. When enabled it excludes a replacement Yang row if another seat
-in the proposed eight has the same item type. It neither edits the six
-occupied Yin positions nor suppresses an existing reference. The original
-Yang pair remains eligible even when its two types already coincide.
-The ordered domain volume removes duplicate types by histogram, restoring
-the unchanged reference only when the histogram removed it. Empty positions
-do not occupy a type. The physical identity rule always applies.
-
-| Feature or transition | Guard and range | Source | Outcome on failure |
-| --- | --- | --- | --- |
-| Menu route | A family in 0..15, primary action number in 0..65535, one occurrence per referenced phase | PC 3.01.01 local bank, the 16 audited entries in series.rs | No synthetic fallback |
-| Search with attack kind series | Enabled route in the selected family, prior zero, start number from the menu | Current binding and equipped skill projection | LOADOUT_OPT_ACTION |
-| Ordered contacts | One to 2,048 per result, no inferred branch union | [Neutral controls](../knowledge/versions/pc-v3.01.01/held-contacts.md) | Reject a missing template, invalid count or mismatching sum |
-| Cost and transition | Signed trigger, duration and cost at bytes 18, 20 and 22. At most 2,048 visits and 20,000 debit ticks | [Ki controls](../knowledge/versions/pc-v3.01.01/skill-ki-cost.md), sustain_runs.py | Stop an unsupported charge or nondecreasing debit without scoring it |
-| Series result | Echo the start and family. Each paid phase has 0..4 contacts, 1..20,000 ticks and 0..2 carried ticks | Native trial, ordered split and phases | Reject inconsistent lengths, totals, route or carry |
-| Incoming core filter | Boolean, default false. New Yang rows in slots 22..23 cannot match any other occupied type in 22..29 | Verified physical row, immutable Yin | Reject a duplicate on receipt. No assertion of general drop legality |
-
-The clock, entry order, accepted commands and all landed hits are declared
-inputs to a neutral control. Reaper, Ninja Water Sword and its Water variant,
-Moushin, Gouatsu, both Mad Spinner branches, both Ranretsu branches, Uzushio
-and Soryu pay through the end of their bound schedule. A scheduled end may
-precede exhaustion. The goals are the reference hit count and complete route
-damage. Five fixed templates compare the sum of two to four contacts without
-a fabricated Ki cost. They use the opening channel with the full template
-length. The five are Katana Crescent Moon, dual swords mid quick, Wild Wolves
-II, Rising Frenzy and Spiral Thrust. Local projectile paths stay separate.
-
-The native cost sequence latches before carried ticks from the previous
-phase. Debit the current rate one binary32 operation at a time. A continuous
-rate remains active for the supplied tick count. A finite debit uses any
-remaining fraction on its last tick. A required finisher can enter with a
-negative balance. Neither an animation index nor a translated name grants
-new status events. These extra routes start and stay at zero Versatility
-stacks. Only the earlier Samurai Water Sword path models the checked
-mid-sequence acquisition events. A neutral ranking cannot predict the
-ordering under guard, movement, temporary elements, peak buffs or PvP.
-
-### Reproduction
-
-- Compile `series_controls` alongside `bag_compare`. Its four arguments are
-  the game executable, private inventory projection, JSON lines of controls
-  and a fresh difference report. Each control contains f, name, refs, hand,
-  start, hits and phases. A phase is [offset, ticks, before bits, latched
-  bits, ending bits, contact count, carry, positive tick magnitude bits].
-  All bit columns store the unsigned bit pattern of a binary32 value.
-- Rebuild the full 16-route input with an array of objects containing
-  family and route. The latter is the primary action number in ROUTES. Run
-  the independent ordered score and editor review on each distinct proposed
-  placement. Keep the private controls outside the distribution.
-- Add `--series ADDITIONAL_WITNESS` after `--all` in the outer EXE check.
-  The additional witness is the resulting bag_compare file. Select the
-  feature through the real controls. Compare all five alternatives per
-  goal, including physical positions, channels, phase payments and totals.
-  Check the exact type-filtered Yang domain on the 537 copy.
+1. Run the focused Rust suites and the Studio type, lint and test gates.
+   Build the `contact_checks` and `bag_compare` examples of `nioh3-pc30001`
+   with the project build root. Supply the game, an owned review fixture,
+   a control file, and a private output path, in that order.
+2. `contact_checks` accepts the archived contact JSONL oracle. In
+   `bag_compare`, a JSON array with one `family` and `action` pair per
+   case selects whole domains. Pair [65535,65535] selects the first contact
+   in table order. Use `route` instead for fixed sequences. Adding `subset`
+   limits only the validation example to two rows per position. Its independent
+   small truth table checks all five objectives, changes and counts. An empty
+   array tests every contact on a rotating six-position slice. Pass
+   `--spirit-controls` in place of the control file to test zero-valued
+   guardian activation on synthetic membership in memory.
+3. Freeze the source and package the matching desktop and workers. Check the
+   embedded schema via `tools/water-desktop/verify-read-contract.mjs` and run
+   `node apps/tauri/verify-studio-combat.mjs OUTER_EXE COPY DIRECTORY LEVEL CONTROLS --all`
+   for each copy. Compare all physical positions, attacking hand, split channels,
+   alternative scores, tier omissions and proof counts. Verify original hashes.
+   The isolated local trial neither changes the published 0.8.33 release nor
+   establishes in-game parity for any specific enemy.

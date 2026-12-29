@@ -90,7 +90,7 @@ function Report({pool, result, goal, select}: {
   const ref = base.picks[1]!;
   const recommended = next.picks[1]!;
   const changedSword = recommended !== ref;
-  const count = result.covered ? BigInt(result.covered).toLocaleString("zh-CN") : undefined;
+  const count = BigInt(result.covered).toLocaleString("zh-CN");
   const empty = positions.filter(slot => pool.current[slot] === null).length;
   const relative = next.factor / base.factor - 1;
   const change = Math.abs(relative) < 0.0005 ? "耗精不变" :
@@ -128,9 +128,8 @@ function Report({pool, result, goal, select}: {
         : "固定主用双刀，试换武技伤害、近战伤害和耗精比例相同的搭配。"}</span>
     </div>
     {comparing && <p className="wo-help">每换一件都会重新核对套装和物品占用。同分时实际伤害仍可能不同。切换目标、双刀或结束替换会还原推荐，存档不变。</p>}
-    <div className="wo-title"><strong>{comparing ? "预览变更" : "建议调整"} {next.changes} 处</strong><small data-search={count ? "complete" : "bounded"}>
-      {count ? (pool.read_notice?.ignored || pool.read_notice?.excluded ? <>按可识别词条检查了 {count} 种搭配</> : <>按词条公式完整覆盖 {count} 种搭配</>) :
-        <>有限搜索 · 已评估 {result.evaluations.toLocaleString("zh-CN")} 次，可能漏掉更好的搭配</>}
+    <div className="wo-title"><strong>{comparing ? "预览变更" : "建议调整"} {next.changes} 处</strong><small data-search="complete">
+      {pool.read_notice?.ignored || pool.read_notice?.excluded ? <>按可识别词条检查了 {count} 种搭配</> : <>按词条公式完整覆盖 {count} 种搭配</>}
     </small></div>
     <table><thead><tr><th>部位</th><th>当前穿戴</th><th>{comparing ? "替换预览" : "推荐装备"}</th><th>候选</th></tr></thead>
       <tbody>{positions.map((slot,bit) => {
@@ -206,6 +205,8 @@ export function WaterOptimizer({saveId,snapshot,level,close}: Props) {
     }).catch(error => {
       if (!disposed) set({phase:"failed",status:error instanceof Error && error.message === "NO_DUAL"
         ? {stage:"search",code:"NO_DUAL",reason:"背包中没有可供武士使用的双刀，暂时无法推荐水型剑配装。"}
+        : error instanceof Error && error.message === "INCOMPLETE_WATER_PROOF"
+        ? {stage:"search",code:"LOADOUT_OPT_SEARCH",reason:"旧版词条对照未完成精确计算。请返回伤害比较。"}
         : readStatus("search","LOADOUT_OPT_SEARCH")});
     });
     return () => { disposed = true; };

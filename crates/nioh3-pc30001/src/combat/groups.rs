@@ -6,7 +6,7 @@ use crate::{
 };
 use std::collections::HashMap;
 
-const REQUIREMENTS: [u16; 7] = [0xf8b5, 0xecc5, 0x4329, 0x3711, 0x89de, 0x35be, 0xb51b];
+pub(super) const REQUIREMENTS: [u16; 7] = [0xf8b5, 0xecc5, 0x4329, 0x3711, 0x89de, 0x35be, 0xb51b];
 pub const REDUCTION: u16 = 0x38ba;
 pub const BOTH_SPIRITS: u16 = 0x8508;
 
@@ -39,6 +39,10 @@ pub struct Groups {
 }
 
 impl Groups {
+    pub(super) fn omit(&mut self, key: u16) {
+        self.values.remove(&key);
+        self.order.retain(|&k| k != key);
+    }
     pub fn get(&self, key: u16) -> u32 {
         self.lookup(key).unwrap_or(0)
     }

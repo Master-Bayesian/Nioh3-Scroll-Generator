@@ -5,7 +5,7 @@ use super::{
     equipment::{Assembly, Builder, Family, Gear, Outfit, Skipped},
     groups::{Omission, Reward, TierId, REDUCTION},
     rank::{Line, Trial},
-    solver::{self, Domain, Limit, Mark, Plan, Report, EMPTY, SLOTS},
+    solver::{Domain, Execution, Mark, Plan, Report, EMPTY, SLOTS},
     tables::Tables,
     vitals::Vitals,
     Issue, Result,
@@ -175,6 +175,8 @@ impl Bag {
         for (i, row) in self.entries.iter().enumerate() {
             let id = u16::try_from(i).map_err(|_| Issue::Range)?;
             let mut mark = row.mark(t);
+            mark.attacks = row.gear.weapon.is_some_and(|w| w.family == family)
+                && policy.weapon.is_none_or(|x| x == id);
             let conflicts_yin = if policy.different_cores && (row.fits(22) || row.fits(23)) {
                 mark.core_kind = Some(row.gear.id);
                 self.active[24..]
@@ -186,8 +188,7 @@ impl Bag {
             };
             marks.push(mark);
             for (slot, items) in slots.iter_mut().enumerate() {
-                let locked = slot == b.hand && policy.weapon.is_some()
-                    || slot >= 11 && policy.freeze_cores
+                let locked = slot >= 11 && policy.freeze_cores
                     || slot < 11 && policy.keep_worn && b.key[slot] != EMPTY;
                 if id != b.key[slot] && (locked || !row.allowed(b.position(slot), policy.cap)) {
                     continue;
@@ -197,14 +198,16 @@ impl Bag {
                 {
                     continue;
                 }
-                if slot == b.hand && !row.gear.weapon.is_some_and(|w| w.family == family) {
-                    continue;
-                }
                 items.push(id);
             }
         }
         for (slot, q) in slots.iter_mut().enumerate() {
-            if b.key[slot] == EMPTY {
+            let locked = if slot < 11 {
+                policy.keep_worn
+            } else {
+                policy.freeze_cores
+            };
+            if b.key[slot] == EMPTY || !locked {
                 q.push(EMPTY);
             }
         }
@@ -235,7 +238,7 @@ pub struct Engine<'a> {
     pub baseline: Baseline,
     pub domain: Domain,
     pub window: u32,
-    required: Vec<Reward>,
+    pub(super) required: Vec<Reward>,
 }
 impl<'a> Engine<'a> {
     pub fn bind(
@@ -264,10 +267,13 @@ impl<'a> Engine<'a> {
             original.assembly.sets[usize::from(baseline.style)].rewards(model.tables, false)?;
         Ok(engine)
     }
-    fn compute(&self, key: Plan, omit: Omission) -> Result<Evaluation> {
+    fn compute(&self, key: Plan, hand: usize, omit: Omission) -> Result<Evaluation> {
+        if hand > 1 || !self.domain.valid(&key) || !self.domain.mark(key[hand]).attacks {
+            return Err(Issue::Conflict);
+        }
         let slots = self.bag.references(self.baseline, key);
         let outfit: Outfit = slots.map(|id| id.map(|i| &self.bag.entries[usize::from(i)].gear));
-        let assembly = self.family.project(&outfit, self.baseline.hand, omit)?;
+        let assembly = self.family.project(&outfit, hand, omit)?;
         let vitals = assembly.vitals(self.model.r, self.model.actor)?;
         let mut line = self.trial.eval(&assembly, vitals, self.window)?;
         line.lost_tiers =
@@ -279,23 +285,21 @@ impl<'a> Engine<'a> {
         })
     }
     pub fn evaluate(&self, key: Plan, exclude: Option<TierId>) -> Result<Evaluation> {
-        if !self.domain.valid(&key) {
-            return Err(Issue::Conflict);
-        }
-        self.compute(key, exclude.map_or(Omission::None, Omission::Tier))
+        self.evaluate_at(key, self.baseline.hand, exclude)
     }
-    pub fn without_reduction(&self, key: Plan) -> Result<Line> {
-        if !self.domain.valid(&key) {
-            return Err(Issue::Conflict);
-        }
-        self.compute(key, Omission::ActiveReduction).map(|e| e.line)
+    pub fn evaluate_at(
+        &self,
+        key: Plan,
+        hand: usize,
+        exclude: Option<TierId>,
+    ) -> Result<Evaluation> {
+        self.compute(key, hand, exclude.map_or(Omission::None, Omission::Tier))
     }
-    pub fn run(&self, limit: Limit) -> Result<Report> {
-        solver::solve(
-            &self.domain,
-            &|key| self.compute(key, Omission::None).map(|v| v.line),
-            self.trial.goals(),
-            limit,
-        )
+    pub fn without_reduction(&self, key: Plan, hand: usize) -> Result<Line> {
+        self.compute(key, hand, Omission::ActiveReduction)
+            .map(|e| e.line)
+    }
+    pub fn run(&self, execution: Execution) -> Result<Report> {
+        super::cert::solve(self, execution)
     }
 }

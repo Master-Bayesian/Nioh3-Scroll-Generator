@@ -9,7 +9,7 @@ use nioh3_pc30001::{
         rank::Trial,
         search::{Bag, Engine, Entry, Policy, References},
         series::{Route, Series},
-        solver::{Limit, Pick},
+        solver::{Execution, Pick},
         tables::Tables,
         water::{Tariff, Water},
     },
@@ -19,6 +19,12 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{collections::BTreeMap, fs, path::Path, time::Instant};
 
+#[path = "verification/all_contacts.rs"]
+mod all_contacts;
+#[path = "verification/compare_small.rs"]
+mod compare_small;
+#[path = "verification/secondary_guardian.rs"]
+mod secondary_guardian;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Deserialize)]
 struct Owned {
@@ -51,8 +57,8 @@ struct Control {
     freeze: bool,
     #[serde(default)]
     keep: bool,
-    limit: Option<usize>,
     threads: Option<usize>,
+    subset: Option<u32>,
 }
 fn parse(s: &str) -> Result<Vec<u8>> {
     if !s.len().is_multiple_of(2) || !s.is_ascii() {
@@ -100,8 +106,18 @@ fn main() -> Result<()> {
     bag.check().map_err(|e| format!("input {e:?}"))?;
     let correction = Correction::read(&r).map_err(|e| format!("math {e:?}"))?;
     let tariff = Tariff::read(&r).map_err(|e| format!("tariff {e:?}"))?;
-    let controls: Vec<Control> = serde_json::from_slice(&fs::read(&args[3])?)?;
     let books = Book::all(exe, &t).map_err(|e| format!("books {e:?}"))?;
+    if args[3] == "--spirit-controls" {
+        let rows = secondary_guardian::run(&builder, &bag, &books, &actor, &correction)?;
+        serde_json::to_writer(fs::File::create(&args[4])?, &rows)?;
+        return Ok(());
+    }
+    let controls: Vec<Control> = serde_json::from_slice(&fs::read(&args[3])?)?;
+    if controls.is_empty() {
+        let sweep = all_contacts::run(&builder, &bag, &books, &actor, &correction)?;
+        serde_json::to_writer(fs::File::create(&args[4])?, &sweep)?;
+        return Ok(());
+    }
     let mut output = Vec::new();
     for c in controls {
         let book = books.get(usize::from(c.family)).ok_or("family")?;
@@ -173,12 +189,12 @@ fn main() -> Result<()> {
             eprintln!("no weapon {}", c.family);
             continue;
         }
-        let engine = Engine::bind(&builder, &bag, c.family, policy, trial)
+        let mut engine = Engine::bind(&builder, &bag, c.family, policy, trial)
             .map_err(|e| format!("bound {e:?}"))?;
-        let mut limits = Limit::default();
-        if let Some(n) = c.limit {
-            limits.proposals = n;
+        if let Some(seed) = c.subset {
+            compare_small::restrict(&mut engine, seed);
         }
+        let mut limits = Execution::default();
         if let Some(n) = c.threads {
             limits.threads = n;
         }
@@ -187,10 +203,27 @@ fn main() -> Result<()> {
             .run(limits)
             .map_err(|e| format!("solver {} {e:?}", c.family))?;
         let duration = start.elapsed().as_millis();
+        let oracle = if c.subset.is_some() {
+            Some(
+                compare_small::verify(&engine, &results)
+                    .map_err(|msg| format!("family={} subset={:?} {msg}", c.family, c.subset))?,
+            )
+        } else {
+            None
+        };
+        results
+            .proof
+            .verify(results.volume)
+            .map_err(|_| "incomplete proof")?;
         let mut picks = Vec::new();
         let mut record = |label: String, p: Pick| -> Result<()> {
             let refs = bag.references(engine.baseline, p.key);
-            let e = engine.evaluate(p.key, None).map_err(|_| "evaluation")?;
+            let e = engine
+                .evaluate_at(p.key, p.hand, None)
+                .map_err(|_| "evaluation")?;
+            if e.line != p.line {
+                return Err("witness replay".into());
+            }
             let a = e.assembly;
             let v = e.vitals;
             let set = &a.sets[usize::from(book.style)];
@@ -205,9 +238,39 @@ fn main() -> Result<()> {
                 .iter()
                 .map(|z| [u32::from(z.id.side), z.threshold, u32::from(z.key), z.raw])
                 .collect::<Vec<_>>();
+            let mut without = Vec::new();
+            for reward in set.rewards(&t, false).map_err(|_| "tiers")? {
+                let score = engine
+                    .evaluate_at(p.key, p.hand, Some(reward.id))
+                    .map_err(|_| "tier ablation")?;
+                without.push(score.line.total);
+            }
             let mut damage = Vec::new();
             let mut split = Vec::new();
             let mut payments = Vec::new();
+            if let Trial::Contact {
+                model,
+                action,
+                hit,
+                prior,
+            } = &engine.trial
+            {
+                let history = nioh3_pc30001::combat::water::History::new(&a.groups, *prior)
+                    .map_err(|_| "history")?;
+                let positive =
+                    u8::from(history.damage_stacks() > 0) + u8::from(history.cost_stacks() > 0);
+                let x = model
+                    .contact(&a, v, action, hit, positive)
+                    .and_then(|d| {
+                        d.settle(history.coefficient(a.groups.get(0xe2cd) as f32 * 0.001))
+                    })
+                    .map_err(|_| "direct replay")?;
+                if x.total() != u64::from(p.line.total) {
+                    return Err("direct sum".into());
+                }
+                damage.push(x.total());
+                split.push([x.physical, x.element]);
+            }
             if let Trial::Water(w) = &engine.trial {
                 w.trace(&a, v, |pair| damage.extend(pair.hits.map(|h| h.total())))
                     .map_err(|_| "replay")?;
@@ -240,9 +303,9 @@ fn main() -> Result<()> {
                     return Err("sequence sum".into());
                 }
             }
-            picks.push(json!({"label":label,"payments":payments,"split":split,"refs":refs,"atk":a.attack,"hp":v.hp,"ki":v.ki,
+            picks.push(json!({"label":label,"hand":p.hand,"payments":payments,"split":split,"refs":refs,"atk":a.attack,"hp":v.hp,"ki":v.ki,
                 "defense":v.defense,"agility":v.agility,"weight":a.weight,"capacity":v.capacity,
-                "sets":sides,"tiers":tiers,"reduced":set.reduction,"damage":damage,
+                "sets":sides,"tiers":tiers,"without":without,"changes":p.changes,"reduced":set.reduction,"damage":damage,
                 "window":p.line.window,"first":p.line.first,"six":p.line.six,"total":p.line.total,"hits":p.line.hits,
                 "groups":a.groups.rows().collect::<Vec<_>>()}));
             Ok(())
@@ -259,12 +322,18 @@ fn main() -> Result<()> {
                 record(format!("{:?}-{label}", l.goal), pick)?;
             }
         }
-        eprintln!("level={} family={} time={duration}ms checked={} rejected={} seeds={} sides={} base={} best={} total={}",
-            actor.level,c.family,results.evaluated,results.skipped,results.set_seeds,results.sides,results.base.line.six,
+        eprintln!("level={} family={} time={duration}ms leaves={} branches={} nodes={} sides={} base={} best={} total={}",
+            actor.level,c.family,results.proof.leaves,results.branches,results.nodes,results.sides,results.base.line.six,
             results.leads[0].best.line.six,results.leads.get(1).unwrap_or(&results.leads[0]).best.line.total);
-        output.push(json!({"f":c.family,"route":c.route,"action":c.action,"prior":c.prior,"frozen":c.freeze,"keep":c.keep,"cap":c.cap,
-            "duration":duration,"hand":engine.baseline.hand,"count":results.volume.map(|v|v.to_string()),
-            "tested":results.evaluated,"excluded":results.skipped,"sets":results.sides,"seeds":results.set_seeds,"pairs":results.pair_seeds,
+        let direct = match &engine.trial {
+            Trial::Contact { action, hit, .. } => Some([action.index, hit.ordinal]),
+            Trial::Water(_) | Trial::Series(_) => None,
+        };
+        output.push(json!({"f":c.family,"route":c.route,"action":direct,"prior":c.prior,"frozen":c.freeze,"keep":c.keep,"cap":c.cap,
+            "duration":duration,"hand":engine.baseline.hand,"count":results.volume.to_string(),
+            "oracle":oracle,"tested":results.proof.leaves,"sets":results.sides,"nodes":results.nodes,"branches":results.branches,"proof":{
+            "leaves":results.proof.leaves.to_string(),"equivalent":results.proof.equivalent.to_string(),
+            "dominated":results.proof.dominated.to_string(),"bounded":results.proof.bounded.to_string()},
             "slots":engine.domain.slots.each_ref().map(Vec::len),"picks":picks}));
     }
     serde_json::to_writer(fs::File::create(&args[4])?, &output)?;

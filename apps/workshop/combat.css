@@ -134,3 +134,23 @@ html .lo-panel .co-dialog button.co-link {
 .co-dialog .co-fixed {grid-template-columns:repeat(auto-fit,minmax(5.4rem,1fr));}
 html .lo-panel .co-modes button {flex:1 1 max-content;min-width:4em;}
 html .lo-panel .co-modes button:disabled {opacity:.62;cursor:default;}
+
+.co-dialog .co-count[data-coverage="exact"] {
+  color:var(--success,#31744a);
+  font-weight:650;
+  flex-shrink:0;
+}
+.co-dialog .co-proof dl {
+  display:grid;
+  grid-template-columns:minmax(10em,1fr) minmax(7em,auto);
+  gap:6px 12px;
+  margin:10px 0;
+}
+.co-dialog .co-proof dd {
+  margin:0;
+  font-variant-numeric:tabular-nums;
+  text-align:right;
+  overflow-wrap:anywhere;
+}
+.co-dialog .co-proof p {font-size:.9em;line-height:1.5;}
+.co-dialog .co-proof summary {overflow-wrap:anywhere;}

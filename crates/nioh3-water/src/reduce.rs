@@ -3,14 +3,19 @@ use factors::Factor;
 pub(super) const DISCOUNT: u16 = 1 << 13;
 // Only Yang is independent. A scroll can complete the same Grace as a weapon.
 const TAIL: u16 = 3 << 11;
-const JOIN_SLOTS: u16 = (1 << 11) - 1;
+pub(super) const JOIN_SLOTS: u16 = (1 << 11) - 1;
 const COMPACT_DISCOUNT: u16 = 1 << 11;
-const KEY_SPACE: usize = 1 << 12;
+pub(super) const KEY_SPACE: usize = 1 << 12;
 // Apply the same ceiling to all pending buckets combined before reducing a layer.
 const FRONTIER_LIMIT: u64 = 700_000;
 
 #[inline]
-fn key_idx(key: u16) -> usize {
+pub(super) fn join(left: u16, right: u16) -> Option<u16> {
+    (left & right & ALL == 0).then_some(left | right)
+}
+
+#[inline]
+pub(super) fn key_idx(key: u16) -> usize {
     ((key & JOIN_SLOTS)
         | if key & DISCOUNT != 0 {
             COMPACT_DISCOUNT
@@ -794,10 +799,9 @@ fn extend_exact(
         work.charge(factor.ordinary.len() as u64)?;
         let prefix_has_pts = !prefix.front.points.is_empty();
         for option in &factor.ordinary {
-            if prefix.key & option.key & ALL != 0 {
+            let Some(key) = join(prefix.key, option.key) else {
                 continue;
-            }
-            let key = prefix.key | option.key;
+            };
             if discount && !future_disc && (key & DISCOUNT == 0) {
                 continue;
             }
@@ -918,10 +922,9 @@ fn extend_paths_only(
     for prefix in prev {
         work.charge(factor.ordinary.len() as u64)?;
         for option in &factor.ordinary {
-            if prefix.key & option.key & ALL != 0 {
+            let Some(key) = join(prefix.key, option.key) else {
                 continue;
-            }
-            let key = prefix.key | option.key;
+            };
             if discount && !future_disc && (key & DISCOUNT == 0) {
                 continue;
             }
@@ -969,10 +972,9 @@ fn extend_tail(
     for prefix in prev {
         work.charge(factor.ordinary.len() as u64)?;
         for option in &factor.ordinary {
-            if prefix.key & option.key & ALL != 0 {
+            let Some(key) = join(prefix.key, option.key) else {
                 continue;
-            }
-            let key = prefix.key | option.key;
+            };
             if !masks
                 .iter()
                 .any(|m| key & ALL & !m == 0 && m & !(future | key) == 0)

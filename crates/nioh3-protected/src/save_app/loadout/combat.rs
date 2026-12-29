@@ -14,9 +14,9 @@ use nioh3_pc30001::{
         rank::{Goal, Line, Trial},
         search::{Bag, Engine, Entry, Policy},
         series::{Route, Series, ROUTES},
-        solver::{Coverage, Limit, Pick, Plan},
+        solver::{Execution, Pick, Plan},
         tables::Tables,
-        water::{History, Tariff, Water},
+        water::{History, Tariff},
         Issue,
     },
     Catalog, Locale,
@@ -42,7 +42,6 @@ enum Request {
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Attack {
-    Water,
     Series { start: u16 },
     Direct { action: u16, contact: u16 },
 }
@@ -259,7 +258,10 @@ fn menu(data: &Stock, builder: &Builder<'_>, exe: &Path) -> Result<Value> {
             actions.push(json!({"index":a.index,"name":name,"kind":kind,"enabled":known,"air":a.airborne,"hits":hits}));
         }
         let mut routes = Vec::new();
-        for route in ROUTES.into_iter().filter(|q| q.family == family) {
+        for route in ROUTES
+            .into_iter()
+            .filter(|q| q.family == family && !q.paid())
+        {
             let program = route
                 .resolve(&book)
                 .map_err(|_| ReadIssue::CombatMotions.error())?;
@@ -286,7 +288,7 @@ fn metrics(e: Line) -> Value {
 }
 fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
     let eval = engine
-        .evaluate(p.key, None)
+        .evaluate_at(p.key, p.hand, None)
         .map_err(|e| reason(e).error())?;
     if eval.line != p.line {
         return Err(ReadIssue::CombatReplay.error());
@@ -313,7 +315,7 @@ fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
             let mut tiers = Vec::new();
             for t in rewards.iter().filter(|r| r.id.side == entry.side) {
                 let without = engine
-                    .evaluate(p.key, Some(t.id))
+                    .evaluate_at(p.key, p.hand, Some(t.id))
                     .ok()
                     .map(|e| metrics(e.line));
                 tiers.push(
@@ -351,18 +353,12 @@ fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
     let v = eval.vitals;
     let mut phases = Vec::new();
     let mut split = Vec::new();
-    let mut ending = 0;
+    let ending = 0;
     let core = a.groups.get(0xe2cd);
     let prior = engine.trial.prior();
     let history = History::new(&a.groups, prior).map_err(|e| reason(e).error())?;
     match &engine.trial {
-        Trial::Water(w) => {
-            let line=w.trace(a,v,|step|{
-                phases.push(json!({"phase":step.phase,"before":step.before,"cost":step.cost,"after":step.after}));
-                for (h,n) in step.hits.into_iter().zip(step.stacks){split.push([h.physical,h.element,u32::from(n)]);}
-            }).map_err(|e|reason(e).error())?;
-            ending = line.ending_stacks;
-        }
+        Trial::Water(_) => return Err(ReadIssue::CombatAction.error()),
         Trial::Series(s) => {
             let score=s.trace(a,v,engine.window,|step|{
                 if step.ticks>0{
@@ -404,12 +400,12 @@ fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
         return Err(ReadIssue::CombatReplay.error());
     }
     let without_reduction = if active.reduction {
-        engine.without_reduction(p.key).ok().map(metrics)
+        engine.without_reduction(p.key, p.hand).ok().map(metrics)
     } else {
         None
     };
     Ok(
-        json!({"gear":gear,"sets":sets,"reduction":active.reduction,"without_reduction":without_reduction,"hp":v.hp,"ki":v.ki,
+        json!({"gear":gear,"hand":p.hand,"sets":sets,"reduction":active.reduction,"without_reduction":without_reduction,"hp":v.hp,"ki":v.ki,
         "attack":a.attack,"defense":v.defense,"agility":v.agility,"weight":a.weight,"capacity":v.capacity,
         "first":p.line.first,"six":p.line.six,"hits":p.line.hits,"window":p.line.window,"total":p.line.total,
         "changes":p.changes,"versatile":a.groups.lookup(0x8235).is_some(),"core":core,"ending":ending,
@@ -419,17 +415,17 @@ fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
 
 fn solve(data: &Stock, engine: &Engine<'_>) -> Result<Value> {
     let report = engine
-        .run(Limit::default())
+        .run(Execution::default())
         .map_err(|e| reason(e).error())?;
     let mut recipes = Vec::new();
-    let mut seen = BTreeMap::<Plan, usize>::new();
+    let mut seen = BTreeMap::<(Plan, usize), usize>::new();
     let mut add = |pick: Pick| -> Result<usize> {
-        if let Some(&i) = seen.get(&pick.key) {
+        if let Some(&i) = seen.get(&(pick.key, pick.hand)) {
             return Ok(i);
         }
         let i = recipes.len();
         recipes.push(preview(data, engine, pick)?);
-        seen.insert(pick.key, i);
+        seen.insert((pick.key, pick.hand), i);
         Ok(i)
     };
     let base = add(report.base)?;
@@ -444,21 +440,33 @@ fn solve(data: &Stock, engine: &Engine<'_>) -> Result<Value> {
         goals.push(json!({"goal":goal,"best":add(g.best)?,"minimal":add(g.minimal)?,
             "same_sets":add(g.same_sets)?,"same_gear":add(g.same_gear)?,"same_cores":add(g.same_cores)?}));
     }
-    let route = match &engine.trial {
-        Trial::Series(s) => Some(s.program.route.start),
-        Trial::Water(_) | Trial::Contact { .. } => None,
+    let (route, action, contact) = match &engine.trial {
+        Trial::Series(s) if !s.program.route.paid() => (Some(s.program.route.start), None, None),
+        Trial::Contact { action, hit, .. } => (None, Some(action.index), Some(hit.ordinal)),
+        Trial::Series(_) | Trial::Water(_) => return Err(ReadIssue::CombatAction.error()),
     };
-    let coverage = match report.coverage {
-        Coverage::Complete if data.omitted == 0 => "exact",
-        Coverage::Complete | Coverage::Partial => "partial",
-        Coverage::Bounded => "bounded",
+    report
+        .proof
+        .verify(report.volume)
+        .map_err(|_| ReadIssue::CombatReplay.error())?;
+    if report.volume == 0 || report.diagrams == 0 || report.nodes == 0 || report.branches == 0 {
+        return Err(ReadIssue::CombatReplay.error());
+    }
+    let coverage = if data.omitted == 0 && data.ambiguous == 0 {
+        "exact"
+    } else {
+        "restricted"
     };
+    let proof = report.proof;
     Ok(
-        json!({"kind":"result","route":route,"family":engine.family.family,"hand":engine.baseline.hand,
+        json!({"kind":"result","route":route,"action":action,"contact":contact,"family":engine.family.family,"hand":engine.baseline.hand,
         "style":engine.baseline.style,"changed_weapon":engine.baseline.changed_weapon,
         "defense":REFERENCE_DEFENSE,"prior":engine.trial.prior(),"base":base,"goals":goals,"recipes":recipes,
-        "coverage":coverage,"volume":report.volume.map(|n|n.to_string()),
-        "evaluated":report.evaluated,"skipped":report.skipped,"set_seeds":report.set_seeds,
+        "coverage":coverage,"volume":report.volume.to_string(),
+        "proof":{"method":"mask_dp_v1","scored":proof.leaves.to_string(),
+            "equivalent":proof.equivalent.to_string(),"dominated":proof.dominated.to_string(),
+            "pruned":proof.bounded.to_string(),"diagrams":report.diagrams,"nodes":report.nodes,
+            "branches":report.branches.to_string()},
         "slots":engine.domain.slots.each_ref().map(Vec::len)}),
     )
 }
@@ -495,15 +503,6 @@ pub(super) fn project(
             let tariff = Tariff::read(r).map_err(|e| reason(e).error())?;
             let book;
             let trial = match attack {
-                Attack::Water if family == 2 && owns(&actor, 0x98cf) => Trial::Water(Water {
-                    r,
-                    actor: &actor,
-                    correction: &correction,
-                    tariff: &tariff,
-                    prior,
-                    upgraded: owns(&actor, 0x2e74),
-                }),
-                Attack::Water => return Err(ReadIssue::CombatAction.error()),
                 Attack::Series { start } => {
                     if prior != 0 {
                         return Err(ReadIssue::CombatAction.error());
@@ -512,6 +511,9 @@ pub(super) fn project(
                         Route::find(family, start).map_err(|_| ReadIssue::CombatAction.error())?;
                     book = Book::load(exe, &tables, family)
                         .map_err(|_| ReadIssue::CombatMotions.error())?;
+                    if definition.paid() {
+                        return Err(ReadIssue::CombatAction.error());
+                    }
                     let program = definition
                         .resolve(&book)
                         .map_err(|_| ReadIssue::CombatMotions.error())?;
@@ -572,7 +574,8 @@ mod tests {
     #[test]
     fn route_queries_carry_no_client_timing_or_damage() {
         let parse = |raw: &str| serde_json::from_str::<super::Attack>(raw).is_ok();
-        assert!(parse(r#"{"kind":"series","start":25263}"#));
+        assert!(!parse(r#"{"kind":"water"}"#));
+        assert!(parse(r#"{"kind":"series","start":25036}"#));
         assert!(!parse(r#"{"kind":"series","start":25263,"hits":200}"#));
         assert!(!parse(r#"{"kind":"series","start":-1}"#));
         assert!(!parse(r#"{"kind":"series"}"#));

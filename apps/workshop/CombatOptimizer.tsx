@@ -9,7 +9,7 @@ import { itemCatalog } from "./equipment-facets";
 import { ReadFeedback, readStatus } from "./ReadFeedback";
 import { WaterOptimizer } from "./WaterOptimizer";
 import { checkMenu,checkReport,delta,familyNames,firstAttack,indexLabel,metric,moveName,
-  objectives,rowSlots,same,transition,type PreviewState,type Run } from "./combat-model";
+  rowSlots,same,transition,type PreviewState,type Run } from "./combat-model";
 import "./combat.css";
 
 type Props={saveId:string;snapshot:string;level:number;close:()=>void};
@@ -30,12 +30,11 @@ function selected(f:WeaponClass,x:Attack) {return x.kind==="direct" ? f.actions.
 function routeName(f:WeaponClass,s:CombatRoute) {
   const a=f.actions.find(a=>a.index===s.action)!;
   const name=moveName(a);
-  return name+" · "+(s.paid?"连续技":s.templates+" 击")+(s.enabled||!a.enabled?"":" · 未启用");
+  return name+" · "+(s.templates+" 击")+(s.enabled||!a.enabled?"":" · 未启用");
 }
-function actionTitle(f:WeaponClass,x:Attack,upgrade:boolean) {
+function actionTitle(f:WeaponClass,x:Attack) {
   if(x.kind==="series")return routeName(f,f.routes.find(s=>s.start===x.start)!);
   const a=selected(f,x);
-  if(x.kind==="water")return "水形剑"+(upgrade?" · 含贰段":"")+" · 持续至收招";
   return a?moveName(a)+" · 动作 "+(a.index+1)+" · 命中点 "+(x.contact+1):"单次命中";
 }
 
@@ -45,7 +44,6 @@ function Filters({run,edit,submit,busy,ready}:{run:Run;edit:(q:ComparisonRequest
   const a=selected(f,q.attack);
   const [filter,search]=useState("");
   const list=useMemo(()=>f.actions.filter(x=>indexLabel(x).includes(filter.trim())),[f,filter]);
-  const water=f.family===2&&menu.water;
   const attack=q.attack;
   const activeRoute=attack.kind==="series"?f.routes.find(x=>x.start===attack.start):undefined;
   const first=f.routes.find(r=>r.enabled);
@@ -60,7 +58,7 @@ function Filters({run,edit,submit,busy,ready}:{run:Run;edit:(q:ComparisonRequest
       <label>武器种类
         <select value={q.family} aria-label="武器种类" onChange={e=>{
           const family=Number(e.target.value);
-          search("");set({family,weapon:null,attack:firstAttack(menu.families[family],menu)});
+          search("");set({family,weapon:null,attack:firstAttack(menu.families[family])});
         }}>
           {menu.families.map(x=><option key={x.family} disabled={!x.weapons.length} value={x.family}>
             {x.style===0?"武士":"忍者"} · {familyNames[x.family]}（{x.weapons.length}）
@@ -73,8 +71,8 @@ function Filters({run,edit,submit,busy,ready}:{run:Run;edit:(q:ComparisonRequest
           {f.weapons.map(w=><option value={w.row} key={w.row}>{itemName(w)} · 第 {w.position+1} 件</option>)}
         </select>
       </label>
-      {(water||f.routes.length>0)&&<div className="co-tabs co-modes">
-        {water&&<button type="button" aria-pressed={attack.kind==="water"} onClick={()=>set({attack:{kind:"water"}})}>水形剑全程</button>}
+      <small>比较单次命中或固定连招。水形剑等持续技暂不计算全程伤害。</small>
+      {f.routes.length>0&&<div className="co-tabs co-modes">
         {!!f.routes.length&&<button type="button" aria-pressed={!!activeRoute} disabled={!first}
           onClick={()=>first&&set({attack:{kind:"series",start:first.start},prior:0})}>多段招式</button>}
         <button type="button" aria-pressed={!!a} onClick={()=>pick(f.actions.find(x=>x.enabled&&!!x.name)??f.actions[0])}>单次命中</button>
@@ -86,7 +84,7 @@ function Filters({run,edit,submit,busy,ready}:{run:Run;edit:(q:ComparisonRequest
             {f.routes.map(s=><option key={s.start} value={s.start} disabled={!s.enabled}>{routeName(f,s)}</option>)}
           </select>
         </label>
-        <small>{activeRoute.paid?"按指定节奏逐次扣精，计算到招式结束。":"按指定顺序结算全部命中点，不推算耗精。"}此模式不预叠或追加多才多艺层数。</small>
+        <small>按指定顺序结算全部命中点。此模式不预叠或追加多才多艺层数。</small>
       </>}
       {a && q.attack.kind==="direct"&&<>
         <label>筛选招式
@@ -122,12 +120,12 @@ function Filters({run,edit,submit,busy,ready}:{run:Run;edit:(q:ComparisonRequest
       <label>换入装备和魂核的＋值上限
         <input type="number" min={0} max={65535} step={1} aria-label="换入强化上限" value={q.cap??""} placeholder="不限" onChange={e=>set({cap:e.target.value===""?null:Math.min(65535,Math.max(0,Math.trunc(Number(e.target.value))))})}/>
       </label>
-      <small>另一形态和六个阴座始终不动。只读背包和可穿戴绘卷，不搜仓库。</small>
+      <small>两把近战武器都能切为主用。允许卸下未锁定的装备。另一形态和六个阴座不动，不搜仓库。</small>
     </fieldset>
     <button type="button" className="primary co-run" onClick={submit} disabled={busy||ready}>{busy?"正在搜索…":ready?"已完成比较":"开始比较"}</button>
     <details className="co-note">
-      <summary>读取范围 · 可用 {number(menu.admitted)} 件</summary>
-      <div>背包 {number(menu.held)} 件，绘卷 {number(menu.scrolls)} 张。只保留可识别且有对应装备位置的物品。</div>
+      <summary>读取范围 · 已识别 {number(menu.admitted)} 件</summary>
+      <div>背包 {number(menu.held)} 件，绘卷 {number(menu.scrolls)} 张。已识别物品须满足穿戴条件和上方限制才能换入。</div>
       {menu.ambiguous>0&&<div>有 {menu.ambiguous} 件仅按当前穿戴位置识别。</div>}
       {menu.excluded>0&&<div>另有 {menu.excluded} 件归属或数据不完整，未参与推荐。</div>}
       {menu.tails>0&&<div>已跳过 {menu.tails} 行空白占位，保留同件装备的其他词条。</div>}
@@ -138,10 +136,10 @@ function Filters({run,edit,submit,busy,ready}:{run:Run;edit:(q:ComparisonRequest
 type Options=Exclude<keyof Leaders,"goal">;
 const options:Record<Options,string>={best:"最高伤害",minimal:"少换装备",same_gear:"仅换阳座",same_cores:"保留阳座",same_sets:"保留套装档位"};
 const comparison:Record<Options,string>={
-  best:"本次搜索中该目标得分最高的方案。",
-  minimal:"在本次最高值的 99% 以上，优先选择更换件数少的方案。",
+  best:"在当前条件下，伤害最高。同伤害时优先少换装备。",
+  minimal:"伤害达到最高值的 99%，换件数最少。同件数取最高伤害。",
   same_sets:"可更换具体物品，保留对照中本形态已激活的全部套装与恩宠档位。奖励数值可能随装备等级变化。",
-  same_gear:"保持对照装备和绘卷，最多更换两枚阳座魂核。",
+  same_gear:"保持对照装备、主用位置和绘卷，最多更换两枚阳座魂核。",
   same_cores:"保持两枚阳座魂核，比较武器、防具、饰品和绘卷。",
 };
 function impact(p:Metrics,w:Metrics|null,goal:Objective,single:boolean) {
@@ -214,12 +212,13 @@ function Differences({base,p,r}:{base:CombatRecipe;p:CombatRecipe;r:CombatReport
       <h3>更换清单 <span>{changed.length} 件</span></h3>
       <label className="co-check"><input type="checkbox" checked={showAll} onChange={e=>toggle(e.target.checked)}/>显示未更换栏位</label>
     </div>
+    {p.hand!==r.hand&&<p className="co-caution">切换至{slot(r.style*11+p.hand)}使用{title(p.gear[r.style*11+p.hand])}。切换主用位置不计入换件数。</p>}
     {paired&&<p className="co-caution">两个阳座使用背包中同名的两枚魂核，记录不同。{shared?"阴座也有同名魂核。":""}尚未实机确认同名魂核能否同时装备。</p>}
     {shared&&!paired&&<p className="co-caution">阳座与阴座有同种魂核，记录不同。可勾选“换入魂核不与其他座位同种”再比较。</p>}
     {!changed.length&&!showAll?<p>该目标下可以保留对照配装。</p>:
     <table className="co-gear"><thead><tr><th>栏位</th><th>对照</th><th>推荐</th></tr></thead>
       <tbody>{(showAll?rowSlots(r.style):changed).map(i=><tr key={i} data-change={changed.includes(i)}>
-        <td>{slot(i)}{i===r.style*11+r.hand&&<small>主用</small>}</td>
+        <td>{slot(i)}{i===r.style*11+p.hand&&<small>主用</small>}</td>
         <td><GearCell item={base.gear[i]}/></td><td><GearCell item={p.gear[i]}/></td>
       </tr>)}</tbody>
     </table>}
@@ -227,62 +226,56 @@ function Differences({base,p,r}:{base:CombatRecipe;p:CombatRecipe;r:CombatReport
 }
 function Trace({base,p}:{base:CombatRecipe;p:CombatRecipe}){
   const left=base.split,right=p.split;
-  const water=p.phases.length>0&&p.phases[0].contacts===undefined;
   const pair=(row:number[]|undefined)=>row?number(row[0]+row[1]):"—";
   return <details className="co-checks">
     <summary>逐击核对 · 物理伤害、属性伤害与多才多艺层数</summary>
-    <table><thead><tr><th>击次</th><th>对照</th><th>推荐</th><th>物理</th><th>属性</th><th>层数</th>{water&&<th>扣精</th>}</tr></thead>
+    <table><thead><tr><th>击次</th><th>对照</th><th>推荐</th><th>物理</th><th>属性</th><th>层数</th></tr></thead>
       <tbody>{Array.from({length:Math.max(left.length,right.length)},(_,i)=>{
-        const line=right[i],phase=water?p.phases[Math.floor(i/2)]:undefined;
+        const line=right[i];
         return <tr key={i}><td>{i+1}</td><td>{pair(left[i])}</td><td>{pair(line)}</td>
           <td>{line?number(line[0]):"—"}</td><td>{line?number(line[1]):"—"}</td><td>{line?.[2]??"—"}</td>
-          {water&&<td>{phase&&i%2===0?phase.cost.toFixed(1):"—"}</td>}
         </tr>;
       })}</tbody>
     </table>
   </details>;
 }
 
-function Payments({p}:{p:CombatRecipe}){
-  return <details className="co-checks co-payments">
-    <summary>推荐方案逐段扣精 · {p.phases.length} 段</summary>
-    <p className="co-explain">每段按实际扣除的精力显示。持续扣精和收招时，扣精次数可能与命中次数不同。</p>
-    <table><thead><tr><th>段次</th><th>段前精力</th><th>实际扣精</th><th>段后精力</th><th>扣精次数</th><th>命中次数</th></tr></thead>
-      <tbody>{p.phases.map((s,i)=><tr key={i}>
-        <td>{i+1}</td><td>{s.before.toFixed(1)}</td><td>{(s.before-s.after).toFixed(1)}</td>
-        <td>{s.after.toFixed(1)}</td><td>{s.ticks}</td><td>{s.contacts}</td>
-      </tr>)}</tbody>
-    </table>
+function Coverage({r}:{r:CombatReport}) {
+  const count=(n:string)=>BigInt(n).toLocaleString("zh-CN");
+  const p=r.proof;
+  return <details className="co-checks co-proof">
+    <summary>求解核对 · {count(r.volume)} 种合法搭配</summary>
+    <p>套装和恩宠按实际件数、强化档位与减件效果结算。只有确定无法改进结果的搭配才会被排除。</p>
+    <dl>
+      <dt>逐击结算的代表搭配</dt><dd>{count(p.scored)}</dd>
+      <dt>与代表搭配等效</dt><dd>{count(p.equivalent)}</dd>
+      <dt>被同条件下更优或持平的方案覆盖</dt><dd>{count(p.dominated)}</dd>
+      <dt>伤害上限无法改进结果</dt><dd>{count(p.pruned)}</dd>
+    </dl>
+    <p>同一套装备从不同主用位置出招，分开计数。四项合计与搭配总数一致。对照和最终方案另行逐击复核。只对当前目标和已建模的触发条件有效。</p>
   </details>;
 }
 function Report({run,r}:{run:Run;r:CombatReport}){
   const single=run.query.attack.kind==="direct";
   const series=run.query.attack.kind==="series";
-  const fixed=series&&r.goals.length===1;
-  const [which,choose]=useState<Objective>(single||fixed?"opening":"window");
+  const which:Objective="opening";
   const [option,setOption]=useState<Options>("best");
   const goal=r.goals.find(g=>g.goal===which)??r.goals[0];
   const base=r.recipes[r.base],p=r.recipes[goal[option]],best=r.recipes[goal.best];
   const held=r.hand+r.style*11;
   const v=metric(p,which),b=metric(base,which);
   const gap=metric(best,which)-metric(r.recipes[goal.minimal],which);
-  const reached=p.hits>=base.hits;
-  const titleText=single?"单次命中":fixed?"连段总伤害":series&&which==="duration"?"全程总伤害":which==="window"?"前 "+base.hits+" 击伤害":objectives[which];
-  const lines:[string,keyof Metrics][] = single?[["命中伤害","first"]]:
-    [["首击","first"],[Math.min(p.hits,base.hits)<6?"至多六击":"前六击","six"],["前 "+base.hits+" 击","window"],["全程总伤害","total"]];
+  const titleText=single?"单次命中":"连招总伤害";
   const panel:[string, keyof Pick<CombatRecipe,"attack"|"hp"|"ki"|"defense"|"agility">][]=[
     ["攻击力","attack"],["体力","hp"],["精力","ki"],["防御力","defense"],["敏捷值","agility"]];
   const profile=run.menu.families[r.family];
   return <div className="co-results" data-goal={which} data-choice={option}>
     <div className="co-row">
-      <h3>{familyNames[r.family]} · {actionTitle(profile,run.query.attack,run.menu.upgrade)}</h3>
-      <span className="co-count" data-coverage={r.coverage}>{r.coverage==="exact"?"已穷举":"已比较"} {number(r.evaluated)} 套</span>
+      <h3>{familyNames[r.family]} · {actionTitle(profile,run.query.attack)}</h3>
+      <span className="co-count" data-coverage={r.coverage}>{r.coverage==="restricted"?"仅覆盖可识别装备":option==="best"?"当前条件下全局最优":option==="minimal"?"达到 99% 伤害的最少换件方案":"所选限制下全局最优"}</span>
     </div>
     <div className="co-sub">对照{r.changed_weapon?"只将"+slot(held)+"换为":"使用当前"}{itemName(base.gear[held]!)}，其余穿戴不变。</div>
-    {r.goals.length>1&&<div className="co-tabs co-goals">
-      {(["window","opening","duration"] as Objective[]).filter(g=>r.goals.some(x=>x.goal===g)).map(g=>
-        <button key={g} type="button" aria-pressed={which===g} onClick={()=>{choose(g);setOption("best");}}>{series&&g==="duration"?"全程总伤害":objectives[g]}</button>)}
-    </div>}
+    {r.coverage==="restricted"&&<p className="co-caution">有物品无法确认归属或词条，结果只覆盖可识别的搭配。</p>}
     <section className="co-metric">
       <div><span>{titleText}</span><strong>{number(b)}<span aria-hidden="true"> → </span>{number(v)}</strong></div>
       <div className="co-uplift" data-up={v>b}>{delta(v,b)}</div>
@@ -295,20 +288,11 @@ function Report({run,r}:{run:Run;r:CombatReport}){
       <button type="button" className="co-link" onClick={()=>setOption("minimal")}>
         少换 {best.changes-r.recipes[goal.minimal].changes} 件，{gap?"只少 "+number(gap)+" 点":"伤害相同"}</button>
     </>}</p>
-    {fixed&&<div className="co-columns co-fixed">
+    {series&&<div className="co-columns co-fixed">
       {p.split.map(([x,y],i)=><div key={i}><small>第 {i+1} 击</small>
         <b>{number(x+y)}</b><small>对照 {number(base.split[i][0]+base.split[i][1])}</small></div>)}
     </div>}
-    {!single&&!fixed&&<div className="co-columns">
-      {lines.map(([label,k])=><div key={k}>
-        <small>{label}</small>
-        <b>{k==="window"&&!reached?"未打满":number(p[k])}</b>
-        <small>对照 {number(base[k])}</small>
-      </div>)}
-    </div>}
-    {!single&&!fixed&&<div className="co-paid"><span>{series?"招式全程":"整条精力"}　{base.hits} 击 → <b>{p.hits} 击</b></span>
-      <span>{series?"按指定节奏比较，未计算走位与命中率":reached?p.hits===base.hits?"双方均含收招":"前 "+base.hits+" 击时推荐方案尚未收招":"推荐方案提前收招，不外推剩余伤害"}</span></div>}
-    <div className="co-assume">满血、满精起手 · 固定目标防御 {number(r.defense)} · {single?"单次命中":"全部命中，不回精"} · 不预设其他临时增益</div>
+    <div className="co-assume">满血、满精起手 · 固定目标防御 {number(r.defense)} · {single?"单次命中":"固定连招全部命中"} · 不预设其他临时增益</div>
     {series&&<p className="co-caution">多段对照按零层计算，未模拟命中后追加的临时增益。</p>}
     <h3>套装与恩宠 <span>展开查看来源和各档影响</span></h3>
     <p className="co-explain">各档按当前目标分别复算。伤害不变可能是触发条件未满足、效果未模拟，或奖励只影响其他属性。</p>
@@ -324,12 +308,9 @@ function Report({run,r}:{run:Run;r:CombatReport}){
         <tr><td>负重比例</td>{[base,p].map((x,i)=><td key={i}>{x.capacity?(100*x.weight/x.capacity).toFixed(1)+"%":"—"}</td>)}</tr>
       </tbody></table>
     </details>
-    {series&&!fixed&&<Payments p={p}/>}
     <Trace base={base} p={p}/>
+    <Coverage r={r}/>
     <div className="co-foot" role="note">
-      {r.coverage==="exact"?"已检查当前限制下全部可选组合。":"本次结果来自有限搜索，未证明全局最优。"}
-      {r.skipped>0&&"另有 "+number(r.skipped)+" 套无法结算。"}
-      {r.set_seeds>0&&"其中有 "+number(r.set_seeds)+" 套按套装门槛组合后复算。"}
       只计算当前条件能触发的效果。未模拟敌人异常、闪避、化解、外部增益及实战覆盖率。物品来自存档，未验证自然掉落。
     </div>
   </div>;
@@ -339,7 +320,7 @@ function Progress({state}:{state:"reading"|"searching"}) {
   return <div role="status" className="co-state">
     <div className="co-progress" aria-hidden="true"/>
     <b>{state==="reading"?"正在读取穿戴、背包和本机招式…":"正在比较背包配装…"}</b>
-    <small>{state==="reading"?"使用当前已打开的存档":"按套装门槛组合装备，再逐击结算伤害"}</small>
+    <small>{state==="reading"?"使用当前已打开的存档":"计算套装与恩宠，逐击核对伤害"}</small>
   </div>;
 }
 function Native({saveId,snapshot,level,close,legacy}:Props&{legacy:()=>void}){

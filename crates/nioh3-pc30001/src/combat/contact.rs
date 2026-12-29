@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{catalog::word, Resources};
 
-const BY_ATTRIBUTE: [(u16, u16, usize); 7] = [
+pub(super) const BY_ATTRIBUTE: [(u16, u16, usize); 7] = [
     (0x99c7, 0xf51e, 3),
     (0x20a1, 0x7830, 4),
     (0x34a0, 0x7739, 0),

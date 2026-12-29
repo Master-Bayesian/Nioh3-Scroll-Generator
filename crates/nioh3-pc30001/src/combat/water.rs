@@ -67,7 +67,9 @@ impl History {
         }
     }
     pub fn coefficient(&self, core: f32) -> f32 {
-        let count = self.damage_stacks();
+        Self::multiplier(self.damage_stacks(), core)
+    }
+    pub(super) fn multiplier(count: u8, core: f32) -> f32 {
         if count == 0 {
             1.0
         } else {

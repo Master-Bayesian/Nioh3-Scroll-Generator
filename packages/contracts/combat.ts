@@ -1,5 +1,5 @@
 // Read-only PC 3.1.1.0 comparisons, bound to a single active loadout snapshot.
-export type Attack = {kind:"water"} | {kind:"series"; start:number} | {kind:"direct"; action:number; contact:number};
+export type Attack = {kind:"series"; start:number} | {kind:"direct"; action:number; contact:number};
 export type ComparisonRequest = {
   mode:"search"; family:number; attack:Attack; prior:number;
   freeze_cores:boolean; different_cores:boolean; keep_worn:boolean; cap:number|null; weapon:number|null;
@@ -30,7 +30,7 @@ export type CombatSet = {
 export type CombatRecipe = Metrics & {
   gear:(CombatItem|null)[]; sets:CombatSet[]; reduction:boolean; without_reduction:Metrics|null;
   hp:number; ki:number; attack:number; defense:number; agility:number; weight:number; capacity:number;
-  changes:number; versatile:boolean; core:number; ending:number;
+  hand:0|1; changes:number; versatile:boolean; core:number; ending:number;
   phases:{phase:number; before:number; cost:number; after:number; contacts?:number; ticks?:number; carry?:number}[];
   split:[number,number,number][];
 };
@@ -39,7 +39,8 @@ export type Leaders = {goal:Objective; best:number; minimal:number; same_sets:nu
 export type CombatReport = {
   kind:"result"; route:number|null; family:number; hand:0|1; style:0|1; changed_weapon:boolean;
   defense:number; prior:number; base:number; goals:Leaders[]; recipes:CombatRecipe[];
-  coverage:"exact"|"partial"|"bounded"; volume:string|null;
-  evaluated:number; skipped:number; set_seeds:number; slots:number[];
+  coverage:"exact"|"restricted"; volume:string; action:number|null; contact:number|null;
+  proof:{method:"mask_dp_v1";scored:string;equivalent:string;dominated:string;pruned:string;
+    diagrams:number;nodes:number;branches:string}; slots:number[];
 };
 export type CombatReply = CombatMenu | CombatReport;

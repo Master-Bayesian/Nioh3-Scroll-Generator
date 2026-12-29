@@ -14,8 +14,7 @@ export function moveName(a:Move) {
 export function indexLabel(a:Move) {
   return moveName(a) + " · 动作 " + (a.index+1) + " · " + a.hits.length + " 个命中点";
 }
-export function firstAttack(f:WeaponClass, menu:CombatMenu):Attack {
-  if (f.family===2&&menu.water) return {kind:"water"};
+export function firstAttack(f:WeaponClass):Attack {
   const a=f.actions.find(x=>x.enabled&&!x.air&&x.kind==="quick"&&x.hits.some(h=>!h.unarmed)) ??
     f.actions.find(x=>x.enabled&&x.hits.some(h=>!h.unarmed)) ?? f.actions[0];
   const h=a.hits.find(x=>!x.unarmed)??a.hits[0];
@@ -23,9 +22,9 @@ export function firstAttack(f:WeaponClass, menu:CombatMenu):Attack {
 }
 export function initial(menu:CombatMenu):ComparisonRequest|null {
   const possible=menu.families.filter(x=>x.weapons.length);
-  const f=possible.find(x=>x.family===2 && menu.water) ??
-    possible.find(x=>x.weapons.some(w=>menu.active.slice(x.style*11,x.style*11+2).includes(w.row))) ?? possible[0];
-  return f ? {mode:"search",family:f.family,attack:firstAttack(f,menu),prior:0,freeze_cores:false,different_cores:false,
+  const held=[0,11,1,12].map(i=>menu.active[i]).filter(row=>row!==null);
+  const f=held.map(row=>possible.find(x=>x.weapons.some(w=>w.row===row))).find(Boolean)??possible[0];
+  return f ? {mode:"search",family:f.family,attack:firstAttack(f),prior:0,freeze_cores:false,different_cores:false,
     keep_worn:false,cap:null,weapon:null} : null;
 }
 function requireValue(value:unknown):asserts value {
@@ -38,7 +37,7 @@ export function checkMenu(menu:CombatMenu){
     requireValue(f.family===i && f.actions.length>0 && f.actions.every(a=>a.hits.length));
     requireValue(new Set(f.routes.map(r=>r.start)).size===f.routes.length);
     for(const r of f.routes){
-      requireValue(f.actions.some(a=>a.index===r.action) && (r.paid||r.templates<=6));
+      requireValue(f.actions.some(a=>a.index===r.action) && !r.paid && r.templates>=1 && r.templates<=6);
     }
     for(const w of f.weapons) {
       requireValue(w.row<menu.admitted && !rows.has(w.row));
@@ -63,42 +62,48 @@ export function rowSlots(page:number) {
 export function checkReport(menu:CombatMenu,request:ComparisonRequest,r:CombatReport) {
   const f=menu.families[request.family], spec=request.attack;
   const route=spec.kind==="series"?f.routes.find(x=>x.start===spec.start):undefined;
-  if (spec.kind==="series") requireValue(route?.enabled && spec.start===r.route && !request.prior);
-  else requireValue(r.route===null);
-  if (spec.kind==="water") requireValue(menu.water&&f.family===2);
+  if (spec.kind==="series") {
+    requireValue(route?.enabled && !route.paid && spec.start===r.route && !request.prior);
+    requireValue(r.action===null && r.contact===null);
+  } else {
+    requireValue(spec.kind==="direct" && r.route===null && r.action===spec.action && r.contact===spec.contact);
+    requireValue(f.actions.find(x=>x.index===r.action)?.hits.some(h=>h.ordinal===r.contact));
+  }
   requireValue(r.kind==="result" && r.family===f.family && r.style===f.style && r.prior===request.prior);
-  const expected=spec.kind==="water"?["opening","window","duration"]:route?.paid?["window","duration"]:["opening"];
-  requireValue(r.goals.length===expected.length && r.evaluated>0 && r.slots.length===13);
-  requireValue(expected.every(k=>r.goals.some(g=>g.goal===k)));
-  requireValue(r.coverage!=="exact"||(r.volume===String(r.evaluated)&&r.skipped===0&&menu.excluded===0));
+  requireValue(r.goals.length===1 && r.goals[0].goal==="opening" && r.slots.length===13);
+  const exact=menu.excluded===0 && menu.ambiguous===0;
+  requireValue(r.coverage===(exact?"exact":"restricted"));
+  const proof=r.proof;
+  const count=(v:string)=>{
+    requireValue(typeof v==="string" && /^(0|[1-9][0-9]{0,38})$/.test(v));
+    const n=BigInt(v);
+    requireValue(n<(1n<<128n));
+    return n;
+  };
+  requireValue(proof?.method==="mask_dp_v1" && proof.diagrams>0 && proof.nodes>=proof.diagrams);
+  const volume=count(r.volume), branches=count(proof.branches), leaves=count(proof.scored);
+  const combinations=r.slots.reduce((product,n)=>{
+    requireValue(Number.isSafeInteger(n)&&n>0);
+    return product*BigInt(n);
+  },1n);
+  requireValue(volume>0n && volume<=2n*combinations && branches>=BigInt(proof.diagrams));
+  requireValue(leaves+count(proof.equivalent)+count(proof.dominated)+count(proof.pruned)===volume);
   const base=r.recipes[r.base],held=r.hand+r.style*11;
-  requireValue(base && base.gear[held] && base.changes===0);
+  requireValue(base && base.hand===r.hand && base.gear[held] && base.changes===0);
   const ids=(x:CombatItem|null)=>x?.row??null;
   const eligible=new Set(rowSlots(r.style));
   requireValue(r.changed_weapon===(ids(base.gear[held])!==menu.active[held]));
   for (const p of r.recipes) {
     requireValue(p.gear.length===30 && p.split.length===p.hits && p.hits>0);
-    if (spec.kind==="water") {
-      requireValue(p.phases.length*2===p.hits && p.phases[0]?.phase===0 &&
-        p.phases[p.phases.length-1]?.phase===9 && p.phases.every(step=>step.phase<=9&&step.contacts===undefined));
-    } else if (route?.paid) {
-      requireValue(p.phases[0]?.phase===0 && p.phases.length<=2048);
-      let count=0,ticks=0;
-      for (const step of p.phases) {
-        requireValue(step.contacts!==undefined && step.ticks!==undefined && step.carry!==undefined && step.carry<step.ticks);
-        count+=step.contacts;ticks+=step.ticks;
-      }
-      requireValue(count===p.hits && ticks<=20000);
-    } else requireValue(p.phases.length===0 && p.hits===(route?.templates??1));
-    for(const [n,step] of p.phases.entries()){
-      requireValue(step.before===(n?p.phases[n-1].after:p.ki) && step.cost>0 && step.before>step.after);
-    }
+    requireValue(p.phases.length===0 && p.hits===(route?.templates??1));
     if(route) requireValue(p.ending===0&&p.split.every(h=>h[2]===0));
     const sum=(n:number)=>p.split.slice(0,n).reduce((s,[a,b])=>s+a+b,0);
     requireValue(sum(1)===p.first && sum(6)===p.six && sum(p.hits)===p.total);
     requireValue(p.window===(p.hits<base.hits?0:sum(base.hits)));
     requireValue(p.changes===p.gear.filter((item,i)=>!same(item,base.gear[i])).length);
-    requireValue(f.weapons.some(w=>same(w,p.gear[held])) && (request.weapon===null||ids(p.gear[held])===request.weapon));
+    requireValue(p.hand===0||p.hand===1);
+    const used=p.hand+r.style*11;
+    requireValue(f.weapons.some(w=>same(w,p.gear[used])) && (request.weapon===null||ids(p.gear[used])===request.weapon));
     for(const [i,q] of p.gear.entries()){
       if(i!==held)requireValue(ids(base.gear[i])===menu.active[i]);
       if(!eligible.has(i)||(request.freeze_cores&&i>=22)||(request.keep_worn&&i<22&&base.gear[i])){
@@ -106,7 +111,7 @@ export function checkReport(menu:CombatMenu,request:ComparisonRequest,r:CombatRe
       }
       if(q) {
         requireValue(q.row<menu.admitted && (request.cap===null || q.plus<=request.cap || same(q,base.gear[i])));
-      } else requireValue(base.gear[i]===null);
+      }
     }
     for(const a of [p.gear.slice(0,11),p.gear.slice(11,22),p.gear.slice(22)]) {
       const rows=a.flatMap(q=>q ? [q.row] : []);
@@ -137,7 +142,7 @@ export function checkReport(menu:CombatMenu,request:ComparisonRequest,r:CombatRe
         a.group===b.group&&a.count===b.count&&a.plus===b.plus)));
     }
     requireValue(metric(minimal,goal.goal)*100>=metric(best,goal.goal)*99 && minimal.changes<=best.changes);
-    requireValue(page.gear.slice(0,22).every((v,i)=>same(v,base.gear[i])));
+    requireValue(page.hand===base.hand && page.gear.slice(0,22).every((v,i)=>same(v,base.gear[i])));
     requireValue(cores.gear.slice(22).every((v,i)=>same(v,base.gear[i+22])));
   }
 }

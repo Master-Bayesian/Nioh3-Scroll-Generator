@@ -3,7 +3,7 @@ use catalog::Set;
 use reduce::{add_simple, unpack, Bins, Bucket, Frontier, DISCOUNT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Group {
+pub enum Group {
     Marker(u16),
     Neutral(usize),
 }

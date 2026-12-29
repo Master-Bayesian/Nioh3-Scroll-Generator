@@ -108,7 +108,6 @@
                     "family": {"type":"integer","minimum":0,"maximum":15},
                     "attack": {
                       "oneOf": [
-                        {"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"const":"water"}}},
                         {"type":"object","additionalProperties":false,"required":["kind","start"],"properties":{"kind":{"const":"series"},"start":{"type":"integer","minimum":0,"maximum":65535}}},
                         {
                           "type": "object",
@@ -848,9 +847,10 @@
                     "recipes",
                     "coverage",
                     "volume",
-                    "evaluated",
-                    "skipped",
-                    "set_seeds",
+                    "action",
+                    "contact",
+                    "route",
+                    "proof",
                     "slots"
                   ],
                   "properties": {
@@ -905,6 +905,7 @@
                           "hits",
                           "window",
                           "total",
+                          "hand",
                           "changes",
                           "versatile",
                           "core",
@@ -1018,6 +1019,7 @@
                           "hits": {"type":"integer","minimum":1,"maximum":2048},
                           "window": {"type":"integer","minimum":0,"maximum":4294967295},
                           "total": {"type":"integer","minimum":0,"maximum":4294967295},
+                          "hand": {"type":"integer","minimum":0,"maximum":1},
                           "changes": {"type":"integer","minimum":0,"maximum":13},
                           "versatile": {"type":"boolean"},
                           "core": {"type":"integer","minimum":0,"maximum":4294967295},
@@ -1050,11 +1052,24 @@
                         }
                       }
                     },
-                    "coverage": {"type":"string","enum":["exact","partial","bounded"]},
-                    "volume": {"oneOf":[{"type":"null"},{"type":"string","pattern":"^[1-9][0-9]{0,38}$"}]},
-                    "evaluated": {"type":"integer","minimum":1,"maximum":10000000},
-                    "skipped": {"type":"integer","minimum":0,"maximum":4294967295},
-                    "set_seeds": {"type":"integer","minimum":0,"maximum":4294967295},
+                    "coverage": {"type":"string","enum":["exact","restricted"]},
+                    "volume": {"type":"string","pattern":"^[1-9][0-9]{0,38}$"},
+                    "action": {"oneOf":[{"type":"null"},{"type":"integer","minimum":0,"maximum":65535}]},
+                    "contact": {"oneOf":[{"type":"null"},{"type":"integer","minimum":0,"maximum":65535}]},
+                    "proof": {
+                      "type":"object","additionalProperties":false,
+                      "required":["method","scored","equivalent","dominated","pruned","diagrams","nodes","branches"],
+                      "properties":{
+                        "method":{"const":"mask_dp_v1"},
+                        "scored":{"type":"string","pattern":"^(0|[1-9][0-9]{0,38})$"},
+                        "equivalent":{"type":"string","pattern":"^(0|[1-9][0-9]{0,38})$"},
+                        "dominated":{"type":"string","pattern":"^(0|[1-9][0-9]{0,38})$"},
+                        "pruned":{"type":"string","pattern":"^(0|[1-9][0-9]{0,38})$"},
+                        "diagrams":{"type":"integer","minimum":1,"maximum":131070},
+                        "nodes":{"type":"integer","minimum":1,"maximum":9007199254740991},
+                        "branches":{"type":"string","pattern":"^[1-9][0-9]{0,38}$"}
+                      }
+                    },
                     "slots": {"type":"array","minItems":13,"maxItems":13,"items":{"type":"integer","minimum":1,"maximum":8193}}
                   }
                 }

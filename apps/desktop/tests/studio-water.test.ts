@@ -26,8 +26,21 @@ function fixture() {
   pool.current[24]=3;
   return pool;
 }
+function hand(pool:WaterPool,weapon:number,picks:WaterPool["current"],count:string) {
+  const row=createScorer(pool).score(picks);
+  const witness={picks:positions.map(i=>picks[i]),bonus:row.arts+row.melee,
+    factor_bits:new Uint32Array(new Float32Array([row.factor]).buffer)[0]};
+  return {weapon,count,goals:[witness,witness,witness] as [typeof witness,typeof witness,typeof witness]};
+}
 test("Fixed page, reserved Yin, hand normalization, stowed weapon and resolved item identity", async () => {
   const pool = fixture();
+  // Each held row has two stowed choices and two orders per pair.
+  pool.native={mode:"complete",report:{covered:"16",evaluated:2,extensions:1,peak:1,
+    hands:[0,1].map(weapon=>{
+      const picks=pool.current.slice();
+      picks[0]=2;picks[1]=weapon;picks[8]=6;picks[9]=7;picks[22]=4;picks[23]=5;
+      return hand(pool,weapon,picks,"8");
+    })}};
   const before = structuredClone(pool);
   const result = await search(pool,null,()=>false);
   assert(result);
@@ -79,10 +92,8 @@ test("A native result requires correct occupancy, count and independent score re
   await assert.rejects(run({...valid(),hands:[]}), /INVALID_WATER_RESULT/);
   await assert.rejects(search({...p,native:{mode:"no_dual"}},null,()=>false),/INVALID_WATER_RESULT/);
   assert.equal(await search({...p,native:{mode:"complete",report:valid()}},null,()=>true),null);
-  const bounded=await search({...p,native:{mode:"bounded"}},null,()=>false);
-  assert(bounded);
-  assert.equal(bounded.covered,undefined);
-  assert.equal(bounded.choices.均衡.arts,100);
+  await assert.rejects(search({...p,native:{mode:"bounded"}},null,()=>false),/INCOMPLETE_WATER_PROOF/);
+  await assert.rejects(search(p,null,()=>false),/INCOMPLETE_WATER_PROOF/);
 });
 
 test("Same-score swaps preserve the held hand, item occupancy and all three visible modifiers", () => {
@@ -169,6 +180,8 @@ test("A scroll moves the qualifying grace ahead of a loose modifier", async () =
   spare.lines=[{id:9876,group:0xaf2c,value:99}];
   pool.rows=[marked(3),marked(8),marked(1024),spare];
   pool.rows[1].lines.push({id:39430,group:0x38ba,value:1});
+  const picks=pool.current.slice();picks[1]=0;picks[3]=1;picks[10]=2;
+  pool.native={mode:"complete",report:{covered:"2",evaluated:2,extensions:1,peak:1,hands:[hand(pool,0,picks,"2")]}};
   const answer=await search(pool,null,()=>false);
   assert(answer);
   assert.equal(answer.choices.伤害词条优先.arts,100);

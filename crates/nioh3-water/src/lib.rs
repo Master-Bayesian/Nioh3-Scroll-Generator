@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 pub mod audit;
 mod catalog;
 mod factors;
+pub mod exact;
 mod reduce;
 #[cfg(test)]
 mod tests;

@@ -25,7 +25,12 @@ pub mod series;
 pub mod vitals;
 pub mod water;
 
-mod plan;
+mod cert;
+mod curves;
+mod dominance;
+mod packets;
+mod partition;
+mod parts;
 pub mod rank;
 pub mod search;
 pub mod solver;

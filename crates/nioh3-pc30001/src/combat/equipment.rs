@@ -157,6 +157,7 @@ pub struct Assembly {
     pub style: u8,
     pub weapon: Weapon,
     pub repeated: bool,
+    pub(super) peer_spirit: bool,
     pub sets: [WornSets; 2],
     pub groups: Groups,
     pub attack: u32,
@@ -189,6 +190,9 @@ impl<'a> Builder<'a> {
             actor,
             spirits: [actor.spirit(t, 0)?, actor.spirit(t, 1)?],
         })
+    }
+    pub(super) fn secondary_lines(&self, style: u8) -> &[(u16, u32)] {
+        &self.spirits[1 - usize::from(style)].lines
     }
     pub fn item(&self, b: &Record) -> Result<Gear> {
         Gear::build(&self.items, self.r, self.actor, b)
@@ -300,12 +304,14 @@ impl Family<'_> {
             }
             flat[0] = 0;
         }
+        let mut peer_spirit = false;
         for (side, spirit) in model.spirits.iter().enumerate() {
             if side == style {
                 increase(&mut flat[0], spirit.flat[0])?;
                 increase(&mut flat[1], spirit.flat[1])?;
             }
             if side == style || groups.lookup(BOTH_SPIRITS).is_some() {
+                peer_spirit |= side != style;
                 groups.collect(r, stats, &spirit.lines)?;
             }
         }
@@ -346,6 +352,7 @@ impl Family<'_> {
             style: self.style,
             weapon: held,
             repeated,
+            peer_spirit,
             sets,
             groups,
             attack,
