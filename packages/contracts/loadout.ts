@@ -218,8 +218,19 @@ export type WaterSearch =
   | { mode: "complete"; report: WaterReport }
   | { mode: "bounded" }
   | { mode: "no_dual" };
+export type OmittedEffectLines = {
+  count:number;
+  tails:number;
+  worn:{
+    positions:number[];
+    line:number;
+    reason:"zero_tail" | "wide_id" | "unknown_id" | "value_range";
+  }[];
+};
+
 export type WaterPool = {
   native?: WaterSearch;
+  read_notice?: { physical: number; excluded: number; ignored?: OmittedEffectLines };
   held: number; scrolls: number; current: (number | null)[]; rows: WaterItem[];
 };
 export type LoadoutDetail = Pick<LoadoutV1, "styles" | "cores" | "coverage"> & {

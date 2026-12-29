@@ -149,6 +149,23 @@ pub(crate) fn safe_code(error: &str) -> Option<&str> {
             | "LOADOUT_ITEM_IN_STORAGE"
             | "LOADOUT_LAYOUT"
             | "LOADOUT_MISSING_ITEMS"
+            | "LOADOUT_OPT_ACTIVE"
+            | "LOADOUT_OPT_ALIAS"
+            | "LOADOUT_OPT_BANKS"
+            | "LOADOUT_OPT_CATALOG"
+            | "LOADOUT_OPT_GAME"
+            | "LOADOUT_OPT_LAYOUT"
+            | "LOADOUT_OPT_LINKS"
+            | "LOADOUT_OPT_POOL"
+            | "LOADOUT_OPT_RECORD"
+            | "LOADOUT_OPT_REVISION"
+            | "LOADOUT_OPT_ROLE"
+            | "LOADOUT_OPT_SEARCH"
+            | "LOADOUT_OPT_SELECTION"
+            | "LOADOUT_OPT_STAGE"
+            | "LOADOUT_OPT_TABLES"
+            | "LOADOUT_READ_CONTEXT"
+            | "LOADOUT_READ_INSTALL"
             | "LOADOUT_PACKAGE"
             | "LOADOUT_PRESET_FULL"
             | "LOADOUT_PRESET_NAME_INVALID"
@@ -438,6 +455,7 @@ fn field(key: &str, value: &str) -> Option<String> {
         }
         "reference_match" => matches!(value, "true" | "false"),
         "method" | "kind" => crate::broker::known_method(value),
+        "reader" => matches!(value, "detail" | "optimizer" | "index" | "unknown"),
         "code" | "error" => return safe_code(value).map(|code| format!("{key}={code}")),
         "state" => safe_state(value).is_some(),
         "action" => matches!(
@@ -650,6 +668,7 @@ fn metadata(message: &str) -> String {
         for key in [
             "method",
             "kind",
+            "reader",
             "channel",
             "role",
             "state",

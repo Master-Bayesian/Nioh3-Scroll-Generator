@@ -820,3 +820,29 @@ test("a pending failure capture never consumes another signature or replays a wr
   assert.equal(logs.length, 2);
   assert.equal(requests, 3);
 });
+
+test("loadout reads retain their own projection label while job observations interleave", async () => {
+  const logs:string[]=[];
+  const secret = "PRIVATE_SCOPE_7901";
+  let pending = 0;
+  const invoke = createDiagnosticInvoker(async (channel,value) => {
+    if (channel === "review:log") return logs.push(String(value));
+    const kind = "save.loadout_detail";
+    if (channel === "operations:execute") return {job_id:secret + (++pending), kind, state:"queued"};
+    return {job:{kind, job_id:(value as {job_id:string}).job_id, state:"failed",
+      error:{code:"LOADOUT_OPT_LINKS",message:secret}}};
+  });
+  for (const water of [undefined,true]) {
+    await invoke("operations:execute",{method:"save.loadout_detail",params:{water,save_id:secret}});
+  }
+  for (const n of [2,1,2]) await invoke("operations:snapshot",{job_id:secret+n});
+  assert.deepEqual(logs.map(line=>JSON.parse(line.slice(line.indexOf("{"))).reader),
+    ["detail","optimizer","optimizer","detail","unknown"]);
+  assert.match(logs[0],/dispatch/);
+  assert.match(logs[2],/observe/);
+  assert.match(logs[2],/LOADOUT_OPT_LINKS/);
+  for (const line of logs) {
+    assert.ok(Buffer.byteLength(line) <= 190);
+    assert.ok(!line.includes(secret));
+  }
+});

@@ -2,6 +2,8 @@
 
 ## Local 0.8.33 Water Sword trial
 
+The [optimizer read contract](optimizer-read.md) covers physically verified worn items, anonymous diagnostics, source restrictions and the read-only boundary.
+
 - **[Equipment optimizer](water-native.md).** Read the selected Studio save, compare three modifier goals across held Samurai gear, scrolls and two Yang cores, or lock the reference dual swords. A complete result covers only the documented modifier formula. The interface marks bounded results separately. This local trial does not change the published release.
 
 ## [v0.8.33](releases/v0.8.33.md) (published stable)

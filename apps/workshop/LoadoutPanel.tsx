@@ -4,6 +4,7 @@ import type { SaveSessionState, ViewSnapshot } from "../desktop/src/save-session
 import { runtimeObserver, saveObserver, saveSession } from "./save-workspace";
 import { currentLocale, localizeFormat, loadoutDate, localize, useUiLocale } from "./presentation";
 import { loadoutError } from "./public-errors";
+import { LegacyFormatNotice, ReadFeedback, readStatus, type ReadStatus } from "./ReadFeedback";
 import { itemCatalog, nameLabel } from "./equipment-facets";
 import {
   bonusSets, copyShareFrame, collectSets, combineRaw, effectKey, reducesRequirement, rewardGroups, setMarker,
@@ -100,7 +101,7 @@ async function readDetail(index: LoadoutIndex, selection: Selection, save_id?: s
   const result = index.source_kind === "save"
     ? await saveObserver!.run(() => window.operations.execute({ method: "save.loadout_detail", params: { ...params, save_id: save_id! } }))
     : await runtimeObserver!.run(() => window.operations.execute({ method: "runtime.loadout_detail", params }));
-  if (!result || !("loadout_detail" in result)) throw Error("LOADOUT_UNSUPPORTED");
+  if (!result || !("loadout_detail" in result) || !result.loadout_detail?.selection) throw Error("INVALID_LOADOUT_RESULT");
   const detail = result.loadout_detail;
   if (detail.selection.kind !== selection.kind || (selection.kind === "preset" &&
       detail.selection.kind === "preset" && detail.selection.index !== selection.index)) throw Error("LOADOUT_STALE");
@@ -227,7 +228,7 @@ function draftIssue(state: Extract<DraftState, {phase: "failed"}>) {
 export function LoadoutPanel({ mode, save, effects }: Props) {
   const locale = useUiLocale();
   const [source, setSource] = useState<Source | null>(null);
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState<string | ReadStatus>("");
   const [reading, setReading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [revealing, setRevealing] = useState(false);
@@ -317,21 +318,23 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
       settled = true;
       return;
     }
+    let stage: ReadStatus["stage"] = "index";
     const read = async () => {
       const result = live
         ? await runtimeObserver!.run(() => window.operations.execute({ method: "runtime.loadout_index", params: {} }))
         : await saveObserver!.run(() => window.operations.execute({ method: "save.loadout_index", params: { save_id: target!.save_id } }));
       if (generation.current !== id) return;
-      if (!result || !("loadout_index" in result)) throw Error("LOADOUT_UNSUPPORTED");
+      if (!result || !("loadout_index" in result) || !result.loadout_index) throw Error("INVALID_LOADOUT_RESULT");
       const index = result.loadout_index;
       if (index.source_kind !== (live ? "runtime" : "save") || (!live && index.source_sha256 !== target?.source_sha256))
         throw Error("LOADOUT_STALE");
       if (!index.capabilities.includes("inspect")) throw Error("LOADOUT_UNSUPPORTED");
+      stage = "detail";
       const active = await readDetail(index, { kind: "active" }, target?.save_id);
       if (generation.current === id) setSource({ index, active, preset: null });
     };
     setReading(true);
-    void read().catch(e => { if (generation.current === id) setProblem(loadoutError(e)); })
+    void read().catch(e => { if (generation.current === id) setProblem(live ? loadoutError(e) : readStatus(stage,e)); })
       .finally(() => {
         settled = true;
         if (generation.current === id) setReading(false);
@@ -384,7 +387,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
         { kind: "preset", index: Number(key.slice("preset:".length)) }, target?.save_id);
       if (id === generation.current && key === selectedKeyRef.current) setSource({ ...source, preset });
     } catch (error) {
-      if (id === generation.current) { setProblem(loadoutError(error)); setSource(null); }
+      if (id === generation.current) { setProblem(live ? loadoutError(error) : readStatus("detail",error)); setSource(null); }
     } finally {
       if (id === generation.current) setReading(false);
     }
@@ -838,7 +841,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
       )}
       {live && <small className="lo-live-note">实时模式仅供查看和导出。请切换到存档模式并选择存档后再添加物品或写入预设。</small>}
       {reading && <p role="status">正在读取配装…</p>}
-      {problem && <p role="alert">{problem}</p>}
+      {problem && (typeof problem === "string" ? <p role="alert">{problem}</p> : <ReadFeedback status={problem} />)}
       {cache.phase === "failed" && <div className="lo-cache-notice" role={unsaved ? "alert" : "status"} data-cache-issue={cache.issue}>
         <span>{unsaved && <strong>修改尚未保存，退出会丢失。</strong>}{" "}{localize(draftIssue(cache))}</span>
         <button type="button" data-action="retry-draft-save" onClick={shelf.retry}>
@@ -853,6 +856,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
             disabled={!synced || blocked || reading || !target || source?.index.build !== "3.1.1.0"}
             title="读取当前存档，搜索水型剑配装（游戏版本 3.1.1.0）"
             onClick={() => openOptimizer(source?.index.snapshot_ref ?? null)}>装备优化器</button>}
+          {!live && saveObserver && synced && source && source.index.build !== "3.1.1.0" && <LegacyFormatNotice />}
           {optimizer && source && synced && !live && !blocked && target && source.index.snapshot_ref === optimizer &&
             <WaterOptimizer saveId={target.save_id} snapshot={optimizer} level={source.active.summary.character.level}
               close={() => openOptimizer(null)} />}

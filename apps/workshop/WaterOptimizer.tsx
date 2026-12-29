@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { WaterPool, WaterItem } from "../../packages/contracts/loadout";
 import { saveObserver } from "./save-workspace";
-import { loadoutError } from "./public-errors";
+import { ReadFeedback, readStatus, type ReadStatus } from "./ReadFeedback";
 import { itemCatalog } from "./equipment-facets";
 import { bonusSets, slotLabels } from "./loadout-model";
 import {
@@ -11,7 +11,7 @@ import {
 import { substitutionOptions, type Preview } from "./water-substitutions";
 import "./water.css";
 
-type Phase = { phase:"reading" } | { phase:"failed"; reason:string }
+type Phase = { phase:"reading" } | { phase:"failed"; status:ReadStatus }
   | { phase:"searching"; pool:WaterPool }
   | { phase:"ready"; pool:WaterPool; result:Comparison };
 type Props = { saveId:string; snapshot:string; level:number; close:()=>void };
@@ -19,6 +19,40 @@ type Props = { saveId:string; snapshot:string; level:number; close:()=>void };
 function name(row: WaterItem) {
   return (itemCatalog[row.item]?.[0] ?? (row.mask & 1024 ? "绘卷" : "未收录名称")) +
     " · " + row.level + "级" + (row.plus ? " +" + row.plus : "");
+}
+
+const signalNames = {
+  zero_tail: "组号和数值都为零",
+  wide_id: "词条编号超出当前表范围",
+  unknown_id: "词条不在当前版本的表内",
+  value_range: "数值超出本次计算范围",
+};
+
+function wornLabel(pos:number) {
+  if (pos >= 24) return "阴位 " + (pos - 23);
+  if (pos >= 22) return "阳位 " + (pos - 21);
+  return (pos < 11 ? "武士" : "忍者") + " · " + slotLabels[pos % 11];
+}
+
+function OmittedLines({pool}: {pool:WaterPool}) {
+  const omitted = pool.read_notice?.ignored;
+  if (!omitted) return null;
+  return <details className="wo-omissions">
+    <summary>{omitted.count === omitted.tails
+      ? <>{omitted.count} 个零值栏位未计入，装备和其余词条已保留。</>
+      : <>{omitted.count} 条词条未计入，仅按可识别词条比较。</>}</summary>
+    {omitted.worn.length > 0 && <ul>
+      {omitted.worn.map(({positions:slots,line,reason}) => {
+        const row = pool.current[slots[0]];
+        return <li key={slots.join("-") + "-" + line}>
+          <span>{slots.map(wornLabel).join("、")}</span>
+          <span>{row !== null && name(pool.rows[row])}</span>
+          <span>第 {line} 格 · {signalNames[reason]}</span>
+        </li>;
+      })}
+    </ul>}
+    {omitted.count > omitted.worn.length && <div>未穿戴装备涉及 {omitted.count - omitted.worn.length} 格。</div>}
+  </details>;
 }
 
 function piece(pool: WaterPool, id: number | null, slot: number) {
@@ -95,7 +129,7 @@ function Report({pool, result, goal, select}: {
     </div>
     {comparing && <p className="wo-help">每换一件都会重新核对套装和物品占用。同分时实际伤害仍可能不同。切换目标、双刀或结束替换会还原推荐，存档不变。</p>}
     <div className="wo-title"><strong>{comparing ? "预览变更" : "建议调整"} {next.changes} 处</strong><small data-search={count ? "complete" : "bounded"}>
-      {count ? <>按词条公式完整覆盖 {count} 种搭配</> :
+      {count ? (pool.read_notice?.ignored || pool.read_notice?.excluded ? <>按可识别词条检查了 {count} 种搭配</> : <>按词条公式完整覆盖 {count} 种搭配</>) :
         <>有限搜索 · 已评估 {result.evaluations.toLocaleString("zh-CN")} 次，可能漏掉更好的搭配</>}
     </small></div>
     <table><thead><tr><th>部位</th><th>当前穿戴</th><th>{comparing ? "替换预览" : "推荐装备"}</th><th>候选</th></tr></thead>
@@ -154,11 +188,13 @@ export function WaterOptimizer({saveId,snapshot,level,close}: Props) {
         method:"save.loadout_detail", params:{save_id:saveId,snapshot_ref:snapshot,selection:{kind:"active"},water:true},
       }));
       if (disposed) return;
-      if (!result || !("loadout_detail" in result) || !result.loadout_detail.water ||
-          result.loadout_detail.selection.kind !== "active") throw Error("LOADOUT_UNSUPPORTED");
+      if (!result || !("loadout_detail" in result) || !result.loadout_detail?.water ||
+          result.loadout_detail.selection?.kind !== "active" ||
+          !Array.isArray(result.loadout_detail.water.rows) || result.loadout_detail.water.current?.length !== 30)
+        throw Error("INVALID_LOADOUT_RESULT");
       set({phase:"searching",pool:result.loadout_detail.water});
     }
-    void read().catch(error => {if (!disposed) set({phase:"failed",reason:loadoutError(error)});});
+    void read().catch(error => {if (!disposed) set({phase:"failed",status:readStatus("optimizer",error)});});
     return () => { disposed = true; el.close(); };
   },[saveId,snapshot]);
 
@@ -168,9 +204,9 @@ export function WaterOptimizer({saveId,snapshot,level,close}: Props) {
     void search(pool,weapon,() => disposed).then(result => {
       if (result && !disposed) set({phase:"ready",pool,result});
     }).catch(error => {
-      if (!disposed) set({phase:"failed",reason:error.message === "NO_DUAL"
-        ? "背包中没有可供武士使用的双刀，暂时无法推荐水型剑配装。"
-        : "无法计算这套配装，请重新读取当前存档。"});
+      if (!disposed) set({phase:"failed",status:error instanceof Error && error.message === "NO_DUAL"
+        ? {stage:"search",code:"NO_DUAL",reason:"背包中没有可供武士使用的双刀，暂时无法推荐水型剑配装。"}
+        : readStatus("search","LOADOUT_OPT_SEARCH")});
     });
     return () => { disposed = true; };
   },[pool,weapon]);
@@ -193,7 +229,12 @@ export function WaterOptimizer({saveId,snapshot,level,close}: Props) {
     <div className="wo-body">
       {state.phase === "reading" && <p role="status">正在读取当前穿戴和背包…</p>}
       {state.phase === "searching" && <p role="status">正在比较水型剑配装…</p>}
-      {state.phase === "failed" && <p role="alert">{state.reason}</p>}
+      {state.phase === "failed" && <ReadFeedback status={state.status} />}
+      {pool?.read_notice && <div className="wo-notes wo-compat" role="note">
+        <OmittedLines pool={pool} />
+        {pool.read_notice.physical > 0 && <div>已按穿戴位置核实 {pool.read_notice.physical} 件标识不完整或重复的装备，仅用于只读比较。</div>}
+        {pool.read_notice.excluded > 0 && <div>另有 {pool.read_notice.excluded} 件背包物品无法可靠识别，未参与推荐。</div>}
+      </div>}
       {state.phase === "ready" && <Report key={JSON.stringify([saveId,snapshot,weapon,goal])} pool={state.pool} result={state.result} goal={goal} select={selectWeapon} />}
     </div>
   </dialog>;

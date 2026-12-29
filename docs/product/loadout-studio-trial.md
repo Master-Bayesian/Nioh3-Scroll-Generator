@@ -14,9 +14,10 @@ Read only. The Studio save observer owns save selection and the hash-bound index
 
 | Field / mode | Legal range | Modded | Ceiling | Source | Error | Consumer |
 | --- | --- | --- | --- | --- | --- | --- |
-| Opt-in water | true, active save only | none | current build | loadout-extension.json, save revision, installed resources | LOADOUT_UNSUPPORTED or LOADOUT_STALE | optimizer |
-| Record references | null or zero-based within pool | none | 30 positions, 13 candidate bits | ReadOnlySnapshot | LOADOUT_UNSUPPORTED | search |
-| Lines | 0 to 7 per record | none | recipe values | existing decoded recipes | LOADOUT_UNSUPPORTED | group totals |
+| Opt-in water | true, active save only | none | current build | loadout-extension.json, save revision, installed resources | LOADOUT_OPT_GAME, LOADOUT_OPT_REVISION, LOADOUT_OPT_SELECTION or LOADOUT_STALE | optimizer |
+| Record references | null or zero-based within pool | none | 30 positions, 13 candidate bits | ReadOnlySnapshot | [ReadScope](optimizer-read.md) failures, including LOADOUT_OPT_LINKS or LOADOUT_OPT_ALIAS | search |
+| Lines | 0 to 7 per record | none | recipe values | existing decoded recipes | LOADOUT_OPT_RECORD | group totals |
+| Optional read_notice | physical 0 to 30, excluded 0 to 8192 | none | per snapshot | verified physical links and omitted candidates | invalid response | optimizer notice |
 
 | Version | Field | Evidence | Meaning | Unknown |
 | --- | --- | --- | --- | --- |

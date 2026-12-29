@@ -3725,3 +3725,118 @@ R5 首通	R5 First clear	R5 初回クリア
 分类	Categories	分類
 敌人等级	Enemy level	敵レベル
 收起	Collapse	折りたたむ
+当前穿戴信息不完整，无法建立对照。	The active loadout is incomplete. A baseline cannot be built.	現在装備の情報が不完全で比較できません。
+多个穿戴栏位重复引用同一件物品，无法安全区分。	More than one equipped slot points to the same item.	複数の装備枠が同じ品を参照しており、区別できません。
+背包、绘卷或仓库未完整读取，无法核对物品归属。	One or more inventory banks could not be read completely.	所持品、絵巻、蔵の一部が読み込めず、所持状況を確認できません。
+套装与恩宠效果表校验失败，无法比较。	Set and Grace effects failed validation.	揃え効果と恩寵のデータを確認できません。
+装备优化器需要游戏版本 3.1.1.0，请核对编辑器识别的安装目录。	The optimizer needs game version 3.1.1.0. Check the detected installation.	装備最適化にはゲーム 3.1.1.0 が必要です。検出した場所を確認してください。
+当前形态或额外装备栏位无法识别，已停止计算。	The current style or an extra gear slot is unrecognized.	現在のスタイルまたは追加装備枠を認識できないため、計算を中止しました。
+当前穿戴与背包位置不一致，无法确认对照装备。	A worn item does not match its inventory position.	装備中の品と所持位置が一致しません。
+候选装备与可用栏位不一致，未生成推荐。	Candidate gear could not be mapped to the allowed slots.	候補の装備を使用可能な枠に割り当てられません。
+当前装备或绘卷的词条格式无法读取。	An equipped item or scroll has an unreadable effect record.	装備または絵巻の効果データを読み込めません。
+此存档使用旧格式。请用 3.1.1.0 版游戏载入并正常保存后，再重新读取。	This save uses an older format. Load and save in game version 3.1.1.0, then refresh.	旧形式のセーブです。ゲーム 3.1.1.0 で読み込み、保存後に再読み込みしてください。
+有穿戴物品与所在栏位、形态或解锁条件不符。	An equipped item conflicts with its slot, style, or unlock conditions.	装備中の品が枠、スタイル、または解放条件に合いません。
+未能完成配装组合校验，未显示不完整的结果。	The search did not verify a complete combination.	装備の組み合わせを最後まで検証できなかったため、結果を表示しません。
+请从存档的当前穿戴打开优化器，暂不支持预设或实时数据。	Open the optimizer from current saved gear. Presets and live data are unsupported.	セーブの現在装備から開いてください。プリセットとリアルタイム情報には未対応です。
+无法读取周目进度，无法确定装备强化上限。	Progress could not be read to determine the upgrade cap.	周回の進行状況を確認できないため、強化上限を判定できません。
+装备、强化或魂核数据表不完整，请核对游戏文件。	Equipment, upgrade, or Soul Core tables are missing. Check the game files.	装備、強化、魂代のデータが不足しています。ゲームファイルを確認してください。
+游戏程序与当前读取引擎的版本不一致，请重启编辑器后重试。	The game and reader versions differ. Restart the editor and retry.	ゲームと読み込みエンジンのバージョンが一致しません。エディターを再起動してください。
+未识别到受支持的游戏程序，请检查游戏安装位置和版本。	No supported game was detected. Check the installation and version.	対応するゲーム本体が見つかりません。場所とバージョンを確認してください。
+读取当前存档，搜索水型剑配装（游戏版本 3.1.1.0）	Read the current save and search Water Sword loadouts (game version 3.1.1.0)	現在のセーブを読み込み、水形剣の装備を検索します（ゲームバージョン 3.1.1.0）
+装备优化器	Equipment optimizer	装備最適化
+配装详情	Loadout details	装備の詳細
+优化器读取	Optimizer input	装備の読み込み
+配装计算	Loadout calculation	装備の計算
+读取结果缺少必要的配装信息，请重新读取存档。	The loadout data is incomplete. Reload the save.	装備情報が不足しています。セーブを再読み込みしてください。
+诊断已复制	Diagnostic copied	診断をコピーしました
+复制诊断	Copy diagnostic	診断をコピー
+无法自动复制，请选中上面的诊断文字复制。	Select and copy the diagnostic text above.	自動でコピーできません。上の診断を選択してコピーしてください。
+均衡	Balanced	バランス
+伤害词条优先	Damage bonuses	ダメージ効果優先
+节省精力优先	Ki savings	気力消費軽減優先
+武技伤害	Active Skill Damage	武技のダメージ
+近距离攻击伤害	Melee Damage	近接攻撃のダメージ
+近距离攻击减耗	Melee Attack Ki Reduction	近接攻撃の気力消費軽減
+近战减耗	Melee Ki Reduction	近接の気力消費軽減
+减耗	Ki Reduction	気力消費軽減
+武技减耗	Active Skill Ki Reduction	武技の気力消費軽減
+耗精增加	Ki Cost Increase	気力消費増加
+耗精降低	Ki Cost Reduction	気力消費低下
+普通武技减耗	Standard Active Skill Ki Reduction	通常武技の気力消費軽減
+套装需求 −1	Set requirements −1	揃え効果の必要数 −1
+未收录名称	Name unavailable	名称未登録
+级	levels	レベル
+组号和数值都为零	Zero group and zero value	グループと値がいずれもゼロ
+词条编号超出当前表范围	Effect ID exceeds the table range	効果IDがテーブルの範囲外
+词条不在当前版本的表内	Effect unavailable in the current version	現在のバージョンにない効果
+数值超出本次计算范围	Value exceeds calculation limits	数値が計算範囲外
+阴位	Yin slot	陰の座
+阳位	Yang slot	陽の座
+个零值栏位未计入，装备和其余词条已保留。	zero-value slots omitted. The items and all other lines are retained.	個のゼロ値の枠を除外しました。装備と他の効果は維持されています。
+条词条未计入，仅按可识别词条比较。	lines omitted. Only recognized effects are compared.	件の効果を除外し、認識した効果のみで比較しています。
+格 ·	slot ·	枠 ·
+未穿戴装备涉及	Unequipped items account for	未装備の品の該当箇所は
+格。	slots.	枠です。
+空位	Empty	空き
+（需求−1）	(requirement −1)	（必要数−1）
+无已激活套装	No active set bonuses	発動中の揃え効果なし
+耗精不变	Ki cost unchanged	気力消費は変わりません
+每段耗精减少	Ki cost per step down by	各段の気力消費減少
+每段耗精增加	Ki cost per step up by	各段の気力消費増加
+耗精比例	Ki cost ratio	気力消費率
+示例攻击段数	Example hit count	攻撃回数の例
+词条排名选中了	Selected by bonuses	効果による候補
+这里没有计入武器攻击力。换刀后即使更省精力，整套伤害也可能下降。	Weapon attack is excluded here. Switching swords can reduce overall damage even when it saves Ki.	武器の攻撃力は含まれません。気力を節約できても、双刀の変更でダメージが下がる場合があります。
+锁定对照双刀	Lock reference swords	基準の二刀を固定
+当前没有装备双刀，模拟换上	No dual swords equipped. Simulating	二刀未装備のため仮装備
+对照双刀为	Reference dual swords	基準の二刀
+当前有	Currently	現在
+个空位，结果包含补齐空位的收益。	empty slots. Filling them contributes to this result.	枠が空いており、埋めた分も含まれます。
+示例按上段水型剑持续到收招，精力固定为 1237，敏捷值 20，不回精。段数仅供比较，未计算实际伤害。	Example for high-stance Water Sword until the end, with 1237 Ki, agility 20 and no regeneration. Counts are illustrative and do not predict actual damage.	上段の水形剣を最後まで使用する例です。気力1237、敏捷値20、回復なし。回数は比較用で、実ダメージは含みません。
+查看套装与恩宠变化	View set and Grace changes	揃え効果と恩寵の変化を表示
+对照	Reference	基準
+推荐	Recommended	推奨
+结束替换	Finish swaps	入れ替えを終了
+同分替换	Equal-score alternatives	同点の候補
+还原推荐	Restore recommendation	推奨に戻す
+已替换	Swapped	入れ替え済み
+处	positions	箇所
+可继续尝试	Other options	残りの候補
+种单件替换	single-item swaps	通りの単品入れ替え
+没有可用的同分替换	No equal-score alternatives	同点の候補なし
+固定主用双刀，试换武技伤害、近战伤害和耗精比例相同的搭配。	Keep the main swords fixed and try alternatives with equal skill damage, melee damage and Ki cost.	主武器の二刀を固定し、武技・近接ダメージと気力消費率が同じ候補を比較します。
+每换一件都会重新核对套装和物品占用。同分时实际伤害仍可能不同。切换目标、双刀或结束替换会还原推荐，存档不变。	Each swap rechecks set bonuses and slot use. Actual damage can differ at equal scores. Changing the goal or swords, or ending swaps, resets the preview. The save stays unchanged.	入れ替えのたびに揃え効果と重複を確認します。同点でも実ダメージが異なる場合があります。目的や二刀の変更、入れ替えの終了で推奨に戻ります。セーブは変更されません。
+预览变更	Preview changes	変更のプレビュー
+建议调整	Suggested changes	変更候補
+按可识别词条检查了	Checked with recognized bonuses	認識した効果で確認済み
+种搭配	combinations	通り
+按词条公式完整覆盖	Complete bonus coverage	効果式による全組合せ
+有限搜索 · 已评估	Limited search · Evaluations	限定検索・評価済み
+次，可能漏掉更好的搭配	evaluations. A better loadout may exist.	回。より良い組合せが残る場合があります。
+部位	Slot	部位
+替换预览	Swap preview	交換プレビュー
+推荐装备	Recommended equipment	推奨装備
+候选	Candidates	候補
+近战武器 2（主用）	Melee weapon 2 (main)	近接武器2（主武器）
+换一件 ·	Swap one ·	1件入れ替え ·
+种同分选择	equivalent choices	件の同点候補
+（原推荐）	(original pick)	（元の推奨）
+计算范围与阴位词条说明	Scope and Yin effects	計算範囲と陰の座の効果
+武士页搜索随身装备和绘卷，不搜仓库。忍者页和六个阴位保持不动，魂核只调整两个阳位。「阴座可用」指这条魂核词条放在阴位时也能生效。每条单独判断，还要满足阴位和词条各自的咒要求。放在阳位时无需该标记，仍要满足词条的咒要求。	Only held items and scrolls on the Samurai page are searched. The Ninja page and six Yin slots remain fixed. Only the two Yang slots can change. Each Yin effect requires its own Yin permission as well as both Magic thresholds. Yang effects still require their own Magic threshold.	サムライの所持装備と絵巻を検索し、蔵は除外します。ニンジャと陰の座6枠は固定し、陽の座2枠のみ変更します。陰の座では効果ごとの許可と枠・効果それぞれの呪条件を確認します。陽の座でも効果自体の呪条件は必要です。
+已排除同一件物品重复占位的搭配。等效词条合并计算，显示的数量包括合并前的搭配。锁定双刀后只统计这把刀的方案。	An item can occupy only one position per page. Equivalent bonuses are grouped but the count includes all original combinations. Locked searches count that weapon only.	同じ品の重複装備を除外し、同等の効果をまとめて計算します。表示数は集約前の組合せです。二刀の固定時はその武器のみ数えます。
+均衡排序用（1 ＋ 武技伤害 ＋ 近距离攻击伤害）除以耗精比例。只比较上述伤害词条、普通耗精修正及相应套装奖励。另一个近战武器和远程武器只计套装。未计面板攻击力、负重、条件增益、敌人防御及实际命中情况。	Balance divides one plus skill and melee damage bonuses by the Ki cost ratio. Only these bonuses, ordinary Ki modifiers and relevant sets count. Secondary and ranged weapons contribute only to sets. Attack, weight, conditional bonuses, defense and real hits are excluded.	バランスは（1＋武技と近接のダメージ上昇）を気力消費率で割ります。対応する効果と揃え効果を比較し、控えの近接武器と遠距離武器は揃え効果のみです。攻撃力、重さ、条件効果、敵防御、命中は含みません。
+背包中没有可供武士使用的双刀，暂时无法推荐水型剑配装。	No Samurai dual swords in the bag for a Water Sword build.	サムライ用の二刀がないため、水形剣の装備を提案できません。
+装备优化器 · 水型剑	Equipment optimizer · Water Sword	装備最適化・水形剣
+当前存档 ·	Current save ·	現在のセーブ ·
+件 绘卷	items · Scrolls	点・絵巻
+张 可选双刀	scrolls · Dual swords	枚・二刀候補
+把	weapons	本
+| 只读预览	| Read-only preview	| 読み取り専用
+主用双刀	Main dual swords	主武器の二刀
+自动选择双刀（仅按词条）	Automatic (bonuses only)	自動選択（効果のみ）
+正在读取当前穿戴和背包…	Reading worn items and inventory…	装備と所持品を読み込み中…
+正在比较水型剑配装…	Comparing Water Sword loadouts…	水形剣の装備を比較中…
+已按穿戴位置核实	Verified by equipped position	装備位置で確認済み
+件标识不完整或重复的装备，仅用于只读比较。	items with duplicate or partial identifiers. Used only for read-only comparisons.	件の識別子が不完全または重複している装備を読み取り専用で使用します。
+另有	Also excluded	ほかに
+件背包物品无法可靠识别，未参与推荐。	inventory items could not be verified and were excluded.	件の所持品を確実に識別できないため除外しました。

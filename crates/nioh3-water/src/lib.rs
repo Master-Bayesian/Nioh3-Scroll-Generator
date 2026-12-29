@@ -50,6 +50,17 @@ pub enum Error {
 }
 type Result<T> = std::result::Result<T, Error>;
 
+/// The exact solver and its fallback must see the same scoring operands.
+/// Respect the signed record for numeric axes. Preserve the raw bits of
+/// non-scoring metadata, including set markers and requirement reducers.
+pub fn modifier_value(group: u16, value: i32) -> Option<u32> {
+    if Stats::axis(group).is_some() && !(0..=1_000_000).contains(&value) {
+        None
+    } else {
+        Some(u32::from_le_bytes(value.to_le_bytes()))
+    }
+}
+
 /// The two damage groups share a coordinate because all three objectives use
 /// only their sum. Keep distinct f32 operands for the two melee Ki groups.
 /// Each coordinate fits in u32 because `pruning_u64` rejects any axis > 1_000_000.
