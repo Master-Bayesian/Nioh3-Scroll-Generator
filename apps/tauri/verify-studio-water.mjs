@@ -78,7 +78,8 @@ try {
   const dialog=panel.locator(".wo-dialog:not(.co-dialog)");
   await dialog.locator("tbody tr, [role=alert]").first().waitFor({timeout:45000});
   report.elapsedMs=Date.now()-start;
-  report.overview=await dialog.locator(".wo-top .wo-dim").innerText();
+  report.overview=await dialog.locator(".wo-top .wo-dim").filter({hasText:"当前存档"}).innerText();
+  check("Modifier view discloses partial scoring",await dialog.locator(".wo-top .wo-dim").filter({hasText:"不计算实际伤害"}).isVisible());
   check("Integrated optimizer ready",await dialog.getAttribute("data-phase")==="ready");
   const native = await page.evaluate(async()=>
     (window.trialProjection ?? (await window.operations.current("save")).job?.result?.loadout_detail?.water)?.native);

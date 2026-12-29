@@ -205,13 +205,15 @@ try {
     const dimensions=async name=>{
       const size=await dialog.evaluate(el=>{
         const r=el.getBoundingClientRect(),inside=e=>e.scrollWidth<=e.clientWidth+2;
-        const body=Array.from(el.querySelectorAll(".co-options,.co-work,.co-main,.co-results,.co-sets,.co-row,.co-tabs,.co-metric"));
-        return {w:innerWidth,h:innerHeight,scale:devicePixelRatio,
+        const body=Array.from(el.querySelectorAll(".co-options,.co-work,.co-main,.co-results,.co-sets,.co-row,.co-tabs,.co-metric,.co-gear,.co-checks table"));
+        const [slot,baseline,advice]=Array.from(el.querySelectorAll(".co-gear th"),t=>t.getBoundingClientRect().width);
+        const balanced=baseline>0 && Math.abs(baseline-advice)<=2 && advice>=slot;
+        return {w:innerWidth,h:innerHeight,scale:devicePixelRatio,balanced,
           visible:r.x>=-1&&r.y>=-1&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1,
           overflow:body.filter(e=>!inside(e)).map(e=>e.className)};
       });
       (report.layout??={})[name]=size;
-      check("Native WebView content fits at "+name,size.visible && size.overflow.length===0);
+      check("Native WebView content fits at "+name,size.visible && size.overflow.length===0 && size.balanced);
       if(name!=="original"&&name!=="restore")await screenshot(name);
       return size;
     };
@@ -242,6 +244,10 @@ try {
       const capped=limited.recipes[limited.goals.find(g=>g.goal==="window").same_gear];
       check("Reinforcement cap uses physical gear",capped.window===129014&&capped.gear.slice(22,24).every(v=>v.plus<=51));
       await choices.nth(2).click();
+      await dialog.locator(".co-main").evaluate(el=>el.scrollTop=0);
+      await screenshot("limited-score");
+      report.capped=summary(capped);
+      check("The capped score is visible", (await dialog.locator(".co-metric strong").innerText()).includes("129,014"));
       await dialog.locator(".co-gear").evaluate(el=>el.scrollIntoView({block:"center"}));
       await screenshot("limited");
       await input.fill("");

@@ -93,7 +93,12 @@ html .lo-panel .co-dialog button.co-link {
 .co-factor {padding:.23rem 0;gap:.2rem;line-height:1.42;font-size:.8rem;}
 .co-factor b {white-space:nowrap;font-weight:620;}
 .co-other>summary {color:var(--a-text2);font-size:.8rem;}
+.wo-dialog.co-dialog :is(td,th):last-child {width:auto;text-align:left;}
 .co-dialog .co-gear th:first-child {width:20%;}
+.co-dialog .co-gear th:not(:first-child) {width:40%;}
+.co-dialog .co-checks th:first-child:nth-last-child(3) {width:32%;}
+.co-dialog .co-checks th:first-child:nth-last-child(n+6) {width:11%;}
+.co-dialog .co-checks :is(th,td) {padding-inline:.42rem;}
 .co-dialog .co-gear td {vertical-align:top;line-height:1.44;}
 .co-dialog .co-gear tr[data-change=true] td:last-child>span {font-weight:610;color:var(--a-pri);}
 .co-dialog .co-gear .co-empty {color:var(--a-text2);}
