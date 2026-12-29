@@ -215,6 +215,16 @@ impl State {
     }
 }
 
+/// The window was already closing, so no page can translate this message.
+fn install_refused(failure: &update::Failure) -> String {
+    format!(
+        "更新没有安装，当前版本不受影响。请稍后再试，或到 GitHub 手动下载新版本。\n\
+         The update was not installed and this version is unchanged. Try again later, or download the new version from GitHub.\n\
+         更新はインストールされておらず、現在のバージョンに影響はありません。後でもう一度試すか、GitHub から新しいバージョンをダウンロードしてください。\n\n{}",
+        failure.code()
+    )
+}
+
 fn trusted(url: &tauri::Url) -> bool {
     url.port().is_none()
         && url.username().is_empty()
@@ -688,7 +698,7 @@ async fn desktop_request(
             if request.action == update::Action::RetryStartup {
                 state.acknowledge_startup().await?;
             }
-            if state.updater.action(&request).await? {
+            if state.updater.action(&request, &broker.data).await? {
                 if let Err(error) = state.close_review.request(&window) {
                     state.updater.release_install().await;
                     return Err(error);
@@ -909,7 +919,16 @@ fn main() {
                                 visual_addon::reopen();
                                 state.closing.store(false, Ordering::SeqCst);
                                 let _ = window.show();
-                                app.dialog().message(error).blocking_show();
+                                let failure =
+                                    update::Failure::local(update::Step::Install, &error);
+                                storage::log(
+                                    &state.broker.data,
+                                    "update",
+                                    &failure.log_line(false),
+                                );
+                                app.dialog()
+                                    .message(install_refused(&failure))
+                                    .blocking_show();
                                 return;
                             }
                         }

@@ -1,6 +1,6 @@
 //! A selection owns its check, download and staged candidate. The renderer
 //! observes the selection through status and changes it only through select.
-use super::{channel_accepts_manifest, Manifest};
+use super::{channel_accepts_manifest, Failure, Manifest, Step};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -79,7 +79,7 @@ pub(super) enum Phase {
     Ready(Staged),
     RetryClose(Staged),
     Applying(Staged),
-    Failed(String),
+    Failed(Failure),
 }
 
 impl Phase {
@@ -103,7 +103,7 @@ impl Phase {
                 "phase":"ready","version":stage.manifest.version,"error":"UPDATE_CLOSE_BUSY"
             }),
             Self::Applying(stage) => json!({"phase":"applying","version":stage.manifest.version}),
-            Self::Failed(error) => json!({"phase":"failed","error":error}),
+            Self::Failed(failure) => json!({"phase":"failed","error":failure.code()}),
         }
     }
 }
@@ -282,7 +282,7 @@ impl Session {
     pub(super) fn settle(
         &mut self,
         owner: Owner,
-        result: Result<Phase, String>,
+        result: Result<Phase, Failure>,
     ) -> Option<PathBuf> {
         let outcome = result.unwrap_or_else(Phase::Failed);
         if self.owns(owner) {
@@ -295,7 +295,8 @@ impl Session {
                 (Phase::Checking, Phase::Current | Phase::Failed(_))
                 | (Phase::Downloading { .. }, Phase::Failed(_)) => {}
                 (Phase::Checking | Phase::Downloading { .. }, _) => {
-                    self.phase = Phase::Failed("UPDATE_CANDIDATE_CHANGED".into());
+                    self.phase =
+                        Phase::Failed(Failure::new(Step::Manifest, "UPDATE_CANDIDATE_CHANGED"));
                     return Self::unused_stage(outcome);
                 }
                 _ => return Self::unused_stage(outcome),
@@ -443,7 +444,10 @@ mod tests {
             s.settle(retired, Ok(staged(m))),
             Some("disposable/package".into())
         );
-        s.settle(retired, Err("late".into()));
+        s.settle(
+            retired,
+            Err(Failure::new(Step::Manifest, "UPDATE_NETWORK_TIMEOUT")),
+        );
         assert_eq!(s.published(Stable)["phase"], "downloading");
         assert_eq!(s.settle(current, Ok(staged(new))), None);
         assert_eq!(s.published(Stable)["phase"], "ready");

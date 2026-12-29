@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import type { UpdateAction, UpdateChannel, UpdateState } from "../desktop/src/update-state";
 import { localize } from "./presentation";
 import { StartupUpdateCheck } from "./startup-update-check";
+import { updateFailure, type UpdateFailure } from "./update-messages";
 
 const preference = "nioh3-update-channel";
 let selection: UpdateChannel | undefined;
@@ -73,7 +74,7 @@ export function Updates({ onClose, beforeApply }: {
   const channel = useChannel();
   const [state, setState] = useState<UpdateState>(idle);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<UpdateFailure | null>(null);
   const [temporary, setTemporary] = useState(false);
   const sequence = useRef(0);
   const writing = useRef(false);
@@ -97,7 +98,7 @@ export function Updates({ onClose, beforeApply }: {
       } catch (e) {
         if (!stopped && owner === sequence.current && parseBackendError(e).code !== "APPLICATION_CLOSING") {
           setState(idle);
-          setError(String(e));
+          setError(updateFailure(e));
         }
       } finally {
         polling = false;
@@ -113,7 +114,7 @@ export function Updates({ onClose, beforeApply }: {
     writing.current = true;
     ++sequence.current;
     setPending(true);
-    setError("");
+    setError(null);
     if (action === "select") setState(idle);
     try {
       const next = await window.review.update({
@@ -121,15 +122,14 @@ export function Updates({ onClose, beforeApply }: {
       });
       if (next.channel && next.channel !== requested) {
         setState(idle);
-        setError(localize("更新候选已变更，请重新检查。"));
+        setError(updateFailure("UPDATE_CANDIDATE_CHANGED"));
         return;
       }
       if (action === "select") setTemporary(!publish(requested));
       setState(next);
     } catch (e) {
       setState(idle);
-      setError(/UPDATE_(CANDIDATE|CHANNEL)_CHANGED/.test(String(e))
-        ? localize("更新候选已变更，请重新检查。") : String(e));
+      setError(updateFailure(e, action));
     } finally {
       writing.current = false;
       setPending(false);
@@ -139,6 +139,7 @@ export function Updates({ onClose, beforeApply }: {
   const busy = state.phase === "checking" || state.phase === "downloading";
   const locked = pending || state.phase === "applying";
   const retry = state.startup === "handshakeFailed" || state.startup === "cleanupPending";
+  const failure = error ?? (state.error ? updateFailure(state.error) : null);
   const owned = state.channel === channel && state.generation !== undefined && !!state.version;
   return (
     <section className="update-panel">
@@ -183,10 +184,10 @@ export function Updates({ onClose, beforeApply }: {
         <button disabled={locked || busy || state.phase === "ready" || state.canCheck === false} onClick={() => void action("check")}>
           检查更新
         </button>
-        {retry && <>
-          <button disabled={locked} onClick={() => void action("retryStartup")}>重新检查启动状态</button>
-          <button disabled={locked} onClick={() => void window.review.openLink("updates").catch((e) => setError(String(e)))}>打开正式版下载页</button>
-        </>}
+        {retry && <button disabled={locked} onClick={() => void action("retryStartup")}>重新检查启动状态</button>}
+        {(retry || failure) && (
+          <button disabled={locked} onClick={() => void window.review.openLink("updates").catch((e) => setError(updateFailure(e)))}>打开正式版下载页</button>
+        )}
         {state.phase === "available" && (
           <>
             {onClose && <button onClick={onClose}>稍后</button>}
@@ -207,7 +208,7 @@ export function Updates({ onClose, beforeApply }: {
       {state.phase === "ready" && state.startup === "development" && (
         <p>源码启动版请使用发行包测试安装更新。</p>
       )}
-      <Notice text={error || state.error || ""} tone="error" />
+      <Notice text={failure?.text ?? ""} technical={failure?.technical} tone="error" />
     </section>
   );
 }

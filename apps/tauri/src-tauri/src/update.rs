@@ -12,14 +12,14 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Asset {
     pub name: String,
     pub url: String,
     pub size: u64,
     pub sha256: String,
 }
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Manifest {
     pub schema: String,
     pub version: String,
@@ -132,7 +132,11 @@ fn version(value: &str) -> Option<(u32, u32, u32, u8, u32)> {
         n,
     ))
 }
+mod discovery;
+mod failure;
 mod session;
+use discovery::{discover, Source};
+pub(crate) use failure::{Failure, Step};
 pub(crate) use session::{Action, CloseOutcome, Request};
 use session::{Channel, Effect, Owner, Phase, Session, Staged, Startup};
 
@@ -164,6 +168,65 @@ fn legacy_profile_hint<'a>(
         && report.get("profileMode").is_none()
         && crate::state_roots::configured_data_root(profile, legacy)
             .is_ok_and(|path| path != profile)
+}
+
+/// Release discovery and downloads over HTTPS.
+struct Github(reqwest::Client);
+
+impl Github {
+    fn new() -> Result<Self, Failure> {
+        reqwest::Client::builder()
+            .user_agent("Nioh3Studio")
+            .connect_timeout(Duration::from_secs(15))
+            .build()
+            .map(Self)
+            .map_err(|error| Failure::network(Step::ReleaseList, &error))
+    }
+}
+
+impl Source for Github {
+    async fn get(&self, step: Step, url: &str, limit: usize) -> Result<Vec<u8>, Failure> {
+        let network = |error: reqwest::Error| Failure::network(step, &error);
+        let mut response = self
+            .0
+            .get(url)
+            .timeout(Duration::from_secs(60))
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(network)?;
+        let mut bytes = vec![];
+        while let Some(chunk) = response.chunk().await.map_err(network)? {
+            if bytes.len() + chunk.len() > limit {
+                return Err(Failure::new(step, "UPDATE_RESPONSE_TOO_LARGE"));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
+}
+
+/// Unpack a downloaded archive and accept it only as the signed version.
+fn stage_package(folder: &Path, archive: &Path, manifest: Manifest) -> Result<Phase, String> {
+    let stage = folder.join("package");
+    package::extract(archive, &stage)?;
+    if package::verify(&stage)?.version != manifest.version {
+        return Err("UPDATE_VERSION_MISMATCH".into());
+    }
+    storage::write_json(
+        &folder.join("verified-update.json"),
+        &serde_json::to_value(&manifest).map_err(|e| e.to_string())?,
+    )?;
+    // One-file clients rebuild the original executable from this signed archive.
+    if onefile::context()?.is_none() {
+        std::fs::remove_file(archive).map_err(|e| e.to_string())?;
+    }
+    let manifest_hash = package::hash_file(&stage.join("build-manifest.json"))?;
+    Ok(Phase::Ready(Staged {
+        manifest,
+        stage,
+        manifest_hash,
+    }))
 }
 
 pub struct Updater {
@@ -243,7 +306,11 @@ impl Updater {
         }
     }
 
-    async fn settle(&self, owner: Owner, result: Result<Phase, String>) {
+    async fn settle(&self, owner: Owner, result: Result<Phase, Failure>, data: &Path) {
+        // The page learns of this through status, which no request log covers.
+        if let Err(failure) = &result {
+            storage::log(data, "update", &failure.log_line(false));
+        }
         let unused = self.session.lock().await.settle(owner, result);
         if let Some(stage) = unused {
             self.retire(&stage);
@@ -251,157 +318,106 @@ impl Updater {
     }
 
     /// True requests a close for the install just reserved under the mutex.
-    pub async fn action(self: &Arc<Self>, request: &Request) -> Result<bool, String> {
+    /// Failures of the work started here are logged under `data`.
+    pub async fn action(self: &Arc<Self>, request: &Request, data: &Path) -> Result<bool, String> {
         let effect = self.session.lock().await.dispatch(request)?;
         match effect {
             Effect::Observe => {}
             Effect::Retire(stage) => self.retire(&stage),
             Effect::Close => return Ok(true),
             Effect::Check(owner) => {
-                let updater = self.clone();
+                let (updater, data) = (self.clone(), data.to_path_buf());
                 tokio::spawn(async move {
-                    let result = updater.check(owner.channel.name()).await;
-                    updater.settle(owner, result).await;
+                    let result = updater.check(owner.channel.name(), &data).await;
+                    updater.settle(owner, result, &data).await;
                 });
             }
             Effect::Download(owner, manifest) => {
-                let updater = self.clone();
+                let (updater, data) = (self.clone(), data.to_path_buf());
                 tokio::spawn(async move {
                     let result = updater.download(owner, manifest).await;
-                    updater.settle(owner, result).await;
+                    updater.settle(owner, result, &data).await;
                 });
             }
         }
         Ok(false)
     }
 
-    fn client() -> Result<reqwest::Client, String> {
-        reqwest::Client::builder()
-            .user_agent("Nioh3Studio")
-            .timeout(Duration::from_secs(180))
-            .build()
-            .map_err(|e| e.to_string())
-    }
-    async fn bounded(client: &reqwest::Client, url: &str, limit: usize) -> Result<Vec<u8>, String> {
-        let mut response = client
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?
-            .error_for_status()
-            .map_err(|e| e.to_string())?;
-        let mut bytes = vec![];
-        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-            if bytes.len() + chunk.len() > limit {
-                return Err("UPDATE_RESPONSE_TOO_LARGE".into());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(bytes)
-    }
-    async fn check(&self, channel: &str) -> Result<Phase, String> {
-        let client = Self::client()?;
-        let releases:Vec<Value>=serde_json::from_slice(&Self::bounded(&client,"https://api.github.com/repos/Master-Bayesian/Nioh3-Scroll-Generator/releases?per_page=20",1_048_576).await?).map_err(|e|e.to_string())?;
-        let mut best: Option<Manifest> = None;
-        for release in releases.iter().take(20) {
-            if release["draft"] == true || (channel == "stable" && release["prerelease"] == true) {
-                continue;
-            }
-            let Some(assets) = release["assets"].as_array() else {
-                continue;
-            };
-            let Some(asset) = assets.iter().find(|a| a["name"] == "tauri-update.json") else {
-                continue;
-            };
-            let url = asset["browser_download_url"]
-                .as_str()
-                .ok_or("UPDATE_ORIGIN_INVALID")?;
-            let prefix =
-                "https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/";
-            if !url.starts_with(prefix) {
-                return Err("UPDATE_ORIGIN_INVALID".into());
-            }
-            let manifest: Manifest =
-                serde_json::from_slice(&Self::bounded(&client, url, 131072).await?)
-                    .map_err(|e| e.to_string())?;
-            validate(&manifest)?;
-            if channel_accepts_manifest(channel, &manifest.channel)
-                && best
-                    .as_ref()
-                    .is_none_or(|b| version(&manifest.version) > version(&b.version))
-            {
-                best = Some(manifest);
-            }
-        }
-        Ok(
-            match best.filter(|m| version(&m.version) > version(env!("CARGO_PKG_VERSION"))) {
-                Some(manifest) => Phase::Available(manifest),
-                None => Phase::Current,
-            },
+    /// Look for a release, then report what the check had to skip.
+    async fn check(&self, channel: &str, data: &Path) -> Result<Phase, Failure> {
+        let found = discover(
+            &Github::new()?,
+            channel,
+            env!("CARGO_PKG_VERSION"),
+            validate,
         )
+        .await?;
+        for failure in &found.skipped {
+            storage::log(data, "update", &failure.log_line(true));
+        }
+        Ok(found.offer.map_or(Phase::Current, Phase::Available))
     }
-    async fn download(&self, owner: Owner, manifest: Manifest) -> Result<Phase, String> {
-        validate(&manifest)?;
+
+    async fn download(&self, owner: Owner, manifest: Manifest) -> Result<Phase, Failure> {
+        let package = |error: String| Failure::local(Step::Package, &error);
+        validate(&manifest).map_err(package)?;
         let folder = self.root.join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&folder)
+            .map_err(|e| Failure::local(Step::Download, &e.to_string()))?;
         let result = async {
             let archive = folder.join("package.zip");
-            let stage = folder.join("package");
-            let mut response = Self::client()?
-                .get(&manifest.asset.url)
-                .timeout(Duration::from_secs(600))
-                .send()
-                .await
-                .map_err(|e| e.to_string())?
-                .error_for_status()
-                .map_err(|e| e.to_string())?;
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&archive)
-                .map_err(|e| e.to_string())?;
-            let mut size = 0u64;
-            let mut hash = Sha256::new();
-            while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-                size += chunk.len() as u64;
-                if size > manifest.asset.size {
-                    return Err("UPDATE_TOO_LARGE".into());
-                }
-                hash.update(&chunk);
-                file.write_all(&chunk).map_err(|e| e.to_string())?;
-                self.session.lock().await.progress(owner, size)?;
-            }
-            file.sync_all().map_err(|e| e.to_string())?;
-            drop(file);
-            if size != manifest.asset.size
-                || format!("{:x}", hash.finalize()) != manifest.asset.sha256
-            {
-                return Err("UPDATE_HASH_MISMATCH".into());
-            }
-            package::extract(&archive, &stage)?;
-            if package::verify(&stage)?.version != manifest.version {
-                return Err("UPDATE_VERSION_MISMATCH".into());
-            }
-            storage::write_json(
-                &folder.join("verified-update.json"),
-                &serde_json::to_value(&manifest).map_err(|e| e.to_string())?,
-            )?;
-            // One-file clients rebuild the original executable from this signed archive.
-            if onefile::context()?.is_none() {
-                std::fs::remove_file(archive).map_err(|e| e.to_string())?;
-            }
-            let manifest_hash = package::hash_file(&stage.join("build-manifest.json"))?;
-            Ok(Phase::Ready(Staged {
-                manifest,
-                stage,
-                manifest_hash,
-            }))
+            self.fetch(owner, &manifest, &archive).await?;
+            stage_package(&folder, &archive, manifest).map_err(package)
         }
         .await;
         if result.is_err() {
             let _ = package::remove_child(&self.root, &folder, false);
         }
         result
+    }
+
+    async fn fetch(
+        &self,
+        owner: Owner,
+        manifest: &Manifest,
+        archive: &Path,
+    ) -> Result<(), Failure> {
+        let network = |error: reqwest::Error| Failure::network(Step::Download, &error);
+        let disk = |error: std::io::Error| Failure::local(Step::Download, &error.to_string());
+        let mut response = Github::new()?
+            .0
+            .get(&manifest.asset.url)
+            .timeout(Duration::from_secs(600))
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(network)?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(archive)
+            .map_err(disk)?;
+        let mut size = 0u64;
+        let mut hash = Sha256::new();
+        while let Some(chunk) = response.chunk().await.map_err(network)? {
+            size += chunk.len() as u64;
+            if size > manifest.asset.size {
+                return Err(Failure::new(Step::Download, "UPDATE_TOO_LARGE"));
+            }
+            hash.update(&chunk);
+            file.write_all(&chunk).map_err(disk)?;
+            self.session
+                .lock()
+                .await
+                .progress(owner, size)
+                .map_err(|error| Failure::local(Step::Download, &error))?;
+        }
+        file.sync_all().map_err(disk)?;
+        if size != manifest.asset.size || format!("{:x}", hash.finalize()) != manifest.asset.sha256
+        {
+            return Err(Failure::new(Step::Download, "UPDATE_HASH_MISMATCH"));
+        }
+        Ok(())
     }
     pub fn cleanup(&self, target: &Path) -> Result<(), String> {
         if !self.root.exists() {
@@ -721,6 +737,65 @@ mod tests {
             }
             assert!(command.get_args().eq(expected));
         }
+    }
+
+    /// Answer one request with raw bytes, then drop the connection.
+    fn answer_once(raw: &'static str) -> String {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let _ = stream.read(&mut [0; 2048]);
+            let _ = stream.write_all(raw.as_bytes());
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn transport_faults_are_told_apart() {
+        use super::{Github, Source, Step};
+        let github = Github::new().unwrap();
+        let closed = {
+            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}/", server.local_addr().unwrap())
+        };
+        for (url, limit, code) in [
+            (closed, 9, "UPDATE_NETWORK_UNREACHABLE"),
+            (
+                answer_once("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc"),
+                9,
+                "UPDATE_NETWORK_INTERRUPTED",
+            ),
+            (
+                answer_once("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"),
+                9,
+                "UPDATE_RATE_LIMITED",
+            ),
+            (
+                answer_once("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc"),
+                2,
+                "UPDATE_RESPONSE_TOO_LARGE",
+            ),
+        ] {
+            let failure = github
+                .get(Step::ReleaseList, &url, limit)
+                .await
+                .unwrap_err();
+            assert_eq!(failure.code(), code);
+        }
+        let url = answer_once("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc");
+        assert_eq!(github.get(Step::Manifest, &url, 3).await.unwrap(), b"abc");
+    }
+
+    #[tokio::test]
+    #[ignore = "reads the public release feed"]
+    async fn the_public_feed_offers_a_signed_release() {
+        let github = super::Github::new().unwrap();
+        let found = super::discover(&github, "stable", "0.8.30", super::validate)
+            .await
+            .unwrap();
+        assert!(version(&found.offer.unwrap().version) > version("0.8.30"));
     }
 
     #[test]

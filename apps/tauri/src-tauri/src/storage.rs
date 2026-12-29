@@ -234,6 +234,37 @@ pub(crate) fn safe_code(error: &str) -> Option<&str> {
             | "UNEXPECTED_RESPONSE_ID"
             | "UNSUPPORTED_EXECUTABLE_VERSION"
             | "UNSUPPORTED_GAME_VERSION"
+            | "UPDATE_ARCHIVE_INVALID"
+            | "UPDATE_ASSET_INVALID"
+            | "UPDATE_ASSET_ORIGIN_INVALID"
+            | "UPDATE_CANDIDATE_CHANGED"
+            | "UPDATE_CHANNEL_MISMATCH"
+            | "UPDATE_DISK_FULL"
+            | "UPDATE_FILE_DENIED"
+            | "UPDATE_FILE_FAILED"
+            | "UPDATE_HASH_MISMATCH"
+            | "UPDATE_INSTALL_FAILED"
+            | "UPDATE_KEY_INVALID"
+            | "UPDATE_MANIFEST_INVALID"
+            | "UPDATE_NETWORK_INTERRUPTED"
+            | "UPDATE_NETWORK_TIMEOUT"
+            | "UPDATE_NETWORK_UNREACHABLE"
+            | "UPDATE_NOT_READY"
+            | "UPDATE_ORIGIN_INVALID"
+            | "UPDATE_PACKAGE_INVALID"
+            | "UPDATE_PROFILE_INVALID"
+            | "UPDATE_RATE_LIMITED"
+            | "UPDATE_RESPONSE_INVALID"
+            | "UPDATE_RESPONSE_TOO_LARGE"
+            | "UPDATE_SERVER_REFUSED"
+            | "UPDATE_SIGNATURE_INVALID"
+            | "UPDATE_STAGE_CHANGED"
+            | "UPDATE_STAGE_EXISTS"
+            | "UPDATE_STAGE_INVALID"
+            | "UPDATE_TARGET_INVALID"
+            | "UPDATE_TOO_LARGE"
+            | "UPDATE_TOO_MANY_FILES"
+            | "UPDATE_VERSION_MISMATCH"
             | "VISUAL_ADDON_INVALID"
             | "VISUAL_ADDON_RELEASE_UNAVAILABLE"
             | "VISUAL_ADDON_REQUIRED"
@@ -430,6 +461,11 @@ fn field(key: &str, value: &str) -> Option<String> {
                 | "prepare"
                 | "scan"
                 | "failed"
+                | "release_list"
+                | "manifest"
+                | "download"
+                | "package"
+                | "install"
         ),
         "game_version" => {
             value.len() <= 23
@@ -526,7 +562,7 @@ fn field(key: &str, value: &str) -> Option<String> {
         "route" => matches!(value, "none" | "fused" | "pivot" | "recovery"),
         "dispatches" | "trials" | "returned" | "device_ms" | "replay_ms" | "request"
         | "elapsed_ms" | "frame_bytes" | "rows" | "bytes" | "sequence" | "count" | "generation"
-        | "dropped_bytes" | "omitted" | "member" | "os_error" | "attempts" => {
+        | "dropped_bytes" | "omitted" | "member" | "os_error" | "http_status" | "attempts" => {
             value.len() <= 20 && value.parse::<u64>().is_ok()
         }
         _ => false,
@@ -742,6 +778,7 @@ fn project(timestamp: &str, category: &str, message: &str) -> Option<String> {
         | "visual-addon"
         | "worker-backend"
         | "worker-exit"
+        | "update"
         | "offline_search-stderr"
         | "save-stderr"
         | "runtime-stderr" => metadata(message),
