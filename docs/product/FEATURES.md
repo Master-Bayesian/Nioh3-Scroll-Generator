@@ -1,6 +1,6 @@
 # Product feature catalog
 
-## [v0.8.34](releases/v0.8.34.md) (candidate)
+## [v0.8.34](releases/v0.8.34.md) (published stable)
 
 - **[Loadout import](../engineering/LOADOUT_AND_PRESETS.md) (`LOADOUT-PRESETS`).** List missing gear, Soul Cores and scrolls together with one "select all" control. Write them in reviewed batches of 16 and keep the rest selected. A Yin slot uses an owned purified core that gives the same talisman. Direct equip keeps the worn scroll while the requested one is not revealed.
 - **Scroll search.** Every condition category uses two columns at full row height.

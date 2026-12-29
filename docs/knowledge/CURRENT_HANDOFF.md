@@ -1,6 +1,32 @@
-# Current release checkpoint — 2026-12-28
+# Current release checkpoint — 2026-12-29
 
-[0.8.33](../product/releases/v0.8.33.md) is the **published** stable release, superseding [0.8.32](../product/releases/v0.8.32.md). Keep the published tag fixed.
+[0.8.34](../product/releases/v0.8.34.md) is the **published** stable release, superseding [0.8.33](../product/releases/v0.8.33.md). Keep the published tag fixed.
+
+## Published release evidence (`v0.8.34`)
+
+- [GitHub Release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/tag/v0.8.34) · [Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.34/Nioh3Studio-0.8.34-win-x64.exe) · [Stable feed](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest/download/tauri-update.json)
+- Published at `2026-12-29T11:04:45Z` with release ID `502259843`. The annotated tag `v0.8.34` and clean package manifest identify `cdb3b2e66e874d5e4e135f3dd344a240c49ee15b`.
+- [Signed build 52504562640](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/52504562640) passed the `extended` profile.
+- [Full Tests 52502787600](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/52502787600) passed on the same source.
+- The read-only plan passed 39 checks. All 55 public checks passed, including the production Ed25519 update signature, ZIP CRC and byte comparison for all six downloads.
+
+| Asset | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `Nioh3Studio-0.8.34-win-x64.exe` | `17155840` | `004130d89e586cdc88635ced2bfc1243cd70fd31569f3a4a2bc34fe4ab3e6643` |
+| `Nioh3Studio-0.8.34-win-x64.exe.sha256` | `98` | `4b20db6d945dc630b54ec06c6be0a6ae7a66ac6fa7ec148f5cf686b850ac9723` |
+| `Nioh3Studio-0.8.34-win-x64.sha256` | `98` | `e1ad97615cdab613036c691c643d368989a80885bb91de419b36337f37e17bc2` |
+| `Nioh3Studio-0.8.34-win-x64.zip` | `16510664` | `dbd148429ff37371669083e73344ba279061d6105ff0b70cd61fc6db565c8d86` |
+| `tauri-update.json` | `1682` | `f10edd4bb7586f6aa53f59414e4e51569086cb1ef3e0a4210e78926d13a8866f` |
+| `test-inventory.json` | `2938` | `a2bbd9cd333903115f1469c8092e1db7d6d7ff47ea1d8861f96c5db5f0f8a5c0` |
+
+## Acceptance boundaries (`v0.8.34`)
+
+- Yin core reuse, direct equip with a sealed scroll and batched item creation were tested on synthetic saves with the installed PC 3.1.1.0 tables. No result has been loaded in the game yet.
+- The launcher has no code-signing certificate. Players reported a Windows Defender machine-learning detection on the 0.8.33 launcher.
+
+## Historical release checkpoint (`v0.8.33`)
+
+[0.8.33](../product/releases/v0.8.33.md) preceded v0.8.34.
 
 ## Published release evidence (`v0.8.33`)
 
