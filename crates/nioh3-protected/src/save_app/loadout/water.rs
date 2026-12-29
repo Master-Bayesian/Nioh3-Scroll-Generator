@@ -1,5 +1,7 @@
 //! Read-only projection for one active Studio save. Indices only live for this response.
 use super::*;
+use nioh3_domain::record::ScrollRecordBytes;
+use std::collections::HashMap;
 
 fn eligible(item: &[u8; 416], b: &[u8], stats: &[u32; 7], price: u16) -> bool {
     let base = 0x18c + usize::from(b[0x30] >= 5 && long(item, 0x60) != 0x2d32);
@@ -33,15 +35,18 @@ pub(super) fn project(s: &ReadOnlySnapshot, r: &Resources, plain: &[u8]) -> Resu
         Some([4]) => 100,
         Some([5]) => 120,
         Some([_]) => 5,
-        _ => return Err(unsupported()),
+        None | Some([]) | Some([_, _, ..]) => return Err(unsupported()),
     };
     let dual = long(r.item(0x4167).map_err(|_| unsupported())?, 0x58);
     let mut held = 0;
     let mut scrolls = 0;
-    let mut rows = Vec::new();
-    let mut index = BTreeMap::new();
+    let mut rows = Vec::with_capacity(s.inventory.len());
+    let mut index = HashMap::with_capacity(s.inventory.len());
+    let mut subtype_by_key: Option<HashMap<u16, &[u8]>> = None;
     let active = &s.active.positions;
     let magic = s.active.attributes[6];
+    let yin_serials: [Option<u64>; 6] =
+        std::array::from_fn(|i| active[24 + i].as_ref().map(|x| x.identity().0));
     for row in &s.inventory {
         let scroll = match row.bank {
             Bank::Storage => continue,
@@ -68,8 +73,10 @@ pub(super) fn project(s: &ReadOnlySnapshot, r: &Resources, plain: &[u8]) -> Resu
             continue;
         };
         let item = r.item(p.id()).map_err(|_| unsupported())?;
-        let yin_slot =
-            (24..30).find(|&i| active[i].as_ref().is_some_and(|x| x.identity().0 == serial));
+        let yin_slot = yin_serials
+            .iter()
+            .position(|&id| id == Some(serial))
+            .map(|i| 24 + i);
         let mut mask = 0u16;
         for (bit, slot) in (0..11).chain(22..24).enumerate() {
             if !fits(slot) || (slot == 1 && long(item, 0x58) != dual) || yin_slot.is_some() {
@@ -85,18 +92,24 @@ pub(super) fn project(s: &ReadOnlySnapshot, r: &Resources, plain: &[u8]) -> Resu
             mask |= 1 << bit;
         }
         let role = ItemRole::at(first);
-        let data = recipe(p, role)?;
-        let fields = &data["fields"];
-        let mut lines = Vec::new();
+        let record = ScrollRecordBytes::from_slice(&p.0).map_err(|_| unsupported())?;
+        let (level, plus, enhanced) = match role {
+            ItemRole::Scroll => (record.level(), 0, false),
+            ItemRole::Equipment | ItemRole::SoulCore => {
+                let f = nioh3_save::character::equipment_payload(&p.0).map_err(|_| unsupported())?;
+                (f.level, f.plus, f.set_bonus_plus)
+            }
+        };
         let core = if role == ItemRole::SoulCore {
+            let map = subtype_by_key.get_or_insert_with(|| {
+                let mut m = HashMap::with_capacity(r.subtype.rows().len());
+                for sub_row in r.subtype.rows() {
+                    m.entry(word(sub_row, 12)).or_insert(sub_row.as_slice());
+                }
+                m
+            });
             let key = word(item, 384);
-            Some(
-                r.subtype
-                    .rows()
-                    .iter()
-                    .find(|row| word(*row, 12) == key)
-                    .ok_or_else(unsupported)?,
-            )
+            Some(*map.get(&key).ok_or_else(unsupported)?)
         } else {
             None
         };
@@ -106,13 +119,10 @@ pub(super) fn project(s: &ReadOnlySnapshot, r: &Resources, plain: &[u8]) -> Resu
                 .ok_or_else(unsupported)?,
             None => 0,
         };
-        for (i, line) in data["effects"]
-            .as_array()
-            .ok_or_else(unsupported)?
-            .iter()
-            .enumerate()
-        {
-            if line.is_null() || (scroll && line["group"] == 0) {
+        let mut lines = Vec::with_capacity(7);
+        for i in 0..7 {
+            let e = record.slot(i).map_err(|_| unsupported())?;
+            if e.is_empty() || (scroll && e.prefix_id() == 0) {
                 continue;
             }
             if let Some(sub) = core {
@@ -121,18 +131,24 @@ pub(super) fn project(s: &ReadOnlySnapshot, r: &Resources, plain: &[u8]) -> Resu
                     continue;
                 }
             }
-            let id = line["effect_id"]
-                .as_u64()
-                .and_then(|v| u16::try_from(v).ok())
-                .ok_or_else(unsupported)?;
+            let id = u16::try_from(e.raw_id).map_err(|_| unsupported())?;
             let Ok(effect) = r.effect(id) else { continue };
-            lines.push(json!({"id":id, "group":word(effect,2), "value":line["value"]}));
+            lines.push(nioh3_water::Line {
+                id,
+                group: word(effect, 2),
+                value: e.value as u32,
+            });
         }
-        index.insert(serial, (rows.len(), p));
-        rows.push(json!({
-            "item":p.id(), "level":fields["level"], "mask":mask, "lines":lines,
-            "plus":fields["plus"].as_u64().unwrap_or(0), "enhanced":fields["set_bonus_plus"] == true
-        }));
+        let row_idx = u16::try_from(rows.len()).map_err(|_| unsupported())?;
+        index.insert(serial, (row_idx, p));
+        rows.push(nioh3_water::Item {
+            item: p.id(),
+            level,
+            plus,
+            enhanced,
+            mask,
+            lines,
+        });
     }
     let mut current = [None; 30];
     for (pos, opt) in active.iter().enumerate() {
@@ -144,23 +160,34 @@ pub(super) fn project(s: &ReadOnlySnapshot, r: &Resources, plain: &[u8]) -> Resu
             current[pos] = Some(id);
         }
     }
-    let mut projection = json!({"held":held,"scrolls":scrolls,"current":current,"rows":rows});
-    attach_search(&mut projection)?;
-    Ok(projection)
+    let pool = nioh3_water::Pool { current, rows };
+    let native = solve_native(&pool)?;
+    Ok(json!({
+        "held": held,
+        "scrolls": scrolls,
+        "current": pool.current,
+        "rows": pool.rows,
+        "native": native,
+    }))
 }
 
-fn attach_search(projection: &mut Value) -> Result<()> {
+fn solve_native(pool: &nioh3_water::Pool) -> Result<Value> {
     use nioh3_water::Error as SearchError;
+    match nioh3_water::solve(pool) {
+        Ok(report) => Ok(json!({"mode":"complete","report":report})),
+        Err(SearchError::Budget) => Ok(json!({"mode":"bounded"})),
+        Err(SearchError::NoWeapon) => Ok(json!({"mode":"no_dual"})),
+        Err(SearchError::BadProjection | SearchError::InvalidCatalog | SearchError::Incomplete) => {
+            Err(unsupported())
+        }
+    }
+}
+
+#[cfg(test)]
+fn attach_search(projection: &mut Value) -> Result<()> {
     use serde::Deserialize;
     let pool = nioh3_water::Pool::deserialize(&*projection).map_err(|_| unsupported())?;
-    projection["native"] = match nioh3_water::solve(&pool) {
-        Ok(report) => json!({"mode":"complete","report":report}),
-        Err(SearchError::Budget) => json!({"mode":"bounded"}),
-        Err(SearchError::NoWeapon) => json!({"mode":"no_dual"}),
-        Err(SearchError::BadProjection | SearchError::InvalidCatalog | SearchError::Incomplete) => {
-            return Err(unsupported());
-        }
-    };
+    projection["native"] = solve_native(&pool)?;
     Ok(())
 }
 

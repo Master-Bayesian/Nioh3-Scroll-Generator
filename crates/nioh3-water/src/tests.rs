@@ -99,14 +99,14 @@ fn floor_ties_keep_the_current_item_and_two_negative_terms_reverse_order() -> Re
 
 #[test]
 fn strict_guard_has_a_real_margin_and_degrades_conservatively() -> Result<()> {
-    let mut box_max = Stats([100, 750, 50, 400, 0, 1000, 0, 0]);
-    assert_eq!(box_max.pruning(1200)?, Pruning::Strict);
-    assert_eq!(box_max.pruning(1201)?, Pruning::Monotone);
-    box_max.0[1] += 1;
-    assert_eq!(box_max.pruning(1200)?, Pruning::Monotone);
-    box_max.0[1] = 1000;
-    box_max.0[3] = 1000;
-    assert_eq!(box_max.pruning(2050)?, Pruning::Equal);
+    let mut box_max = [100u64, 750, 50, 400, 0, 1000, 0, 0];
+    assert_eq!(Stats::pruning_u64(box_max, 1200)?, Pruning::Strict);
+    assert_eq!(Stats::pruning_u64(box_max, 1201)?, Pruning::Monotone);
+    box_max[1] += 1;
+    assert_eq!(Stats::pruning_u64(box_max, 1200)?, Pruning::Monotone);
+    box_max[1] = 1000;
+    box_max[3] = 1000;
+    assert_eq!(Stats::pruning_u64(box_max, 2050)?, Pruning::Equal);
     Ok(())
 }
 
@@ -137,5 +137,75 @@ fn thousands_of_equivalent_yang_identities_do_not_expand_quadratically() -> Resu
     assert_eq!(r.covered, "8997000");
     assert!(r.extensions < 25);
     assert_eq!(r.hands[0].goals[0].picks[11..], [Some(2), Some(1)]);
+    Ok(())
+}
+
+#[test]
+fn dense_grace_across_eight_slots_completes_without_exponential_blowup() -> Result<()> {
+    // 6 pieces per slot across 7 non-hand slots + 2 melee hands of Grace 30966.
+    // Naive DFS would visit 7^8 > 5.7M subsets per discount pass.
+    let mut rows = vec![row(3, 0, 0), row(3, 0x0bf9, 30)];
+    rows[0].lines.push(Line {
+        id: 30966,
+        group: 0,
+        value: 0,
+    });
+    rows[1].lines.push(Line {
+        id: 30966,
+        group: 0,
+        value: 0,
+    });
+    for mask in [4u16, 8, 16, 32, 64, 128, 768] {
+        for c in 0..6u32 {
+            let mut item = row(mask, if c % 2 == 0 { 0x0bf9 } else { 0xaf2c }, 20 + c * 5);
+            item.level = 200;
+            item.plus = 30 + c as u16;
+            item.lines.insert(
+                0,
+                Line {
+                    id: 30966,
+                    group: 0,
+                    value: 0,
+                },
+            );
+            rows.push(item);
+        }
+    }
+    let p = pool(rows);
+    let r = solve(&p)?;
+    // 2 hands * 1 off-hand * 6^6 single slots * (6 * 5) accessories = 2,799,360
+    assert_eq!(r.covered, "2799360");
+    assert_eq!(r.hands.len(), 2);
+    assert!(r.extensions < 50_000);
+    Ok(())
+}
+
+#[test]
+fn fixed_set_duplicate_items_in_single_slots_preserve_exact_multiplicity() -> Result<()> {
+    let mut rows = vec![row(3, 0, 0)];
+    // 5 copies of the same fixed-set helmet (marker 34437, item 14145) + 4 copies of chest
+    for i in 0..5u32 {
+        let mut helmet = row(8, 0xaf2c, i * 10);
+        helmet.item = 14145;
+        helmet.level = 200;
+        helmet.lines.insert(
+            0,
+            Line {
+                id: 34437,
+                group: 0,
+                value: 0,
+            },
+        );
+        rows.push(helmet);
+    }
+    let mut scroll = row(1024, 0x38ba, 0);
+    scroll.lines[0].id = 39430;
+    rows.push(scroll);
+    let p = pool(rows);
+    let r = solve(&p)?;
+    assert_eq!(r.covered, "5");
+    // Best helmet (i=4 -> 40 bonus) + 2pc set bonus activated by scroll reduction (> 40)
+    assert!(r.hands[0].goals[1].bonus > 40);
+    assert_eq!(r.hands[0].goals[1].picks[3], Some(5));
     Ok(())
 }

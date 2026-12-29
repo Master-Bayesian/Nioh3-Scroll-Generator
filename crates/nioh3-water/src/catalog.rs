@@ -37,11 +37,12 @@ struct Tier {
     plus: bool,
     cross: bool,
     axis: usize,
-    values: Box<[u64; 201]>,
+    values: Box<[u32; 201]>,
 }
 #[derive(Debug)]
 pub(super) struct Set {
-    grace: bool,
+    pub(super) grace: bool,
+    pub(super) level_invariant: bool,
     tiers: Vec<Tier>,
 }
 #[derive(Debug)]
@@ -64,6 +65,7 @@ impl Catalog {
         let mut sets = BTreeMap::new();
         for (marker, set) in raw.sets {
             let mut tiers = Vec::new();
+            let mut level_invariant = true;
             for tier in set.tiers {
                 let Some(axis) = Stats::axis(tier.reward_group_id) else {
                     continue;
@@ -73,9 +75,12 @@ impl Catalog {
                 }
                 let values = Box::new(std::array::from_fn(|level| {
                     let coeff = raw.level_table[level][tier.level_column];
-                    u64::from(tier.base_value)
-                        + u64::from(coeff) * u64::from(tier.scale_per_1000) / 1000
+                    tier.base_value
+                        + (u64::from(coeff) * u64::from(tier.scale_per_1000) / 1000) as u32
                 }));
+                if values.iter().any(|&v| v != values[0]) {
+                    level_invariant = false;
+                }
                 tiers.push(Tier {
                     axis,
                     pieces: tier.pieces,
@@ -89,6 +94,7 @@ impl Catalog {
                 marker,
                 Set {
                     grace: set.kind == Kind::Grace,
+                    level_invariant,
                     tiers,
                 },
             );
@@ -117,10 +123,13 @@ impl Catalog {
     pub(super) fn bank(&self, marker: u16) -> &Set {
         &self.sets[&marker]
     }
-    pub(super) fn fixed(&self, pool: &Pool) -> Stats {
-        let mut stats = Stats::default();
+    pub(super) fn fixed_u64(&self, pool: &Pool) -> [u64; 8] {
+        let mut stats = [0u64; 8];
         for &id in pool.current[24..].iter().flatten() {
-            stats = stats.plus(Stats::lines(&pool.rows[id as usize]));
+            let line_stats = Stats::lines_u64(&pool.rows[id as usize]);
+            for (dst, src) in stats.iter_mut().zip(line_stats) {
+                *dst += src;
+            }
         }
         let mut banks = BTreeMap::<u16, Vec<&Item>>::new();
         let mut discount = false;
@@ -134,7 +143,10 @@ impl Catalog {
             }
         }
         for (marker, rows) in banks {
-            stats = stats.plus(self.bank(marker).reward(rows.into_iter(), discount, true));
+            let rew = self.bank(marker).reward_u64(rows.into_iter(), discount, true);
+            for (dst, src) in stats.iter_mut().zip(rew) {
+                *dst += src;
+            }
         }
         stats
     }
@@ -143,7 +155,7 @@ impl Catalog {
 impl Set {
     /// A tier whose threshold exceeds even a relaxed count cannot distinguish
     /// choices. Overestimate availability on purpose (e.g. two eligible hands).
-    pub(super) fn upper(&self, rows: &[&Item], discount: bool) -> Option<Stats> {
+    pub(super) fn upper_u64(&self, rows: &[&Item], discount: bool) -> Option<[u64; 8]> {
         let maximum = rows
             .iter()
             .fold(0u16, |mask, row| mask | row.mask)
@@ -166,24 +178,45 @@ impl Set {
             }
         };
         let caps = [capacity(false), capacity(true)];
-        let mut upper = Stats::default();
+        let mut upper = [0u64; 8];
         let mut possible = false;
         for tier in &self.tiers {
             if caps[usize::from(tier.plus)] + usize::from(discount) >= tier.pieces {
-                upper.0[tier.axis] += tier.values.iter().max().copied().unwrap_or_default();
+                upper[tier.axis] += u64::from(tier.values.iter().max().copied().unwrap_or_default());
                 possible = true;
             }
         }
         possible.then_some(upper)
     }
 
+    pub(super) fn reward_uniform(
+        &self,
+        count: usize,
+        plus: usize,
+        level: usize,
+        discount: bool,
+    ) -> Stats {
+        let n = count.min(7);
+        let p = plus.min(7);
+        let lvl = level.min(200);
+        let mut stats = Stats::default();
+        for tier in &self.tiers {
+            let required = tier.pieces - usize::from(discount);
+            if (if tier.plus { p } else { n }) < required {
+                continue;
+            }
+            stats.0[tier.axis] += tier.values[lvl];
+        }
+        stats
+    }
+
     /// Same traversal, duplicate handling and top-seven rule as collectSets.
-    pub(super) fn reward<'a>(
+    pub(super) fn reward_u64<'a>(
         &self,
         rows: impl Iterator<Item = &'a Item>,
         discount: bool,
         cross: bool,
-    ) -> Stats {
+    ) -> [u64; 8] {
         let mut members = [(0u16, 0usize, false); 7];
         let mut n = 0;
         for row in rows {
@@ -207,7 +240,7 @@ impl Set {
             members[..n].sort_by_key(|m| std::cmp::Reverse(m.1));
         }
         let plus = members[..n].iter().filter(|m| m.2).count();
-        let mut stats = Stats::default();
+        let mut stats = [0u64; 8];
         for tier in &self.tiers {
             if cross && !tier.cross {
                 continue;
@@ -217,8 +250,18 @@ impl Set {
                 continue;
             }
             let mean = members[..required].iter().map(|m| m.1).sum::<usize>() / required;
-            stats.0[tier.axis] += tier.values[mean];
+            stats[tier.axis] += u64::from(tier.values[mean]);
         }
         stats
+    }
+
+    pub(super) fn reward<'a>(
+        &self,
+        rows: impl Iterator<Item = &'a Item>,
+        discount: bool,
+        cross: bool,
+    ) -> Stats {
+        let r = self.reward_u64(rows, discount, cross);
+        Stats(std::array::from_fn(|i| r[i] as u32))
     }
 }

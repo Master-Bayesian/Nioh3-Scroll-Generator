@@ -19,13 +19,13 @@ pub const SLOTS: [usize; 13] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 22, 23];
 const ALL: u16 = (1 << SLOTS.len()) - 1;
 const MAX_ROWS: usize = 8192;
 
-#[derive(Clone, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Line {
     pub id: u16,
     pub group: u16,
     pub value: u32,
 }
-#[derive(Clone, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Item {
     pub item: u16,
     pub level: u16,
@@ -34,7 +34,7 @@ pub struct Item {
     pub mask: u16,
     pub lines: Vec<Line>,
 }
-#[derive(Clone, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Pool {
     pub current: [Option<u16>; 30],
     pub rows: Vec<Item>,
@@ -52,9 +52,11 @@ type Result<T> = std::result::Result<T, Error>;
 
 /// The two damage groups share a coordinate because all three objectives use
 /// only their sum. Keep distinct f32 operands for the two melee Ki groups.
+/// Each coordinate fits in u32 because `pruning_u64` rejects any axis > 1_000_000.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Stats([u64; 8]);
+struct Stats([u32; 8]);
 impl Stats {
+    #[inline]
     fn axis(group: u16) -> Option<usize> {
         match group {
             0xaf2c | 0xeb7a => Some(0),
@@ -68,48 +70,110 @@ impl Stats {
             _ => None,
         }
     }
-    fn lines(row: &Item) -> Self {
-        let mut stats = Self::default();
+    fn lines_u64(row: &Item) -> [u64; 8] {
+        let mut stats = [0u64; 8];
         for l in &row.lines {
             if let Some(i) = Self::axis(l.group) {
-                stats.0[i] += u64::from(l.value);
+                stats[i] += u64::from(l.value);
             }
         }
         stats
     }
+    fn from_checked_u64(raw: [u64; 8]) -> Result<Self> {
+        let mut out = [0u32; 8];
+        for i in 0..8 {
+            if raw[i] > 1_000_000 {
+                return Err(Error::Budget);
+            }
+            out[i] = raw[i] as u32;
+        }
+        Ok(Self(out))
+    }
+    #[inline]
     fn plus(mut self, rhs: Self) -> Self {
-        for (i, v) in rhs.0.iter().enumerate() {
-            self.0[i] += v;
+        for i in 0..8 {
+            self.0[i] += rhs.0[i];
         }
         self
     }
-    fn factor(self) -> f32 {
-        let v = |i: usize| (self.0[i] as f64 / 1000.0) as f32;
-        let mut rate = 1.0 - (v(1) + v(2));
-        for i in 3..8 {
-            rate *= if i == 5 { 1.0 + v(i) } else { 1.0 - v(i) };
+    #[inline]
+    fn join_upper(mut self, rhs: Self) -> Self {
+        for i in 0..8 {
+            if i == 5 {
+                self.0[i] = self.0[i].min(rhs.0[i]);
+            } else {
+                self.0[i] = self.0[i].max(rhs.0[i]);
+            }
         }
+        self
+    }
+    #[inline]
+    fn active_mask(self) -> u8 {
+        let mut mask = 0u8;
+        for i in 0..8 {
+            if self.0[i] != 0 {
+                mask |= 1 << i;
+            }
+        }
+        mask
+    }
+    #[inline]
+    fn factor(self) -> f32 {
+        let v = |i: usize| (f64::from(self.0[i]) / 1000.0) as f32;
+        let mut rate = 1.0 - (v(1) + v(2));
+        rate *= 1.0 - v(3);
+        rate *= 1.0 - v(4);
+        rate *= 1.0 + v(5);
+        rate *= 1.0 - v(6);
+        rate *= 1.0 - v(7);
         rate.max(0.1)
     }
-    fn pruning(self, total: u64) -> Result<Pruning> {
-        if self.0.iter().any(|&v| v > 1_000_000) {
+    /// Exact product of all cost terms whose axes receive no further additions.
+    /// Sound for strict dominance in `Pruning::Strict` because total f32
+    /// multiplication rounding across the 5 products is < 10 * 2^-24 (~6e-7).
+    #[inline]
+    fn closed_prod(self, open_axes: u8) -> f64 {
+        let v = |i: usize| (f64::from(self.0[i]) / 1000.0) as f32;
+        let mut prod = 1.0f64;
+        if open_axes & ((1 << 1) | (1 << 2)) == 0 {
+            prod *= f64::from(1.0f32 - (v(1) + v(2)));
+        }
+        if open_axes & (1 << 3) == 0 {
+            prod *= f64::from(1.0f32 - v(3));
+        }
+        if open_axes & (1 << 4) == 0 {
+            prod *= f64::from(1.0f32 - v(4));
+        }
+        if open_axes & (1 << 5) == 0 {
+            prod *= f64::from(1.0f32 + v(5));
+        }
+        if open_axes & (1 << 6) == 0 {
+            prod *= f64::from(1.0f32 - v(6));
+        }
+        if open_axes & (1 << 7) == 0 {
+            prod *= f64::from(1.0f32 - v(7));
+        }
+        prod
+    }
+    fn pruning_u64(raw: [u64; 8], total: u64) -> Result<Pruning> {
+        if raw.iter().any(|&v| v > 1_000_000) {
             return Err(Error::Budget);
         }
         // The worst real product for total reduction <= 1.2 and each
         // reduction <= 0.8 is 0.2 * 0.6. A unit step is separated by
         // >= 0.00006, well above the f32 error. See the proof in the contract.
         if total <= 1200
-            && self.0[5] <= 1000
-            && self.0[1] + self.0[2] <= 800
-            && [3, 4, 6, 7].iter().all(|&i| self.0[i] <= 800)
+            && raw[5] <= 1000
+            && raw[1] + raw[2] <= 800
+            && [3, 4, 6, 7].iter().all(|&i| raw[i] <= 800)
         {
             return Ok(Pruning::Strict);
         }
         // At most one factor may go negative. In that case the final lower
         // clamp is constant there. Otherwise keep exact-vector merges only.
-        let mut overflow = usize::from(self.0[1] + self.0[2] >= 1000);
+        let mut overflow = usize::from(raw[1] + raw[2] >= 1000);
         for i in [3, 4, 6, 7] {
-            overflow += usize::from(self.0[i] >= 1000);
+            overflow += usize::from(raw[i] >= 1000);
         }
         Ok(if overflow <= 1 {
             Pruning::Monotone
@@ -117,12 +181,51 @@ impl Stats {
             Pruning::Equal
         })
     }
+    #[inline]
     fn no_worse(self, rhs: Self) -> bool {
-        self.0
-            .iter()
-            .zip(rhs.0)
-            .enumerate()
-            .all(|(i, (&a, b))| if i == 5 { a <= b } else { a >= b })
+        self.0[0] >= rhs.0[0]
+            && self.0[1] >= rhs.0[1]
+            && self.0[2] >= rhs.0[2]
+            && self.0[3] >= rhs.0[3]
+            && self.0[4] >= rhs.0[4]
+            && self.0[5] <= rhs.0[5]
+            && self.0[6] >= rhs.0[6]
+            && self.0[7] >= rhs.0[7]
+    }
+    #[inline]
+    fn no_worse_on_open(self, rhs: Self, open_axes: u8) -> bool {
+        if self.0[0] < rhs.0[0] {
+            return false;
+        }
+        if open_axes & ((1 << 1) | (1 << 2)) != 0
+            && (self.0[1] < rhs.0[1] || self.0[2] < rhs.0[2])
+        {
+            return false;
+        }
+        if open_axes & (1 << 3) != 0 && self.0[3] < rhs.0[3] {
+            return false;
+        }
+        if open_axes & (1 << 4) != 0 && self.0[4] < rhs.0[4] {
+            return false;
+        }
+        if open_axes & (1 << 5) != 0 && self.0[5] > rhs.0[5] {
+            return false;
+        }
+        if open_axes & (1 << 6) != 0 && self.0[6] < rhs.0[6] {
+            return false;
+        }
+        if open_axes & (1 << 7) != 0 && self.0[7] < rhs.0[7] {
+            return false;
+        }
+        true
+    }
+    #[inline]
+    fn safe_monotone(self) -> bool {
+        let mut overflow = usize::from(self.0[1] + self.0[2] >= 1000);
+        for i in [3, 4, 6, 7] {
+            overflow += usize::from(self.0[i] >= 1000);
+        }
+        overflow <= 1
     }
 }
 
@@ -142,6 +245,7 @@ struct State {
     levels: u32,
 }
 impl State {
+    #[inline]
     fn add(&mut self, pool: &Pool, slot: usize, id: u16, stats: Stats) {
         let item = &pool.rows[id as usize];
         self.picks[slot] = id + 1;
@@ -153,6 +257,7 @@ impl State {
         self.levels += u32::from(item.level) + u32::from(item.plus);
         self.stats = self.stats.plus(stats);
     }
+    #[inline]
     fn merge(self, other: Self) -> Self {
         Self {
             stats: self.stats.plus(other.stats),
@@ -161,12 +266,14 @@ impl State {
             picks: std::array::from_fn(|i| self.picks[i] | other.picks[i]),
         }
     }
+    #[inline]
     fn tie(&self, other: &Self) -> Ordering {
         self.saved
             .cmp(&other.saved)
-            .then(self.levels.cmp(&other.levels))
+            .then_with(|| self.levels.cmp(&other.levels))
             .then_with(|| other.picks.cmp(&self.picks))
     }
+    #[inline]
     fn dominates(&self, other: &Self, rule: Pruning) -> bool {
         // Same mask, same fixed hand and same reduction flag. A common suffix
         // preserves tie order. Do not discard a tie winner at the 10% floor.
@@ -176,6 +283,44 @@ impl State {
                 || self.tie(other) != Ordering::Less
         } else {
             self.stats == other.stats && self.tie(other) != Ordering::Less
+        }
+    }
+    #[inline]
+    fn dominates_projected(
+        &self,
+        self_cp: f64,
+        other: &Self,
+        other_cp: f64,
+        rule: Pruning,
+        open_axes: u8,
+    ) -> bool {
+        if rule == Pruning::Strict {
+            if open_axes & 0xfe == 0 {
+                if self.stats.0[0] < other.stats.0[0] {
+                    return false;
+                }
+                let fa = self.stats.factor();
+                let fb = other.stats.factor();
+                if fa > fb {
+                    return false;
+                }
+                return self.stats.0[0] > other.stats.0[0]
+                    || fa < fb
+                    || self.tie(other) != Ordering::Less;
+            }
+            if !self.stats.no_worse_on_open(other.stats, open_axes) {
+                return false;
+            }
+            if self.stats.no_worse(other.stats) {
+                return self.stats.0[0] > other.stats.0[0]
+                    || self.stats != other.stats
+                    || self.tie(other) != Ordering::Less;
+            }
+            // Conservative 1e-5 margin (> 16x the worst-case 5-multiply f32 error)
+            // proves strict separation in f32 for every completion of open axes.
+            self_cp < other_cp * (1.0 - 1e-5)
+        } else {
+            self.dominates(other, rule)
         }
     }
 }
@@ -194,21 +339,23 @@ struct Final {
     balance: f64,
 }
 impl Final {
+    #[inline]
     fn new(state: State) -> Self {
         let factor = state.stats.factor();
         Self {
-            balance: (1000.0 + state.stats.0[0] as f64) / f64::from(factor),
+            balance: (1000.0 + f64::from(state.stats.0[0])) / f64::from(factor),
             factor,
             state,
         }
     }
+    #[inline]
     fn compare(&self, other: &Self, goal: Goal) -> Ordering {
         match goal {
             Goal::Balanced => Ordering::Equal,
             Goal::Damage => self.state.stats.0[0].cmp(&other.state.stats.0[0]),
             Goal::Economy => other.factor.total_cmp(&self.factor),
         }
-        .then(self.balance.total_cmp(&other.balance))
+        .then_with(|| self.balance.total_cmp(&other.balance))
         .then_with(|| self.state.tie(&other.state))
     }
 }
@@ -219,6 +366,7 @@ struct Winners {
     best: [Option<Final>; 3],
 }
 impl Winners {
+    #[inline]
     fn offer(&mut self, state: State) {
         #[cfg(feature = "audit")]
         audit::observe(state.stats);
@@ -229,6 +377,22 @@ impl Winners {
             }
         }
     }
+    #[inline]
+    fn seed(&mut self, state: State) {
+        let candidate = Final::new(state);
+        for (slot, goal) in self.best.iter_mut().zip(GOALS) {
+            if slot.is_none_or(|prev| candidate.compare(&prev, goal).is_gt()) {
+                *slot = Some(candidate);
+            }
+        }
+    }
+    #[inline]
+    fn thresholds(&self) -> Option<(f64, u32, f32)> {
+        let [Some(bal), Some(dmg), Some(eco)] = self.best else {
+            return None;
+        };
+        Some((bal.balance, dmg.state.stats.0[0], eco.factor))
+    }
     fn finish(self, weapon: u16) -> Result<Hand> {
         let [Some(a), Some(b), Some(c)] = self.best else {
             return Err(Error::Incomplete);
@@ -238,7 +402,7 @@ impl Winners {
             count: self.count.to_string(),
             goals: [a, b, c].map(|v| Witness {
                 picks: v.state.picks.map(|id| id.checked_sub(1)),
-                bonus: v.state.stats.0[0],
+                bonus: u64::from(v.state.stats.0[0]),
                 factor_bits: v.factor.to_bits(),
             }),
         })
@@ -359,16 +523,20 @@ fn solve_with(pool: &Pool, catalog: &Catalog, mut work: Budget) -> Result<Report
         .checked_mul(ids.len() as u128)
         .ok_or(Error::Budget)?;
     let mut winners: BTreeMap<u16, Winners> = BTreeMap::new();
-    let fixed = catalog.fixed(pool);
-    let possible = pool
-        .rows
-        .iter()
-        .any(|item| item.mask & 2047 != 0 && Catalog::reduces(item));
-    for discount in [false, true] {
-        if discount && !possible {
-            continue;
-        }
-        let groups = factors::partition(pool, catalog, discount, fixed, &mut work)?;
+    let fixed_u64 = catalog.fixed_u64(pool);
+    let fixed = Stats::from_checked_u64(fixed_u64)?;
+    let prep = factors::prepare(pool, catalog, fixed_u64)?;
+    // Solve discount=true first when reducing items exist: it typically finds
+    // tighter incumbents that prune the entire discount=false search space.
+    let discounts: &[bool] = if prep.possible_discount {
+        &[true, false]
+    } else {
+        &[false]
+    };
+    let mut cached_yang: Option<(Pruning, factors::Factor)> = None;
+    for &discount in discounts {
+        let groups =
+            factors::build_factors(&prep, pool, catalog, discount, &mut cached_yang, &mut work)?;
         reduce::combine(&groups, &masks, fixed, discount, &mut winners, &mut work)?;
     }
     let mut hands = Vec::with_capacity(ids.len());

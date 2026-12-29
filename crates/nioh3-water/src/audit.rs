@@ -12,7 +12,7 @@ pub(super) fn observe(stats: Stats) {
     RECORDING.with_borrow_mut(|entries| {
         if let Some(steps) = entries {
             if steps.len() < LIMIT {
-                steps.push(stats.0);
+                steps.push(stats.0.map(u64::from));
             }
         }
     });
@@ -30,7 +30,7 @@ pub fn capture(pool: &Pool) -> Result<(Report, Trace)> {
 }
 
 pub fn score(values: [u64; 8]) -> (u32, u64) {
-    let stats = Stats(values);
+    let stats = Stats(values.map(|v| v as u32));
     let factor = stats.factor();
     (
         factor.to_bits(),
