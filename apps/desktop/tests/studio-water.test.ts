@@ -35,6 +35,10 @@ test("Fixed page, reserved Yin, hand normalization, stowed weapon and resolved i
   assert.equal(result.choices.节省精力优先.picks[1],1);
   assert.equal(result.choices.伤害词条优先.arts,520);
   for (const goal of goals) {
+    const recommendation = result.choices[goal];
+    const damage = result.choices.伤害词条优先;
+    assert(result.choices.节省精力优先.factor <= recommendation.factor);
+    assert(damage.arts + damage.melee >= recommendation.arts + recommendation.melee);
     const picks: WaterPool['current'] = result.choices[goal].picks;
     const chosen: number[] = positions.map(pos => picks[pos]).filter(id=>id!==null);
     assert.equal(new Set(chosen).size,chosen.length);

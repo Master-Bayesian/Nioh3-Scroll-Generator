@@ -169,18 +169,28 @@ export async function search(pool: WaterPool, weapon: number | null, stopped: ()
   });
   if (valid(initial)) seeds.push(baseline);
   const choices: Record<Goal, Result> = {均衡:seeds[0], 伤害词条优先:seeds[0], 节省精力优先:seeds[0]};
+  function consider(result: Result) {
+    for (const goal of goals) {
+      if (prefer(result,choices[goal],goal)) choices[goal] = result;
+    }
+  }
+  for (const seed of seeds) consider(seed);
   for (const goal of goals) {
     seeds.sort((a,b) => Number(prefer(b,a,goal)) - Number(prefer(a,b,goal)));
-    let winner = seeds[0];
-    for (let best of seeds.slice(0, 3)) {
+    for (let best of new Set([choices[goal], ...seeds.slice(0, 3)])) {
       for (let pass = 0; pass < 3; pass++) {
         const before = best;
         for (const [bit, slot] of positions.entries()) {
           for (const id of pools[bit]) {
-            if (positions.some(s => best.picks[s] === id)) continue;
+            const occupied = positions.findIndex(s => best.picks[s] === id);
+            if (occupied === bit) continue;
+            const previous = best.picks[slot];
+            if (occupied >= 0 && (previous === null || !pools[occupied].includes(previous))) continue;
             const picks = best.picks.slice();
+            if (occupied >= 0) picks[positions[occupied]] = previous;
             picks[slot] = id;
             const result = score(picks);
+            consider(result);
             if (prefer(result, best, goal)) best = result;
           }
         }
@@ -188,9 +198,7 @@ export async function search(pool: WaterPool, weapon: number | null, stopped: ()
         if (stopped()) return null;
         if (before === best) break;
       }
-      if (prefer(best,winner,goal)) winner = best;
     }
-    choices[goal] = winner;
   }
   return {actual, baseline, choices, pools, evaluations, hand};
 }

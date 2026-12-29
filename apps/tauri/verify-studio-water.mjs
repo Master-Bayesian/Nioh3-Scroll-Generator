@@ -54,11 +54,13 @@ try {
   const dialog=panel.locator(".wo-dialog");
   await dialog.locator("tbody tr, [role=alert]").first().waitFor({timeout:45000});
   report.elapsedMs=Date.now()-start;
-  report.overview=await dialog.locator(".wo-top").innerText();
+  report.overview=await dialog.locator(".wo-top .wo-dim").innerText();
   check("Integrated optimizer ready",await dialog.getAttribute("data-phase")==="ready");
   const rows=dialog.locator("tbody tr");
   check("Eleven gear slots plus two Yang",await rows.count()===13);
   report.counts=(await rows.locator("td:last-child").allInnerTexts()).map(Number);
+  assert.deepEqual(report.counts,[136,15,87,61,79,76,82,73,38,38,7,343,343]);
+  check("Held, scroll and two Yang pools match independent fixture",true);
   report.metrics=[];
   for(const button of await dialog.locator(".wo-tools button").all()){
     await button.click();
@@ -68,13 +70,16 @@ try {
     if(report.metrics.length===1) await page.screenshot({path:join(out,"optimizer.png")});
   }
   check("All three goals",report.metrics.length===3);
+  const scores = report.metrics.map(entry => [...entry.stats.matchAll(/→\s*([0-9.]+)/gu)].map(m=>Number(m[1])));
+  check("Goals share all evaluated candidates",scores.every(s=>s[2]>=scores[2][2] && s[0]+s[1]<=scores[1][0]+scores[1][1]+0.001));
   check("No horizontal overflow",await dialog.evaluate(node=>[node,...node.querySelectorAll(".wo-body, table")].every(x=>x.scrollWidth<=x.clientWidth+1)));
   check("No unknown item labels",!(await dialog.innerText()).includes("未收录名称"));
   const swords=dialog.locator("select");
   await swords.selectOption({index:1});
   await dialog.locator("tbody tr").nth(1).locator("td:last-child").filter({hasText:/^1$/}).waitFor();
   check("Lock one weapon",true);
-  await dialog.locator("summary").click();
+  await dialog.locator("summary").first().click();
+  await dialog.locator("summary").last().click();
   await dialog.locator("details p").first().scrollIntoViewIfNeeded();
   await page.screenshot({path:join(out,"details.png")});
   await page.keyboard.press("Escape");

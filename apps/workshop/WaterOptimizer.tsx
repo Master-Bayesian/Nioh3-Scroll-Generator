@@ -41,6 +41,9 @@ function Report({pool, result, goal}: {pool:WaterPool; result:Comparison; goal:G
   const base = result.baseline;
   const ref = base.picks[1]!;
   const empty = positions.filter(slot => pool.current[slot] === null).length;
+  const relative = next.factor / base.factor - 1;
+  const change = Math.abs(relative) < 0.0005 ? "耗精不变" :
+    (relative < 0 ? "每段耗精减少 " : "每段耗精增加 ") + pct(Math.abs(relative));
   const metrics = [
     ["武技伤害", pct(base.arts/1000), pct(next.arts/1000)],
     ["近距离攻击伤害", pct(base.melee/1000), pct(next.melee/1000)],
@@ -51,21 +54,21 @@ function Report({pool, result, goal}: {pool:WaterPool; result:Comparison; goal:G
     <div className="wo-stats">{metrics.map(([label,before,after]) =>
       <div key={label}><small>{label}</small><span>{before} → <strong>{after}</strong></span></div>)}</div>
     <div className="wo-notes">
-      <div>{result.hand === null ? "当前未装备双刀，先模拟换上" : "对照双刀为"}{name(pool.rows[ref])}。其余部位按当前穿戴计算，含 {empty} 个空位。</div>
+      <div><strong>{change}</strong>　{result.hand === null ? "当前没有装备双刀，模拟换上" : "对照双刀为"}{name(pool.rows[ref])}。{empty > 0 && <>当前有 {empty} 个空位，结果包含补齐空位的收益。</>}</div>
       <div>上段水型剑按住至耗尽，示例固定精力 1237、敏捷值 20，无回精，含收招。段数只供比较，未测算实际伤害。</div>
-      <div>套装变化　{tiers(base)} → {tiers(next)}</div>
+      <details><summary>查看套装与恩宠变化</summary><div>对照　{tiers(base)}</div><div>推荐　{tiers(next)}</div></details>
     </div>
-    <div className="wo-title"><strong>建议调整 {next.changes} 处</strong><small>已评估 {result.evaluations.toLocaleString("zh-CN")} 次组合 · 有限搜索</small></div>
+    <div className="wo-title"><strong>建议调整 {next.changes} 处</strong><small>已评估 {result.evaluations.toLocaleString("zh-CN")} 次组合 · 未穷举全部组合</small></div>
     <table><thead><tr><th>部位</th><th>当前穿戴</th><th>推荐装备</th><th>候选</th></tr></thead>
       <tbody>{positions.map((slot,bit) => <tr key={slot} data-change={pool.current[slot] !== next.picks[slot]}>
-        <th>{slot === 1 ? "主用双刀" : slot === 0 ? "近战武器 1" : slotLabels[slot] ?? "阳位 " + (slot-21)}</th>
+        <th>{slot === 1 ? "近战武器 2（主用）" : slot === 0 ? "近战武器 1" : slotLabels[slot] ?? "阳位 " + (slot-21)}</th>
         <td>{piece(pool,pool.current[slot],slot)}</td>
         <td>{pool.current[slot] === next.picks[slot] ? <span className="wo-dim">保留</span> : piece(pool,next.picks[slot],slot)}</td>
         <td>{result.pools[bit].length}</td>
       </tr>)}</tbody>
     </table>
     <details><summary>计算范围与阴位词条说明</summary>
-      <p>只搜随身装备和绘卷，不搜仓库。保持忍者页和六个阴位不动，只替换两个阳位的魂核。阴位每条词条都要有「阴座可用」标记，同时满足槽位和词条的咒要求。阳位无需该标记，词条的咒要求仍有效。</p>
+      <p>武士页搜索随身装备和绘卷，不搜仓库。忍者页和六个阴位保持不动，魂核只调整两个阳位。阴位每条词条都要有「阴座可用」标记，同时满足槽位和词条的咒要求。阳位无需该标记，词条的咒要求仍有效。</p>
       <p>均衡排序用（1 ＋ 武技伤害 ＋ 近距离攻击伤害）除以耗精比例。只比较上述伤害词条、普通耗精修正及相应套装奖励。另一个近战武器和远程武器只计套装。未计面板攻击力、负重、条件增益、敌人防御及实际命中情况。</p>
     </details>
   </>;
@@ -111,7 +114,7 @@ export function WaterOptimizer({saveId,snapshot,level,close}: Props) {
   return <dialog className="wo-dialog" aria-label="装备优化器" ref={dialog} onCancel={close} data-phase={state.phase}>
     <div className="wo-top">
       <div className="wo-title"><h2>装备优化器 · 水型剑</h2><button type="button" onClick={close}>关闭</button></div>
-      <div className="wo-dim">当前存档 · {level} 级{pool && <>　背包 {pool.held} 件　绘卷 {pool.scrolls} 张　可选双刀 {swords.length} 把</>}　只读预览</div>
+      <div className="wo-dim">当前存档 · {level} 级{pool && <>　背包 {pool.held} 件　绘卷 {pool.scrolls} 张　可选双刀 {swords.length} 把</>}　|　只读预览</div>
       {pool && <div className="wo-tools">
         <div>{goals.map(item => <button key={item} type="button" aria-pressed={goal === item}
           className={goal === item ? "primary" : ""} onClick={() => choose(item)}>{item}</button>)}</div>

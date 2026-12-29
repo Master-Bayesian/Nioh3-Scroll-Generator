@@ -30,3 +30,10 @@ Read only. The Studio save observer owns save selection and the hash-bound index
 | No community PR. Tester lacks development paths. | Simplified Chinese loadout action | Read active slot using packaged workers | Isolated-profile packaged acceptance required |
 
 The score is a bounded comparison of selected gear modifiers. It does not reproduce absolute attack, weight, enemy defense, contact damage, conditional buffs or field DPS. Never substitute this result for the independent private evaluator or its scoreboards.
+
+## Verification
+
+- The worker verifies the installed file version and save revision, rechecks the snapshot, resolves unique owned rows and uses the current equipment resource table. The response contains anonymous row indices and selected line metadata. The implementation retains the existing scope of the share, import and commit paths.
+- Open and Invalidate in tools/water-desktop/StudioWater.tla correspond to the mount and snapshot-key guards in LoadoutPanel. Read, Finish, Error, Lock and Close map to WaterOptimizer effects, selection and cleanup. A dismissed request cannot publish a late result. Ignoring invalidation must violate OnlyCurrentSave with Fault = TRUE.
+- Score includes the held dual, armor, accessories, current scroll, eligible core lines, Samurai set rewards and cross-style set rewards. Omit ordinary effects of stowed melee and ranged weapons. Use the gear-only Ki factor before fixed agility. Sample contacts use a 1237 budget and 0.95 agility multiplier with no regeneration. A non-dual character gets a clearly marked simulated reference weapon. All candidates compete in each ranking, including every allowed pair swap. Scores never establish a global optimum.
+- Run the TypeScript focused tests with the project tsx runner and the protected loadout Rust tests. The four cost vectors in water-sword.md must yield 36, 40, 38 and 44 contacts. On a packaged build use node apps/tauri/verify-studio-water.mjs EXE USER_OWNED_COPY FRESH_OUTPUT_DIRECTORY. This acceptance fixture targets the owner's level-639 slot 02 and independently established slot counts. Never check in a save or install path.
