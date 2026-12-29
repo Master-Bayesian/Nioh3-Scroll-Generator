@@ -16079,6 +16079,98 @@
     "本页只按部分词条进行对照，不计算实际伤害。请勿据此拆掉套装。": [
       "This page compares selected modifiers only. It does not calculate damage. Do not break a set based on this page alone.",
       "このページは一部の特殊効果のみを比較し、実際のダメージは計算しません。ここでの結果だけで揃え効果を崩さないでください。"
+    ],
+    "连续技": [
+      "Sustained attack",
+      "継続技"
+    ],
+    "多段招式": [
+      "Multi-hit moves",
+      "多段攻撃"
+    ],
+    "本类多段招式尚未启用。": [
+      "No multi-hit move is enabled in this class.",
+      "この武器種の多段攻撃は有効になっていません。"
+    ],
+    "选择多段招式": [
+      "Select a multi-hit move",
+      "多段攻撃を選択"
+    ],
+    "按指定节奏逐次扣精，计算到招式结束。": [
+      "Pay Ki at the specified cadence through the end of the move.",
+      "指定の間隔で気力を消費し、技が終わるまで計算します。"
+    ],
+    "按指定顺序结算全部命中点，不推算耗精。": [
+      "Resolve the listed hits in order. Ki cost is unspecified.",
+      "指定順に全ヒットを計算します。気力消費は推定しません。"
+    ],
+    "此模式不预叠或追加多才多艺层数。": [
+      "This mode starts and stays at zero Versatility stacks.",
+      "このモードでは多芸多才のカウントを常にゼロとします。"
+    ],
+    "换入魂核不与其他座位同种": [
+      "Avoid matching core types in other slots",
+      "ほかの枠と同種の魂代への変更を除外"
+    ],
+    "阳座与阴座有同种魂核，记录不同。可勾选“换入魂核不与其他座位同种”再比较。": [
+      "Yang and Yin use separate cores of the same type. Enable the core type filter to compare again.",
+      "陽と陰に同種の別の魂代があります。同種を除外して再比較できます。"
+    ],
+    "推荐方案逐段扣精 ·": [
+      "Recommended Ki payments ·",
+      "推奨構成の段階別気力消費 ·"
+    ],
+    "段": [
+      "phases",
+      "段"
+    ],
+    "每段按实际扣除的精力显示。持续扣精和收招时，扣精次数可能与命中次数不同。": [
+      "Net Ki spent in each phase. A sustained drain or finisher may have a different number of payments and hits.",
+      "各段階で実際に消費した気力です。継続消費や技の終了時は、消費回数と命中回数が異なる場合があります。"
+    ],
+    "段次": [
+      "Phase",
+      "段階"
+    ],
+    "段前精力": [
+      "Ki before",
+      "消費前の気力"
+    ],
+    "实际扣精": [
+      "Ki spent",
+      "消費気力"
+    ],
+    "段后精力": [
+      "Ki after",
+      "消費後の気力"
+    ],
+    "扣精次数": [
+      "Debits",
+      "消費回数"
+    ],
+    "命中次数": [
+      "Hits",
+      "命中回数"
+    ],
+    "连段总伤害": [
+      "Sequence damage",
+      "連続攻撃の総ダメージ"
+    ],
+    "至多六击": [
+      "Up to six hits",
+      "最大6ヒット"
+    ],
+    "招式全程": [
+      "Entire move",
+      "技全体"
+    ],
+    "按指定节奏比较，未计算走位与命中率": [
+      "Fixed cadence. Movement and accuracy are excluded.",
+      "指定の間隔で比較します。移動と命中率は含みません。"
+    ],
+    "多段对照按零层计算，未模拟命中后追加的临时增益。": [
+      "Multi-hit comparisons keep stacks at zero and exclude new temporary buffs after each hit.",
+      "多段攻撃はカウントをゼロに固定し、命中後の一時的な強化を加えません。"
     ]
   },
   "game": {

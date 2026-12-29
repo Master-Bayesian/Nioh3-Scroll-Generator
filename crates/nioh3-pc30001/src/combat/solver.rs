@@ -39,6 +39,8 @@ pub struct Mark {
     pub side: u16,
     /// Zero for a Grace. A named set counts the same table member just once.
     pub member: u16,
+    /// Active only when new Yang cores must have distinct item types.
+    pub core_kind: Option<u16>,
     pub plus: bool,
     pub reduced: bool,
 }
@@ -56,6 +58,13 @@ impl Domain {
             self.marks[usize::from(id)]
         }
     }
+    fn compatible_cores(&self, p: &Plan) -> bool {
+        p[11..] == self.base[11..]
+            || self
+                .mark(p[11])
+                .core_kind
+                .is_none_or(|k| Some(k) != self.mark(p[12]).core_kind)
+    }
     pub fn valid(&self, p: &Plan) -> bool {
         self.slots
             .iter()
@@ -64,9 +73,16 @@ impl Domain {
             && PAIRS
                 .into_iter()
                 .all(|(i, j)| p[i] == EMPTY || p[i] != p[j])
+            && self.compatible_cores(p)
     }
     fn check(&self) -> Result<()> {
-        if self.marks.len() >= usize::from(EMPTY) || !self.valid(&self.base) {
+        if self.marks.len() >= usize::from(EMPTY)
+            || self
+                .base
+                .iter()
+                .any(|&id| id != EMPTY && usize::from(id) >= self.marks.len())
+            || !self.valid(&self.base)
+        {
             return Err(Issue::Eligibility);
         }
         for q in &self.slots {
@@ -82,6 +98,27 @@ impl Domain {
     fn pair_count(&self, i: usize, j: usize) -> u128 {
         let a = &self.slots[i];
         let b = &self.slots[j];
+        if i == 11 && self.marks.iter().any(|v| v.core_kind.is_some()) {
+            // Count ordered pairs by type without allocating the Cartesian product.
+            let key = |id| {
+                self.mark(id)
+                    .core_kind
+                    .map_or(u32::from(id), |k| 65536 + u32::from(k))
+            };
+            let mut right = HashMap::new();
+            for &id in b.iter().filter(|&&id| id != EMPTY) {
+                *right.entry(key(id)).or_insert(0u128) += 1;
+            }
+            let blocked: u128 = a
+                .iter()
+                .filter(|&&id| id != EMPTY)
+                .map(|&id| right.get(&key(id)).copied().unwrap_or(0))
+                .sum();
+            let [x, y] = [self.base[i], self.base[j]];
+            // Always allow the unchanged original pair. Never allow a repeated physical row.
+            let original = x != EMPTY && y != EMPTY && x != y && key(x) == key(y);
+            return a.len() as u128 * b.len() as u128 - blocked + u128::from(original);
+        }
         let duplicate = a
             .iter()
             .filter(|&&x| x != EMPTY && b.binary_search(&x).is_ok())
@@ -99,15 +136,18 @@ impl Domain {
     }
     pub(super) fn adjusted(&self, p: Plan, i: usize, x: u16) -> Option<Plan> {
         if let Some(key) = place(p, i, x) {
-            return Some(key);
+            if i < 11 || self.compatible_cores(&key) {
+                return Some(key);
+            }
         }
         let j = peer(i)?;
         if self.slots[j].binary_search(&p[i]).is_err() {
             return None;
         }
         let mut next = p;
-        next.swap(i, j);
-        Some(next)
+        next[j] = p[i];
+        next[i] = x;
+        self.compatible_cores(&next).then_some(next)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,7 +299,9 @@ impl<S: Score> Search<'_, S> {
     fn exhaustive(&mut self) -> Result<()> {
         fn visit(d: &Domain, p: Plan, i: usize, rows: &mut Vec<Plan>) {
             if i == SLOTS {
-                rows.push(p);
+                if d.compatible_cores(&p) {
+                    rows.push(p);
+                }
                 return;
             }
             for &id in &d.slots[i] {
@@ -367,6 +409,9 @@ impl<S: Score> Search<'_, S> {
                     let mut key = start;
                     key[e] = id;
                     key[other] = x;
+                    if !self.domain.compatible_cores(&key) {
+                        continue;
+                    }
                     candidates.push(key);
                     if candidates.len() >= limit {
                         break 'outer;
@@ -437,6 +482,7 @@ impl<S: Score> Search<'_, S> {
                         if PAIRS
                             .into_iter()
                             .all(|(l, r)| next[l] == EMPTY || next[l] != next[r])
+                            && self.domain.compatible_cores(&next)
                         {
                             keys.push(next);
                         }
@@ -732,6 +778,7 @@ mod tests {
                 member: if matches!(i, 3..=7) { id } else { 0 },
                 plus: true,
                 reduced: i == 9,
+                core_kind: None,
             };
             d.marks[usize::from(id + 2)] = Mark {
                 side: 4,
@@ -771,6 +818,43 @@ mod tests {
         assert_eq!(got.leads[0].best.line.six, 589);
         assert!(got.set_seeds > 0 && got.evaluated <= 5000);
         assert_eq!(got.leads[0].best.key[10] % 4, 1);
+        Ok(())
+    }
+    #[test]
+    fn typed_core_pairs_match_an_independent_count_and_keep_the_reference() -> Result<()> {
+        let mut d = blank(4);
+        for (i, k) in [12, 12, 12, 25].into_iter().enumerate() {
+            d.marks[i].core_kind = Some(k);
+        }
+        d.slots[11] = vec![0, 1, 2, 3];
+        d.slots[12] = vec![0, 1, 2, 3];
+        d.base[11] = 0;
+        d.base[12] = 1;
+        let model = |p: Plan| Ok(line(u32::from(p[11]) + u32::from(p[12]), 10));
+        assert_eq!(d.volume(), Some(7));
+        let r = solve(&d, &model, &[Goal::Opening], Limit::default())?;
+        assert_eq!(r.evaluated, 7);
+        assert_eq!(r.coverage, Coverage::Complete);
+        assert_eq!(r.leads[0].best.line.six, 5);
+        assert!(d.adjusted(d.base, 11, 2).is_none());
+        d.base[12] = 3;
+        assert_eq!(d.volume(), Some(6));
+        let changed = d.adjusted(d.base, 12, 2).ok_or(Issue::Conflict)?;
+        assert_eq!(changed[11..], [3, 2]);
+        let deep = solve(
+            &d,
+            &model,
+            &[Goal::Opening],
+            Limit {
+                exact: 0,
+                proposals: 50,
+                threads: 1,
+            },
+        )?;
+        assert_eq!(deep.leads[0].best.line.six, 5);
+        d.slots[11].push(EMPTY);
+        d.slots[12].push(EMPTY);
+        assert_eq!(d.volume(), Some(15));
         Ok(())
     }
     #[test]

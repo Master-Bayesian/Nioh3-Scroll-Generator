@@ -3,6 +3,7 @@ import {mkdir, copyFile, readFile, writeFile} from "node:fs/promises";
 import {join, resolve} from "node:path";
 import {spawn} from "node:child_process";
 import assert from "node:assert/strict";
+import {checkSeries,distinctYang} from "./verify-combat-series.mjs";
 import {isolatedEnvironment, inspectOnefile, connect, closeSession, digest} from "./onefile-acceptance.mjs";
 
 const [exe, source, out] = process.argv.slice(2).map(value => resolve(value));
@@ -56,6 +57,7 @@ try {
   const tester=expected==="537";
   const witness=JSON.parse(await readFile(process.argv[6],"utf8"))[0];
   const extensive=process.argv.includes("--all");
+  const sequenceIndex=process.argv.indexOf("--series");
   await page.evaluate(() => {
     const capture=job=>{
       if(!job) return;
@@ -250,6 +252,7 @@ try {
       check("The capped score is visible", (await dialog.locator(".co-metric strong").innerText()).includes("129,014"));
       await dialog.locator(".co-gear").evaluate(el=>el.scrollIntoView({block:"center"}));
       await screenshot("limited");
+      if(sequenceIndex!==-1)await distinctYang({report,dialog,calculate,check,screenshot});
       await input.fill("");
       await prior.selectOption("9");
       const stacked=await calculate();
@@ -304,6 +307,7 @@ try {
       }
     }
     check("Direct searches ran across all families",report.direct.length===16);
+    if(sequenceIndex!==-1)await checkSeries({report,menu,dialog,calculate,check,screenshot,filename:process.argv[sequenceIndex+1]});
   }
   const close=dialog.locator(".co-header").getByRole("button",{name:"关闭"});
   await page.keyboard.press("Escape");

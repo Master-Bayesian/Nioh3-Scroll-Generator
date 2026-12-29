@@ -25,7 +25,7 @@ export function initial(menu:CombatMenu):ComparisonRequest|null {
   const possible=menu.families.filter(x=>x.weapons.length);
   const f=possible.find(x=>x.family===2 && menu.water) ??
     possible.find(x=>x.weapons.some(w=>menu.active.slice(x.style*11,x.style*11+2).includes(w.row))) ?? possible[0];
-  return f ? {mode:"search",family:f.family,attack:firstAttack(f,menu),prior:0,freeze_cores:false,
+  return f ? {mode:"search",family:f.family,attack:firstAttack(f,menu),prior:0,freeze_cores:false,different_cores:false,
     keep_worn:false,cap:null,weapon:null} : null;
 }
 function requireValue(value:unknown):asserts value {
@@ -36,6 +36,10 @@ export function checkMenu(menu:CombatMenu){
   const rows=new Set<number>();
   for (const [i,f] of menu.families.entries()) {
     requireValue(f.family===i && f.actions.length>0 && f.actions.every(a=>a.hits.length));
+    requireValue(new Set(f.routes.map(r=>r.start)).size===f.routes.length);
+    for(const r of f.routes){
+      requireValue(f.actions.some(a=>a.index===r.action) && (r.paid||r.templates<=6));
+    }
     for(const w of f.weapons) {
       requireValue(w.row<menu.admitted && !rows.has(w.row));
       rows.add(w.row);
@@ -57,10 +61,14 @@ export function rowSlots(page:number) {
   return [...Array.from({length:11},(_,i)=>page*11+i),22,23];
 }
 export function checkReport(menu:CombatMenu,request:ComparisonRequest,r:CombatReport) {
-  const f=menu.families[request.family], paid=request.attack.kind==="water";
+  const f=menu.families[request.family], spec=request.attack;
+  const route=spec.kind==="series"?f.routes.find(x=>x.start===spec.start):undefined;
+  if (spec.kind==="series") requireValue(route?.enabled && spec.start===r.route && !request.prior);
+  else requireValue(r.route===null);
+  if (spec.kind==="water") requireValue(menu.water&&f.family===2);
   requireValue(r.kind==="result" && r.family===f.family && r.style===f.style && r.prior===request.prior);
-  requireValue(r.goals.length===(paid?3:1) && r.evaluated>0 && r.slots.length===13);
-  const expected=paid?["opening","window","duration"]:["opening"];
+  const expected=spec.kind==="water"?["opening","window","duration"]:route?.paid?["window","duration"]:["opening"];
+  requireValue(r.goals.length===expected.length && r.evaluated>0 && r.slots.length===13);
   requireValue(expected.every(k=>r.goals.some(g=>g.goal===k)));
   requireValue(r.coverage!=="exact"||(r.volume===String(r.evaluated)&&r.skipped===0&&menu.excluded===0));
   const base=r.recipes[r.base],held=r.hand+r.style*11;
@@ -70,8 +78,22 @@ export function checkReport(menu:CombatMenu,request:ComparisonRequest,r:CombatRe
   requireValue(r.changed_weapon===(ids(base.gear[held])!==menu.active[held]));
   for (const p of r.recipes) {
     requireValue(p.gear.length===30 && p.split.length===p.hits && p.hits>0);
-    requireValue(paid ? p.phases.length*2===p.hits && p.phases[0]?.phase===0 &&
-      p.phases[p.phases.length-1]?.phase===9 : p.phases.length===0 && p.hits===1);
+    if (spec.kind==="water") {
+      requireValue(p.phases.length*2===p.hits && p.phases[0]?.phase===0 &&
+        p.phases[p.phases.length-1]?.phase===9 && p.phases.every(step=>step.phase<=9&&step.contacts===undefined));
+    } else if (route?.paid) {
+      requireValue(p.phases[0]?.phase===0 && p.phases.length<=2048);
+      let count=0,ticks=0;
+      for (const step of p.phases) {
+        requireValue(step.contacts!==undefined && step.ticks!==undefined && step.carry!==undefined && step.carry<step.ticks);
+        count+=step.contacts;ticks+=step.ticks;
+      }
+      requireValue(count===p.hits && ticks<=20000);
+    } else requireValue(p.phases.length===0 && p.hits===(route?.templates??1));
+    for(const [n,step] of p.phases.entries()){
+      requireValue(step.before===(n?p.phases[n-1].after:p.ki) && step.cost>0 && step.before>step.after);
+    }
+    if(route) requireValue(p.ending===0&&p.split.every(h=>h[2]===0));
     const sum=(n:number)=>p.split.slice(0,n).reduce((s,[a,b])=>s+a+b,0);
     requireValue(sum(1)===p.first && sum(6)===p.six && sum(p.hits)===p.total);
     requireValue(p.window===(p.hits<base.hits?0:sum(base.hits)));
@@ -89,6 +111,12 @@ export function checkReport(menu:CombatMenu,request:ComparisonRequest,r:CombatRe
     for(const a of [p.gear.slice(0,11),p.gear.slice(11,22),p.gear.slice(22)]) {
       const rows=a.flatMap(q=>q ? [q.row] : []);
       requireValue(new Set(rows).size===rows.length);
+    }
+    if(request.different_cores){
+      for(const i of [22,23]){
+        const core=p.gear[i];
+        if(core&&!same(core,base.gear[i]))requireValue(!p.gear.some((x,j)=>j>=22&&i!==j&&x?.item===core.item));
+      }
     }
     requireValue(p.reduction || p.without_reduction===null);
     for(const s of p.sets){

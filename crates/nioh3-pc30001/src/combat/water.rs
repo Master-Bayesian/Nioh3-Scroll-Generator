@@ -169,7 +169,7 @@ impl Tariff {
     }
 }
 
-struct Cost {
+pub(super) struct Cost {
     fixed: f32,
     general: f32,
     history: bool,
@@ -178,9 +178,12 @@ struct Cost {
     agility: f32,
 }
 impl Cost {
-    fn new(t: &Tariff, g: &Groups, agility: u32) -> Self {
+    pub(super) fn new(t: &Tariff, g: &Groups, agility: u32, ninja: bool, airborne: bool) -> Self {
         let mut general = 1.0 - (rate(g, 0x30a6) + rate(g, 0xbe59));
-        general *= 1.0 - rate(g, 0x0fb2);
+        if airborne {
+            general *= 1.0 - rate(g, 0x9932);
+        }
+        general *= 1.0 - rate(g, if ninja { 0x83ab } else { 0x0fb2 });
         general *= 1.0 - rate(g, 0x0bf9);
         general *= 1.0 + rate(g, 0x5592);
         let history = has(g, 0x7618);
@@ -194,12 +197,12 @@ impl Cost {
             agility: t.agility(agility, has(g, 0x4329)),
         }
     }
-    fn latch(
+    pub(super) fn latch(
         &self,
         r: &Resources,
         t: &Tariff,
         state: History,
-        phase: u8,
+        raw: u16,
         fraction: f32,
         ordinary: f32,
     ) -> Result<f32> {
@@ -214,7 +217,7 @@ impl Cost {
             let x = ((1.0 - fraction) * 100.0) as u32;
             v *= 1.0 - grade(r, 0xb3a8, x, rank)? / 100.0;
         }
-        let cost = (v.max(t.minimum) * self.agility) * f32::from(RAW_COST[usize::from(phase)]);
+        let cost = (v.max(t.minimum) * self.agility) * f32::from(raw);
         if !cost.is_finite() || cost <= 0.0 {
             return Err(Issue::Range);
         }
@@ -311,7 +314,7 @@ impl Water<'_> {
         }
         let mut state = History::new(&a.groups, self.prior)?;
         let core = rate(&a.groups, 0xe2cd);
-        let cost = Cost::new(self.tariff, &a.groups, v.agility);
+        let cost = Cost::new(self.tariff, &a.groups, v.agility, false, false);
         let ordinary = 1.0 - rate(&a.groups, 0xe947);
         let mut seq = Sequence::default();
         let maximum = v.ki as f32;
@@ -320,7 +323,14 @@ impl Water<'_> {
         for _ in 0..1024 {
             let before = ki;
             let phase = seq.phase;
-            let due = cost.latch(self.r, self.tariff, state, phase, ki / maximum, ordinary)?;
+            let due = cost.latch(
+                self.r,
+                self.tariff,
+                state,
+                RAW_COST[usize::from(phase)],
+                ki / maximum,
+                ordinary,
+            )?;
             ki = debit(ki, due, phase == 9);
             let mut hits = [Hit {
                 physical: 0,

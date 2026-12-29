@@ -91,8 +91,8 @@ explicit entry and is never interpreted as a damage score.
 
 | Input | Scope | Rule | Failure |
 | --- | --- | --- | --- |
-| Family and attack | Family 0 to 15, one local action and contact, or the paid Water Sword route | Validate archive, family, contact ownership and route acquisition. A hypothetical single contact can be marked unavailable in the live skill layout | LOADOUT_OPT_ACTION or unavailable |
-| Prior distinct arts | Integer 0 to 9 | Count previous distinct, different arts still in effect. Start at zero by default. Grant no stacks to an unqualified build | Reject invalid count |
+| Family and attack | Family 0 to 15, one local action and contact, Water Sword or an authored sequence | Validate archive, family, contact ownership and route acquisition. A hypothetical single contact can be marked unavailable in the live skill layout | LOADOUT_OPT_ACTION or unavailable |
+| Prior distinct arts | Integer 0 to 9, 0 only on neutral sequences | Count previous distinct, different arts still in effect. Start at zero by default. Grant no stacks to an unqualified build | Reject invalid count |
 | Slots | Active style, two Yang, immutable other style and six Yin | Resolve physical bag rows. Pin a selected weapon, preserve already occupied equipment or Yang on request. A new reinforcement limit does not remove the baseline | Reject illegal references and unbound active rows |
 | Set and Grace | Independent per page including the active scroll | Count unique named members and qualifying upgraded members. The reduction is a presence flag per page, never a sum. Drop one reward at a time and rebuild its entire plan to show conditional impact | No invented contribution when a recomputation fails |
 | Coverage | Exact, partial or bounded | Exact requires all feasible plans scored. Partial retains unscorable counts, bounded has no proof of global optimality | Never turn an unknown or a short route into an estimated complete route |
@@ -114,7 +114,7 @@ requirement reduction changes. Reward magnitudes are recalculated at the
 actual levels. A separate counterfactual removes the single requirement
 credit on this page and rebuilds both eligibility and level-based values.
 Neither it nor the single-reward deltas are summed. One-contact
-goals compare that contact. Paid goals compare the first six contacts, the
+goals compare that contact. The Samurai Water Sword goals compare the first six contacts, the
 same prefix length as the baseline (requires reaching it), and total damage
 through the finishing phase. Retain hit counts when comparing totals.
 
@@ -135,10 +135,13 @@ requires the validator in combat-model.ts. Close is the unmount of the
 snapshot-keyed dialog. A late promise sees a disposed owner. NoStale
 protects that binding, NoUnsupported covers absent or invalid input,
 NoUnverified excludes invalid previews, NoOverclaim protects coverage
-and FrozenSlots protects immutable references. The model does not verify
-numeric formulas. Run `tools/water-desktop/check-combat.ps1` with a local
+and FrozenSlots protects immutable references. SameObjective separates two distinct held routes, a fixed sequence,
+a single contact and the original Water Sword. DistinctIncoming applies
+only to changed Yang choices with the filter enabled. A reply with the
+wrong objective or a conflicting incoming type cannot enter Ready. The
+model does not verify numeric formulas. Run `tools/water-desktop/check-combat.ps1` with a local
 Java runtime and TLC archive to exercise the good model and the deliberate
-late, skip, overclaim and yin faults. Use the packaged acceptance script
+late, skip, overclaim, yin, route and repeat faults. Use the packaged acceptance script
 with a disposable copy for actual UI and worker coverage.
 
 ## Acceptance and reproduction
@@ -171,3 +174,61 @@ with a disposable copy for actual UI and worker coverage.
    test failure count is bounded evidence. The production tag, update feed
    and public release are unchanged. The PC 2.02 retained scoreboard
    requires separate historical artifacts and cannot attest to this formula.
+
+## Additional routes and the incoming core constraint
+
+The optional `different_cores` request flag defaults to false for earlier
+callers. When enabled it excludes a replacement Yang row if another seat
+in the proposed eight has the same item type. It neither edits the six
+occupied Yin positions nor suppresses an existing reference. The original
+Yang pair remains eligible even when its two types already coincide.
+The ordered domain volume removes duplicate types by histogram, restoring
+the unchanged reference only when the histogram removed it. Empty positions
+do not occupy a type. The physical identity rule always applies.
+
+| Feature or transition | Guard and range | Source | Outcome on failure |
+| --- | --- | --- | --- |
+| Menu route | A family in 0..15, primary action number in 0..65535, one occurrence per referenced phase | PC 3.01.01 local bank, the 16 audited entries in series.rs | No synthetic fallback |
+| Search with attack kind series | Enabled route in the selected family, prior zero, start number from the menu | Current binding and equipped skill projection | LOADOUT_OPT_ACTION |
+| Ordered contacts | One to 2,048 per result, no inferred branch union | [Neutral controls](../knowledge/versions/pc-v3.01.01/held-contacts.md) | Reject a missing template, invalid count or mismatching sum |
+| Cost and transition | Signed trigger, duration and cost at bytes 18, 20 and 22. At most 2,048 visits and 20,000 debit ticks | [Ki controls](../knowledge/versions/pc-v3.01.01/skill-ki-cost.md), sustain_runs.py | Stop an unsupported charge or nondecreasing debit without scoring it |
+| Series result | Echo the start and family. Each paid phase has 0..4 contacts, 1..20,000 ticks and 0..2 carried ticks | Native trial, ordered split and phases | Reject inconsistent lengths, totals, route or carry |
+| Incoming core filter | Boolean, default false. New Yang rows in slots 22..23 cannot match any other occupied type in 22..29 | Verified physical row, immutable Yin | Reject a duplicate on receipt. No assertion of general drop legality |
+
+The clock, entry order, accepted commands and all landed hits are declared
+inputs to a neutral control. Reaper, Ninja Water Sword and its Water variant,
+Moushin, Gouatsu, both Mad Spinner branches, both Ranretsu branches, Uzushio
+and Soryu pay through the end of their bound schedule. A scheduled end may
+precede exhaustion. The goals are the reference hit count and complete route
+damage. Five fixed templates compare the sum of two to four contacts without
+a fabricated Ki cost. They use the opening channel with the full template
+length. The five are Katana Crescent Moon, dual swords mid quick, Wild Wolves
+II, Rising Frenzy and Spiral Thrust. Local projectile paths stay separate.
+
+The native cost sequence latches before carried ticks from the previous
+phase. Debit the current rate one binary32 operation at a time. A continuous
+rate remains active for the supplied tick count. A finite debit uses any
+remaining fraction on its last tick. A required finisher can enter with a
+negative balance. Neither an animation index nor a translated name grants
+new status events. These extra routes start and stay at zero Versatility
+stacks. Only the earlier Samurai Water Sword path models the checked
+mid-sequence acquisition events. A neutral ranking cannot predict the
+ordering under guard, movement, temporary elements, peak buffs or PvP.
+
+### Reproduction
+
+- Compile `series_controls` alongside `bag_compare`. Its four arguments are
+  the game executable, private inventory projection, JSON lines of controls
+  and a fresh difference report. Each control contains f, name, refs, hand,
+  start, hits and phases. A phase is [offset, ticks, before bits, latched
+  bits, ending bits, contact count, carry, positive tick magnitude bits].
+  All bit columns store the unsigned bit pattern of a binary32 value.
+- Rebuild the full 16-route input with an array of objects containing
+  family and route. The latter is the primary action number in ROUTES. Run
+  the independent ordered score and editor review on each distinct proposed
+  placement. Keep the private controls outside the distribution.
+- Add `--series ADDITIONAL_WITNESS` after `--all` in the outer EXE check.
+  The additional witness is the resulting bag_compare file. Select the
+  feature through the real controls. Compare all five alternatives per
+  goal, including physical positions, channels, phase payments and totals.
+  Check the exact type-filtered Yang domain on the 537 copy.

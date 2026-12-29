@@ -130,3 +130,7 @@ html .lo-panel .co-dialog button.co-link {
   .co-columns>div:nth-child(3){border-left:0;}
   .co-dialog .co-checks td,.co-dialog .co-checks th{padding:.35rem .2rem;font-size:.78rem;}
 }
+
+.co-dialog .co-fixed {grid-template-columns:repeat(auto-fit,minmax(5.4rem,1fr));}
+html .lo-panel .co-modes button {flex:1 1 max-content;min-width:4em;}
+html .lo-panel .co-modes button:disabled {opacity:.62;cursor:default;}

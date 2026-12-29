@@ -13,6 +13,7 @@ use nioh3_pc30001::{
         profile::{read_spirits, Actor},
         rank::{Goal, Line, Trial},
         search::{Bag, Engine, Entry, Policy},
+        series::{Route, Series, ROUTES},
         solver::{Coverage, Limit, Pick, Plan},
         tables::Tables,
         water::{History, Tariff, Water},
@@ -30,6 +31,8 @@ enum Request {
         family: u8,
         attack: Attack,
         prior: u8,
+        #[serde(default)]
+        different_cores: bool,
         freeze_cores: bool,
         keep_worn: bool,
         cap: Option<u16>,
@@ -40,6 +43,7 @@ enum Request {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Attack {
     Water,
+    Series { start: u16 },
     Direct { action: u16, contact: u16 },
 }
 
@@ -254,7 +258,21 @@ fn menu(data: &Stock, builder: &Builder<'_>, exe: &Path) -> Result<Value> {
                 .collect::<Vec<_>>();
             actions.push(json!({"index":a.index,"name":name,"kind":kind,"enabled":known,"air":a.airborne,"hits":hits}));
         }
-        families.push(json!({"family":family,"style":style,"weapons":weapons,"actions":actions}));
+        let mut routes = Vec::new();
+        for route in ROUTES.into_iter().filter(|q| q.family == family) {
+            let program = route
+                .resolve(&book)
+                .map_err(|_| ReadIssue::CombatMotions.error())?;
+            let first = program
+                .actions()
+                .next()
+                .ok_or(ReadIssue::CombatMotions.error())?;
+            let enabled = program
+                .actions()
+                .all(|a| a.art.kind == Art::None || owns(actor, a.art.key));
+            routes.push(json!({"start":route.start,"action":first.index,"paid":route.paid(),"templates":route.templates(),"enabled":enabled}));
+        }
+        families.push(json!({"family":family,"style":style,"weapons":weapons,"actions":actions,"routes":routes}));
     }
     Ok(
         json!({"kind":"menu","held":data.held,"scrolls":data.scrolls,"admitted":data.bag.entries.len(),
@@ -345,6 +363,21 @@ fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
             }).map_err(|e|reason(e).error())?;
             ending = line.ending_stacks;
         }
+        Trial::Series(s) => {
+            let score=s.trace(a,v,engine.window,|step|{
+                if step.ticks>0{
+                    phases.push(json!({"phase":step.phase,"before":step.before,"cost":step.cost,"after":step.after,
+                        "contacts":step.count,"ticks":step.ticks,"carry":step.carry}));
+                }
+                for h in &step.hits[..step.count]{split.push([h.physical,h.element,0]);}
+            }).map_err(|e|reason(e).error())?;
+            if score.total != p.line.total
+                || score.window != p.line.window
+                || score.six != p.line.six
+            {
+                return Err(ReadIssue::CombatReplay.error());
+            }
+        }
         Trial::Contact {
             model, action, hit, ..
         } => {
@@ -411,13 +444,17 @@ fn solve(data: &Stock, engine: &Engine<'_>) -> Result<Value> {
         goals.push(json!({"goal":goal,"best":add(g.best)?,"minimal":add(g.minimal)?,
             "same_sets":add(g.same_sets)?,"same_gear":add(g.same_gear)?,"same_cores":add(g.same_cores)?}));
     }
+    let route = match &engine.trial {
+        Trial::Series(s) => Some(s.program.route.start),
+        Trial::Water(_) | Trial::Contact { .. } => None,
+    };
     let coverage = match report.coverage {
         Coverage::Complete if data.omitted == 0 => "exact",
         Coverage::Complete | Coverage::Partial => "partial",
         Coverage::Bounded => "bounded",
     };
     Ok(
-        json!({"kind":"result","family":engine.family.family,"hand":engine.baseline.hand,
+        json!({"kind":"result","route":route,"family":engine.family.family,"hand":engine.baseline.hand,
         "style":engine.baseline.style,"changed_weapon":engine.baseline.changed_weapon,
         "defense":REFERENCE_DEFENSE,"prior":engine.trial.prior(),"base":base,"goals":goals,"recipes":recipes,
         "coverage":coverage,"volume":report.volume.map(|n|n.to_string()),
@@ -445,6 +482,7 @@ pub(super) fn project(
             family,
             attack,
             prior,
+            different_cores,
             freeze_cores,
             keep_worn,
             cap,
@@ -466,6 +504,33 @@ pub(super) fn project(
                     upgraded: owns(&actor, 0x2e74),
                 }),
                 Attack::Water => return Err(ReadIssue::CombatAction.error()),
+                Attack::Series { start } => {
+                    if prior != 0 {
+                        return Err(ReadIssue::CombatAction.error());
+                    }
+                    let definition =
+                        Route::find(family, start).map_err(|_| ReadIssue::CombatAction.error())?;
+                    book = Book::load(exe, &tables, family)
+                        .map_err(|_| ReadIssue::CombatMotions.error())?;
+                    let program = definition
+                        .resolve(&book)
+                        .map_err(|_| ReadIssue::CombatMotions.error())?;
+                    if !program
+                        .actions()
+                        .all(|a| a.art.kind == Art::None || owns(&actor, a.art.key))
+                    {
+                        return Err(ReadIssue::CombatAction.error());
+                    }
+                    Trial::Series(Series {
+                        program,
+                        model: Model {
+                            r,
+                            actor: &actor,
+                            correction: &correction,
+                        },
+                        tariff: &tariff,
+                    })
+                }
                 Attack::Direct { action, contact } => {
                     book = Book::load(exe, &tables, family)
                         .map_err(|_| ReadIssue::CombatMotions.error())?;
@@ -492,6 +557,7 @@ pub(super) fn project(
                 cap,
                 keep_worn,
                 freeze_cores,
+                different_cores,
             };
             let engine = Engine::bind(&builder, &data.bag, family, policy, trial)
                 .map_err(|e| reason(e).error())?;
@@ -503,6 +569,14 @@ pub(super) fn project(
 #[cfg(test)]
 mod tests {
     use super::move_label;
+    #[test]
+    fn route_queries_carry_no_client_timing_or_damage() {
+        let parse = |raw: &str| serde_json::from_str::<super::Attack>(raw).is_ok();
+        assert!(parse(r#"{"kind":"series","start":25263}"#));
+        assert!(!parse(r#"{"kind":"series","start":25263,"hits":200}"#));
+        assert!(!parse(r#"{"kind":"series","start":-1}"#));
+        assert!(!parse(r#"{"kind":"series"}"#));
+    }
     #[test]
     fn placeholders_do_not_rename_weapon_actions() {
         assert!(!move_label(""));

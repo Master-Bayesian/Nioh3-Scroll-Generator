@@ -66,6 +66,7 @@ pub struct Bag {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Policy {
     pub weapon: Option<u16>,
+    pub different_cores: bool,
     pub freeze_cores: bool,
     pub keep_worn: bool,
     pub cap: Option<u16>,
@@ -173,7 +174,17 @@ impl Bag {
         let mut marks = Vec::with_capacity(self.entries.len());
         for (i, row) in self.entries.iter().enumerate() {
             let id = u16::try_from(i).map_err(|_| Issue::Range)?;
-            marks.push(row.mark(t));
+            let mut mark = row.mark(t);
+            let conflicts_yin = if policy.different_cores && (row.fits(22) || row.fits(23)) {
+                mark.core_kind = Some(row.gear.id);
+                self.active[24..]
+                    .iter()
+                    .flatten()
+                    .any(|&idx| self.entries[usize::from(idx)].gear.id == row.gear.id)
+            } else {
+                false
+            };
+            marks.push(mark);
             for (slot, items) in slots.iter_mut().enumerate() {
                 let locked = slot == b.hand && policy.weapon.is_some()
                     || slot >= 11 && policy.freeze_cores
@@ -181,7 +192,9 @@ impl Bag {
                 if id != b.key[slot] && (locked || !row.allowed(b.position(slot), policy.cap)) {
                     continue;
                 }
-                if slot >= 11 && self.active[24..].contains(&Some(id)) {
+                if slot >= 11
+                    && (self.active[24..].contains(&Some(id)) || conflicts_yin && id != b.key[slot])
+                {
                     continue;
                 }
                 if slot == b.hand && !row.gear.weapon.is_some_and(|w| w.family == family) {

@@ -63,6 +63,7 @@ impl Line {
 }
 
 pub enum Trial<'a> {
+    Series(super::series::Series<'a>),
     Water(Water<'a>),
     Contact {
         model: Model<'a>,
@@ -76,17 +77,20 @@ impl Trial<'_> {
     pub fn prior(&self) -> u8 {
         match self {
             Self::Water(w) => w.prior,
+            Self::Series(_) => 0,
             Self::Contact { prior, .. } => *prior,
         }
     }
     pub fn goals(&self) -> &'static [Goal] {
         match self {
             Self::Water(_) => &[Goal::Opening, Goal::Duration, Goal::Window],
-            Self::Contact { .. } => &[Goal::Opening],
+            Self::Series(s) if s.program.route.paid() => &[Goal::Window, Goal::Duration],
+            Self::Series(_) | Self::Contact { .. } => &[Goal::Opening],
         }
     }
     pub fn eval(&self, a: &Assembly, v: Vitals, limit: u32) -> Result<Line> {
         let (first, six, total, hits, window) = match self {
+            Self::Series(s) => return s.trace(a, v, limit, |_| {}),
             Self::Water(w) => {
                 let mut window = 0;
                 let mut n = 0;

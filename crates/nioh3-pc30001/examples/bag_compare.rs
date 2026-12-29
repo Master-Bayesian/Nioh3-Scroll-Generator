@@ -8,6 +8,7 @@ use nioh3_pc30001::{
         profile::{read_spirits, Actor},
         rank::Trial,
         search::{Bag, Engine, Entry, Policy, References},
+        series::{Route, Series},
         solver::{Limit, Pick},
         tables::Tables,
         water::{Tariff, Water},
@@ -41,6 +42,9 @@ struct Control {
     action: Option<[u16; 2]>,
     weapon: Option<u16>,
     cap: Option<u16>,
+    #[serde(default)]
+    different_cores: bool,
+    route: Option<u16>,
     #[serde(default)]
     prior: u8,
     #[serde(default)]
@@ -103,11 +107,28 @@ fn main() -> Result<()> {
         let book = books.get(usize::from(c.family)).ok_or("family")?;
         let policy = Policy {
             weapon: c.weapon,
+            different_cores: c.different_cores,
             cap: c.cap,
             keep_worn: c.keep,
             freeze_cores: c.freeze,
         };
-        let trial = if let Some([i, j]) = c.action {
+        let trial = if let Some(start) = c.route {
+            if c.prior != 0 || c.action.is_some() {
+                return Err("neutral route".into());
+            }
+            let program = Route::find(c.family, start)
+                .and_then(|v| v.resolve(book))
+                .map_err(|e| format!("route {} {e:?}", start))?;
+            Trial::Series(Series {
+                program,
+                model: Model {
+                    r: &r,
+                    actor: &actor,
+                    correction: &correction,
+                },
+                tariff: &tariff,
+            })
+        } else if let Some([i, j]) = c.action {
             let action = if i == u16::MAX {
                 book.actions
                     .iter()
@@ -185,6 +206,8 @@ fn main() -> Result<()> {
                 .map(|z| [u32::from(z.id.side), z.threshold, u32::from(z.key), z.raw])
                 .collect::<Vec<_>>();
             let mut damage = Vec::new();
+            let mut split = Vec::new();
+            let mut payments = Vec::new();
             if let Trial::Water(w) = &engine.trial {
                 w.trace(&a, v, |pair| damage.extend(pair.hits.map(|h| h.total())))
                     .map_err(|_| "replay")?;
@@ -192,7 +215,32 @@ fn main() -> Result<()> {
                     return Err("sum".into());
                 }
             }
-            picks.push(json!({"label":label,"refs":refs,"atk":a.attack,"hp":v.hp,"ki":v.ki,
+            if let Trial::Series(s) = &engine.trial {
+                let eval = s
+                    .trace(&a, v, engine.window, |step| {
+                        for h in &step.hits[..step.count] {
+                            damage.push(h.total());
+                            split.push([h.physical, h.element]);
+                        }
+                        if step.ticks != 0 {
+                            payments.push((
+                                step.phase,
+                                step.ticks,
+                                step.before.to_bits(),
+                                step.cost.to_bits(),
+                                step.after.to_bits(),
+                                step.count,
+                                step.carry,
+                                step.per.to_bits(),
+                            ));
+                        }
+                    })
+                    .map_err(|_| "sequence")?;
+                if damage.iter().sum::<u64>() != u64::from(eval.total) || eval.hits != p.line.hits {
+                    return Err("sequence sum".into());
+                }
+            }
+            picks.push(json!({"label":label,"payments":payments,"split":split,"refs":refs,"atk":a.attack,"hp":v.hp,"ki":v.ki,
                 "defense":v.defense,"agility":v.agility,"weight":a.weight,"capacity":v.capacity,
                 "sets":sides,"tiers":tiers,"reduced":set.reduction,"damage":damage,
                 "window":p.line.window,"first":p.line.first,"six":p.line.six,"total":p.line.total,"hits":p.line.hits,
@@ -214,7 +262,7 @@ fn main() -> Result<()> {
         eprintln!("level={} family={} time={duration}ms checked={} rejected={} seeds={} sides={} base={} best={} total={}",
             actor.level,c.family,results.evaluated,results.skipped,results.set_seeds,results.sides,results.base.line.six,
             results.leads[0].best.line.six,results.leads.get(1).unwrap_or(&results.leads[0]).best.line.total);
-        output.push(json!({"f":c.family,"action":c.action,"prior":c.prior,"frozen":c.freeze,"keep":c.keep,"cap":c.cap,
+        output.push(json!({"f":c.family,"route":c.route,"action":c.action,"prior":c.prior,"frozen":c.freeze,"keep":c.keep,"cap":c.cap,
             "duration":duration,"hand":engine.baseline.hand,"count":results.volume.map(|v|v.to_string()),
             "tested":results.evaluated,"excluded":results.skipped,"sets":results.sides,"seeds":results.set_seeds,"pairs":results.pair_seeds,
             "slots":engine.domain.slots.each_ref().map(Vec::len),"picks":picks}));

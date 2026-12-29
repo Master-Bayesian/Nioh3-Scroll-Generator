@@ -21,6 +21,7 @@ pub enum Issue {
     Conflict,
 }
 pub type Result<T> = std::result::Result<T, Issue>;
+pub mod series;
 pub mod vitals;
 pub mod water;
 
