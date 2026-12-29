@@ -75,6 +75,8 @@ fn main() -> Result<()> {
         threshold: u16::from_le_bytes(field("2441b18a")?.as_slice().try_into()?),
         prestige: owned.prestige.clone(),
         ranks: owned.skills.clone(),
+        extra_lines: Vec::new(),
+        style_lines: [Vec::new(), Vec::new()],
     };
     let builder = Builder::read(&r, &t, &actor).map_err(|e| format!("builder {e:?}"))?;
     let mut gear = Vec::new();
@@ -120,6 +122,7 @@ fn main() -> Result<()> {
                 correction: &correction,
             },
             tariff: &tariff,
+            scenario: nioh3_pc30001::combat::contact::Scenario::oracle_fixture(),
         };
         let mut actual = Vec::new();
         let mut steps = Vec::new();

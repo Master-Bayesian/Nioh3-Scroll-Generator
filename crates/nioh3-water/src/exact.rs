@@ -5,6 +5,7 @@
 pub use super::factors::Group;
 use super::reduce::{join, key_idx, DISCOUNT, JOIN_SLOTS, KEY_SPACE};
 use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const GEAR: u16 = JOIN_SLOTS;
 
@@ -14,6 +15,24 @@ pub enum Error {
     CountOverflow,
     TooManyNodes,
     InvalidCertificate,
+    Budget,
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct DiagramLimits<'a> {
+    pub max_nodes: usize,
+    pub max_work: u64,
+    pub cancel: Option<&'a AtomicBool>,
+}
+impl Default for DiagramLimits<'_> {
+    fn default() -> Self {
+        Self {
+            max_nodes: 250_000,
+            max_work: 20_000_000,
+            cancel: None,
+        }
+    }
 }
 
 /// All alternatives in a bucket occupy exactly the same positions and
@@ -82,12 +101,35 @@ impl<T, H: Copy> Diagram<T, H> {
         credit: bool,
         fixed: bool,
     ) -> Result<Self, Error> {
+        Self::build_with(factors, algebra, credit, fixed, DiagramLimits::default())
+    }
+    pub fn build_with<A: Algebra<Hull = H>>(
+        factors: Vec<Vec<Bucket<T, H>>>,
+        algebra: &A,
+        credit: bool,
+        fixed: bool,
+        limits: DiagramLimits<'_>,
+    ) -> Result<Self, Error> {
+        if limits
+            .cancel
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
+            return Err(Error::Cancelled);
+        }
+        if factors.len() > 256 {
+            return Err(Error::Budget);
+        }
         let mut options = Vec::new();
         let mut layers = Vec::with_capacity(factors.len());
+        let mut work = 0u64;
         for factor in factors {
             let start = options.len() as u32;
             let mut possible = 0;
             for b in factor {
+                work = work.checked_add(1).ok_or(Error::Budget)?;
+                if work > limits.max_work {
+                    return Err(Error::Budget);
+                }
                 if b.mask & !GEAR != 0 || b.count == 0 {
                     return Err(Error::InvalidFactor);
                 }
@@ -127,6 +169,8 @@ impl<T, H: Copy> Diagram<T, H> {
                 algebra,
                 if fixed { DISCOUNT } else { 0 },
                 target,
+                &limits,
+                &mut work,
             )?;
         }
         Ok(graph)
@@ -137,7 +181,16 @@ impl<T, H: Copy> Diagram<T, H> {
         a: &A,
         key: u16,
         target: u16,
+        limits: &DiagramLimits<'_>,
+        work: &mut u64,
     ) -> Result<Option<Id>, Error> {
+        if (*work & 255) == 0
+            && limits
+                .cancel
+                .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
+            return Err(Error::Cancelled);
+        }
         let Some((layer, rest)) = layers.split_first_mut() else {
             return Ok(if key == target {
                 NonZeroU32::new(1)
@@ -156,10 +209,14 @@ impl<T, H: Copy> Diagram<T, H> {
         let mut hull = None;
         let mut edges = Vec::new();
         for idx in layer.start..layer.end {
+            *work = work.checked_add(1).ok_or(Error::Budget)?;
+            if *work > limits.max_work {
+                return Err(Error::Budget);
+            }
             let Some(next) = join(key, self.options[idx as usize].key()) else {
                 continue;
             };
-            let Some(child) = self.compile(rest, a, next, target)? else {
+            let Some(child) = self.compile(rest, a, next, target, limits, work)? else {
                 continue;
             };
             let bucket = &self.options[idx as usize];
@@ -180,6 +237,9 @@ impl<T, H: Copy> Diagram<T, H> {
             *cell = 0;
             return Ok(None);
         };
+        if self.nodes.len() >= limits.max_nodes {
+            return Err(Error::Budget);
+        }
         edges.sort_unstable_by(|(va, ea), (vb, eb)| {
             vb.cmp(va).then_with(|| ea.bucket.cmp(&eb.bucket))
         });
@@ -202,13 +262,15 @@ pub struct Proof {
     pub equivalent: u128,
     pub dominated: u128,
     pub bounded: u128,
+    pub infeasible: u128,
 }
 impl Proof {
     pub fn total(self) -> Option<u128> {
         self.leaves
             .checked_add(self.equivalent)?
             .checked_add(self.dominated)?
-            .checked_add(self.bounded)
+            .checked_add(self.bounded)?
+            .checked_add(self.infeasible)
     }
     pub fn verify(self, n: u128) -> Result<(), Error> {
         if self.total() != Some(n) {
@@ -279,10 +341,47 @@ mod tests {
             equivalent: 5,
             dominated: 3,
             bounded: 7,
+            infeasible: 2,
         };
-        assert!(p.verify(16).is_ok());
+        assert!(p.verify(18).is_ok());
         assert_eq!(p.verify(17), Err(Error::InvalidCertificate));
         p.bounded = u128::MAX;
-        assert!(p.verify(16).is_err());
+        assert!(p.verify(18).is_err());
+    }
+    #[test]
+    fn budget_and_cancellation_stop_diagram_construction() {
+        let f = vec![
+            vec![bucket(1, false, 7, 1), bucket(3, false, 5, 12)],
+            vec![bucket(GEAR ^ 3, false, 3, 11), bucket(GEAR ^ 1, false, 2, 4)],
+        ];
+        let cancel = AtomicBool::new(true);
+        assert_eq!(
+            Diagram::build_with(
+                f.clone(),
+                &Add,
+                false,
+                false,
+                DiagramLimits {
+                    cancel: Some(&cancel),
+                    ..DiagramLimits::default()
+                }
+            )
+            .err(),
+            Some(Error::Cancelled)
+        );
+        assert_eq!(
+            Diagram::build_with(
+                f,
+                &Add,
+                false,
+                false,
+                DiagramLimits {
+                    max_work: 2,
+                    ..DiagramLimits::default()
+                }
+            )
+            .err(),
+            Some(Error::Budget)
+        );
     }
 }

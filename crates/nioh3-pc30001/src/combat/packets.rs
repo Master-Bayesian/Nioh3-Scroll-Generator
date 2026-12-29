@@ -2,12 +2,14 @@
 //! No monotonicity assumption about attack, defense correction or a grade.
 use super::{
     action::{Action, Contact},
-    contact::Raw,
+    contact::{Raw, Scenario},
     curves::Read,
     direct::{Direct, Model},
-    partition::{Hull, Shape, Value, FLAT},
+    hit::linear_curve,
+    partition::{Hull, Shape, Value, COAT, FLAT},
     rank::Trial,
     search::Engine,
+    solver::EMPTY,
     water::History,
     Issue, Result,
 };
@@ -43,6 +45,98 @@ impl Power {
         ]
     }
 }
+/// Fast conservative upper bound on attack power delta across all 13 slots,
+/// allowing `Rules::new` to verify attack-power monotonicity before diagram construction.
+pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<bool> {
+    let power = Power::new(s);
+    let mut hi = Value::default();
+    for (slot, ids) in s.slots.iter().enumerate() {
+        let mut slot_max = Value::default();
+        for &id in ids {
+            let gear = (id != EMPTY).then(|| &e.bag.entries[usize::from(id)].gear);
+            let v = s.item(slot, id, gear)?;
+            for i in 0..s.width {
+                slot_max.0[i] = slot_max.0[i].max(v.0[i]);
+            }
+        }
+        hi = s.add(hi, &slot_max);
+    }
+    // Also add upper bound of all reachable active set rewards on attack axes.
+    let t = e.model.tables;
+    for &side in s.active.keys() {
+        if let Some(row) = t.set(side) {
+            for off in (52..220).step_by(24) {
+                let key = crate::catalog::word(row, off + 8);
+                if key == 0 || s.index(key).is_none() {
+                    continue;
+                }
+                let base = i64::from(crate::catalog::long(row, off + 16) as i32);
+                let slope = i64::from(crate::catalog::long(row, off + 20) as i32);
+                let col = crate::catalog::long(row, off + 12) as usize;
+                let rate = if col < 5 {
+                    i64::from(crate::catalog::word(
+                        t.set_levels.row(500).map_err(|_| Issue::Layout)?,
+                        col * 2,
+                    ))
+                } else {
+                    0
+                };
+                let max_raw = (base + (slope.max(0) * rate) / 1000).max(0) as u32;
+                let _ = s.emit(&mut hi, key, max_raw);
+            }
+        }
+    }
+    let hull = s.conditional(&Hull::point(hi));
+    let delta = power.delta(&hull.hi);
+    if delta[0].max(delta[1]) > 100_000 {
+        return Ok(false);
+    }
+    let scenario = s.scenario;
+    let check_hit = |m: &Model<'_>, action: &Action, hit: &Contact, target_full: bool| -> Result<bool> {
+        let mut fixed = s.fixed.clone();
+        for &key in &s.bonus.omit {
+            fixed.groups.omit(key);
+        }
+        let d = m.contact_with(&fixed, s.vitals, action, hit, 0, scenario, target_full)?;
+        let src = usize::from(hit.uses_unarmed);
+        let max_imbue = if s.variable_coat {
+            COAT.iter()
+                .map(|&k| Read::new(&s.fixed, &s.axes, k).get(&hull.hi))
+                .max()
+                .unwrap_or(0)
+                .max(d.terms.imbue)
+        } else {
+            d.terms.imbue
+        };
+        let mut top = Raw::default();
+        for i in 0..=delta[src] {
+            let atk = d.power.checked_add(i as u32).ok_or(Issue::Range)?;
+            let raw = m
+                .correction
+                .direct_at(hit.motion, atk, max_imbue, scenario.defense)?;
+            if top.physical > raw.physical.max(0.0) || top.element > raw.element.max(0.0) {
+                return Ok(false);
+            }
+            top.physical = top.physical.max(raw.physical);
+            top.element = top.element.max(raw.element);
+        }
+        Ok(true)
+    };
+    match &e.trial {
+        Trial::Contact {
+            model, action, hit, ..
+        } => check_hit(model, action, hit, true),
+        Trial::Series(series) if !series.program.route.paid() => {
+            for (idx, (action, hit)) in series.program.contacts().enumerate() {
+                if !check_hit(&series.model, action, hit, idx == 0)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        Trial::Series(_) | Trial::Water(_) => Err(Issue::Eligibility),
+    }
+}
 struct Packet {
     source: usize,
     raws: Vec<Raw>,
@@ -50,6 +144,7 @@ struct Packet {
     ordered: bool,
 }
 impl Packet {
+    #[allow(clippy::too_many_arguments)]
     fn build(
         s: &Shape,
         m: &Model<'_>,
@@ -57,17 +152,37 @@ impl Packet {
         hit: &Contact,
         delta: [usize; 2],
         prior: u8,
+        scenario: Scenario,
+        target_full: bool,
+        max_coat_imbue: u32,
+        has_variable_dual_coat: bool,
     ) -> Result<Self> {
         let mut fixed = s.fixed.clone();
         for &key in &s.bonus.omit {
             fixed.groups.omit(key);
         }
-        let mut direct = m.contact(&fixed, s.vitals, action, hit, 0)?;
-        if prior > 0 {
-            for pos in 1..=2 {
-                let x = m.contact(&fixed, s.vitals, action, hit, pos)?;
+        let mut direct = m.contact_with(&fixed, s.vitals, action, hit, 0, scenario, target_full)?;
+        let max_pos = u8::from(prior > 0) * 2
+            + u8::from(scenario.death_dancer > 0)
+            + u8::from(scenario.rock_solid > 0);
+        if max_pos > 0 {
+            for pos in 1..=max_pos {
+                let x =
+                    m.contact_with(&fixed, s.vitals, action, hit, pos, scenario, target_full)?;
                 direct.terms.physical = direct.terms.physical.max(x.terms.physical);
                 direct.terms.element = direct.terms.element.max(x.terms.element);
+            }
+        }
+        let mut imbue = direct.terms.imbue;
+        if s.variable_coat && action.inherits && !hit.uses_unarmed && !hit.fixed_only {
+            imbue = imbue.max(max_coat_imbue);
+            if hit.motion.element > 0 && imbue > 0 {
+                direct.allow_min[1] = true;
+            }
+            if has_variable_dual_coat {
+                let p0 = m.r.param(0x60d7).map_err(|_| Issue::Layout)?;
+                let p1 = m.r.param(0x3a73).map_err(|_| Issue::Layout)?;
+                direct.dual = direct.dual.max(p0).max(p1).max(1.0);
             }
         }
         let d = &direct;
@@ -80,6 +195,8 @@ impl Packet {
             d.skill[1],
             d.terms.physical,
             d.terms.element,
+            d.receiver_vuln[0],
+            d.receiver_vuln[1],
         ]
         .iter()
         .any(|x| !x.is_finite() || *x < 0.0)
@@ -98,7 +215,7 @@ impl Packet {
             let attack = direct.power.checked_add(i as u32).ok_or(Issue::Range)?;
             let raw = m
                 .correction
-                .direct(hit.motion, attack, direct.terms.imbue)?;
+                .direct_at(hit.motion, attack, imbue, scenario.defense)?;
             ordered &= top.physical <= raw.physical.max(0.0) && top.element <= raw.element.max(0.0);
             top.physical = top.physical.max(raw.physical);
             top.element = top.element.max(raw.element);
@@ -126,14 +243,14 @@ impl Packet {
         d.terms.physical = widen(d.terms.physical, bonus[0]);
         d.terms.element = widen(d.terms.element, bonus[1]);
         let [a, b] = d.unrounded(status);
-        let channel = |x: f32| {
-            if x > 0.0 {
-                (x as u32).clamp(1, 999999)
+        let channel = |x: f32, allow_min: bool| {
+            if x >= 1.0 {
+                (x as u32).min(999_999)
             } else {
-                0
+                u32::from(allow_min)
             }
         };
-        channel(a) + channel(b)
+        channel(a, d.allow_min[0]) + channel(b, d.allow_min[1])
     }
 }
 pub(super) struct Packets {
@@ -142,6 +259,8 @@ pub(super) struct Packets {
     damage: Read,
     core: Read,
     prior: u8,
+    death_dancer: Option<(Read, f32)>,
+    rock_solid: Option<(Read, f32)>,
 }
 impl Packets {
     pub fn build(e: &Engine<'_>, s: &Shape, h: &Hull) -> Result<Self> {
@@ -150,14 +269,45 @@ impl Packets {
         let h = &whole;
         let delta = power.delta(&h.hi);
         let prior = e.trial.prior();
+        let scenario = s.scenario;
+        let read = |k| Read::new(&s.fixed, &s.axes, k);
+        let max_coat_imbue = if s.variable_coat {
+            COAT.iter().map(|&k| read(k).get(&h.hi)).max().unwrap_or(0)
+        } else {
+            0
+        };
+        let has_variable_dual_coat =
+            s.variable_coat && COAT[4..].iter().any(|&k| read(k).possible());
         let mut hits = Vec::new();
         match &e.trial {
             Trial::Contact {
                 model, action, hit, ..
-            } => hits.push(Packet::build(s, model, action, hit, delta, prior)?),
+            } => hits.push(Packet::build(
+                s,
+                model,
+                action,
+                hit,
+                delta,
+                prior,
+                scenario,
+                true,
+                max_coat_imbue,
+                has_variable_dual_coat,
+            )?),
             Trial::Series(series) if !series.program.route.paid() => {
-                for (action, hit) in series.program.contacts() {
-                    hits.push(Packet::build(s, &series.model, action, hit, delta, 0)?);
+                for (idx, (action, hit)) in series.program.contacts().enumerate() {
+                    hits.push(Packet::build(
+                        s,
+                        &series.model,
+                        action,
+                        hit,
+                        delta,
+                        0,
+                        scenario,
+                        idx == 0 || scenario.compat_keep_target_full,
+                        max_coat_imbue,
+                        has_variable_dual_coat,
+                    )?);
                 }
             }
             Trial::Series(_) | Trial::Water(_) => return Err(Issue::Eligibility),
@@ -165,16 +315,29 @@ impl Packets {
         if hits.is_empty() || hits.len() > 6 {
             return Err(Issue::Layout);
         }
-        let read = |k| Read::new(&s.fixed, &s.axes, k);
         if read(0xb556).get(&h.hi) > 1000 {
             return Err(Issue::Unsupported);
         }
+        let death_dancer = if scenario.death_dancer > 0 {
+            let mult = linear_curve(e.model.r, 0x1822, f32::from(scenario.death_dancer.min(9)))?;
+            Some((read(0x5e16), (mult - 1.0).max(0.0)))
+        } else {
+            None
+        };
+        let rock_solid = if scenario.rock_solid > 0 {
+            let mult = linear_curve(e.model.r, 0x5b15, f32::from(scenario.rock_solid.min(9)))?;
+            Some((read(0xdd84), (mult - 1.0).max(0.0)))
+        } else {
+            None
+        };
         Ok(Self {
             hits,
             power,
             damage: read(0x8235),
             core: read(0xe2cd),
             prior,
+            death_dancer,
+            rock_solid,
         })
     }
     pub fn ordered(&self) -> bool {
@@ -189,11 +352,21 @@ impl Packets {
         } else {
             h
         };
-        let status = if self.prior > 0 && self.damage.raw(&h.hi).is_some() {
+        let mut status = if self.prior > 0 && self.damage.raw(&h.hi).is_some() {
             History::multiplier(self.prior, self.core.get(&h.hi) as f32 * 0.001)
         } else {
             1.0
         };
+        if let Some((key, extra)) = self.death_dancer {
+            if key.raw(&h.hi).is_some() {
+                status += extra;
+            }
+        }
+        if let Some((key, extra)) = self.rock_solid {
+            if key.raw(&h.hi).is_some() {
+                status += extra;
+            }
+        }
         let delta = self.power.delta(&h.hi);
         let bonus = s.bonus.upper(h);
         if !bonus[1].is_finite() {

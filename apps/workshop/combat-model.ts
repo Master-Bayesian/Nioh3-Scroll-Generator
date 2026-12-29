@@ -1,178 +1,481 @@
 import type {
-  Attack, ComparisonRequest, CombatItem, CombatMenu, CombatRecipe, CombatReport, Move, Objective, WeaponClass,
+  Attack,
+  CombatItem,
+  CombatLocale,
+  CombatMenu,
+  CombatRecipe,
+  CombatReport,
+  CombatScenario,
+  ComparisonRequest,
+  LoadCapMode,
+  Move,
+  Objective,
+  WeaponClass,
 } from "../../packages/contracts/combat";
 import type { ReadStatus } from "./ReadFeedback";
 
-export const familyNames = ["刀","忍刀","双刀","忍双刀","枪","斧","锁镰","大太刀","旋棍","手斧","薙刀镰","机关棍","手甲","手甲钩","盾矛","忍盾矛"];
-export const objectives:Record<Objective,string> = { window:"同击数伤害", opening:"前六击伤害", duration:"整条精力总伤害" };
-const moveNames:Record<Move["kind"],string> = {skill:"武技",variant:"衍生武技",hell:"地狱武技",heavy:"强攻击",quick:"速攻击",other:"其他攻击"};
-export function moveName(a:Move) {
-  const name = a.name.replace(/\^[0-9a-z]+~[^~]*~/gi,"").trim();
-  const localized = /[\u3400-\u9fff]/u.test(name) && !/dummy/i.test(name);
-  return (localized ? name : moveNames[a.kind]) + (a.air?" · 空中":"") + (a.enabled?"":" · 未启用");
+export const familyNames = [
+  "刀",
+  "忍刀",
+  "双刀",
+  "忍双刀",
+  "枪",
+  "斧",
+  "锁镰",
+  "大太刀",
+  "旋棍",
+  "手斧",
+  "薙刀镰",
+  "机关棍",
+  "手甲",
+  "手甲钩",
+  "盾矛",
+  "忍盾矛",
+];
+export const objectives: Record<Objective, string> = {
+  window: "同击数伤害",
+  opening: "前六击伤害",
+  duration: "整条精力总伤害",
+};
+const moveNames: Record<Move["kind"], string> = {
+  skill: "武技",
+  variant: "衍生武技",
+  hell: "地狱武技",
+  heavy: "强攻击",
+  quick: "速攻击",
+  other: "其他攻击",
+};
+
+export const DEFENSE_PRESETS: readonly { value: number; label: string }[] = [
+  { value: 2636, label: "2636 · 基准目标" },
+  { value: 2733, label: "2733 · Lv565 标准目标" },
+  { value: 2773, label: "2773 · Lv565 重甲目标" },
+  { value: 4771, label: "4771 · 终局高防目标" },
+];
+
+export const DEFAULT_SCENARIO: CombatScenario = {
+  defense: 2636,
+  stance: "high",
+  player_hp: "full",
+  target_full_hp: true,
+  low_ki: false,
+  ailments: {
+    scorched: false,
+    saturated: false,
+    electrified: false,
+    blustered: false,
+  },
+  death_dancer: 0,
+  rock_solid: 0,
+  arts_proficiency: false,
+};
+
+export function defaultScenario(): CombatScenario {
+  return {
+    ...DEFAULT_SCENARIO,
+    ailments: { ...DEFAULT_SCENARIO.ailments },
+  };
 }
-export function indexLabel(a:Move) {
-  return moveName(a) + " · 动作 " + (a.index+1) + " · " + a.hits.length + " 个命中点";
+
+export function agilityRank(agility: number): "AA" | "A" | "B" | "C" | "D" {
+  if (agility >= 100) return "AA";
+  if (agility >= 80) return "A";
+  if (agility >= 50) return "B";
+  if (agility >= 20) return "C";
+  return "D";
 }
-export function firstAttack(f:WeaponClass):Attack {
-  const a=f.actions.find(x=>x.enabled&&!x.air&&x.kind==="quick"&&x.hits.some(h=>!h.unarmed)) ??
-    f.actions.find(x=>x.enabled&&x.hits.some(h=>!h.unarmed)) ?? f.actions[0];
-  const h=a.hits.find(x=>!x.unarmed)??a.hits[0];
-  return {kind:"direct",action:a.index,contact:h.ordinal};
+
+export function loadCapSatisfied(
+  cap: LoadCapMode,
+  weight: number,
+  capacity: number,
+  agility: number,
+): boolean {
+  switch (cap) {
+    case "unlimited":
+      return true;
+    case "no_overload":
+      return weight <= capacity && agility >= 20;
+    case "agility_b":
+      return weight <= capacity && agility >= 50;
+    case "agility_a":
+      return weight <= capacity && agility >= 80;
+  }
 }
-export function initial(menu:CombatMenu):ComparisonRequest|null {
-  const possible=menu.families.filter(x=>x.weapons.length);
-  const held=[0,11,1,12].map(i=>menu.active[i]).filter(row=>row!==null);
-  const f=held.map(row=>possible.find(x=>x.weapons.some(w=>w.row===row))).find(Boolean)??possible[0];
-  return f ? {mode:"search",family:f.family,attack:firstAttack(f),prior:0,freeze_cores:false,different_cores:false,
-    keep_worn:false,cap:null,weapon:null} : null;
+
+function isLocalizedMoveName(name: string, locale: CombatLocale): boolean {
+  if (!name || /dummy/i.test(name)) return false;
+  if (locale === "zh-CN") return /[\u3400-\u9fff]/u.test(name);
+  if (locale === "ja-JP") return /[\u3040-\u30ff\u3400-\u9fff]/u.test(name);
+  return name !== "None" && name !== "-" && /[A-Za-z]/.test(name);
 }
-function requireValue(value:unknown):asserts value {
+
+export function moveName(
+  a: Move,
+  locale: CombatLocale = "zh-CN",
+  translate: (text: string) => string = (x) => x,
+): string {
+  const name = a.name.replace(/\^[0-9a-z]+~[^~]*~/gi, "").trim();
+  const base = isLocalizedMoveName(name, locale) ? name : translate(moveNames[a.kind]);
+  return (
+    base +
+    (a.air ? " · " + translate("空中") : "") +
+    (a.enabled ? "" : " · " + translate("未启用"))
+  );
+}
+
+export function indexLabel(
+  a: Move,
+  locale: CombatLocale = "zh-CN",
+  translate: (text: string) => string = (x) => x,
+): string {
+  return (
+    moveName(a, locale, translate) +
+    " · " +
+    translate("动作") +
+    " " +
+    (a.index + 1) +
+    " · " +
+    a.hits.length +
+    " " +
+    translate("个命中点")
+  );
+}
+
+export function firstAttack(f: WeaponClass): Attack {
+  const a =
+    f.actions.find((x) => x.enabled && !x.air && x.kind === "quick" && x.hits.some((h) => !h.unarmed)) ??
+    f.actions.find((x) => x.enabled && x.hits.some((h) => !h.unarmed)) ??
+    f.actions[0];
+  const h = a.hits.find((x) => !x.unarmed) ?? a.hits[0];
+  return { kind: "direct", action: a.index, contact: h.ordinal };
+}
+
+export function initial(menu: CombatMenu, preferredFamily?: number): ComparisonRequest | null {
+  const possible = menu.families.filter((x) => x.weapons.length);
+  const preferred =
+    preferredFamily !== undefined
+      ? possible.find((x) => x.family === preferredFamily)
+      : undefined;
+  const held = [0, 11, 1, 12]
+    .map((i) => menu.active[i])
+    .filter((row): row is number => row !== null);
+  const f =
+    preferred ??
+    held.map((row) => possible.find((x) => x.weapons.some((w) => w.row === row))).find(Boolean) ??
+    possible[0];
+  return f
+    ? {
+        mode: "search",
+        family: f.family,
+        attack: firstAttack(f),
+        prior: 0,
+        freeze_cores: false,
+        different_cores: true,
+        keep_worn: false,
+        cap: null,
+        weapon: null,
+        include_storage: menu.include_storage,
+        load_cap: "no_overload",
+        scenario: defaultScenario(),
+      }
+    : null;
+}
+
+function requireValue(value: unknown): asserts value {
   if (!value) throw Error("INVALID_LOADOUT_RESULT");
 }
-export function checkMenu(menu:CombatMenu){
-  requireValue(menu.kind==="menu" && menu.active.length===30 && menu.families.length===16);
-  const rows=new Set<number>();
-  for (const [i,f] of menu.families.entries()) {
-    requireValue(f.family===i && f.actions.length>0 && f.actions.every(a=>a.hits.length));
-    requireValue(new Set(f.routes.map(r=>r.start)).size===f.routes.length);
-    for(const r of f.routes){
-      requireValue(f.actions.some(a=>a.index===r.action) && !r.paid && r.templates>=1 && r.templates<=6);
+
+function sameScenario(a: CombatScenario, b: CombatScenario): boolean {
+  return (
+    a.defense === b.defense &&
+    a.stance === b.stance &&
+    a.player_hp === b.player_hp &&
+    a.target_full_hp === b.target_full_hp &&
+    a.low_ki === b.low_ki &&
+    a.death_dancer === b.death_dancer &&
+    a.rock_solid === b.rock_solid &&
+    a.arts_proficiency === b.arts_proficiency &&
+    a.ailments.scorched === b.ailments.scorched &&
+    a.ailments.saturated === b.ailments.saturated &&
+    a.ailments.electrified === b.ailments.electrified &&
+    a.ailments.blustered === b.ailments.blustered
+  );
+}
+
+export function checkMenu(menu: CombatMenu) {
+  requireValue(
+    menu.kind === "menu" &&
+      menu.active.length === 30 &&
+      menu.families.length === 16 &&
+      typeof menu.include_storage === "boolean" &&
+      Number.isInteger(menu.stored) &&
+      menu.stored >= 0 &&
+      Number.isInteger(menu.shura_attack) &&
+      Number.isInteger(menu.shura_defense) &&
+      Array.isArray(menu.clan_bonuses) &&
+      menu.clan_bonuses.length === 2,
+  );
+  const rows = new Set<number>();
+  for (const [i, f] of menu.families.entries()) {
+    requireValue(f.family === i && f.actions.length > 0 && f.actions.every((a) => a.hits.length));
+    requireValue(new Set(f.routes.map((r) => r.start)).size === f.routes.length);
+    for (const r of f.routes) {
+      requireValue(
+        f.actions.some((a) => a.index === r.action) && !r.paid && r.templates >= 1 && r.templates <= 6,
+      );
     }
-    for(const w of f.weapons) {
-      requireValue(w.row<menu.admitted && !rows.has(w.row));
+    for (const w of f.weapons) {
+      requireValue(w.row < menu.admitted && typeof w.storage === "boolean" && !rows.has(w.row));
       rows.add(w.row);
     }
   }
 }
-export function metric(recipe:CombatRecipe,objective:Objective) {
-  switch(objective) {
-    case "window": return recipe.window;
-    case "opening": return recipe.six;
-    case "duration": return recipe.total;
-  }
-}
-export function delta(value:number,base:number) {
-  return base>0 ? (value>base?"+":"") + ((value/base-1)*100).toFixed(2)+"%" : "—";
-}
-export function same(a:CombatItem|null,b:CombatItem|null) {return a?.row===b?.row;}
-export function rowSlots(page:number) {
-  return [...Array.from({length:11},(_,i)=>page*11+i),22,23];
-}
-export function checkReport(menu:CombatMenu,request:ComparisonRequest,r:CombatReport) {
-  const f=menu.families[request.family], spec=request.attack;
-  const route=spec.kind==="series"?f.routes.find(x=>x.start===spec.start):undefined;
-  if (spec.kind==="series") {
-    requireValue(route?.enabled && !route.paid && spec.start===r.route && !request.prior);
-    requireValue(r.action===null && r.contact===null);
-  } else {
-    requireValue(spec.kind==="direct" && r.route===null && r.action===spec.action && r.contact===spec.contact);
-    requireValue(f.actions.find(x=>x.index===r.action)?.hits.some(h=>h.ordinal===r.contact));
-  }
-  requireValue(r.kind==="result" && r.family===f.family && r.style===f.style && r.prior===request.prior);
-  requireValue(r.goals.length===1 && r.goals[0].goal==="opening" && r.slots.length===13);
-  const exact=menu.excluded===0 && menu.ambiguous===0;
-  requireValue(r.coverage===(exact?"exact":"restricted"));
-  const proof=r.proof;
-  const count=(v:string)=>{
-    requireValue(typeof v==="string" && /^(0|[1-9][0-9]{0,38})$/.test(v));
-    const n=BigInt(v);
-    requireValue(n<(1n<<128n));
-    return n;
-  };
-  requireValue(proof?.method==="mask_dp_v1" && proof.diagrams>0 && proof.nodes>=proof.diagrams);
-  const volume=count(r.volume), branches=count(proof.branches), leaves=count(proof.scored);
-  const combinations=r.slots.reduce((product,n)=>{
-    requireValue(Number.isSafeInteger(n)&&n>0);
-    return product*BigInt(n);
-  },1n);
-  requireValue(volume>0n && volume<=2n*combinations && branches>=BigInt(proof.diagrams));
-  requireValue(leaves+count(proof.equivalent)+count(proof.dominated)+count(proof.pruned)===volume);
-  const base=r.recipes[r.base],held=r.hand+r.style*11;
-  requireValue(base && base.hand===r.hand && base.gear[held] && base.changes===0);
-  const ids=(x:CombatItem|null)=>x?.row??null;
-  const eligible=new Set(rowSlots(r.style));
-  requireValue(r.changed_weapon===(ids(base.gear[held])!==menu.active[held]));
-  for (const p of r.recipes) {
-    requireValue(p.gear.length===30 && p.split.length===p.hits && p.hits>0);
-    requireValue(p.phases.length===0 && p.hits===(route?.templates??1));
-    if(route) requireValue(p.ending===0&&p.split.every(h=>h[2]===0));
-    const sum=(n:number)=>p.split.slice(0,n).reduce((s,[a,b])=>s+a+b,0);
-    requireValue(sum(1)===p.first && sum(6)===p.six && sum(p.hits)===p.total);
-    requireValue(p.window===(p.hits<base.hits?0:sum(base.hits)));
-    requireValue(p.changes===p.gear.filter((item,i)=>!same(item,base.gear[i])).length);
-    requireValue(p.hand===0||p.hand===1);
-    const used=p.hand+r.style*11;
-    requireValue(f.weapons.some(w=>same(w,p.gear[used])) && (request.weapon===null||ids(p.gear[used])===request.weapon));
-    for(const [i,q] of p.gear.entries()){
-      if(i!==held)requireValue(ids(base.gear[i])===menu.active[i]);
-      if(!eligible.has(i)||(request.freeze_cores&&i>=22)||(request.keep_worn&&i<22&&base.gear[i])){
-        requireValue(same(q,base.gear[i]));
-      }
-      if(q) {
-        requireValue(q.row<menu.admitted && (request.cap===null || q.plus<=request.cap || same(q,base.gear[i])));
-      }
-    }
-    for(const a of [p.gear.slice(0,11),p.gear.slice(11,22),p.gear.slice(22)]) {
-      const rows=a.flatMap(q=>q ? [q.row] : []);
-      requireValue(new Set(rows).size===rows.length);
-    }
-    if(request.different_cores){
-      for(const i of [22,23]){
-        const core=p.gear[i];
-        if(core&&!same(core,base.gear[i]))requireValue(!p.gear.some((x,j)=>j>=22&&i!==j&&x?.item===core.item));
-      }
-    }
-    requireValue(p.reduction || p.without_reduction===null);
-    for(const s of p.sets){
-      requireValue(s.foreign || s.reduced===p.reduction);
-      requireValue(s.positions.length>=s.count && s.plus<=s.count && s.positions.every(i=>p.gear[i]?.marker===s.marker));
-      requireValue(s.tiers.every(t=>t.count<=(t.plus?s.plus:s.count)+Number(s.reduced)));
-    }
-  }
-  for(const goal of r.goals) {
-    const best=r.recipes[goal.best], minimal=r.recipes[goal.minimal], page=r.recipes[goal.same_gear], cores=r.recipes[goal.same_cores];
-    const retained=r.recipes[goal.same_sets];
-    requireValue(best && minimal && page && cores && retained && metric(best,goal.goal)>=metric(base,goal.goal));
-    requireValue([minimal,page,cores,retained].every(p=>metric(best,goal.goal)>=metric(p,goal.goal)));
-    requireValue(metric(retained,goal.goal)>=metric(base,goal.goal));
-    for(const set of base.sets.filter(s=>!s.foreign&&s.tiers.length)){
-      const candidate=retained.sets.find(x=>!x.foreign&&x.marker===set.marker);
-      requireValue(candidate && set.tiers.every(a=>candidate.tiers.some(b=>
-        a.group===b.group&&a.count===b.count&&a.plus===b.plus)));
-    }
-    requireValue(metric(minimal,goal.goal)*100>=metric(best,goal.goal)*99 && minimal.changes<=best.changes);
-    requireValue(page.hand===base.hand && page.gear.slice(0,22).every((v,i)=>same(v,base.gear[i])));
-    requireValue(cores.gear.slice(22).every((v,i)=>same(v,base.gear[i+22])));
+
+export function metric(recipe: CombatRecipe, objective: Objective) {
+  switch (objective) {
+    case "window":
+      return recipe.window;
+    case "opening":
+      return recipe.six;
+    case "duration":
+      return recipe.total;
   }
 }
 
-export type Run = {menu:CombatMenu; query:ComparisonRequest};
-export type PreviewState =
-  | {phase:"reading"} | {phase:"unavailable"; menu:CombatMenu} | {phase:"failed"; status:ReadStatus}
-  | ({phase:"searching"|"editing"}&Run)
-  | ({phase:"rejected"; status:ReadStatus}&Run)
-  | ({phase:"ready"; result:CombatReport}&Run);
-export type Event =
-  | {type:"read"; menu:CombatMenu} | {type:"error"; status:ReadStatus}
-  | {type:"edit"; query:ComparisonRequest} | {type:"run"}
-  | {type:"finish"; result:CombatReport};
-export function transition(s:PreviewState,e:Event):PreviewState {
-  switch(e.type){
-    case "read": {
-      if(s.phase!=="reading")return s;
-      const query=initial(e.menu);
-      return query?{phase:"searching",menu:e.menu,query}:{phase:"unavailable",menu:e.menu};
+export function delta(value: number, base: number) {
+  return base > 0 ? (value > base ? "+" : "") + ((value / base - 1) * 100).toFixed(2) + "%" : "—";
+}
+
+export function same(a: CombatItem | null, b: CombatItem | null) {
+  return a?.row === b?.row;
+}
+
+export function rowSlots(page: number) {
+  return [...Array.from({ length: 11 }, (_, i) => page * 11 + i), 22, 23];
+}
+
+export function checkReport(menu: CombatMenu, request: ComparisonRequest, r: CombatReport) {
+  const f = menu.families[request.family],
+    spec = request.attack;
+  const route = spec.kind === "series" ? f.routes.find((x) => x.start === spec.start) : undefined;
+  if (spec.kind === "series") {
+    requireValue(route?.enabled && !route.paid && spec.start === r.route && !request.prior);
+    requireValue(r.action === null && r.contact === null);
+  } else {
+    requireValue(
+      spec.kind === "direct" &&
+        r.route === null &&
+        r.action === spec.action &&
+        r.contact === spec.contact,
+    );
+    requireValue(f.actions.find((x) => x.index === r.action)?.hits.some((h) => h.ordinal === r.contact));
+  }
+  requireValue(
+    r.kind === "result" &&
+      r.family === f.family &&
+      r.style === f.style &&
+      r.prior === request.prior &&
+      r.load_cap === request.load_cap &&
+      r.include_storage === request.include_storage &&
+      r.defense === request.scenario.defense &&
+      typeof r.base_feasible === "boolean" &&
+      r.scenario &&
+      sameScenario(r.scenario, request.scenario),
+  );
+  requireValue(r.goals.length === 1 && r.goals[0].goal === "opening" && r.slots.length === 13);
+  const exact = menu.excluded === 0 && menu.ambiguous === 0;
+  requireValue(r.coverage === (exact ? "exact" : "restricted"));
+  const proof = r.proof;
+  const count = (v: string) => {
+    requireValue(typeof v === "string" && /^(0|[1-9][0-9]{0,38})$/.test(v));
+    const n = BigInt(v);
+    requireValue(n < 1n << 128n);
+    return n;
+  };
+  requireValue(proof?.method === "mask_dp_v1" && proof.diagrams > 0 && proof.nodes >= proof.diagrams);
+  const volume = count(r.volume),
+    branches = count(proof.branches),
+    leaves = count(proof.scored),
+    infeasible = count(proof.infeasible);
+  const combinations = r.slots.reduce((product, n) => {
+    requireValue(Number.isSafeInteger(n) && n > 0);
+    return product * BigInt(n);
+  }, 1n);
+  requireValue(volume > 0n && volume <= 2n * combinations && branches >= BigInt(proof.diagrams));
+  requireValue(
+    leaves + count(proof.equivalent) + count(proof.dominated) + count(proof.pruned) + infeasible ===
+      volume,
+  );
+  const base = r.recipes[r.base],
+    held = r.hand + r.style * 11;
+  requireValue(base && base.hand === r.hand && base.gear[held] && base.changes === 0);
+  requireValue(
+    r.base_feasible === loadCapSatisfied(r.load_cap, base.weight, base.capacity, base.agility),
+  );
+  const ids = (x: CombatItem | null) => x?.row ?? null;
+  const eligible = new Set(rowSlots(r.style));
+  requireValue(r.changed_weapon === (ids(base.gear[held]) !== menu.active[held]));
+  for (const [recipeIdx, p] of r.recipes.entries()) {
+    requireValue(p.gear.length === 30 && p.split.length === p.hits && p.hits > 0);
+    requireValue(p.phases.length === 0 && p.hits === (route?.templates ?? 1));
+    if (route) requireValue(p.ending === 0 && p.split.every((h) => h[2] === 0));
+    const sum = (n: number) => p.split.slice(0, n).reduce((s, [a, b]) => s + a + b, 0);
+    requireValue(sum(1) === p.first && sum(6) === p.six && sum(p.hits) === p.total);
+    requireValue(p.window === (p.hits < base.hits ? 0 : sum(base.hits)));
+    requireValue(p.changes === p.gear.filter((item, i) => !same(item, base.gear[i])).length);
+    requireValue(p.hand === 0 || p.hand === 1);
+    if (recipeIdx !== r.base || r.base_feasible) {
+      requireValue(loadCapSatisfied(r.load_cap, p.weight, p.capacity, p.agility));
     }
+    const used = p.hand + r.style * 11;
+    requireValue(
+      f.weapons.some((w) => same(w, p.gear[used])) &&
+        (request.weapon === null || ids(p.gear[used]) === request.weapon),
+    );
+    for (const [i, q] of p.gear.entries()) {
+      if (i !== held) requireValue(ids(base.gear[i]) === menu.active[i]);
+      if (
+        !eligible.has(i) ||
+        (request.freeze_cores && i >= 22) ||
+        (request.keep_worn && i < 22 && base.gear[i])
+      ) {
+        requireValue(same(q, base.gear[i]));
+      }
+      if (q) {
+        requireValue(
+          q.row < menu.admitted &&
+            typeof q.storage === "boolean" &&
+            (request.include_storage || !q.storage) &&
+            (request.cap === null || q.plus <= request.cap || same(q, base.gear[i])),
+        );
+      }
+    }
+    for (const a of [p.gear.slice(0, 11), p.gear.slice(11, 22), p.gear.slice(22)]) {
+      const rows = a.flatMap((q) => (q ? [q.row] : []));
+      requireValue(new Set(rows).size === rows.length);
+    }
+    if (request.different_cores) {
+      for (const i of [22, 23]) {
+        const core = p.gear[i];
+        if (core && !same(core, base.gear[i])) {
+          requireValue(!p.gear.some((x, j) => j >= 22 && i !== j && x?.item === core.item));
+        }
+      }
+    }
+    requireValue(p.reduction || p.without_reduction === null);
+    for (const s of p.sets) {
+      requireValue(s.foreign || s.reduced === p.reduction);
+      requireValue(
+        s.positions.length >= s.count &&
+          s.plus <= s.count &&
+          s.positions.every((i) => p.gear[i]?.marker === s.marker),
+      );
+      requireValue(s.tiers.every((t) => t.count <= (t.plus ? s.plus : s.count) + Number(s.reduced)));
+    }
+  }
+  for (const goal of r.goals) {
+    const best = r.recipes[goal.best],
+      minimal = r.recipes[goal.minimal];
+    const page = goal.same_gear !== null ? r.recipes[goal.same_gear] : null;
+    const cores = goal.same_cores !== null ? r.recipes[goal.same_cores] : null;
+    const retained = goal.same_sets !== null ? r.recipes[goal.same_sets] : null;
+    requireValue(best && minimal);
+    requireValue(loadCapSatisfied(r.load_cap, best.weight, best.capacity, best.agility));
+    requireValue(loadCapSatisfied(r.load_cap, minimal.weight, minimal.capacity, minimal.agility));
+    if (r.base_feasible) {
+      requireValue(page && cores && retained);
+      requireValue(metric(best, goal.goal) >= metric(base, goal.goal));
+      requireValue(metric(retained, goal.goal) >= metric(base, goal.goal));
+    }
+    for (const alt of [minimal, page, cores, retained]) {
+      if (alt) {
+        requireValue(metric(best, goal.goal) >= metric(alt, goal.goal));
+        requireValue(loadCapSatisfied(r.load_cap, alt.weight, alt.capacity, alt.agility));
+      }
+    }
+    if (retained) {
+      for (const set of base.sets.filter((s) => !s.foreign && s.tiers.length)) {
+        const candidate = retained.sets.find((x) => !x.foreign && x.marker === set.marker);
+        requireValue(
+          candidate &&
+            set.tiers.every((a) =>
+              candidate.tiers.some(
+                (b) => a.group === b.group && a.count === b.count && a.plus === b.plus,
+              ),
+            ),
+        );
+      }
+    }
+    requireValue(
+      metric(minimal, goal.goal) * 100 >= metric(best, goal.goal) * 99 &&
+        minimal.changes <= best.changes,
+    );
+    if (page) {
+      requireValue(
+        page.hand === base.hand && page.gear.slice(0, 22).every((v, i) => same(v, base.gear[i])),
+      );
+    }
+    if (cores) {
+      requireValue(cores.gear.slice(22).every((v, i) => same(v, base.gear[i + 22])));
+    }
+  }
+}
+
+export type Run = { menu: CombatMenu; query: ComparisonRequest };
+export type PreviewState =
+  | { phase: "reading"; includeStorage: boolean; preferredFamily?: number }
+  | { phase: "unavailable"; menu: CombatMenu }
+  | { phase: "failed"; status: ReadStatus }
+  | ({ phase: "searching" | "editing" } & Run)
+  | ({ phase: "rejected"; status: ReadStatus } & Run)
+  | ({ phase: "ready"; result: CombatReport } & Run);
+
+export type Event =
+  | { type: "read"; menu: CombatMenu }
+  | { type: "reload"; includeStorage: boolean; preferredFamily?: number }
+  | { type: "error"; status: ReadStatus }
+  | { type: "edit"; query: ComparisonRequest }
+  | { type: "run" }
+  | { type: "cancel" }
+  | { type: "finish"; result: CombatReport };
+
+export function transition(s: PreviewState, e: Event): PreviewState {
+  switch (e.type) {
+    case "read": {
+      if (s.phase !== "reading") return s;
+      const query = initial(e.menu, s.preferredFamily);
+      return query
+        ? { phase: "searching", menu: e.menu, query }
+        : { phase: "unavailable", menu: e.menu };
+    }
+    case "reload":
+      if (s.phase === "searching" || s.phase === "reading") return s;
+      return {
+        phase: "reading",
+        includeStorage: e.includeStorage,
+        preferredFamily: e.preferredFamily,
+      };
     case "error":
-      if(s.phase==="reading")return {phase:"failed",status:e.status};
-      if(s.phase==="searching")return {phase:"rejected",status:e.status,menu:s.menu,query:s.query};
+      if (s.phase === "reading") return { phase: "failed", status: e.status };
+      if (s.phase === "searching")
+        return { phase: "rejected", status: e.status, menu: s.menu, query: s.query };
       return s;
     case "edit":
-      return "query" in s&&s.phase!=="searching"?{phase:"editing",menu:s.menu,query:e.query}:s;
+      return "query" in s && s.phase !== "searching"
+        ? { phase: "editing", menu: s.menu, query: e.query }
+        : s;
     case "run":
-      return s.phase==="editing"||s.phase==="rejected"?{phase:"searching",menu:s.menu,query:s.query}:s;
+      return s.phase === "editing" || s.phase === "rejected"
+        ? { phase: "searching", menu: s.menu, query: s.query }
+        : s;
+    case "cancel":
+      return s.phase === "searching"
+        ? { phase: "editing", menu: s.menu, query: s.query }
+        : s;
     case "finish":
-      return s.phase==="searching"?{phase:"ready",menu:s.menu,query:s.query,result:e.result}:s;
+      return s.phase === "searching"
+        ? { phase: "ready", menu: s.menu, query: s.query, result: e.result }
+        : s;
   }
 }

@@ -26,6 +26,8 @@ pub struct Weapon {
     pub enhanced: u16,
     pub impact: u8,
     pub familiarity: i32,
+    pub raw_familiarity: u32,
+    pub suppress_familiarity: bool,
     pub rarity: u8,
     pub mask: u32,
     pub token: u32,
@@ -247,7 +249,8 @@ impl<'a> Items<'a> {
                 self.price(c.plus.min(self.ceiling + self.offset))?,
                 up,
             ));
-        u32::try_from(base + (scale * slope).div_euclid(1000)).map_err(|_| Issue::Range)
+        // Native x64 signed division truncates toward zero.
+        u32::try_from(base + (scale * slope) / 1000).map_err(|_| Issue::Range)
     }
     fn source(&self, b: &Record) -> Result<(&'a Item, &'a Item)> {
         let item = self.get(word(b, 0))?;
@@ -289,12 +292,15 @@ impl<'a> Items<'a> {
             i64::from(slope),
         )?;
         let (granted, intrinsic) = attack_with(base, extra)?;
+        let flags = long(b, 24);
         Ok(Weapon {
             family,
-            crucible: long(b, 24) & 0x100000 != 0,
+            crucible: flags & 0x100000 != 0,
             enhanced: word(b, 0x12),
             impact: item[0x19b],
             familiarity: coordinate.tier,
+            raw_familiarity: long(b, 20),
+            suppress_familiarity: flags & 0x800000 != 0,
             rarity: b[0x30],
             base,
             token,
@@ -369,7 +375,12 @@ impl<'a> Items<'a> {
         if item[0x182] != 3 {
             return Err(Issue::UnknownItem);
         }
-        let mut extra = i64::from(self.flat(b, 0xda05)?);
+        // Native 0x316354 passes `permitted` into 0x714568 to gate local 0xDA05 lines.
+        let mut extra = if self.permitted(b)? {
+            i64::from(self.flat(b, 0xda05)?)
+        } else {
+            0
+        };
         if b[0x30] >= 3 {
             let by = match long(base, 0x60) {
                 0x2b2f => 4,

@@ -4,9 +4,10 @@ use super::{
     action::{Action, Contact, Element},
     equipment::Assembly,
     groups::Groups,
-    hit::{channel_hp, Correction, Factors, Hit, REFERENCE_DEFENSE},
+    hit::{channel_hp, linear_curve, Correction, Factors, Hit, REFERENCE_DEFENSE},
     profile::Actor,
     vitals::{grade, Vitals},
+    water::History,
     Issue, Result,
 };
 use crate::{catalog::word, Resources};
@@ -80,6 +81,117 @@ impl Condition {
     };
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerHp {
+    Full,
+    Normal,
+    Critical,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ailments {
+    pub scorched: bool,
+    pub saturated: bool,
+    pub electrified: bool,
+    pub blustered: bool,
+}
+impl Ailments {
+    pub const fn primary_count(self) -> u32 {
+        (self.scorched as u32)
+            + (self.saturated as u32)
+            + (self.electrified as u32)
+            + (self.blustered as u32)
+    }
+    pub const fn any(self) -> bool {
+        self.primary_count() > 0
+    }
+    /// Verified PC 3.1.1.0 receiver vulnerability multipliers (H+0x3C physical, H+0x40 elemental).
+    /// Saturated multiplies physical by 1.20x; Confusion multiplies both by 1.40x (2 elements) or 1.70x (3-4).
+    pub fn receiver_multipliers(self) -> [f32; 2] {
+        let sat = if self.saturated { 1.20f32 } else { 1.0f32 };
+        let conf = match self.primary_count() {
+            0 | 1 => 1.0f32,
+            2 => 1.40f32,
+            _ => 1.70f32,
+        };
+        [sat * conf, conf]
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scenario {
+    pub defense: u32,
+    pub stance: Stance,
+    pub player_hp: PlayerHp,
+    pub target_full_hp: bool,
+    pub low_ki: bool,
+    pub ailments: Ailments,
+    pub death_dancer: u8,
+    pub rock_solid: u8,
+    pub arts_proficiency: bool,
+    /// Compatibility flag for archived Unicorn fixtures whose packet template left stale Stance::High on Ninja.
+    pub compat_ninja_stance: bool,
+    /// Compatibility flag for archived Unicorn fixtures that did not decrement target HP across multi-hit sequences.
+    pub compat_keep_target_full: bool,
+}
+impl Default for Scenario {
+    fn default() -> Self {
+        Self {
+            defense: REFERENCE_DEFENSE,
+            stance: Stance::High,
+            player_hp: PlayerHp::Full,
+            target_full_hp: true,
+            low_ki: false,
+            ailments: Ailments::default(),
+            death_dancer: 0,
+            rock_solid: 0,
+            arts_proficiency: false,
+            compat_ninja_stance: false,
+            compat_keep_target_full: false,
+        }
+    }
+}
+impl Scenario {
+    /// Matches the archived synthetic Unicorn fixture where Agent+0x1010 was zeroed (0 Ki),
+    /// the Samurai packet template left packet+0x14C = 0 on Ninja actions, and target HP did not drop.
+    pub fn oracle_fixture() -> Self {
+        Self {
+            low_ki: true,
+            compat_ninja_stance: true,
+            compat_keep_target_full: true,
+            ..Self::default()
+        }
+    }
+}
+
+/// Combined early status pool (H+0x78 / H+0x7C) for Versatility, Death Dancer (0x5E16),
+/// and Rock Solid (0xDD84), plus count of active positive status objects for 0xF2CA.
+pub fn status_multiplier(
+    r: &Resources,
+    g: &Groups,
+    prior: u8,
+    scenario: Scenario,
+) -> Result<(f32, u8)> {
+    let history = History::new(g, prior)?;
+    let vers = history.coefficient(rate(g, 0xe2cd));
+    let mut positive =
+        u8::from(history.damage_stacks() > 0) + u8::from(history.cost_stacks() > 0);
+    let mut extra = 0.0f32;
+    if scenario.death_dancer > 0 && has(g, 0x5e16) {
+        let dd = linear_curve(r, 0x1822, f32::from(scenario.death_dancer.min(9)))?;
+        if dd > 1.0 {
+            extra += dd - 1.0;
+            positive += 1;
+        }
+    }
+    if scenario.rock_solid > 0 && has(g, 0xdd84) {
+        let rs = linear_curve(r, 0x5b15, f32::from(scenario.rock_solid.min(9)))?;
+        if rs > 1.0 {
+            extra += rs - 1.0;
+            positive += 1;
+        }
+    }
+    Ok((vers + extra, positive))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Raw {
     pub physical: f32,
@@ -87,8 +199,11 @@ pub struct Raw {
 }
 impl Correction {
     pub fn direct(&self, motion: Motion, power: u32, imbue: u32) -> Result<Raw> {
+        self.direct_at(motion, power, imbue, REFERENCE_DEFENSE)
+    }
+    pub fn direct_at(&self, motion: Motion, power: u32, imbue: u32, defense: u32) -> Result<Raw> {
         let factor = self.coefficient(power);
-        let apply = |x| self.correct(x * factor, power, REFERENCE_DEFENSE);
+        let apply = |x| self.correct(x * factor, power, defense);
         let base = |n| f32::from(n) * 0.01 * 500.0;
         let physical = if motion.physical == 0 {
             0.0
@@ -138,8 +253,16 @@ pub struct Modifiers {
     attributes: [f32; 11],
     martial: f32,
     player_full: f32,
+    critical: f32,
     target_full: f32,
     low_ki: f32,
+    familiarity: f32,
+    enhanced_bank: f32,
+    shinsengumi: f32,
+    ruthless: f32,
+    ailment_sum: f32,
+    ailment_count: f32,
+    arts_prof: f32,
     stealth: f32,
     airborne: f32,
     assassinate: f32,
@@ -161,6 +284,19 @@ impl Modifiers {
         a: &Assembly,
         v: Vitals,
         c: Condition,
+    ) -> Result<Self> {
+        Self::prepare_with(r, actor, a, v, c, Scenario::oracle_fixture(), false, true)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_with(
+        r: &Resources,
+        actor: &Actor,
+        a: &Assembly,
+        v: Vitals,
+        c: Condition,
+        scenario: Scenario,
+        uses_unarmed: bool,
+        target_full_now: bool,
     ) -> Result<Self> {
         let g = &a.groups;
         let attr = actor.attributes;
@@ -252,6 +388,76 @@ impl Modifiers {
         for (dest, (key, curve, i)) in attributes[4..].iter_mut().zip(BY_ATTRIBUTE) {
             *dest = graded(key, curve, attr[i])?;
         }
+        // Verified PC 3.1.1.0 Familiarity Damage Bonus (0x8A17, curve 0xDD41, raw_fam // 100).
+        let familiarity = if !uses_unarmed && !a.weapon.suppress_familiarity {
+            graded(0x8a17, 0xdd41, a.weapon.raw_familiarity / 100)?
+        } else {
+            0.0
+        };
+        // Verified PC 3.1.1.0 BANK+0x118: 16 weapon-family Enhanced Attack & Defense (0x1DF9) + Ii Crimson Inferno (0xCBEE).
+        let enhanced_weapon = match a.enhanced_attack_key {
+            Some(k) => graded(k, 0x1df9, 0)?,
+            None => 0.0,
+        };
+        let crimson = if a.red_count > 0 {
+            value(0xcbee) * f32::from(a.red_count)
+        } else {
+            0.0
+        };
+        let enhanced_bank = enhanced_weapon + crimson;
+        // Verified PC 3.1.1.0 Shinsengumi Clan benefit 0xE890 (0x69D23B..0x69D289, curve 0x00EF).
+        let shinsengumi = graded(0xe890, 0x00ef, 0)?;
+        // Verified PC 3.1.1.0 Scroll Path of the Ruthless (0x8048 -> param 0x3CE1 = +0.20).
+        let ruthless = if has(g, 0x8048) {
+            r.param(0x3ce1).map_err(|_| Issue::Layout)?
+        } else {
+            0.0
+        };
+        // Verified PC 3.1.1.0 Player HP gates (0x87D8 Full HP vs 0x3864 Critical <= 30% HP).
+        let (player_full, critical) = match scenario.player_hp {
+            PlayerHp::Full => (value(0x87d8), 0.0),
+            PlayerHp::Normal => (0.0, 0.0),
+            PlayerHp::Critical => (0.0, value(0x3864)),
+        };
+        let target_full = if target_full_now { value(0x8039) } else { 0.0 };
+        // Verified PC 3.1.1.0 0xCD4E (0x06A00AE..0x06A0108): scales with (max_ki - cur_ki) / max_ki * param(0x7775).
+        // Zero at full Ki; full param(0x7775) when cur_ki == 0 (scenario.low_ki == true).
+        let low_ki = if scenario.low_ki && has(g, 0xcd4e) {
+            r.param(0x7775).map_err(|_| Issue::Layout)?
+        } else {
+            0.0
+        };
+        // Verified PC 3.1.1.0 Enemy elemental ailments (0x69D816..0x69D8DB) & count curve 0x0329 (0xE71C).
+        let mut ailment_sum = 0.0f32;
+        if scenario.ailments.scorched {
+            ailment_sum += value(0x35e2);
+        }
+        if scenario.ailments.saturated {
+            ailment_sum += value(0xae4b);
+        }
+        if scenario.ailments.electrified {
+            ailment_sum += value(0x3d3d);
+        }
+        if scenario.ailments.blustered {
+            ailment_sum += value(0x8b9e);
+        }
+        let ailment_count = if has(g, 0xe71c) && scenario.ailments.any() {
+            linear_curve(r, 0x0329, scenario.ailments.primary_count() as f32)?
+        } else {
+            0.0
+        };
+        // Verified PC 3.1.1.0 Arts Proficiency (0xEACD + 0x62C5), unarmed packets have 0.
+        let arts_prof = if scenario.arts_proficiency && !uses_unarmed {
+            let skill_row = r
+                .challenge_control
+                .row(attr[4].clamp(1, 999) as usize)
+                .map_err(|_| Issue::Growth)?;
+            let stat_1bc = f32::from(word(skill_row, 0x10));
+            let base_arts = (linear_curve(r, 0xeacd, stat_1bc)? - 1.0) + 0.10;
+            base_arts + value(0x62c5)
+        } else {
+            0.0
+        };
         let mut imbue = 0;
         let mut elemental = 0.0;
         let mut coating = None;
@@ -296,13 +502,17 @@ impl Modifiers {
             start,
             attributes,
             martial,
-            player_full: value(0x87d8),
-            target_full: value(0x8039),
-            low_ki: if has(g, 0xcd4e) {
-                r.param(0x7775).map_err(|_| Issue::Layout)?
-            } else {
-                0.0
-            },
+            player_full,
+            critical,
+            target_full,
+            low_ki,
+            familiarity,
+            enhanced_bank,
+            shinsengumi,
+            ruthless,
+            ailment_sum,
+            ailment_count,
+            arts_prof,
             positive_rank: g.lookup(0xf2ca),
             stealth: if has(g, 0x33e4) {
                 graded(0x33e4, 0xbb2b, g.get(0x52ac))?
@@ -367,12 +577,20 @@ impl Modifiers {
     }
     pub fn at(&self, r: &Resources, positive_objects: u8) -> Result<Outgoing> {
         let mut pool = self.start;
+        pool.both(self.enhanced_bank)?;
+        pool.both(self.shinsengumi)?;
+        pool.both(self.ruthless)?;
         pool.both(self.martial)?;
+        pool.both(self.arts_prof)?;
+        pool.both(self.familiarity)?;
         for x in self.attributes {
             pool.both(x)?;
         }
         pool.both(self.player_full)?;
+        pool.both(self.critical)?;
         pool.both(self.target_full)?;
+        pool.both(self.ailment_sum)?;
+        pool.both(self.ailment_count)?;
         pool.both(self.airborne)?;
         if positive_objects > 0 {
             if let Some(rank) = self.positive_rank {

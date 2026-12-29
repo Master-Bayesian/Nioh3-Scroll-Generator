@@ -4041,3 +4041,121 @@ R5 首通	R5 First clear	R5 初回クリア
 招式全程	Entire move	技全体
 按指定节奏比较，未计算走位与命中率	Fixed cadence. Movement and accuracy are excluded.	指定の間隔で比較します。移動と命中率は含みません。
 多段对照按零层计算，未模拟命中后追加的临时增益。	Multi-hit comparisons keep stacks at zero and exclude new temporary buffs after each hit.	多段攻撃はカウントをゼロに固定し、命中後の一時的な強化を加えません。
+{level} 级	Lv. {level}	Lv.{level}
+{n} · 假设已触发	{n} · Assumed active	{n}・発動済み想定
+{n} 件	{n} pcs	{n}個
+{n} 件档	{n}-pc tier	{n}つ揃え
+{n} 击	{n} hits	{n}ヒット
+{n} 种搭配	{n} combinations	{n}通り
+2636 · 基准目标	2636 · Neutral reference	2636・基準ターゲット
+2733 · Lv565 标准目标	2733 · Lv565 standard target	2733・Lv565 標準ターゲット
+2773 · Lv565 重甲目标	2773 · Lv565 heavy target	2773・Lv565 重装ターゲット
+4771 · 终局高防目标	4771 · Endgame high-defense target	4771・エンドゲーム高防御ターゲット
+上段	High Stance	上段構え
+中段	Mid Stance	中段構え
+下段	Low Stance	下段構え
+不超重（≤100%）	No overload (≤100%)	重量超過なし（≤100%）
+不限负重（允许超重）	Unlimited (allow overload)	重量無制限（超過許可）
+与代表搭配等效	Equivalent to evaluated representatives	代表構成と等価
+两个阳座使用背包中同名的两枚魂核，记录不同，阴座也有同名魂核。尚未实机确认同名魂核能否同时装备。	Both Yang slots use two distinct inventory records of the same Soul Core type, and Yin also shares it. Simultaneous equip is unverified in-game.	両方の陽の座に同種の魂代（別個体）が使われ、陰の座にも同種があります。同時装備の可否は実機未検証です。
+两个阳座使用背包中同名的两枚魂核，记录不同。尚未实机确认同名魂核能否同时装备。	Both Yang slots use two distinct inventory records of the same Soul Core type. Simultaneous equip is unverified in-game.	両方の陽の座に同種の魂代（別個体）が使われています。同時装備の可否は実機未検証です。
+两把近战武器都能切为主用。允许卸下未锁定的装备。另一形态和六个阴座不动。	Either melee slot can become active. Unlocked slots may be unequipped. The opposite style and six Yin slots stay fixed.	近接武器のどちらを主用にしても比較します。未固定枠は外すことも許可されます。別スタイルと陰の座6枠は固定です。
+仅覆盖可识别装备	Recognized items only	認識済み装備のみ対象
+伤害上限无法改进结果	Pruned by damage upper bound	ダメージ上限で枝刈り
+伤害减少 {n} 点	damage drops by {n}	ダメージが {n} 減少
+伤害增加 {n} 点	damage increases by {n}	ダメージが {n} 増加
+伤害达到最高值的 99%，换件数最少。同件数取最高伤害。	Fewest changes reaching at least 99% of max damage (tie-broken by highest damage).	最大ダメージの99%以上を満たす最小変更数の構成（同変更数は最大ダメージ優先）。
+低精力	Low Ki	低気力
+低精力状态（精力耗竭增伤）	Low Ki (empty-Ki damage bonus)	低気力状態（気力枯渇ダメージ反映）
+满精起手	Full Ki	気力満タン
+保持对照装备、主用位置和绘卷，最多更换两枚阳座魂核。	Keep baseline gear, active hand, and scroll; change at most the two Yang Soul Cores.	基準の装備・主用枠・絵巻を維持し、陽の座の魂代2枠のみ変更します。
+减少 {n}	-{n}	-{n}
+增加 {n}	+{n}	+{n}
+切换至{slot}使用{weapon}。切换主用位置不计入换件数。	Switch active hand to {slot} with {weapon}. Switching hands does not count as a gear change.	主用枠を{slot}の{weapon}に切替えます。主用枠の切替は変更数に数えません。
+加强版 {n} 件	{n} upgraded (+)	強化版 {n}個
+动作 {n}	Action {n}	アクション {n}
+包含仓库装备	Include Storehouse items	蔵の装備を含める
+匹配 {n} 项	{n} matched	{n}件一致
+另一形态	Other style	別スタイル
+另有 {n} 件归属或数据不完整，未参与推荐。	{n} other items had incomplete ownership or data and were excluded.	他に{n}件は帰属またはデータ不完全のため除外されました。
+只计算当前条件能触发的已核实效果。未模拟闪避、化解、外部临时增益及实战覆盖率。物品来自存档，未验证自然掉落。	Models only verified effects active under the selected conditions. Excludes evasion, parries, external temporary buffs, uptime, and natural-drop verification.	選択条件で発動する検証済み効果のみ計算します。回避・受け流し・外部一時バフ・実戦維持率および自然ドロップ検証は含みません。
+只读预览	Read-only preview	読み取り専用プレビュー
+同一套装备从不同主用位置出招，分开计数。五项合计与搭配总数一致。对照和最终方案另行逐击复核。只对当前目标和已建模的触发条件有效。	Attacking from each melee hand is counted separately. The five counts sum exactly to the total volume. Baseline and winners are replayed hit-by-hit. Valid for the selected objective and modeled conditions.	同じ装備でも主用枠ごとに別集計されます。5項目の合計は総構成数と厳密に一致します。基準と最適解は個別に再計算検証されます。
+启用武技熟练度加成	Enable Arts Proficiency bonus	武技熟練度ボーナスを有効化
+命中点 {n}	Hit {n}	ヒット {n}
+在当前条件下，伤害最高。同伤害时优先少换装备。	Maximum damage under the selected constraints (tie-broken by fewest changes).	現在の条件で最大ダメージ（同点は変更数が少ない方を優先）。
+坚如磐石 {n} 层	Rock Solid ×{n}	堅忍不抜 {n}段階
+坚如磐石层数	Rock Solid stacks	堅忍不抜の段階数
+多才多艺 · 首击 {first} 层，末击 {last} 层	Versatility · Hit 1: {first}, Last: {last}	多芸多才・初撃 {first}、最終 {last}
+多才多艺 · 首击 {n} 层	Versatility · {n} stacks	多芸多才・{n}段階
+套装和恩宠按实际件数、强化档位与减件效果结算。只有确定违反负重限制或无法改进结果的搭配才会被排除。	Sets and Graces are resolved by actual piece counts, + tiers, and -1 requirements. Only loadouts proven infeasible or unable to improve any winner are pruned.	揃え効果と恩寵は実件数・強化枠・必要数-1で厳密に計算され、重量違反または最適解を更新できない構成のみ枝刈りされます。
+对照仅将{slot}模拟替换为{weapon}，其余穿戴不变。	Simulated baseline replaces only {slot} with {weapon}; all other slots remain unchanged.	基準構成は{slot}のみ{weapon}へ仮置換し、他の装備は現在のままです。
+对照使用当前{weapon}，其余穿戴不变。	Baseline uses your currently equipped {weapon} with all other slots unchanged.	基準構成は現在装備中の{weapon}とその他そのままの構成です。
+对照负重	Baseline load	基準重量
+推荐负重	Recommended load	推奨重量
+少换 {n} 件，伤害相同	{n} fewer changes, same damage	{n}個少ない変更で同ダメージ
+少换 {n} 件，只少 {gap} 点	{n} fewer changes, only -{gap} damage	{n}個少ない変更で -{gap} ダメージ
+已取消本次配装计算。	Combat optimization was cancelled.	装備最適化をキャンセルしました。
+已识别 {n} 件	{n} recognized	{n}件認識
+已跳过 {n} 行空白占位，保留同件装备的其他词条。	Skipped {n} empty placeholder slots while keeping other effects on those items.	空白プレースホルダ{n}行をスキップし、同一装備の他効果は保持しました。
+已载入修罗玉加成：攻击 +{atk} / 防御 +{def}。	Loaded Shura Blood Jade bonus: Attack +{atk} / Defense +{def}.	修羅の血玉ボーナス反映済み：攻撃 +{atk} / 防御 +{def}。
+已载入武家增益：武士 {s} 项 / 忍者 {n} 项。	Loaded Clan benefits: Samurai {s} / Ninja {n}.	武家の加護反映済み：サムライ {s}件 / ニンジャ {n}件。
+当前存档 · {level} 级	Current save · Lv. {level}	現在のセーブ・Lv.{level}
+当前对照配装超出所选负重上限，推荐方案已严格满足负重限制。	Baseline loadout exceeds the selected weight cap; recommended loadouts strictly satisfy it.	現在の基準装備は選択した重量上限を超過しています。推奨構成は重量制限を厳密に満たします。
+当前条件下全局最优	Globally optimal	現在条件での大域最適
+当前负重或替换限制下不存在合法配装。请放宽负重上限或取消“保留对照装备”后重试。	No legal loadout satisfies the selected weight cap and lock rules. Relax the load cap or uncheck Keep worn gear.	選択した重量上限・固定条件を満たす合法構成が存在しません。重量上限を緩めるか固定を解除して再試行してください。
+忍者形态无上中下段架势，架势增伤不生效。	Ninja style has no High/Mid/Low stance; stance damage bonuses do not apply.	ニンジャスタイルに上中下段構えはなく、構えダメージ加算は発動しません。
+忍者无架势	Ninja (no stance)	ニンジャ（構えなし）
+感电	Electrified	雷やられ
+灼烧	Scorched	火やられ
+饱和	Saturated	水やられ
+风异常	Blustered	風やられ
+战斗情景与目标防御	Combat scenario & target defense	戦闘条件・敵防御力
+所选限制下全局最优	Globally optimal (constrained)	制限下での大域最適
+按指定顺序结算全部命中点。此模式不预叠或追加多才多艺层数。	Resolves every hit in authored sequence order with zero prior Versatility stacks.	規定の連続ヒット順で全段計算します。多芸多才の事前・追加スタックは含みません。
+搜索范围过大，已触发计算预算上限。请限制主用武器、强化上限或关闭仓库搜索后重试。	Search exceeded the safety work/memory budget. Pin a weapon, set a +value cap, or disable Storehouse search.	探索範囲が安全予算上限を超えました。主用武器を固定するか、＋値上限・蔵除外を設定してください。
+敌人异常状态	Enemy ailments	敵の状態異常
+敌人满血起手（无伤增伤）	Target at full HP (Unscathed bonus)	敵体力満タン開始（無傷ダメージ反映）
+敌人满血起手	Target full HP	敵体力満タン
+敌人非满血	Target damaged	敵非満タン
+敏捷	Agility	敏捷さ
+敏捷 A 及以上（≤30%）	Agility A or better (≤30%)	敏捷さA以上（≤30%）
+敏捷 B 及以上（≤70%）	Agility B or better (≤70%)	敏捷さB以上（≤70%）
+普通（非满血/非绝境）	Normal (neither full nor critical)	通常（満タン・窮地以外）
+替换与负重限制	Replacement & load constraints	置換・重量制限
+有 {n} 件仅按当前穿戴位置识别。	{n} items are recognized only in their currently equipped positions.	{n}件は現在装備中の枠でのみ認識されています。
+有物品无法确认归属或词条，结果只覆盖可识别的搭配。	Some items could not be verified; results cover only recognized loadouts.	帰属や効果を確認できない装備があるため、認識済み構成のみを対象としています。
+未启用	Inactive	未設定
+未达门槛	Below tier	未到達
+未达门槛的单件（{n}）	Single pieces below threshold ({n})	条件未満の単体装備（{n}）
+武士架势	Samurai stance	サムライ構え
+武技熟练度	Arts Proficiency	武技熟練度
+死里求生 {n} 层	Death Dancer ×{n}	死中求活 {n}段階
+死里求生层数	Death Dancer stacks	死中求活の段階数
+比较单次命中或固定连招。水形剑等持续技暂不计算全程伤害。	Compare one hit or a fixed combo. Sustained skills such as Water Sword are deferred.	単発ヒットまたは固定連撃を比較します。水形剣などの持続技は対象外です。
+求解核对	Exact proof accounting	厳密解の検証内訳
+满血（100%）	Full HP (100%)	体力満タン（100%）
+绝境（≤30%）	Critical HP (≤30%)	窮地（≤30%）
+目标防御	Target defense	敵の防御力
+目标防御 {n}	Defense {n}	敵防御 {n}
+空手	Unarmed	素手
+空中	Airborne	空中
+第 {n} 件	Slot {n}	{n}番目
+第 {n} 击	Hit {n}	{n}撃目
+第 {n} 帧	Frame {n}	{n}F
+第 {n} 点	Hit {n}	ヒット{n}
+背包 {held} 件　绘卷 {scrolls} 张	Bag {held} · Scrolls {scrolls}	所持品 {held}・絵巻 {scrolls}
+背包 {held} 件，绘卷 {scrolls} 张，仓库 {stored} 件。	Held: {held}, Scrolls: {scrolls}, Storehouse: {stored}.	所持品 {held}件、絵巻 {scrolls}枚、蔵 {stored}件。
+自动比较全部{family}	Compare all {family}	すべての{family}を自動比較
+自身体力状态	Player HP state	自身の体力状態
+被同条件下更优或持平的方案覆盖	Dominated by an equal or stronger plan	同条件で同等以上の構成に支配
+计算套装与恩宠，逐击核对伤害	Evaluating sets, Graces, and exact hit replay	揃え効果・恩寵を計算し全段検証中
+记录 {n}	Record {n}	レコード {n}
+读取范围	Inventory scope	読込範囲
+负重上限	Equip load cap	装備重量上限
+超出所选负重上限	Pruned by load cap (infeasible)	重量上限超過により除外
+超重不可用	Infeasible	重量超過
+达到 99% 伤害的最少换件方案	Fewest changes (≥99% damage)	99%以上ダメージ・最小変更
+逐击结算的代表搭配	Representative loadouts scored	代表構成の厳密計算数
+阳座 {n}	Yang {n}	陽の座 {n}
+阴座 {n}	Yin {n}	陰の座 {n}

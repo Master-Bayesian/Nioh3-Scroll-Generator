@@ -45,6 +45,13 @@ impl Scope {
     }
 
     pub(super) fn resolve(s: &ReadOnlySnapshot) -> Result<Self, ReadIssue> {
+        Self::resolve_with(s, false)
+    }
+
+    pub(super) fn resolve_with(
+        s: &ReadOnlySnapshot,
+        include_storage: bool,
+    ) -> Result<Self, ReadIssue> {
         if s.active.incomplete {
             return Err(ReadIssue::Active);
         }
@@ -125,7 +132,7 @@ impl Scope {
             };
         }
         for (row, kind) in s.inventory.iter().zip(&mut rows) {
-            if row.bank == Bank::Storage || kind.slots() != 0 {
+            if (!include_storage && row.bank == Bank::Storage) || kind.slots() != 0 {
                 continue;
             }
             let serial = row.payload.identity().0;

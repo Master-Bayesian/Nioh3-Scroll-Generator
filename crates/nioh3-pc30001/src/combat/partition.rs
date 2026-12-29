@@ -2,13 +2,14 @@
 //! enabled damage or payment branch. A position owns one physical row. Each
 //! set factor owns the complete subset wearing that marker, including scroll.
 use super::{
-    contact::{Art, Condition, Stance},
+    contact::{Art, Condition, PlayerHp, Scenario, Stance},
+    curves::Read,
     equipment::{Assembly, Gear, Outfit},
     groups::{Reward, BOTH_SPIRITS, REDUCTION, REQUIREMENTS},
     rank::Trial,
-    search::Engine,
+    search::{Engine, LoadCap},
     solver::{Plan, EMPTY, SLOTS},
-    vitals::Vitals,
+    vitals::{agility, Vitals},
     Issue, Result,
 };
 use crate::catalog::{long, word};
@@ -24,9 +25,10 @@ pub(super) const RATE: usize = 5;
 pub(super) const ELEMENTAL: usize = 6;
 pub(super) const SPIRIT: usize = 7;
 pub(super) const REAR: usize = 8;
-pub(super) const FIRST: usize = 9;
+pub(super) const RED: usize = 9;
+pub(super) const FIRST: usize = 10;
 pub(super) const WIDTH: usize = 64;
-const COAT: [u16; 8] = [
+pub(super) const COAT: [u16; 8] = [
     0x3503, 0x684f, 0xbb6d, 0x794d, 0x7808, 0x5344, 0xf791, 0xa024,
 ];
 const ELEMENT: [(u16, u16); 4] = [
@@ -75,7 +77,7 @@ impl Axis {
         if self.flag {
             return (self.fixed.is_some() || x != 0).then_some(raw.max(x));
         }
-        (self.fixed.is_some() || x > 0).then_some((raw + x).min(self.cap))
+        (self.fixed.is_some() || x > 0).then_some(raw.saturating_add(x).min(self.cap))
     }
 }
 pub(super) struct Shape {
@@ -83,11 +85,17 @@ pub(super) struct Shape {
     pub width: usize,
     pub sums: usize,
     pub weight: bool,
+    pub track_red: bool,
+    pub load_cap: LoadCap,
+    pub base_capacity: u32,
+    pub scenario: Scenario,
+    pub variable_coat: bool,
     pub slots: [Vec<u16>; SLOTS],
     pub hand: usize,
     pub fixed: Assembly,
     pub vitals: Vitals,
     pub kin: Option<u16>,
+    pub enhanced_attack: Option<u16>,
     pub baseline: Plan,
     pub required: Vec<Reward>,
     pub attributes: [u32; 7],
@@ -117,15 +125,21 @@ impl Algebra for Shape {
     }
     fn order(&self, h: &Hull) -> i64 {
         let v = &h.hi.0;
+        let weight_term = if self.load_cap.active() {
+            -i64::from(h.lo.0[WEIGHT])
+        } else {
+            i64::from(v[WEIGHT]) * 3
+        };
         i64::from(v[RATE])
             + i64::from(v[ELEMENTAL]) / 5
             + i64::from(v[FLAT]) * 60
-            + i64::from(v[WEIGHT]) * 3
+            + weight_term
             - i64::from(h.lo.0[CHANGE])
     }
 }
-fn desired(e: &Engine<'_>, a: &Assembly, available: &BTreeSet<u16>) -> BTreeSet<u16> {
+fn desired(e: &Engine<'_>, a: &Assembly, available: &BTreeSet<u16>, varies: &BTreeSet<u16>) -> BTreeSet<u16> {
     let w = a.weapon;
+    let scenario = e.trial.scenario();
     let mut keys = BTreeSet::from([
         0x8459,
         0x6a7c,
@@ -135,9 +149,10 @@ fn desired(e: &Engine<'_>, a: &Assembly, available: &BTreeSet<u16>) -> BTreeSet<
         0xdf3f,
         0xeb7a,
         0x3000,
-        0x87d8,
-        0x8039,
-        0xcd4e,
+        0x8a17,
+        0x8048,
+        0xcbee,
+        0xe890,
         0xae3d,
         0x267e,
         0xd764,
@@ -155,8 +170,53 @@ fn desired(e: &Engine<'_>, a: &Assembly, available: &BTreeSet<u16>) -> BTreeSet<
         0x5609,
         0x037d,
     ]);
+    match scenario.player_hp {
+        PlayerHp::Full => {
+            keys.insert(0x87d8);
+        }
+        PlayerHp::Normal => {}
+        PlayerHp::Critical => {
+            keys.insert(0x3864);
+        }
+    }
+    if scenario.target_full_hp {
+        keys.insert(0x8039);
+    }
+    if scenario.low_ki {
+        keys.insert(0xcd4e);
+    }
+    if scenario.ailments.scorched {
+        keys.insert(0x35e2);
+    }
+    if scenario.ailments.saturated {
+        keys.insert(0xae4b);
+    }
+    if scenario.ailments.electrified {
+        keys.insert(0x3d3d);
+    }
+    if scenario.ailments.blustered {
+        keys.insert(0x8b9e);
+    }
+    if scenario.ailments.any() {
+        keys.insert(0xe71c);
+    }
+    if scenario.death_dancer > 0 {
+        keys.extend([0x5e16, 0xf2ca]);
+    }
+    if scenario.rock_solid > 0 {
+        keys.extend([0xdd84, 0xf2ca]);
+    }
+    if scenario.arts_proficiency {
+        keys.insert(0x62c5);
+    }
+    if e.load_cap.active() {
+        keys.extend([0x4329, 0xb3fe, 0xe63f]);
+    }
     if let Some(k) = e.model.tables.family_keys.get(&w.token) {
         keys.insert(*k);
+    }
+    if let Some(k) = a.enhanced_attack_key {
+        keys.insert(k);
     }
     if matches!(w.token, 0x1909 | 0x5fff) {
         keys.insert(0x72ea);
@@ -171,6 +231,7 @@ fn desired(e: &Engine<'_>, a: &Assembly, available: &BTreeSet<u16>) -> BTreeSet<
         (0x037d, 0xa15d),
         (0xae3d, 0x4329),
         (0xae3d, 0xb3fe),
+        (0xae3d, 0xe63f),
     ] {
         if available.contains(&parent) {
             keys.insert(child);
@@ -201,6 +262,7 @@ fn desired(e: &Engine<'_>, a: &Assembly, available: &BTreeSet<u16>) -> BTreeSet<
             0xe947,
             0x7f69,
             0xb3fe,
+            0xe63f,
         ]);
     }
     let mut elements = [false; 4];
@@ -280,7 +342,12 @@ fn desired(e: &Engine<'_>, a: &Assembly, available: &BTreeSet<u16>) -> BTreeSet<
         Trial::Contact { action, hit, .. } => insert(
             Condition {
                 pierce: hit.pierce,
-                ..action.condition(w.crucible)
+                ..action.condition_for(
+                    a.style,
+                    scenario.stance,
+                    w.crucible,
+                    scenario.compat_ninja_stance,
+                )
             },
             action.inherits && !hit.uses_unarmed,
             hit.element.map(|x| x.index()),
@@ -290,7 +357,12 @@ fn desired(e: &Engine<'_>, a: &Assembly, available: &BTreeSet<u16>) -> BTreeSet<
                 insert(
                     Condition {
                         pierce: hit.pierce,
-                        ..action.condition(w.crucible)
+                        ..action.condition_for(
+                            a.style,
+                            scenario.stance,
+                            w.crucible,
+                            scenario.compat_ninja_stance,
+                        )
                     },
                     action.inherits && !hit.uses_unarmed,
                     hit.element.map(|x| x.index()),
@@ -304,6 +376,11 @@ fn desired(e: &Engine<'_>, a: &Assembly, available: &BTreeSet<u16>) -> BTreeSet<
         }
         if COAT[4..].iter().any(|k| available.contains(k)) {
             elements[..3].fill(true);
+        }
+        for &k in &COAT {
+            if varies.contains(&k) {
+                keys.insert(k);
+            }
         }
     }
     for (on, (x, y)) in elements.into_iter().zip(ELEMENT) {
@@ -353,7 +430,7 @@ impl Shape {
                 return Ok(());
             }
         }
-        if raw > 50000 {
+        if raw > 1_000_000 {
             return Err(Issue::Range);
         }
         if x.flag {
@@ -363,9 +440,9 @@ impl Shape {
                 return Err(Issue::Unsupported);
             }
             v.0[x.pos] = v.0[x.pos].max(raw);
-            v.0[i] += 1;
+            v.0[i] = v.0[i].checked_add(1).ok_or(Issue::Range)?;
         } else {
-            v.0[x.pos] += raw;
+            v.0[x.pos] = v.0[x.pos].checked_add(raw).ok_or(Issue::Range)?;
         }
         Ok(())
     }
@@ -380,6 +457,9 @@ impl Shape {
         }
         if self.weight && slot < 11 {
             v.0[WEIGHT] = g.weight;
+        }
+        if self.track_red && (3..=7).contains(&slot) && g.red_armor {
+            v.0[RED] = 1;
         }
         if slot >= 11 || !self.fixed.repeated {
             v.0[FLAT] = g.flat[0];
@@ -414,6 +494,35 @@ impl Shape {
             }
         }
         *h
+    }
+    /// Admissible feasibility test for LoadCap over a hull of loadouts.
+    /// Returns false only when EVERY assignment enclosed by `h` provably violates `self.load_cap`.
+    #[inline]
+    pub fn feasible_hull(&self, h: &Hull) -> bool {
+        if !self.load_cap.active() {
+            return true;
+        }
+        let augmented;
+        let h = if self.secondary.is_some() {
+            augmented = self.conditional(h);
+            &augmented
+        } else {
+            h
+        };
+        let min_weight = self.fixed.weight.saturating_add(h.lo.0[WEIGHT]);
+        let b3fe_hi = Read::new(&self.fixed, &self.axes, 0xb3fe).get(&h.hi);
+        let cap_hi = self
+            .base_capacity
+            .saturating_add((self.base_capacity as f32 * b3fe_hi as f32 * 0.001) as u32);
+        let boost_hi = u32::from(
+            self.fixed.red_count.saturating_add(h.hi.0[RED].min(5) as u8) >= 5
+                && Read::new(&self.fixed, &self.axes, 0xe63f).raw(&h.hi).is_some(),
+        );
+        let unlocked_hi = Read::new(&self.fixed, &self.axes, 0x4329)
+            .raw(&h.hi)
+            .is_some();
+        let best_agility = agility(min_weight, cap_hi, boost_hi, unlocked_hi);
+        self.load_cap.satisfies(min_weight, cap_hi, best_agility)
     }
     pub fn build(e: &Engine<'_>, hand: usize, held: u16, credit: bool) -> Result<Option<Self>> {
         let b = e.baseline;
@@ -478,20 +587,22 @@ impl Shape {
                 }
             }
         }
-        // This upper count makes the 256-group order cutoff unreachable.
-        // Each worn slot can introduce at most one set with seven rows.
         let secondary = varies.contains(&BOTH_SPIRITS) && !fixed.peer_spirit;
         let extra = e.model.secondary_lines(b.style);
         if secondary {
             limit += extra.len();
             varies.extend(extra.iter().map(|x| x.0));
         }
-        if limit + 7 * 11 > 256 || COAT.iter().any(|k| varies.contains(k)) {
-            return Err(Issue::Unsupported);
-        }
         let mut available = varies.clone();
         available.extend(fixed.groups.rows().map(|x| x.0));
-        let wanted = desired(e, &fixed, &available);
+        // Groups::add caps distinct keys at 256. Bound by exact distinct reachable keys
+        // rather than over-summing lines across all 11 slots and 7 tiers per slot.
+        let max_tiers = 7 * sides.len().min(11);
+        if available.len() > 256 && limit + max_tiers > 256 {
+            return Err(Issue::Unsupported);
+        }
+        let wanted = desired(e, &fixed, &available, &varies);
+        let variable_coat = COAT.iter().any(|k| varies.contains(k) && wanted.contains(k));
         let mut active = BTreeMap::new();
         for (side, key, slope) in tiers {
             if wanted.contains(&key) || secondary && key == BOTH_SPIRITS {
@@ -518,7 +629,20 @@ impl Shape {
             if base.is_some_and(|(x, _)| x > u32::MAX / 512) {
                 return Err(Issue::Range);
             }
-            let flag = matches!(k, 0x8235 | 0xd227 | 0x4329 | 0xecc5 | 0x7618 | 0xcd4e);
+            let flag = matches!(
+                k,
+                0x8235
+                    | 0xd227
+                    | 0x4329
+                    | 0xecc5
+                    | 0x7618
+                    | 0xcd4e
+                    | 0x8048
+                    | 0xe63f
+                    | 0xe71c
+                    | 0x5e16
+                    | 0xdd84
+            );
             let count = if !flag && row[80] & 4 != 0 {
                 let i = index;
                 index += 1;
@@ -553,19 +677,36 @@ impl Shape {
             return Err(Issue::Range);
         }
         let kin = t.family_keys.get(&fixed.weapon.token).copied();
+        let enhanced_attack = fixed.enhanced_attack_key;
         let paid = paid(&e.trial);
-        let weight = paid || available.contains(&0x267e) || available.contains(&0xae3d);
-        let bonus = super::curves::Bonus::build(e, &axes, &fixed)?;
+        let load_cap = e.load_cap;
+        let weight =
+            paid || load_cap.active() || available.contains(&0x267e) || available.contains(&0xae3d);
+        let track_red = available.contains(&0xcbee)
+            || (available.contains(&0xe63f)
+                && (load_cap.active() || available.contains(&0xae3d) || paid));
+        let stamina_row = r
+            .challenge_control
+            .row(e.model.actor.attributes[2].clamp(1, 999) as usize)
+            .map_err(|_| Issue::Growth)?;
+        let base_capacity = u32::from(word(stamina_row, if fixed.style == 0 { 8 } else { 10 }));
+        let bonus = super::curves::Bonus::build(e, &axes, &fixed, track_red)?;
         let mut shape = Self {
             width: index,
             sums,
             weight,
+            track_red,
+            load_cap,
+            base_capacity,
+            scenario: e.trial.scenario(),
+            variable_coat,
             axes,
             slots,
             hand,
             fixed,
             vitals,
             kin,
+            enhanced_attack,
             baseline: b.key,
             required: e.required.clone(),
             attributes: e.model.actor.attributes,

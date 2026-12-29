@@ -54,6 +54,9 @@ enum ReadIssue {
     CombatReplay,
     CombatAction,
     CombatMotions,
+    CombatBudget,
+    CombatCancelled,
+    CombatInfeasible,
 }
 
 impl ReadIssue {
@@ -83,6 +86,9 @@ impl ReadIssue {
             Self::CombatReplay => "LOADOUT_OPT_REPLAY",
             Self::CombatAction => "LOADOUT_OPT_ACTION",
             Self::CombatMotions => "LOADOUT_OPT_MOTIONS",
+            Self::CombatBudget => "LOADOUT_OPT_BUDGET",
+            Self::CombatCancelled => "LOADOUT_OPT_CANCELLED",
+            Self::CombatInfeasible => "LOADOUT_OPT_INFEASIBLE",
         })
     }
 }
@@ -1799,7 +1805,12 @@ impl Target<'_> {
 }
 
 impl SaveApplication {
-    pub(super) fn loadout(&mut self, op: &str, params: &Value) -> Result<Value> {
+    pub(super) fn loadout(
+        &mut self,
+        op: &str,
+        params: &Value,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Value> {
         let id = param_str(params, "save_id")?;
         let rejection = |reason: ReadIssue| {
             if matches!(op, "loadout_index" | "loadout_detail") {
@@ -1851,7 +1862,7 @@ impl SaveApplication {
                     view.selected.is_some(),
                 )?;
                 result["loadout_detail"]["combat"] =
-                    combat::project(&view, &pc.r, decrypted.as_bytes(), &exe, input)?;
+                    combat::project(&view, &pc.r, decrypted.as_bytes(), &exe, input, cancel)?;
             }
             if params.get("water").is_some() {
                 validate_optimizer_request(

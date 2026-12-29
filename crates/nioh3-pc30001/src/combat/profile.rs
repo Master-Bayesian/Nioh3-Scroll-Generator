@@ -15,6 +15,10 @@ pub struct Actor {
     pub threshold: u16,
     pub prestige: Vec<[u16; 2]>,
     pub ranks: Vec<[u16; 3]>,
+    /// Verified save-backed static bonuses (e.g., Shura Jade Attack/Defense).
+    pub extra_lines: Vec<(u16, u32)>,
+    /// Verified save-backed style-specific static bonuses (e.g., selected Clan benefits per style).
+    pub style_lines: [Vec<(u16, u32)>; 2],
 }
 
 const FIELDS: [(u32, usize); 6] = [
@@ -163,6 +167,10 @@ impl Actor {
                     out.push((group, long(effect, off + 8)));
                 }
             }
+        }
+        out.extend_from_slice(&self.extra_lines);
+        if let Some(lines) = self.style_lines.get(usize::from(style)) {
+            out.extend_from_slice(lines);
         }
         Ok(out)
     }

@@ -2,7 +2,7 @@
 //! same remaining factors, held weapon and reduction hypothesis.
 use super::{
     contact::BY_ATTRIBUTE,
-    partition::{Shape, Value, CHANGE, FLAT, LOST, WEIGHT},
+    partition::{Shape, Value, CHANGE, COAT, FLAT, LOST, RED, WEIGHT},
     vitals::grade,
     Issue, Result,
 };
@@ -40,12 +40,14 @@ fn monotone(r: &Resources, t: u16) -> Result<bool> {
 }
 pub(super) struct Rules {
     up: Vec<usize>,
+    down: Vec<usize>,
     same: Vec<usize>,
 }
 impl Rules {
     pub fn new(r: &Resources, s: &Shape, attack: bool) -> Result<Self> {
         let mut same = Vec::new();
         let mut up = Vec::new();
+        let mut down = Vec::new();
         let mut valid = BTreeMap::new();
         let mut good = |curve| -> Result<bool> {
             if let Some(&yes) = valid.get(&curve) {
@@ -55,15 +57,31 @@ impl Rules {
             valid.insert(curve, yes);
             Ok(yes)
         };
+        let has_ae3d = s.index(0xae3d).is_some() || s.fixed.groups.lookup(0xae3d).is_some();
+        let has_267e = s.index(0x267e).is_some() || s.fixed.groups.lookup(0x267e).is_some();
         if s.index(0x83a4).is_some() {
             same.push(super::partition::REAR);
         }
         if s.secondary.is_some() {
             same.push(super::partition::SPIRIT);
         }
+        if s.track_red {
+            if !has_ae3d || good(0x4354)? {
+                up.push(RED);
+            } else {
+                same.push(RED);
+            }
+        }
         if s.weight {
-            if s.index(0xae3d).is_none() && s.fixed.groups.lookup(0xae3d).is_none() && good(0x8e2d)?
-            {
+            if s.load_cap.active() {
+                if has_267e {
+                    same.push(WEIGHT);
+                } else if !has_ae3d || good(0x4354)? {
+                    down.push(WEIGHT);
+                } else {
+                    same.push(WEIGHT);
+                }
+            } else if !has_ae3d && good(0x8e2d)? {
                 up.push(WEIGHT);
             } else {
                 same.push(WEIGHT);
@@ -78,8 +96,17 @@ impl Rules {
             let inc = match a.key {
                 0x83a4 | 0xb556 | 0x4329 | 0xb3fe | 0x8235 | 0xd227 | 0xcd4e | 0x33e4 | 0x52ac
                 | 0xf2ca => false,
+                k if COAT.contains(&k) => false,
                 0x8459 | 0x6a7c | 0x8c47 | 0xf919 | 0x052d => attack,
                 k if Some(k) == s.kin => attack,
+                k if Some(k) == s.enhanced_attack => good(0x1df9)?,
+                0x8a17 => good(0xdd41)?,
+                0xe890 => good(0x00ef)?,
+                0xe63f => !has_ae3d || good(0x4354)?,
+                0x8048 | 0xcbee | 0x3864 | 0x35e2 | 0xae4b | 0x3d3d | 0x8b9e | 0x62c5 | 0xe71c => {
+                    true
+                }
+                0x5e16 | 0xdd84 => s.index(0xf2ca).is_none() && s.fixed.groups.lookup(0xf2ca).is_none(),
                 0x267e => good(0x8e2d)?,
                 0xae3d => good(0x4354)?,
                 0xd764 | 0x9bec => good(0x5731)?,
@@ -102,14 +129,15 @@ impl Rules {
                 positions.push(i);
             }
         }
-        Ok(Self { up, same })
+        Ok(Self { up, down, same })
     }
     #[inline]
-    fn dominates(&self, a: &Value, b: &Value) -> bool {
+    pub fn dominates(&self, a: &Value, b: &Value) -> bool {
         a.0[CHANGE] <= b.0[CHANGE]
             && a.0[LOST] <= b.0[LOST]
             && self.same.iter().all(|&i| a.0[i] == b.0[i])
             && self.up.iter().all(|&i| a.0[i] >= b.0[i])
+            && self.down.iter().all(|&i| a.0[i] <= b.0[i])
     }
     #[inline]
     pub fn seen(&self, front: &mut Vec<Value>, v: Value) -> bool {

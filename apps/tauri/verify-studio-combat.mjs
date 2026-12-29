@@ -55,7 +55,6 @@ try {
   const expected=process.argv[5];
   check("Expected profile is explicit",["537","639"].includes(expected));
   const tester=expected==="537";
-  const controls=JSON.parse(await readFile(process.argv[6],"utf8"));
   const extensive=process.argv.includes("--all");
   await page.evaluate(() => {
     const capture=job=>{
@@ -118,13 +117,14 @@ try {
   const data=await ready();
   report.firstMs=Date.now()-start;
   const menu=await page.evaluate(()=>window.testMenu);
-  const {held,scrolls,admitted,tails,excluded,other}=menu;
+  const {held,scrolls,stored,admitted,tails,excluded,other,shura_attack,shura_defense,clan_bonuses}=menu;
   const contacts=menu.families.reduce((s,f)=>s+f.actions.reduce((v,a)=>v+a.hits.length,0),0);
-  report.read={held,scrolls,admitted,excluded,tails,other,contacts,styles:menu.families.length};
+  report.read={held,scrolls,stored,admitted,excluded,tails,other,contacts,styles:menu.families.length,shura_attack,shura_defense,clan_bonuses};
   const screenshot=async name=>dialog.screenshot({path:join(out,name+".png")});
   await screenshot("result");
   check("All weapon families and direct contact options",menu.families.length===16 && contacts===8342 && menu.water);
   check("Complete eligible inventory",held===(tester?571:1458) && scrolls===(tester?6:93) && admitted===(tester?573:1465));
+  check("Default legality enforces no_overload and distinct cores",data.load_cap==="no_overload" && data.include_storage===false);
   check("No English placeholders in the Chinese action catalog",menu.families.every(f=>f.actions.every(a=>!a.name||(/[\u3400-\u9fff]/u.test(a.name)&&!/dummy/i.test(a.name)))));
   proof(data);
   report.result=summary(data);
@@ -170,7 +170,7 @@ try {
       await cdp.send("Emulation.clearDeviceMetricsOverride");await cdp.detach();
       await page.waitForTimeout(280);
     }
-    await checkExact({report,menu,dialog,calculate,check,screenshot,controls,tester});
+    await checkExact({report,menu,dialog,calculate,ready,check,screenshot,tester});
   }
   const close=dialog.locator(".co-header").getByRole("button",{name:"关闭"});
   await page.keyboard.press("Escape");

@@ -5,14 +5,14 @@ use super::*;
 use nioh3_pc30001::{
     combat::{
         action::{style, Book},
-        contact::Art,
+        contact::{status_multiplier, Ailments, Art, PlayerHp, Scenario, Stance},
         direct::Model,
         equipment::{Builder, Skipped},
         groups::REDUCTION,
         hit::{Correction, REFERENCE_DEFENSE},
         profile::{read_spirits, Actor},
         rank::{Goal, Line, Trial},
-        search::{Bag, Engine, Entry, Policy},
+        search::{Bag, Engine, Entry, LoadCap, Policy},
         series::{Route, Series, ROUTES},
         solver::{Execution, Pick, Plan},
         tables::Tables,
@@ -21,22 +21,194 @@ use nioh3_pc30001::{
     },
     Catalog, Locale,
 };
-use std::path::Path;
+use std::{path::Path, sync::atomic::AtomicBool};
+
+const DEFAULT_TRUE: fn() -> bool = || true;
+
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum LoadCapWire {
+    #[default]
+    NoOverload,
+    AgilityB,
+    AgilityA,
+    Unlimited,
+}
+impl LoadCapWire {
+    fn into_cap(self) -> LoadCap {
+        match self {
+            Self::NoOverload => LoadCap::NoOverload,
+            Self::AgilityB => LoadCap::AgilityB,
+            Self::AgilityA => LoadCap::AgilityA,
+            Self::Unlimited => LoadCap::Unlimited,
+        }
+    }
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::NoOverload => "no_overload",
+            Self::AgilityB => "agility_b",
+            Self::AgilityA => "agility_a",
+            Self::Unlimited => "unlimited",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum StanceWire {
+    #[default]
+    High,
+    Mid,
+    Low,
+}
+impl StanceWire {
+    fn into_stance(self) -> Stance {
+        match self {
+            Self::High => Stance::High,
+            Self::Mid => Stance::Mid,
+            Self::Low => Stance::Low,
+        }
+    }
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Mid => "mid",
+            Self::Low => "low",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum PlayerHpWire {
+    #[default]
+    Full,
+    Normal,
+    Critical,
+}
+impl PlayerHpWire {
+    fn into_hp(self) -> PlayerHp {
+        match self {
+            Self::Full => PlayerHp::Full,
+            Self::Normal => PlayerHp::Normal,
+            Self::Critical => PlayerHp::Critical,
+        }
+    }
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Normal => "normal",
+            Self::Critical => "critical",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AilmentsInput {
+    #[serde(default)]
+    scorched: bool,
+    #[serde(default)]
+    saturated: bool,
+    #[serde(default)]
+    electrified: bool,
+    #[serde(default)]
+    blustered: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScenarioInput {
+    defense: Option<u32>,
+    stance: Option<StanceWire>,
+    player_hp: Option<PlayerHpWire>,
+    target_full_hp: Option<bool>,
+    low_ki: Option<bool>,
+    ailments: Option<AilmentsInput>,
+    death_dancer: Option<u8>,
+    rock_solid: Option<u8>,
+    arts_proficiency: Option<bool>,
+}
+impl ScenarioInput {
+    fn resolve(self) -> Result<(Scenario, Value)> {
+        let defense = self.defense.unwrap_or(REFERENCE_DEFENSE);
+        if !(1..=20_000).contains(&defense) {
+            return Err(ReadIssue::CombatAction.error());
+        }
+        let stance = self.stance.unwrap_or_default();
+        let player_hp = self.player_hp.unwrap_or_default();
+        let target_full_hp = self.target_full_hp.unwrap_or(true);
+        let low_ki = self.low_ki.unwrap_or(false);
+        let ail = self.ailments.unwrap_or_default();
+        let death_dancer = self.death_dancer.unwrap_or(0);
+        let rock_solid = self.rock_solid.unwrap_or(0);
+        if death_dancer > 9 || rock_solid > 9 {
+            return Err(ReadIssue::CombatAction.error());
+        }
+        let arts_proficiency = self.arts_proficiency.unwrap_or(false);
+        let scenario = Scenario {
+            defense,
+            stance: stance.into_stance(),
+            player_hp: player_hp.into_hp(),
+            target_full_hp,
+            low_ki,
+            ailments: Ailments {
+                scorched: ail.scorched,
+                saturated: ail.saturated,
+                electrified: ail.electrified,
+                blustered: ail.blustered,
+            },
+            death_dancer,
+            rock_solid,
+            arts_proficiency,
+            compat_ninja_stance: false,
+            compat_keep_target_full: false,
+        };
+        let echoed = json!({
+            "defense": defense,
+            "stance": stance.as_str(),
+            "player_hp": player_hp.as_str(),
+            "target_full_hp": target_full_hp,
+            "low_ki": low_ki,
+            "ailments": {
+                "scorched": ail.scorched,
+                "saturated": ail.saturated,
+                "electrified": ail.electrified,
+                "blustered": ail.blustered,
+            },
+            "death_dancer": death_dancer,
+            "rock_solid": rock_solid,
+            "arts_proficiency": arts_proficiency,
+        });
+        Ok((scenario, echoed))
+    }
+}
 
 #[derive(serde::Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
-    Menu,
+    Menu {
+        #[serde(default)]
+        locale: Option<Locale>,
+        #[serde(default)]
+        include_storage: bool,
+    },
     Search {
         family: u8,
         attack: Attack,
         prior: u8,
-        #[serde(default)]
+        #[serde(default = "DEFAULT_TRUE")]
         different_cores: bool,
         freeze_cores: bool,
         keep_worn: bool,
         cap: Option<u16>,
         weapon: Option<u16>,
+        #[serde(default)]
+        include_storage: bool,
+        #[serde(default)]
+        load_cap: LoadCapWire,
+        #[serde(default)]
+        scenario: ScenarioInput,
     },
 }
 #[derive(serde::Deserialize)]
@@ -51,13 +223,53 @@ struct Stock {
     bag: Bag,
     held: usize,
     scrolls: usize,
+    stored: usize,
+    include_storage: bool,
     ambiguous: usize,
     omitted: usize,
     tails: usize,
     other: usize,
     positions: Vec<usize>,
+    storage: Vec<bool>,
 }
-fn active_actor(s: &ReadOnlySnapshot, plain: &[u8]) -> Result<Actor> {
+
+struct ActorSummary {
+    actor: Actor,
+    shura_attack: u32,
+    shura_defense: u32,
+    clan_bonuses: [usize; 2],
+}
+
+fn read_clan_lines(raw: &[u8], r: &Resources) -> Result<[Vec<(u16, u32)>; 2]> {
+    // Verified PC 3.1.1.0 0x32AF52F6 (4 x 46B rows -> player+0x63B0, 2 per style):
+    // 0xBA6279E7 (2B group_id at +8), 0x9FBCCAB5 (4B raw value at +18),
+    // 0x15C9A99D (4B at +30), 0x512062D6 (4B at +42).
+    if raw.len() != 4 + 4 * 46 || long(raw, 0) != 4 {
+        return Err(ReadIssue::CombatActor.error());
+    }
+    let mut style_lines = [Vec::new(), Vec::new()];
+    for (idx, row) in raw[4..].as_chunks::<46>().0.iter().enumerate() {
+        let valid_tags = long(row, 0) == 0xba6279e7
+            && long(row, 4) == 2
+            && long(row, 10) == 0x9fbccab5
+            && long(row, 14) == 4
+            && long(row, 22) == 0x15c9a99d
+            && long(row, 26) == 4
+            && long(row, 34) == 0x512062d6
+            && long(row, 38) == 4;
+        if !valid_tags {
+            return Err(ReadIssue::CombatActor.error());
+        }
+        let group = word(row, 8);
+        let value = long(row, 18);
+        if group != 0 && (value as i32) > 0 && value <= 1_000_000 && r.group(group).is_ok() {
+            style_lines[idx / 2].push((group, value));
+        }
+    }
+    Ok(style_lines)
+}
+
+fn active_actor(s: &ReadOnlySnapshot, r: &Resources, plain: &[u8]) -> Result<ActorSummary> {
     let ranges = tag_ranges(plain).map_err(|_| ReadIssue::Stage.error())?;
     let field = |k| {
         ranges
@@ -77,30 +289,75 @@ fn active_actor(s: &ReadOnlySnapshot, plain: &[u8]) -> Result<Actor> {
     let a = &s.active;
     let roster = read_spirits(a.guardians, field(0x618d6712)?)
         .map_err(|_| ReadIssue::CombatActor.error())?;
-    Ok(Actor {
-        stage,
-        level: a.level,
-        attributes: a.attributes,
-        threshold,
-        roster,
-        prestige: a.config.prestige.clone(),
-        ranks: a.config.skills.clone(),
+    let mut extra_lines = Vec::new();
+    let mut shura_attack = 0u32;
+    let mut shura_defense = 0u32;
+    // Verified PC 3.1.1.0 Shura Blood Jade collector (0x3191F2..0x319261, ord 990):
+    // 100 cumulative thresholds against count_b alternating +3 to 0x6A7C (Attack) and 0x4BB6 (Defense).
+    if let Ok(jade) = nioh3_save::shura_jade::snapshot(plain) {
+        let reached = nioh3_domain::shura_jade::THRESHOLDS
+            .iter()
+            .filter(|&&t| t <= jade.count_b)
+            .count() as u32;
+        shura_attack = reached.div_ceil(2) * nioh3_domain::shura_jade::BONUS_PER_TIER;
+        shura_defense = (reached / 2) * nioh3_domain::shura_jade::BONUS_PER_TIER;
+        if shura_attack > 0 {
+            extra_lines.push((0x6a7c, shura_attack));
+        }
+        if shura_defense > 0 {
+            extra_lines.push((0x4bb6, shura_defense));
+        }
+    }
+    let style_lines = match field(0x32af52f6) {
+        Ok(raw) => read_clan_lines(raw, r)?,
+        Err(_) => [Vec::new(), Vec::new()],
+    };
+    let clan_bonuses = [style_lines[0].len(), style_lines[1].len()];
+    Ok(ActorSummary {
+        actor: Actor {
+            stage,
+            level: a.level,
+            attributes: a.attributes,
+            threshold,
+            roster,
+            prestige: a.config.prestige.clone(),
+            ranks: a.config.skills.clone(),
+            extra_lines,
+            style_lines,
+        },
+        shura_attack,
+        shura_defense,
+        clan_bonuses,
     })
 }
-fn inventory(s: &ReadOnlySnapshot, builder: &Builder<'_>) -> Result<Stock> {
+
+fn inventory(
+    s: &ReadOnlySnapshot,
+    builder: &Builder<'_>,
+    include_storage: bool,
+) -> Result<Stock> {
     let r = builder.r;
-    let scope = Scope::resolve(s).map_err(ReadIssue::error)?;
-    let mut data = Stock::default();
+    let scope = Scope::resolve_with(s, include_storage).map_err(ReadIssue::error)?;
+    let mut data = Stock {
+        include_storage,
+        ..Stock::default()
+    };
     for (ordinal, row) in s.inventory.iter().enumerate() {
-        let scroll = match row.bank {
-            Bank::Storage => continue,
+        let (scroll, is_storage) = match row.bank {
+            Bank::Storage => {
+                data.stored += 1;
+                if !include_storage {
+                    continue;
+                }
+                (false, true)
+            }
             Bank::Held => {
                 data.held += 1;
-                false
+                (false, false)
             }
             Bank::ScrollMain => {
                 data.scrolls += 1;
-                true
+                (true, false)
             }
         };
         let p = &row.payload;
@@ -168,6 +425,7 @@ fn inventory(s: &ReadOnlySnapshot, builder: &Builder<'_>) -> Result<Stock> {
             }
         }
         data.positions.push(row.index);
+        data.storage.push(is_storage);
         data.bag.entries.push(entry);
     }
     if data
@@ -182,6 +440,7 @@ fn inventory(s: &ReadOnlySnapshot, builder: &Builder<'_>) -> Result<Stock> {
     data.bag.check().map_err(|e| reason(e).error())?;
     Ok(data)
 }
+
 fn reason(e: Issue) -> ReadIssue {
     match e {
         Issue::Layout => ReadIssue::Tables,
@@ -190,35 +449,67 @@ fn reason(e: Issue) -> ReadIssue {
         Issue::Unsupported => ReadIssue::CombatEffect,
         Issue::Conflict => ReadIssue::CombatReplay,
         Issue::Eligibility => ReadIssue::CombatAction,
+        Issue::Budget => ReadIssue::CombatBudget,
+        Issue::Cancelled => ReadIssue::CombatCancelled,
+        Issue::Infeasible => ReadIssue::CombatInfeasible,
     }
 }
+
 fn owns(a: &Actor, k: u16) -> bool {
     k != 0
         && a.ranks
             .iter()
             .any(|&[id, n, on]| id == k && n != 0 && on != 0)
 }
+
 impl Stock {
     fn row(&self, id: u16) -> Result<Value> {
+        let idx = usize::from(id);
         let x = self.bag.get(id).map_err(|e| reason(e).error())?;
         let gear = &x.gear;
-        Ok(
-            json!({"row":id,"position":self.positions[usize::from(id)],"item":gear.id,
-            "level":gear.level,"plus":gear.reinforcement,"marker":gear.marker_effect,
-            "upgraded":gear.plus,"reducer":gear.lines().any(|(key,_)|key==REDUCTION)}),
-        )
+        Ok(json!({
+            "row": id,
+            "position": self.positions[idx],
+            "item": gear.id,
+            "level": gear.level,
+            "plus": gear.reinforcement,
+            "marker": gear.marker_effect,
+            "upgraded": gear.plus,
+            "reducer": gear.lines().any(|(key, _)| key == REDUCTION),
+            "storage": self.storage[idx],
+        }))
     }
 }
+
 // The catalog has an English sentinel for skill key zero. A normal swing
 // needs its own action type, never the message for a null parent.
-fn move_label(name: &str) -> bool {
-    name.chars().any(|c| matches!(c, '\u{3400}'..='\u{9fff}'))
-        && !name.to_ascii_uppercase().contains("DUMMY")
+fn move_label(name: &str, locale: Locale) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.to_ascii_uppercase().contains("DUMMY") {
+        return false;
+    }
+    match locale {
+        Locale::Chinese => trimmed.chars().any(|c| matches!(c, '\u{3400}'..='\u{9fff}')),
+        Locale::Japanese => trimmed
+            .chars()
+            .any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}')),
+        Locale::English => {
+            !matches!(trimmed, "None" | "-")
+                && trimmed.chars().any(|c| c.is_ascii_alphabetic())
+        }
+    }
 }
-fn menu(data: &Stock, builder: &Builder<'_>, exe: &Path) -> Result<Value> {
+
+fn menu(
+    data: &Stock,
+    builder: &Builder<'_>,
+    summary: &ActorSummary,
+    exe: &Path,
+    locale: Locale,
+) -> Result<Value> {
     let actor = builder.actor;
     let books = Book::all(exe, builder.tables).map_err(|_| ReadIssue::CombatMotions.error())?;
-    let catalog = Catalog::load(exe, Locale::Chinese).map_err(|_| ReadIssue::Catalog.error())?;
+    let catalog = Catalog::load(exe, locale).map_err(|_| ReadIssue::Catalog.error())?;
     let mut families = Vec::new();
     for book in books {
         let style = book.style;
@@ -236,7 +527,7 @@ fn menu(data: &Stock, builder: &Builder<'_>, exe: &Path) -> Result<Value> {
                 .into_iter()
                 .filter(|&k| k != 0)
                 .filter_map(|k| catalog.skills.get(&k))
-                .find(|s| move_label(s))
+                .find(|s| move_label(s, locale))
                 .map_or("", String::as_str);
             let kind = match a.art.kind {
                 Art::Normal => "skill",
@@ -251,11 +542,18 @@ fn menu(data: &Stock, builder: &Builder<'_>, exe: &Path) -> Result<Value> {
             let hits = a
                 .contacts
                 .iter()
-                .map(
-                    |h| json!({"ordinal":h.ordinal,"frame":h.first_frame,"unarmed":h.uses_unarmed}),
-                )
+                .map(|h| {
+                    json!({"ordinal": h.ordinal, "frame": h.first_frame, "unarmed": h.uses_unarmed})
+                })
                 .collect::<Vec<_>>();
-            actions.push(json!({"index":a.index,"name":name,"kind":kind,"enabled":known,"air":a.airborne,"hits":hits}));
+            actions.push(json!({
+                "index": a.index,
+                "name": name,
+                "kind": kind,
+                "enabled": known,
+                "air": a.airborne,
+                "hits": hits
+            }));
         }
         let mut routes = Vec::new();
         for route in ROUTES
@@ -272,20 +570,47 @@ fn menu(data: &Stock, builder: &Builder<'_>, exe: &Path) -> Result<Value> {
             let enabled = program
                 .actions()
                 .all(|a| a.art.kind == Art::None || owns(actor, a.art.key));
-            routes.push(json!({"start":route.start,"action":first.index,"paid":route.paid(),"templates":route.templates(),"enabled":enabled}));
+            routes.push(json!({
+                "start": route.start,
+                "action": first.index,
+                "paid": route.paid(),
+                "templates": route.templates(),
+                "enabled": enabled
+            }));
         }
-        families.push(json!({"family":family,"style":style,"weapons":weapons,"actions":actions,"routes":routes}));
+        families.push(json!({
+            "family": family,
+            "style": style,
+            "weapons": weapons,
+            "actions": actions,
+            "routes": routes
+        }));
     }
-    Ok(
-        json!({"kind":"menu","held":data.held,"scrolls":data.scrolls,"admitted":data.bag.entries.len(),
-        "ambiguous":data.ambiguous,"excluded":data.omitted,"tails":data.tails,"other":data.other,
-        "water":owns(actor,0x98cf),"upgrade":owns(actor,0x2e74),"active":data.bag.active,"families":families}),
-    )
+    Ok(json!({
+        "kind": "menu",
+        "held": data.held,
+        "scrolls": data.scrolls,
+        "stored": data.stored,
+        "include_storage": data.include_storage,
+        "admitted": data.bag.entries.len(),
+        "ambiguous": data.ambiguous,
+        "excluded": data.omitted,
+        "tails": data.tails,
+        "other": data.other,
+        "water": owns(actor, 0x98cf),
+        "upgrade": owns(actor, 0x2e74),
+        "shura_attack": summary.shura_attack,
+        "shura_defense": summary.shura_defense,
+        "clan_bonuses": summary.clan_bonuses,
+        "active": data.bag.active,
+        "families": families
+    }))
 }
 
 fn metrics(e: Line) -> Value {
-    json!({"first":e.first,"six":e.six,"total":e.total,"hits":e.hits,"window":e.window})
+    json!({"first": e.first, "six": e.six, "total": e.total, "hits": e.hits, "window": e.window})
 }
+
 fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
     let eval = engine
         .evaluate_at(p.key, p.hand, None)
@@ -318,24 +643,27 @@ fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
                     .evaluate_at(p.key, p.hand, Some(t.id))
                     .ok()
                     .map(|e| metrics(e.line));
-                tiers.push(
-                    json!({"count":t.threshold,"plus":t.plus_only,"group":t.key,"without":without}),
-                );
+                tiers.push(json!({
+                    "count": t.threshold,
+                    "plus": t.plus_only,
+                    "group": t.key,
+                    "without": without
+                }));
             }
             if foreign && tiers.is_empty() {
                 continue;
             }
             let mut positions = Vec::new();
             let mut alias = 0;
-            for (i, slot) in
-                refs.iter()
-                    .enumerate()
-                    .skip(page * 11)
-                    .take(if foreign { 10 } else { 11 })
+            for (i, slot) in refs
+                .iter()
+                .enumerate()
+                .skip(page * 11)
+                .take(if foreign { 10 } else { 11 })
             {
                 if let Some(id) = slot {
                     let g = &data.bag.get(*id).map_err(|e| reason(e).error())?.gear;
-                    if g.marker == entry.side && g.level != 0 {
+                    if g.permitted && g.marker == entry.side && g.level != 0 {
                         alias = g.marker_effect;
                         positions.push(i);
                     }
@@ -344,10 +672,15 @@ fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
             if alias == 0 || entry.count() == 0 {
                 continue;
             }
-            sets.push(
-                json!({"marker":alias,"count":entry.count(),"plus":entry.enhanced(),
-                "foreign":foreign,"reduced":set.reduction,"positions":positions,"tiers":tiers}),
-            );
+            sets.push(json!({
+                "marker": alias,
+                "count": entry.count(),
+                "plus": entry.enhanced(),
+                "foreign": foreign,
+                "reduced": set.reduction,
+                "positions": positions,
+                "tiers": tiers
+            }));
         }
     }
     let v = eval.vitals;
@@ -360,13 +693,24 @@ fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
     match &engine.trial {
         Trial::Water(_) => return Err(ReadIssue::CombatAction.error()),
         Trial::Series(s) => {
-            let score=s.trace(a,v,engine.window,|step|{
-                if step.ticks>0{
-                    phases.push(json!({"phase":step.phase,"before":step.before,"cost":step.cost,"after":step.after,
-                        "contacts":step.count,"ticks":step.ticks,"carry":step.carry}));
-                }
-                for h in &step.hits[..step.count]{split.push([h.physical,h.element,0]);}
-            }).map_err(|e|reason(e).error())?;
+            let score = s
+                .trace(a, v, engine.window, |step| {
+                    if step.ticks > 0 {
+                        phases.push(json!({
+                            "phase": step.phase,
+                            "before": step.before,
+                            "cost": step.cost,
+                            "after": step.after,
+                            "contacts": step.count,
+                            "ticks": step.ticks,
+                            "carry": step.carry
+                        }));
+                    }
+                    for h in &step.hits[..step.count] {
+                        split.push([h.physical, h.element, 0]);
+                    }
+                })
+                .map_err(|e| reason(e).error())?;
             if score.total != p.line.total
                 || score.window != p.line.window
                 || score.six != p.line.six
@@ -375,13 +719,17 @@ fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
             }
         }
         Trial::Contact {
-            model, action, hit, ..
+            model,
+            action,
+            hit,
+            prior,
+            scenario,
         } => {
-            let positive =
-                u8::from(history.damage_stacks() > 0) + u8::from(history.cost_stacks() > 0);
+            let (status, positive) = status_multiplier(model.r, &a.groups, *prior, *scenario)
+                .map_err(|e| reason(e).error())?;
             let hit = model
-                .contact(a, v, action, hit, positive)
-                .and_then(|d| d.settle(history.coefficient(core as f32 * 0.001)))
+                .contact_with(a, v, action, hit, positive, *scenario, true)
+                .and_then(|d| d.settle(status))
                 .map_err(|e| reason(e).error())?;
             split.push([
                 hit.physical,
@@ -404,18 +752,42 @@ fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
     } else {
         None
     };
-    Ok(
-        json!({"gear":gear,"hand":p.hand,"sets":sets,"reduction":active.reduction,"without_reduction":without_reduction,"hp":v.hp,"ki":v.ki,
-        "attack":a.attack,"defense":v.defense,"agility":v.agility,"weight":a.weight,"capacity":v.capacity,
-        "first":p.line.first,"six":p.line.six,"hits":p.line.hits,"window":p.line.window,"total":p.line.total,
-        "changes":p.changes,"versatile":a.groups.lookup(0x8235).is_some(),"core":core,"ending":ending,
-        "phases":phases,"split":split}),
-    )
+    Ok(json!({
+        "gear": gear,
+        "hand": p.hand,
+        "sets": sets,
+        "reduction": active.reduction,
+        "without_reduction": without_reduction,
+        "hp": v.hp,
+        "ki": v.ki,
+        "attack": a.attack,
+        "defense": v.defense,
+        "agility": v.agility,
+        "weight": a.weight,
+        "capacity": v.capacity,
+        "first": p.line.first,
+        "six": p.line.six,
+        "hits": p.line.hits,
+        "window": p.line.window,
+        "total": p.line.total,
+        "changes": p.changes,
+        "versatile": a.groups.lookup(0x8235).is_some(),
+        "core": core,
+        "ending": ending,
+        "phases": phases,
+        "split": split
+    }))
 }
 
-fn solve(data: &Stock, engine: &Engine<'_>) -> Result<Value> {
+fn solve(
+    data: &Stock,
+    engine: &Engine<'_>,
+    load_cap: LoadCapWire,
+    scenario_json: Value,
+    cancel: Option<&AtomicBool>,
+) -> Result<Value> {
     let report = engine
-        .run(Execution::default())
+        .run_with(Execution::default(), cancel)
         .map_err(|e| reason(e).error())?;
     let mut recipes = Vec::new();
     let mut seen = BTreeMap::<(Plan, usize), usize>::new();
@@ -437,8 +809,19 @@ fn solve(data: &Stock, engine: &Engine<'_>) -> Result<Value> {
             Goal::Duration => "duration",
             Goal::Length => return Err(ReadIssue::CombatAction.error()),
         };
-        goals.push(json!({"goal":goal,"best":add(g.best)?,"minimal":add(g.minimal)?,
-            "same_sets":add(g.same_sets)?,"same_gear":add(g.same_gear)?,"same_cores":add(g.same_cores)?}));
+        let best = add(g.best)?;
+        let minimal = add(g.minimal)?;
+        let same_sets = g.same_sets.map(&mut add).transpose()?;
+        let same_gear = g.same_gear.map(&mut add).transpose()?;
+        let same_cores = g.same_cores.map(&mut add).transpose()?;
+        goals.push(json!({
+            "goal": goal,
+            "best": best,
+            "minimal": minimal,
+            "same_sets": same_sets,
+            "same_gear": same_gear,
+            "same_cores": same_cores
+        }));
     }
     let (route, action, contact) = match &engine.trial {
         Trial::Series(s) if !s.program.route.paid() => (Some(s.program.route.start), None, None),
@@ -458,17 +841,39 @@ fn solve(data: &Stock, engine: &Engine<'_>) -> Result<Value> {
         "restricted"
     };
     let proof = report.proof;
-    Ok(
-        json!({"kind":"result","route":route,"action":action,"contact":contact,"family":engine.family.family,"hand":engine.baseline.hand,
-        "style":engine.baseline.style,"changed_weapon":engine.baseline.changed_weapon,
-        "defense":REFERENCE_DEFENSE,"prior":engine.trial.prior(),"base":base,"goals":goals,"recipes":recipes,
-        "coverage":coverage,"volume":report.volume.to_string(),
-        "proof":{"method":"mask_dp_v1","scored":proof.leaves.to_string(),
-            "equivalent":proof.equivalent.to_string(),"dominated":proof.dominated.to_string(),
-            "pruned":proof.bounded.to_string(),"diagrams":report.diagrams,"nodes":report.nodes,
-            "branches":report.branches.to_string()},
-        "slots":engine.domain.slots.each_ref().map(Vec::len)}),
-    )
+    Ok(json!({
+        "kind": "result",
+        "route": route,
+        "action": action,
+        "contact": contact,
+        "family": engine.family.family,
+        "hand": engine.baseline.hand,
+        "style": engine.baseline.style,
+        "changed_weapon": engine.baseline.changed_weapon,
+        "defense": engine.trial.scenario().defense,
+        "prior": engine.trial.prior(),
+        "load_cap": load_cap.as_str(),
+        "base_feasible": report.base_feasible,
+        "include_storage": data.include_storage,
+        "scenario": scenario_json,
+        "base": base,
+        "goals": goals,
+        "recipes": recipes,
+        "coverage": coverage,
+        "volume": report.volume.to_string(),
+        "proof": {
+            "method": "mask_dp_v1",
+            "scored": proof.leaves.to_string(),
+            "equivalent": proof.equivalent.to_string(),
+            "dominated": proof.dominated.to_string(),
+            "pruned": proof.bounded.to_string(),
+            "infeasible": proof.infeasible.to_string(),
+            "diagrams": report.diagrams,
+            "nodes": report.nodes,
+            "branches": report.branches.to_string()
+        },
+        "slots": engine.domain.slots.each_ref().map(Vec::len)
+    }))
 }
 
 pub(super) fn project(
@@ -477,15 +882,30 @@ pub(super) fn project(
     plain: &[u8],
     exe: &Path,
     input: &Value,
+    cancel: Option<&AtomicBool>,
 ) -> Result<Value> {
     let request: Request =
         serde_json::from_value(input.clone()).map_err(|_| ReadIssue::CombatAction.error())?;
-    let actor = active_actor(s, plain)?;
+    let include_storage = match &request {
+        Request::Menu {
+            include_storage, ..
+        }
+        | Request::Search {
+            include_storage, ..
+        } => *include_storage,
+    };
+    let summary = active_actor(s, r, plain)?;
     let tables = Tables::read(exe, r).map_err(|_| ReadIssue::Tables.error())?;
-    let builder = Builder::read(r, &tables, &actor).map_err(|e| reason(e).error())?;
-    let data = inventory(s, &builder)?;
+    let builder = Builder::read(r, &tables, &summary.actor).map_err(|e| reason(e).error())?;
+    let data = inventory(s, &builder, include_storage)?;
     match request {
-        Request::Menu => menu(&data, &builder, exe),
+        Request::Menu { locale, .. } => menu(
+            &data,
+            &builder,
+            &summary,
+            exe,
+            locale.unwrap_or(Locale::Chinese),
+        ),
         Request::Search {
             family,
             attack,
@@ -495,10 +915,14 @@ pub(super) fn project(
             keep_worn,
             cap,
             weapon,
+            load_cap,
+            scenario,
+            ..
         } => {
             if prior > 9 || style(family).is_err() {
                 return Err(ReadIssue::CombatAction.error());
             }
+            let (scenario, scenario_json) = scenario.resolve()?;
             let correction = Correction::read(r).map_err(|e| reason(e).error())?;
             let tariff = Tariff::read(r).map_err(|e| reason(e).error())?;
             let book;
@@ -519,7 +943,7 @@ pub(super) fn project(
                         .map_err(|_| ReadIssue::CombatMotions.error())?;
                     if !program
                         .actions()
-                        .all(|a| a.art.kind == Art::None || owns(&actor, a.art.key))
+                        .all(|a| a.art.kind == Art::None || owns(&summary.actor, a.art.key))
                     {
                         return Err(ReadIssue::CombatAction.error());
                     }
@@ -527,10 +951,11 @@ pub(super) fn project(
                         program,
                         model: Model {
                             r,
-                            actor: &actor,
+                            actor: &summary.actor,
                             correction: &correction,
                         },
                         tariff: &tariff,
+                        scenario,
                     })
                 }
                 Attack::Direct { action, contact } => {
@@ -545,12 +970,13 @@ pub(super) fn project(
                     Trial::Contact {
                         model: Model {
                             r,
-                            actor: &actor,
+                            actor: &summary.actor,
                             correction: &correction,
                         },
                         action,
                         hit,
                         prior,
+                        scenario,
                     }
                 }
             };
@@ -560,17 +986,20 @@ pub(super) fn project(
                 keep_worn,
                 freeze_cores,
                 different_cores,
+                load_cap: load_cap.into_cap(),
             };
             let engine = Engine::bind(&builder, &data.bag, family, policy, trial)
                 .map_err(|e| reason(e).error())?;
-            solve(&data, &engine)
+            solve(&data, &engine, load_cap, scenario_json, cancel)
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::move_label;
+    use super::{move_label, Request};
+    use nioh3_pc30001::Locale;
+
     #[test]
     fn route_queries_carry_no_client_timing_or_damage() {
         let parse = |raw: &str| serde_json::from_str::<super::Attack>(raw).is_ok();
@@ -580,10 +1009,32 @@ mod tests {
         assert!(!parse(r#"{"kind":"series","start":-1}"#));
         assert!(!parse(r#"{"kind":"series"}"#));
     }
+
+    #[test]
+    fn defaults_enforce_no_overload_and_distinct_cores() -> std::result::Result<(), serde_json::Error> {
+        let req: Request = serde_json::from_str(
+            r#"{"mode":"search","family":2,"attack":{"kind":"direct","action":0,"contact":0},"prior":0,"freeze_cores":false,"keep_worn":false,"cap":null,"weapon":null}"#,
+        )?;
+        assert!(matches!(
+            req,
+            Request::Search {
+                different_cores: true,
+                load_cap: super::LoadCapWire::NoOverload,
+                include_storage: false,
+                ..
+            }
+        ));
+        Ok(())
+    }
+
     #[test]
     fn placeholders_do_not_rename_weapon_actions() {
-        assert!(!move_label(""));
-        assert!(!move_label("SKILL NAME DUMMY"));
-        assert!(move_label("\u{6c34}\u{5f62}\u{5251}"));
+        assert!(!move_label("", Locale::Chinese));
+        assert!(!move_label("SKILL NAME DUMMY", Locale::Chinese));
+        assert!(!move_label("SKILL NAME DUMMY", Locale::English));
+        assert!(!move_label("None", Locale::English));
+        assert!(move_label("\u{6c34}\u{5f62}\u{5251}", Locale::Chinese));
+        assert!(move_label("Water Sword", Locale::English));
+        assert!(move_label("\u{304b}\u{306a}\u{6280}", Locale::Japanese));
     }
 }

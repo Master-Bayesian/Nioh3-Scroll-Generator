@@ -58,6 +58,7 @@ pub(super) fn run<'a>(
             action,
             hit: &action.contacts[0],
             prior: 0,
+            scenario: nioh3_pc30001::combat::contact::Scenario::default(),
         };
         let mut engine =
             Engine::bind(builder, &bag, f, policy, trial).map_err(|x| format!("bind {x:?}"))?;
@@ -87,7 +88,10 @@ pub(super) fn run<'a>(
             .filter(|&(k, _, _)| k != BOTH_SPIRITS && on.lookup(k) != off.lookup(k))
             .count();
         let report = engine
-            .run(Execution { threads: 1 })
+            .run(Execution {
+                threads: 1,
+                ..Execution::default()
+            })
             .map_err(|x| format!("solve {x:?}"))?;
         let n = compare_small::verify(&engine, &report)?;
         if n != 32 {

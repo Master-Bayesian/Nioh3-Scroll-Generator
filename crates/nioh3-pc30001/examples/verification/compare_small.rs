@@ -149,8 +149,20 @@ pub(super) fn verify(e: &Engine<'_>, report: &Report) -> Result<u64> {
         .position(|&v| u64::from(v) * 100 >= u64::from(damage[0]) * 99)
         .ok_or("minimal")?;
     let l = &report.leads[0];
-    let got = [l.best, l.same_gear, l.same_cores, l.same_sets].map(|x| x.line.total);
-    let used = [l.best, l.same_gear, l.same_cores, l.same_sets].map(|x| usize::from(x.changes));
+    let got = [
+        l.best,
+        l.same_gear.ok_or("same_gear")?,
+        l.same_cores.ok_or("same_cores")?,
+        l.same_sets.ok_or("same_sets")?,
+    ]
+    .map(|x| x.line.total);
+    let used = [
+        l.best,
+        l.same_gear.ok_or("same_gear")?,
+        l.same_cores.ok_or("same_cores")?,
+        l.same_sets.ok_or("same_sets")?,
+    ]
+    .map(|x| usize::from(x.changes));
     if used != fewest {
         return Err(format!("wrong change counts: {used:?} vs {fewest:?}").into());
     }

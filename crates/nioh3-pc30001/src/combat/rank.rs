@@ -1,11 +1,11 @@
 //! Each direct or fixed-route objective ranks settled integer damage only.
 use super::{
     action::{Action, Contact},
-    contact::rate,
+    contact::{status_multiplier, Scenario},
     direct::Model,
     equipment::Assembly,
     vitals::Vitals,
-    water::{History, Water},
+    water::Water,
     Result,
 };
 
@@ -48,6 +48,7 @@ pub enum Trial<'a> {
         action: &'a Action,
         hit: &'a Contact,
         prior: u8,
+        scenario: Scenario,
     },
 }
 
@@ -57,6 +58,13 @@ impl Trial<'_> {
             Self::Water(w) => w.prior,
             Self::Series(_) => 0,
             Self::Contact { prior, .. } => *prior,
+        }
+    }
+    pub fn scenario(&self) -> Scenario {
+        match self {
+            Self::Series(s) => s.scenario,
+            Self::Contact { scenario, .. } => *scenario,
+            Self::Water(_) => Scenario::default(),
         }
     }
     pub fn goals(&self) -> &'static [Goal] {
@@ -91,14 +99,12 @@ impl Trial<'_> {
                 action,
                 hit,
                 prior,
+                scenario,
             } => {
-                let state = History::new(&a.groups, *prior)?;
-                let positive =
-                    u8::from(state.damage_stacks() > 0) + u8::from(state.cost_stacks() > 0);
-                let contact = model.contact(a, v, action, hit, positive)?;
-                let damage = contact
-                    .settle(state.coefficient(rate(&a.groups, 0xe2cd)))?
-                    .total() as u32;
+                let (status, positive) = status_multiplier(model.r, &a.groups, *prior, *scenario)?;
+                let contact =
+                    model.contact_with(a, v, action, hit, positive, *scenario, true)?;
+                let damage = contact.settle(status)?.total() as u32;
                 (damage, damage, damage, 1, damage)
             }
         };

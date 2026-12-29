@@ -3,7 +3,7 @@
 //! Neither an action number nor the order of the animation rows defines a route.
 use super::{
     action::{Action, Book, Contact},
-    contact::rate,
+    contact::{rate, status_multiplier, Scenario},
     direct::Model,
     equipment::Assembly,
     hit::Hit,
@@ -343,10 +343,14 @@ pub struct Series<'a> {
     pub program: Program<'a>,
     pub model: Model<'a>,
     pub tariff: &'a Tariff,
+    pub scenario: Scenario,
 }
 impl Series<'_> {
     /// A neutral replay does not infer a distinct-art event from a translated
     /// move name. No prior stacks or between-hit awards on this branch.
+    /// Verified PC 3.1.1.0 `receiver-scenarios.md`: Target Unscathed (0x8039)
+    /// applies only on the first hit when the target begins at full HP, and
+    /// turns off on hits 2..N once damage has been dealt.
     pub fn trace(
         &self,
         a: &Assembly,
@@ -371,6 +375,7 @@ impl Series<'_> {
             1.0
         };
         let history = History::new(&a.groups, 0)?;
+        let (status, positive) = status_multiplier(self.model.r, &a.groups, 0, self.scenario)?;
         let maximum = v.ki as f32;
         let mut balance = Balance {
             ki: maximum,
@@ -383,8 +388,9 @@ impl Series<'_> {
             defense: v.defense,
             ..Line::default()
         };
-        let mut cache = [None; 16];
+        let mut cache: [Option<[Hit; 4]>; 16] = [None; 16];
         let mut phases = 0;
+        let mut target_unscathed = self.scenario.target_full_hp;
         route.kind.walk(|visit| {
             phases += 1;
             if phases > 2048 {
@@ -417,14 +423,40 @@ impl Series<'_> {
             if count > 4 {
                 return Err(Issue::Layout);
             }
-            let hits = if let Some(h) = cache[slot] {
-                h
+            let hits = if !target_unscathed {
+                if let Some(h) = cache[slot] {
+                    h
+                } else {
+                    let mut hits = [ZERO; 4];
+                    for (dst, hit) in hits.iter_mut().zip(&bound.hits) {
+                        *dst = self
+                            .model
+                            .contact_with(a, v, act, hit, positive, self.scenario, false)?
+                            .settle(status)?;
+                    }
+                    cache[slot] = Some(hits);
+                    hits
+                }
             } else {
                 let mut hits = [ZERO; 4];
                 for (dst, hit) in hits.iter_mut().zip(&bound.hits) {
-                    *dst = self.model.contact(a, v, act, hit, 0)?.settle(1.0)?;
+                    let settled = self
+                        .model
+                        .contact_with(
+                            a,
+                            v,
+                            act,
+                            hit,
+                            positive,
+                            self.scenario,
+                            target_unscathed,
+                        )?
+                        .settle(status)?;
+                    if settled.total() > 0 && !self.scenario.compat_keep_target_full {
+                        target_unscathed = false;
+                    }
+                    *dst = settled;
                 }
-                cache[slot] = Some(hits);
                 hits
             };
             for h in &hits[..count] {

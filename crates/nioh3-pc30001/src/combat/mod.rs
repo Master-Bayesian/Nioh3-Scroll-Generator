@@ -19,6 +19,9 @@ pub enum Issue {
     Layout,
     Eligibility,
     Conflict,
+    Budget,
+    Cancelled,
+    Infeasible,
 }
 pub type Result<T> = std::result::Result<T, Issue>;
 pub mod series;

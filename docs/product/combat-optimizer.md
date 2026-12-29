@@ -34,12 +34,12 @@ There is no new write operation, live session, update feed or mutable setting.
 
 | Field and mode | Legal range | Engine-safe modded range | Storage ceiling | Source | Error | Consumers |
 | --- | --- | --- | --- | --- | --- | --- |
-| Save and physical pool | PC 3.1.1.0 revision 03010001, unique eligible identities | No change to edit modes | 8,192 rows and 30 slots | Existing snapshot and PC3 resources | LOADOUT_UNSUPPORTED | Projection and comparison |
+| Save and physical pool | PC 3.1.1.0 revision 03010001, unique eligible identities | No change to edit modes | 16,384 rows and 30 slots (held, scrolls, optional storehouse) | Existing snapshot and PC3 resources | LOADOUT_UNSUPPORTED | Projection and comparison |
 | Weapon | Family 0..15 and matching style, slot and token | No inferred conversions | Two melee hands per page | equipment_rules and PC3 item table | Unavailable | Baseline, eligibility and ranking |
-| Core | Only Yang 22 and 23 may vary, no aliases | None | Six ordered Yin positions 24..29 immutable | Original identity and role | Invalid selection | Both styles |
-| Character | Seven allocated attributes, verified stage, skills, spirits, title ranks | No editing | Read-only active snapshot | Existing save projection and profile study | Unsupported input | Offline reference |
-| Damage | Nonnegative integer HP, sum of settled physical and elemental channels, ordered | None | Checked arithmetic, 1 to 6 contacts | PC3 contact research | Incomplete trace | Each witness |
-| Search | Never score a missing result as zero | None | Checked u128 volume and four disjoint counts | Slot cardinalities and native proof | Incomplete coverage | Comparison and ties |
+| Core | Only Yang 22 and 23 may vary, no aliases; distinct incoming core types on by default | None | Six ordered Yin positions 24..29 immutable | Original identity and role | Invalid selection | Both styles |
+| Character | Seven allocated attributes, verified stage, skills, spirits, title ranks, Shura Blood Jade (`0x6A7C`/`0x4BB6`), selected Clan benefits (`0x32AF52F6`) | No editing | Read-only active snapshot | Existing save projection and PC 3.1.1.0 RE | Unsupported input | Offline reference |
+| Damage | Nonnegative integer HP, sum of settled physical and elemental channels, explicit scenario & defense (`2636`/`2733`/`2773`/`4771`) | None | Checked arithmetic, 1 to 6 contacts | PC3 contact research | Incomplete trace | Each witness |
+| Search | Never score a missing result as zero; cooperative cancel & work/node budget; default `LoadCap::NoOverload` (`<=100%`) | None | Checked u128 volume and five disjoint counts (`scored + equivalent + dominated + pruned + infeasible == volume`) | Slot cardinalities and native proof | LOADOUT_OPT_BUDGET / CANCELLED / INFEASIBLE | Comparison and ties |
 
 ## Evidence and unknowns
 
@@ -101,10 +101,30 @@ A mixed set can win. Do not assign a score to an item merely for completing a ti
   the second position. For an automatic substitution, higher reinforcement
   precedes level, then the earlier physical row. Keep all other references intact.
   The comparison is a reference, not a filter on the optimizer's weapon choices.
-- The search uses equipable owned inventory and wearable scrolls. The storehouse,
-  generated rows and allocation, reforging or skill edits are outside this domain.
+- The search uses equipable owned inventory and wearable scrolls, with optional
+  opt-in Storehouse inclusion (`include_storage`, off by default). Unpermitted
+  items remain legal candidates contributing base attack/defense/weight only
+  (zero affixes, zero set membership, zero `0xDA05`, matching native `0x314F80`/`0x316354`).
+  Generated rows and allocation, reforging or skill edits are outside this domain.
   A missing active row is an error. A row that cannot be assigned safely restricts
   coverage. The read count is the number recognized, before request filters.
+- Default legality enforces `load_cap = "no_overload"` (`weight <= capacity`,
+  `agility >= 20`) and `different_cores = true`. Users may also choose
+  `agility_b` (`<=70%`), `agility_a` (`<=30%`), or `unlimited`. When the baseline
+  violates the selected load cap, `base_feasible` is `false` and alternatives
+  whose restricted subset contains no feasible loadout return `null`.
+- Ninja actions (`style == 1`) and airborne actions always evaluate with
+  `Stance::None`; only grounded Samurai actions evaluate `High`/`Mid`/`Low` stance.
+  `0xCD4E` evaluates to `0` at full Ki (`low_ki = false`), and `0x8039`
+  (Unscathed Enemy) deactivates after the first damaging hit of a multi-hit sequence.
+  Verified PC 3.1.1.0 multipliers (`0x8A17`, 16-family `0x1DF9`, Ii `0xE63F`/`0xCBEE`,
+  Scroll Path `0x8048`, Shinsengumi `0xE890`, Critical `0x3864`, elemental ailments
+  & receiver vulnerabilities, Death Dancer `0x5E16`, Rock Solid `0xDD84`, and Arts
+  Proficiency `0xEACD`+`0x62C5`) are modeled explicitly under the selected scenario.
+- Local factor compilation uses exact slot-by-slot DP with local Pareto dominance,
+  class-compressed accessory/Yang pairing, 24-state homomorphic cardinality pre-pruning,
+  and deterministic greedy incumbent seeding under bounded work/memory limits and
+  cooperative cancellation (`save.loadout_detail`).
 - Search both attacking positions. The active hand must hold the requested family
   and the explicitly chosen physical weapon if any. Never reuse a physical row in
   one page or across core seats. Permit removal in unlocked positions. Keep-worn

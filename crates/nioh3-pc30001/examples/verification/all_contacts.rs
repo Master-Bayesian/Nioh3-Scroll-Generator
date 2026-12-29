@@ -36,6 +36,7 @@ pub(super) fn run<'a>(
                     action: a,
                     hit,
                     prior,
+                    scenario: nioh3_pc30001::combat::contact::Scenario::default(),
                 };
                 let mut e = Engine::bind(
                     builder,
@@ -57,7 +58,10 @@ pub(super) fn run<'a>(
                     }
                 }
                 let r = e
-                    .run(Execution { threads: 1 })
+                    .run(Execution {
+                        threads: 1,
+                        ..Execution::default()
+                    })
                     .map_err(|x| format!("solve {f} {} {} {x:?}", a.index, hit.ordinal))?;
                 let n = compare_small::verify(&e, &r)
                     .map_err(|x| format!("verify {f} {} {} {x}", a.index, hit.ordinal))?;

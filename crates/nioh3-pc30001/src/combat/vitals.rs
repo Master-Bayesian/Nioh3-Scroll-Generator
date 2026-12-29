@@ -90,7 +90,9 @@ impl Assembly {
         }
         let base = field(a[2], if self.style == 0 { 8 } else { 10 })?;
         let capacity = plus(&[base, (base as f32 * g.get(0xb3fe) as f32 * 0.001) as u32])?;
-        let agility = agility(self.weight, capacity, 0, g.lookup(0x4329).is_some());
+        // Native 0x1CB72E4 grants +1 agility tier (BANK+0x668) when 0xE63F is active and all 5 armor pieces are red armor.
+        let boost = u32::from(self.red_count == 5 && g.lookup(0xe63f).is_some());
+        let agility = agility(self.weight, capacity, boost, g.lookup(0x4329).is_some());
         Ok(Vitals {
             hp,
             ki,

@@ -205,7 +205,21 @@ pub struct Action {
     pub contacts: Vec<Contact>,
 }
 impl Action {
-    pub fn condition(&self, crucible: bool) -> Condition {
+    /// Build contact conditions for `style` (0=Samurai, 1=Ninja) and explicit `stance`.
+    /// Native `0x4EEF14` only populates packet stance when `style == 0` (Samurai);
+    /// Ninja actions and airborne attacks have `Stance::None`.
+    pub fn condition_for(
+        &self,
+        style: u8,
+        stance: Stance,
+        crucible: bool,
+        compat_ninja_stance: bool,
+    ) -> Condition {
+        let effective_stance = if self.airborne || (style == 1 && !compat_ninja_stance) {
+            Stance::None
+        } else {
+            stance
+        };
         Condition {
             assassination: self.assassination,
             pierce: false,
@@ -214,14 +228,13 @@ impl Action {
             action: self.art.key,
             attack_kind: self.attack_kind,
             martial: self.art.martial,
-            stance: if self.airborne {
-                Stance::None
-            } else {
-                Stance::High
-            },
+            stance: effective_stance,
             art: self.art.kind,
             hell_weapon: crucible,
         }
+    }
+    pub fn condition(&self, crucible: bool) -> Condition {
+        self.condition_for(0, Stance::High, crucible, false)
     }
     pub fn contact(&self, local: u16) -> Result<&Contact> {
         self.contacts

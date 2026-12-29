@@ -154,3 +154,36 @@ html .lo-panel .co-modes button:disabled {opacity:.62;cursor:default;}
 }
 .co-dialog .co-proof p {font-size:.9em;line-height:1.5;}
 .co-dialog .co-proof summary {overflow-wrap:anywhere;}
+
+.co-dialog .co-scenario {
+  margin:.65rem 0 .85rem;padding:.55rem .65rem;border:1px solid var(--a-line);
+  border-radius:.48rem;background:var(--a-card);
+}
+.co-dialog .co-scenario summary {font-weight:620;font-size:.83rem;color:var(--a-text);}
+.co-dialog .co-scenario-body {margin-top:.45rem;}
+.co-dialog .co-ailments {
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.2rem .45rem;margin-top:.35rem;
+}
+.co-dialog .co-ailments label.co-check {margin-top:.2rem;}
+.co-dialog .co-load-strip {
+  display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin:.2rem 0 .55rem;
+  font-size:.81rem;color:var(--a-text2);
+}
+.co-dialog .co-pill {
+  display:inline-flex;align-items:center;gap:.25rem;padding:.15rem .48rem;
+  border-radius:.38rem;border:1px solid var(--a-line);background:var(--a-fill);
+  font-size:.78rem;font-weight:600;color:var(--a-text);white-space:nowrap;
+}
+.co-dialog .co-pill[data-over=true] {
+  border-color:var(--a-warn);color:var(--a-warn);
+}
+.co-dialog .co-tag {
+  display:inline-block;margin-left:.32rem;padding:.05rem .32rem;border-radius:.28rem;
+  background:var(--a-sel);color:var(--a-pri);font-size:.72rem;font-weight:600;
+}
+.co-dialog .co-choices button:disabled {
+  opacity:.46;cursor:not-allowed;
+}
+.co-dialog .co-cancel-btn {
+  margin-top:.55rem;padding:.38rem .95rem;font-size:.84rem;
+}

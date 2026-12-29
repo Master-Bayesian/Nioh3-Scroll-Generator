@@ -151,23 +151,39 @@ impl Pick {
         self.line.six
     }
     pub(super) fn improve(&mut self, p: Pick) {
-        if p.score() > self.score() || p.score() == self.score() && p.changes < self.changes {
+        let better = match p.score().cmp(&self.score()) {
+            std::cmp::Ordering::Greater => true,
+            std::cmp::Ordering::Less => false,
+            std::cmp::Ordering::Equal => match p.changes.cmp(&self.changes) {
+                std::cmp::Ordering::Less => true,
+                std::cmp::Ordering::Greater => false,
+                std::cmp::Ordering::Equal => (p.hand, p.key) < (self.hand, self.key),
+            },
+        };
+        if better {
             *self = p;
         }
+    }
+}
+fn offer(slot: &mut Option<Pick>, p: Pick) {
+    match slot {
+        Some(existing) => existing.improve(p),
+        None => *slot = Some(p),
     }
 }
 #[derive(Clone, Debug)]
 pub struct Leads {
     pub goal: Goal,
     pub best: Pick,
-    pub same_gear: Pick,
-    pub same_cores: Pick,
+    pub same_gear: Option<Pick>,
+    pub same_cores: Option<Pick>,
     pub minimal: Pick,
-    pub same_sets: Pick,
+    pub same_sets: Option<Pick>,
 }
 #[derive(Clone, Debug)]
 pub struct Report {
     pub base: Pick,
+    pub base_feasible: bool,
     pub leads: Vec<Leads>,
     pub volume: u128,
     pub proof: Proof,
@@ -179,6 +195,9 @@ pub struct Report {
 #[derive(Clone, Copy, Debug)]
 pub struct Execution {
     pub threads: usize,
+    pub max_nodes: usize,
+    pub max_work: u64,
+    pub max_states: usize,
 }
 impl Default for Execution {
     fn default() -> Self {
@@ -186,6 +205,9 @@ impl Default for Execution {
             threads: thread::available_parallelism()
                 .map_or(1, usize::from)
                 .min(6),
+            max_nodes: 250_000,
+            max_work: 50_000_000,
+            max_states: 250_000,
         }
     }
 }
@@ -193,78 +215,97 @@ impl Default for Execution {
 #[derive(Clone)]
 pub(super) struct Winners {
     pub base: Pick,
-    pub page: Pick,
-    pub cores: Pick,
-    pub tiers: Pick,
-    pub at_most: [Pick; SLOTS + 1],
+    pub page: Option<Pick>,
+    pub cores: Option<Pick>,
+    pub tiers: Option<Pick>,
+    pub at_most: [Option<Pick>; SLOTS + 1],
 }
 impl Winners {
-    pub fn new(base: Pick) -> Self {
+    pub fn new(base: Pick, base_feasible: bool) -> Self {
+        let init = base_feasible.then_some(base);
         Self {
             base,
-            page: base,
-            cores: base,
-            tiers: base,
-            at_most: [base; SLOTS + 1],
+            page: init,
+            cores: init,
+            tiers: init,
+            at_most: [init; SLOTS + 1],
         }
     }
     #[inline]
-    pub fn best(&self) -> Pick {
+    pub fn best(&self) -> Option<Pick> {
         self.at_most[SLOTS]
     }
     pub fn record(&mut self, p: Pick) {
         for v in &mut self.at_most[p.changes as usize..] {
-            v.improve(p);
+            offer(v, p);
         }
         if p.hand == self.base.hand && p.key[..11] == self.base.key[..11] {
-            self.page.improve(p);
+            offer(&mut self.page, p);
         }
         if p.key[11..] == self.base.key[11..] {
-            self.cores.improve(p);
+            offer(&mut self.cores, p);
         }
         if !p.line.lost_tiers {
-            self.tiers.improve(p);
+            offer(&mut self.tiers, p);
         }
     }
     pub fn combine(&mut self, w: &Self) {
         for (p, c) in self.at_most.iter_mut().zip(w.at_most) {
-            p.improve(c);
+            if let Some(c) = c {
+                offer(p, c);
+            }
         }
-        self.page.improve(w.page);
-        self.cores.improve(w.cores);
-        self.tiers.improve(w.tiers);
+        if let Some(c) = w.page {
+            offer(&mut self.page, c);
+        }
+        if let Some(c) = w.cores {
+            offer(&mut self.cores, c);
+        }
+        if let Some(c) = w.tiers {
+            offer(&mut self.tiers, c);
+        }
     }
-    pub fn leads(&self) -> Leads {
-        let best = self.best();
+    pub fn leads(&self) -> Result<Leads> {
+        let best = self.best().ok_or(Issue::Infeasible)?;
         let minimal = self
             .at_most
             .iter()
+            .flatten()
             .copied()
             .find(|p| near(p.score(), best.score()))
             .unwrap_or(best);
-        Leads {
+        Ok(Leads {
             goal: Goal::Opening,
             best,
             minimal,
             same_gear: self.page,
             same_cores: self.cores,
             same_sets: self.tiers,
-        }
+        })
     }
     /// An improvement in any displayed objective keeps the branch alive.
     /// The 99% threshold can only rise. A better or equal result with at
     /// most the minimum possible changes dominates all its descendants.
     #[inline]
     pub fn needed(&self, upper: u32, gear: u32, yang: u32, lost: bool) -> bool {
-        let best = self.best().score();
+        let Some(best_pick) = self.best() else {
+            return true;
+        };
+        let best = best_pick.score();
         let changes = gear + yang;
-        let improves =
-            |p: Pick| upper > p.score() || upper == p.score() && changes < u32::from(p.changes);
-        improves(self.best())
+        let improves = |slot: Option<Pick>| match slot {
+            None => true,
+            Some(p) => upper > p.score() || upper == p.score() && changes < u32::from(p.changes),
+        };
+        let improves_at_most = match self.at_most[changes as usize] {
+            None => true,
+            Some(p) => upper > p.score(),
+        };
+        improves(Some(best_pick))
             || (!lost && improves(self.tiers))
             || (gear == 0 && improves(self.page))
             || (yang == 0 && improves(self.cores))
-            || (near(upper, best) && upper > self.at_most[changes as usize].score())
+            || (near(upper, best) && improves_at_most)
     }
 }
 fn near(score: u32, best: u32) -> bool {
@@ -332,12 +373,12 @@ mod tests {
                 },
             )
         };
-        let mut w = Winners::new(row(0, 10));
+        let mut w = Winners::new(row(0, 10), true);
         w.record(row(3, 100));
         w.record(row(2, 99));
-        assert_eq!(w.leads().minimal.changes, 2);
+        assert_eq!(w.leads().map(|l| l.minimal.changes), Ok(2));
         w.record(row(4, 101));
-        assert_eq!(w.leads().minimal.changes, 3);
+        assert_eq!(w.leads().map(|l| l.minimal.changes), Ok(3));
         assert!(w.needed(60, 1, 1, false));
         assert!(!w.needed(60, 1, 1, true));
         assert!(w.needed(100, 1, 1, true));

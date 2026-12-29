@@ -31,6 +31,9 @@ pub struct Tables {
     pub(super) skills: Table<196>,
     skill_levels: HashMap<u16, [u8; 148]>,
     pub(super) family_keys: HashMap<u32, u16>,
+    /// 16 weapon-family Enhanced Attack & Defense groups (ord 329 rows 314..327, 1116, 1117).
+    /// Keyed by weapon category token (+0x58 on ord 282), mapped to group ID (+0x0C on ord 329).
+    pub(super) enhanced_attack_keys: HashMap<u32, u16>,
 }
 impl Tables {
     pub fn read(exe: &Path, r: &Resources) -> Result<Self> {
@@ -98,10 +101,16 @@ impl Tables {
             .iter()
             .map(|x| (long(x, 32), word(x, 12)))
             .collect::<HashMap<_, _>>();
+        let mut enhanced_attack_keys = HashMap::with_capacity(16);
+        for idx in (314..328).chain([1116, 1117]) {
+            let row = r.effect_group.rows().get(idx).ok_or(Issue::Layout)?;
+            enhanced_attack_keys.insert(long(row, 32), word(row, 12));
+        }
         if sets.len() != 103
             || spirits.len() != 58
             || skill_levels.len() != 1191
             || family_keys.len() != 14
+            || enhanced_attack_keys.len() != 16
             || word(&vector[0], 12) != 0x5631
             || word(&vector[13], 12) != 0xf59
         {
@@ -115,9 +124,10 @@ impl Tables {
             skills,
             skill_levels,
             family_keys,
+            enhanced_attack_keys,
         })
     }
-    pub(super) fn set(&self, key: u16) -> Option<&[u8; 220]> {
+    pub fn set(&self, key: u16) -> Option<&[u8; 220]> {
         self.sets.get(&key)
     }
     pub(super) fn spirit(&self, key: u32) -> Result<&[u8; 256]> {

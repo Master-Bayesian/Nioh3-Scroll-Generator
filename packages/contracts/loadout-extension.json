@@ -98,7 +98,16 @@
             },
             "combat": {
               "oneOf": [
-                {"type":"object","additionalProperties":false,"required":["mode"],"properties":{"mode":{"const":"menu"}}},
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["mode"],
+                  "properties": {
+                    "mode": {"const":"menu"},
+                    "locale": {"type":"string","enum":["zh-CN","en-US","ja-JP"]},
+                    "include_storage": {"type":"boolean"}
+                  }
+                },
                 {
                   "type": "object",
                   "additionalProperties": false,
@@ -125,8 +134,34 @@
                     "freeze_cores": {"type":"boolean"},
                     "different_cores": {"type":"boolean"},
                     "keep_worn": {"type":"boolean"},
+                    "include_storage": {"type":"boolean"},
+                    "load_cap": {"type":"string","enum":["no_overload","agility_b","agility_a","unlimited"]},
+                    "scenario": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "defense": {"type":"integer","minimum":1,"maximum":20000},
+                        "stance": {"type":"string","enum":["high","mid","low"]},
+                        "player_hp": {"type":"string","enum":["full","normal","critical"]},
+                        "target_full_hp": {"type":"boolean"},
+                        "low_ki": {"type":"boolean"},
+                        "ailments": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "scorched": {"type":"boolean"},
+                            "saturated": {"type":"boolean"},
+                            "electrified": {"type":"boolean"},
+                            "blustered": {"type":"boolean"}
+                          }
+                        },
+                        "death_dancer": {"type":"integer","minimum":0,"maximum":9},
+                        "rock_solid": {"type":"integer","minimum":0,"maximum":9},
+                        "arts_proficiency": {"type":"boolean"}
+                      }
+                    },
                     "cap": {"oneOf":[{"type":"null"},{"type":"integer","minimum":0,"maximum":65535}]},
-                    "weapon": {"oneOf":[{"type":"null"},{"type":"integer","minimum":0,"maximum":8191}]}
+                    "weapon": {"oneOf":[{"type":"null"},{"type":"integer","minimum":0,"maximum":16383}]}
                   }
                 }
               ]
@@ -729,11 +764,13 @@
                 {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["kind","held","scrolls","admitted","ambiguous","excluded","tails","other","water","upgrade","active","families"],
+                  "required": ["kind","held","scrolls","stored","include_storage","admitted","ambiguous","excluded","tails","other","water","upgrade","shura_attack","shura_defense","clan_bonuses","active","families"],
                   "properties": {
                     "kind": {"const":"menu"},
                     "held": {"type":"integer","minimum":0,"maximum":4294967295},
                     "scrolls": {"type":"integer","minimum":0,"maximum":4294967295},
+                    "stored": {"type":"integer","minimum":0,"maximum":4294967295},
+                    "include_storage": {"type":"boolean"},
                     "admitted": {"type":"integer","minimum":0,"maximum":4294967295},
                     "ambiguous": {"type":"integer","minimum":0,"maximum":4294967295},
                     "excluded": {"type":"integer","minimum":0,"maximum":4294967295},
@@ -741,11 +778,19 @@
                     "other": {"type":"integer","minimum":0,"maximum":4294967295},
                     "water": {"type":"boolean"},
                     "upgrade": {"type":"boolean"},
+                    "shura_attack": {"type":"integer","minimum":0,"maximum":65535},
+                    "shura_defense": {"type":"integer","minimum":0,"maximum":65535},
+                    "clan_bonuses": {
+                      "type": "array",
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "items": {"type":"integer","minimum":0,"maximum":2}
+                    },
                     "active": {
                       "type": "array",
                       "minItems": 30,
                       "maxItems": 30,
-                      "items": {"oneOf":[{"type":"null"},{"type":"integer","minimum":0,"maximum":8191}]}
+                      "items": {"oneOf":[{"type":"null"},{"type":"integer","minimum":0,"maximum":16383}]}
                     },
                     "families": {
                       "type": "array",
@@ -761,20 +806,21 @@
                           "weapons": {
                             "type": "array",
                             "minItems": 0,
-                            "maxItems": 8192,
+                            "maxItems": 16384,
                             "items": {
                               "type": "object",
                               "additionalProperties": false,
-                              "required": ["row","position","item","level","plus","marker","upgraded","reducer"],
+                              "required": ["row","position","item","level","plus","marker","upgraded","reducer","storage"],
                               "properties": {
-                                "row": {"type":"integer","minimum":0,"maximum":8191},
-                                "position": {"type":"integer","minimum":0,"maximum":8191},
+                                "row": {"type":"integer","minimum":0,"maximum":16383},
+                                "position": {"type":"integer","minimum":0,"maximum":16383},
                                 "item": {"type":"integer","minimum":0,"maximum":65535},
                                 "level": {"type":"integer","minimum":0,"maximum":65535},
                                 "plus": {"type":"integer","minimum":0,"maximum":65535},
                                 "marker": {"type":"integer","minimum":0,"maximum":65535},
                                 "upgraded": {"type":"boolean"},
-                                "reducer": {"type":"boolean"}
+                                "reducer": {"type":"boolean"},
+                                "storage": {"type":"boolean"}
                               }
                             }
                           },
@@ -842,6 +888,10 @@
                     "changed_weapon",
                     "defense",
                     "prior",
+                    "load_cap",
+                    "base_feasible",
+                    "include_storage",
+                    "scenario",
                     "base",
                     "goals",
                     "recipes",
@@ -860,8 +910,37 @@
                     "hand": {"type":"integer","minimum":0,"maximum":1},
                     "style": {"type":"integer","minimum":0,"maximum":1},
                     "changed_weapon": {"type":"boolean"},
-                    "defense": {"const":2636},
+                    "defense": {"type":"integer","minimum":1,"maximum":20000},
                     "prior": {"type":"integer","minimum":0,"maximum":9},
+                    "load_cap": {"type":"string","enum":["no_overload","agility_b","agility_a","unlimited"]},
+                    "base_feasible": {"type":"boolean"},
+                    "include_storage": {"type":"boolean"},
+                    "scenario": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["defense","stance","player_hp","target_full_hp","low_ki","ailments","death_dancer","rock_solid","arts_proficiency"],
+                      "properties": {
+                        "defense": {"type":"integer","minimum":1,"maximum":20000},
+                        "stance": {"type":"string","enum":["high","mid","low"]},
+                        "player_hp": {"type":"string","enum":["full","normal","critical"]},
+                        "target_full_hp": {"type":"boolean"},
+                        "low_ki": {"type":"boolean"},
+                        "ailments": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": ["scorched","saturated","electrified","blustered"],
+                          "properties": {
+                            "scorched": {"type":"boolean"},
+                            "saturated": {"type":"boolean"},
+                            "electrified": {"type":"boolean"},
+                            "blustered": {"type":"boolean"}
+                          }
+                        },
+                        "death_dancer": {"type":"integer","minimum":0,"maximum":9},
+                        "rock_solid": {"type":"integer","minimum":0,"maximum":9},
+                        "arts_proficiency": {"type":"boolean"}
+                      }
+                    },
                     "base": {"type":"integer","minimum":0,"maximum":15},
                     "goals": {
                       "type": "array",
@@ -875,9 +954,9 @@
                           "goal": {"type":"string","enum":["opening","window","duration"]},
                           "best": {"type":"integer","minimum":0,"maximum":15},
                           "minimal": {"type":"integer","minimum":0,"maximum":15},
-                          "same_gear": {"type":"integer","minimum":0,"maximum":15},
-                          "same_sets": {"type":"integer","minimum":0,"maximum":15},
-                          "same_cores": {"type":"integer","minimum":0,"maximum":15}
+                          "same_gear": {"oneOf":[{"type":"null"},{"type":"integer","minimum":0,"maximum":15}]},
+                          "same_sets": {"oneOf":[{"type":"null"},{"type":"integer","minimum":0,"maximum":15}]},
+                          "same_cores": {"oneOf":[{"type":"null"},{"type":"integer","minimum":0,"maximum":15}]}
                         }
                       }
                     },
@@ -924,16 +1003,17 @@
                                 {
                                   "type": "object",
                                   "additionalProperties": false,
-                                  "required": ["row","position","item","level","plus","marker","upgraded","reducer"],
+                                  "required": ["row","position","item","level","plus","marker","upgraded","reducer","storage"],
                                   "properties": {
-                                    "row": {"type":"integer","minimum":0,"maximum":8191},
-                                    "position": {"type":"integer","minimum":0,"maximum":8191},
+                                    "row": {"type":"integer","minimum":0,"maximum":16383},
+                                    "position": {"type":"integer","minimum":0,"maximum":16383},
                                     "item": {"type":"integer","minimum":0,"maximum":65535},
                                     "level": {"type":"integer","minimum":0,"maximum":65535},
                                     "plus": {"type":"integer","minimum":0,"maximum":65535},
                                     "marker": {"type":"integer","minimum":0,"maximum":65535},
                                     "upgraded": {"type":"boolean"},
-                                    "reducer": {"type":"boolean"}
+                                    "reducer": {"type":"boolean"},
+                                    "storage": {"type":"boolean"}
                                   }
                                 }
                               ]
@@ -1058,19 +1138,20 @@
                     "contact": {"oneOf":[{"type":"null"},{"type":"integer","minimum":0,"maximum":65535}]},
                     "proof": {
                       "type":"object","additionalProperties":false,
-                      "required":["method","scored","equivalent","dominated","pruned","diagrams","nodes","branches"],
+                      "required":["method","scored","equivalent","dominated","pruned","infeasible","diagrams","nodes","branches"],
                       "properties":{
                         "method":{"const":"mask_dp_v1"},
                         "scored":{"type":"string","pattern":"^(0|[1-9][0-9]{0,38})$"},
                         "equivalent":{"type":"string","pattern":"^(0|[1-9][0-9]{0,38})$"},
                         "dominated":{"type":"string","pattern":"^(0|[1-9][0-9]{0,38})$"},
                         "pruned":{"type":"string","pattern":"^(0|[1-9][0-9]{0,38})$"},
+                        "infeasible":{"type":"string","pattern":"^(0|[1-9][0-9]{0,38})$"},
                         "diagrams":{"type":"integer","minimum":1,"maximum":131070},
                         "nodes":{"type":"integer","minimum":1,"maximum":9007199254740991},
                         "branches":{"type":"string","pattern":"^[1-9][0-9]{0,38}$"}
                       }
                     },
-                    "slots": {"type":"array","minItems":13,"maxItems":13,"items":{"type":"integer","minimum":1,"maximum":8193}}
+                    "slots": {"type":"array","minItems":13,"maxItems":13,"items":{"type":"integer","minimum":1,"maximum":16385}}
                   }
                 }
               ]

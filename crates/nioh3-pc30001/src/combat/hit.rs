@@ -8,6 +8,42 @@ use crate::{
 };
 
 pub const REFERENCE_DEFENSE: u32 = 2636;
+pub const TRAINING_DEFENSE_741_4: u32 = 2733;
+pub const TRAINING_DEFENSE_741_0: u32 = 2773;
+pub const ENDGAME_DEFENSE_146_50: u32 = 4771;
+
+/// Evaluate a 1D linear/step curve in `ord 228` (`r.system_params`, 12 bytes/row)
+/// matching native binary32 interpolation (`curves.py::interp(..., matrix=False)`).
+pub fn linear_curve(r: &Resources, key: u16, x: f32) -> Result<f32> {
+    if !x.is_finite() {
+        return Err(Issue::Range);
+    }
+    let mut pts: Vec<(i32, f32, u8)> = r
+        .system_params
+        .rows()
+        .iter()
+        .filter(|row| word(row.as_slice(), 8) == key)
+        .map(|row| (long(row, 0) as i32, float(row, 4), row[10]))
+        .collect();
+    if pts.is_empty() || pts.iter().any(|(_, y, _)| !y.is_finite()) {
+        return Err(Issue::Growth);
+    }
+    pts.sort_by_key(|p| p.0);
+    let j = pts.partition_point(|&(a, _, _)| (a as f32) <= x);
+    if j == 0 {
+        return Ok(pts[0].1);
+    }
+    if j >= pts.len() || pts[j].2 == 0 {
+        return Ok(pts[j - 1].1);
+    }
+    let (a, y0, _) = pts[j - 1];
+    let (b, y1, _) = pts[j];
+    if b <= a {
+        return Ok(y0);
+    }
+    let t = ((x - a as f32) / (b as f32 - a as f32)).clamp(0.0, 1.0);
+    Ok(y0 + t * (y1 - y0))
+}
 
 #[derive(Clone, Debug)]
 pub struct Correction {

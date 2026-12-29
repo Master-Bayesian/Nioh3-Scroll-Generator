@@ -2,12 +2,13 @@
 use nioh3_pc30001::{
     combat::{
         action::Book,
+        contact::{status_multiplier, Scenario},
         direct::Model,
         equipment::Builder,
         hit::Correction,
         profile::{read_spirits, Actor},
         rank::Trial,
-        search::{Bag, Engine, Entry, Policy, References},
+        search::{Bag, Engine, Entry, LoadCap, Policy, References},
         series::{Route, Series},
         solver::{Execution, Pick},
         tables::Tables,
@@ -89,6 +90,8 @@ fn main() -> Result<()> {
         threshold: u16::from_le_bytes(field("2441b18a")?.as_slice().try_into()?),
         prestige: owned.prestige.clone(),
         ranks: owned.skills.clone(),
+        extra_lines: Vec::new(),
+        style_lines: [Vec::new(), Vec::new()],
     };
     let builder = Builder::read(&r, &t, &actor).map_err(|e| format!("builder {e:?}"))?;
 
@@ -127,6 +130,7 @@ fn main() -> Result<()> {
             cap: c.cap,
             keep_worn: c.keep,
             freeze_cores: c.freeze,
+            load_cap: LoadCap::Unlimited,
         };
         let trial = if let Some(start) = c.route {
             if c.prior != 0 || c.action.is_some() {
@@ -143,6 +147,7 @@ fn main() -> Result<()> {
                     correction: &correction,
                 },
                 tariff: &tariff,
+                scenario: Scenario::default(),
             })
         } else if let Some([i, j]) = c.action {
             let action = if i == u16::MAX {
@@ -167,6 +172,7 @@ fn main() -> Result<()> {
                 action,
                 hit,
                 prior: c.prior,
+                scenario: Scenario::default(),
             }
         } else {
             Trial::Water(Water {
@@ -253,17 +259,15 @@ fn main() -> Result<()> {
                 action,
                 hit,
                 prior,
+                scenario,
             } = &engine.trial
             {
-                let history = nioh3_pc30001::combat::water::History::new(&a.groups, *prior)
-                    .map_err(|_| "history")?;
-                let positive =
-                    u8::from(history.damage_stacks() > 0) + u8::from(history.cost_stacks() > 0);
+                let (status, positive) =
+                    status_multiplier(model.r, &a.groups, *prior, *scenario)
+                        .map_err(|_| "status")?;
                 let x = model
-                    .contact(&a, v, action, hit, positive)
-                    .and_then(|d| {
-                        d.settle(history.coefficient(a.groups.get(0xe2cd) as f32 * 0.001))
-                    })
+                    .contact_with(&a, v, action, hit, positive, *scenario, true)
+                    .and_then(|d| d.settle(status))
                     .map_err(|_| "direct replay")?;
                 if x.total() != u64::from(p.line.total) {
                     return Err("direct sum".into());
@@ -313,13 +317,15 @@ fn main() -> Result<()> {
         record("base".to_owned(), results.base)?;
         for l in &results.leads {
             for (label, pick) in [
-                ("best", l.best),
+                ("best", Some(l.best)),
                 ("cores", l.same_cores),
                 ("page", l.same_gear),
-                ("minimal", l.minimal),
+                ("minimal", Some(l.minimal)),
                 ("sets", l.same_sets),
             ] {
-                record(format!("{:?}-{label}", l.goal), pick)?;
+                if let Some(pick) = pick {
+                    record(format!("{:?}-{label}", l.goal), pick)?;
+                }
             }
         }
         eprintln!("level={} family={} time={duration}ms leaves={} branches={} nodes={} sides={} base={} best={} total={}",

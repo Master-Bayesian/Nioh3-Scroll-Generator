@@ -2,6 +2,7 @@
 use nioh3_pc30001::{
     combat::{
         action::Book,
+        contact::Scenario,
         direct::Model,
         equipment::{Builder, Outfit},
         hit::Correction,
@@ -72,6 +73,8 @@ fn main() -> Result<()> {
         threshold: u16::from_le_bytes(field("2441b18a")?.as_slice().try_into()?),
         prestige: owned.prestige.clone(),
         ranks: owned.skills.clone(),
+        extra_lines: Vec::new(),
+        style_lines: [Vec::new(), Vec::new()],
     };
     let builder = Builder::read(&r, &t, &actor).map_err(|e| format!("builder {e:?}"))?;
     let mut gear = Vec::new();
@@ -124,7 +127,7 @@ fn main() -> Result<()> {
                 return Err("input mismatch".into());
             }
             let d = model
-                .contact(&a, v, act, target, 0)
+                .contact_with(&a, v, act, target, 0, Scenario::oracle_fixture(), true)
                 .map_err(|e| format!("{} {} {i} {j}: {e:?}", c.f, c.name))?;
             let hit = d.settle(1.0).map_err(|e| format!("settle {e:?}"))?;
             let expected = [ph, el];

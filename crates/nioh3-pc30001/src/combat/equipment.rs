@@ -38,6 +38,8 @@ pub struct Gear {
     pub id: u16,
     pub weapon: Option<Weapon>,
     pub permitted: bool,
+    /// True for the five red-armor pieces carrying ord 282 +0xB0 bit 0x100 (Ii clan synergy).
+    pub red_armor: bool,
     pub level: u16,
     pub plus: bool,
     pub flat: [u32; 2],
@@ -68,6 +70,7 @@ impl Gear {
             id,
             weapon: None,
             permitted,
+            red_armor: kind == 3 && (long(item, 0xb0) & 0x100 != 0),
             level,
             plus,
             weight: 0,
@@ -156,6 +159,8 @@ pub type Outfit<'a> = [Option<&'a Gear>; 30];
 pub struct Assembly {
     pub style: u8,
     pub weapon: Weapon,
+    pub enhanced_attack_key: Option<u16>,
+    pub red_count: u8,
     pub repeated: bool,
     pub(super) peer_spirit: bool,
     pub sets: [WornSets; 2],
@@ -255,18 +260,23 @@ impl Family<'_> {
         let mut sets = [WornSets::default(), WornSets::default()];
         let mut flat = [0; 2];
         let mut weight = 0u32;
+        let mut red_count = 0u8;
         for page in [style, 1 - style] {
             let set = &mut sets[page];
             let active = page == style;
             for (i, slot) in outfit[11 * page..11 * page + 11].iter().enumerate() {
                 let Some(item) = slot else { continue };
-                if item.marker != 0 && (active || i != 10) {
+                // Native 0x314F80 / 0x316354 skip 0x316E5C and 0x316D2C when !permitted.
+                if item.permitted && item.marker != 0 && (active || i != 10) {
                     set.add(t, item.marker, item.id, item.level, item.plus)?;
                 }
                 if active {
                     increase(&mut flat[0], item.flat[0])?;
                     increase(&mut flat[1], item.flat[1])?;
                     increase(&mut weight, item.weight)?;
+                    if (3..=7).contains(&i) && item.red_armor {
+                        red_count += 1;
+                    }
                 }
                 for (key, value) in item.lines() {
                     if key == REDUCTION && (active || i != 10) {
@@ -347,10 +357,13 @@ impl Family<'_> {
         // The controlled unarmed projection is the fixed 180/+30 role-0 reference.
         let mut unarmed = 2442u32;
         increase(&mut unarmed, unarmed_add)?;
+        let enhanced_attack_key = t.enhanced_attack_keys.get(&held.token).copied();
         Ok(Assembly {
             unarmed,
             style: self.style,
             weapon: held,
+            enhanced_attack_key,
+            red_count,
             repeated,
             peer_spirit,
             sets,

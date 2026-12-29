@@ -349,6 +349,7 @@ impl Water<'_> {
                     0x2e74 => (3..=8).contains(&phase),
                     _ => false,
                 };
+                let (raw_ph, raw_el) = PAIRS[usize::from(phase)][j];
                 let direct = Direct {
                     raw: *raw,
                     terms: terms[side][usize::from(positive)],
@@ -357,6 +358,8 @@ impl Water<'_> {
                     rear: 1.0,
                     dual: side_factors[side],
                     skill: [if boosted { enhanced } else { 1.0 }; 2],
+                    receiver_vuln: [1.0, 1.0],
+                    allow_min: [raw_ph > 0, raw_el > 0 && modifiers.coating.is_some()],
                     power: a.attack,
                     enhanced: boosted,
                 };

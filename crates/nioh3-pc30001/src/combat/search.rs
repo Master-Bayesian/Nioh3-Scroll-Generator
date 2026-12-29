@@ -32,13 +32,15 @@ impl Entry {
             .any(|s| *s != Skipped::EmptyTail)
     }
     fn allowed(&self, pos: usize, cap: Option<u16>) -> bool {
-        self.fits(pos)
-            && self.known()
-            && self.gear.permitted
-            && cap.is_none_or(|m| self.gear.reinforcement <= m)
+        // Legal unpermitted items may be equipped (base stats only; native 0x314F80/0x316354
+        // suppress their affixes and set membership). Keep them in the exact search domain.
+        self.fits(pos) && self.known() && cap.is_none_or(|m| self.gear.reinforcement <= m)
     }
     fn mark(&self, t: &Tables) -> Mark {
         let g = &self.gear;
+        if !g.permitted {
+            return Mark::default();
+        }
         let mut mark = Mark {
             reduced: g.lines().any(|(key, _)| key == REDUCTION),
             ..Mark::default()
@@ -64,12 +66,42 @@ pub struct Bag {
     pub entries: Vec<Entry>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LoadCap {
+    #[default]
+    Unlimited,
+    NoOverload,
+    AgilityB,
+    AgilityA,
+}
+impl LoadCap {
+    pub const fn min_agility(self) -> u32 {
+        match self {
+            Self::Unlimited => 0,
+            Self::NoOverload => 20,
+            Self::AgilityB => 50,
+            Self::AgilityA => 80,
+        }
+    }
+    pub const fn active(self) -> bool {
+        !matches!(self, Self::Unlimited)
+    }
+    pub const fn satisfies(self, weight: u32, capacity: u32, agility: u32) -> bool {
+        match self {
+            Self::Unlimited => true,
+            Self::NoOverload => weight <= capacity && agility >= 20,
+            Self::AgilityB => weight <= capacity && agility >= 50,
+            Self::AgilityA => weight <= capacity && agility >= 80,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Policy {
     pub weapon: Option<u16>,
     pub different_cores: bool,
     pub freeze_cores: bool,
     pub keep_worn: bool,
     pub cap: Option<u16>,
+    pub load_cap: LoadCap,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Baseline {
@@ -237,6 +269,7 @@ pub struct Engine<'a> {
     pub bag: &'a Bag,
     pub baseline: Baseline,
     pub domain: Domain,
+    pub load_cap: LoadCap,
     pub window: u32,
     pub(super) required: Vec<Reward>,
 }
@@ -258,6 +291,7 @@ impl<'a> Engine<'a> {
             bag,
             baseline,
             domain,
+            load_cap: policy.load_cap,
             window: 0,
             required: Vec::new(),
         };
@@ -300,6 +334,13 @@ impl<'a> Engine<'a> {
             .map(|e| e.line)
     }
     pub fn run(&self, execution: Execution) -> Result<Report> {
-        super::cert::solve(self, execution)
+        self.run_with(execution, None)
+    }
+    pub fn run_with(
+        &self,
+        execution: Execution,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<Report> {
+        super::cert::solve(self, execution, cancel)
     }
 }
