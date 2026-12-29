@@ -43,7 +43,8 @@ export function installLoadoutFixture({locale,scale}) {
 
   // Rebuild portable ordinals after a move or removal. Gear comes from the
   // request, but Soul Cores, shortcuts and the profile stay with the recipient.
-  function applyEquipment(before, requested) {
+  // A sealed scroll stays in the bag, so the worn scroll keeps its slot.
+  function applyEquipment(before, requested, sealed = false) {
     const after = structuredClone(before);
     const refs = new Map();
     after.records = [];
@@ -59,7 +60,8 @@ export function installLoadoutFixture({locale,scale}) {
       return refs.get(key);
     };
     after.styles.forEach((style,i)=>style.positions.forEach((slot,j)=>{
-      slot.ref = add(requested,requested.styles[i].positions[j].ref);
+      const ref = requested.styles[i].positions[j].ref;
+      slot.ref = sealed && ref && slot.code===15 ? add(before,before.styles[i].positions[j].ref) : add(requested,ref);
     }));
     after.cores.forEach(core=>{ core.ref = add(before,core.ref); });
     return after;
@@ -101,6 +103,8 @@ export function installLoadoutFixture({locale,scale}) {
   window.__exportMockPath = "C:\\Users\\PlayerOne\\Documents\\Nioh3\\Builds\\VeryLongLoadoutExportFolderNameForWrappingCheck\\2026-DLC2-Endgame\\nioh3-loadout-preset-6.json";
   window.__loadoutScenario = "items_missing";
   let token = 0;
+  // The "items_batches" scenario remembers what each write added.
+  const added = new Set();
   let review = null;
   const plans = new Map();
   const receipts = new Map();
@@ -176,12 +180,18 @@ export function installLoadoutFixture({locale,scale}) {
           const requested = JSON.parse(params.package);
           const {records} = requested;
           const scenario = window.__loadoutScenario;
-          const mixed = scenario==="items_missing";
+          const batches = scenario==="items_batches";
+          const sealed = scenario==="scroll_sealed";
+          const mixed = scenario==="items_missing" || batches;
           const missing = mixed || scenario==="items_to_preset" || scenario==="items_to_equip";
-          const ambiguous = mixed || scenario==="items_to_preset" || scenario==="equip_choice";
+          const ambiguous = scenario==="items_missing" || scenario==="items_to_preset" || scenario==="equip_choice";
           const storage = mixed || ["items_to_preset","preset_ready","preset_full"].includes(scenario);
+          const talisman = scenario==="items_missing" ? requested.cores.find(core=>core.polarity==="yin" && core.ref)?.ref : null;
           const rows = records.map(({ref,kind},i)=>{
-            const eligible = mixed && kind==="scroll" ? "scroll"
+            if (sealed && kind==="scroll") return {ref,status:"unsupported",eligible:null,exclusion:"ineligible",
+              choices:[],audit:"natural",markers_repaired:false};
+            const eligible = batches && added.has(ref) ? null : mixed && kind==="scroll" ? "scroll"
+              : ref===talisman ? null
               : (missing && i===0) || (mixed && i>=records.length-2) ? "equipment" : null;
             const choice = params.choices.find(c=>c.ref===ref)?.choice_ref;
             const status = eligible ? "missing"
@@ -191,13 +201,14 @@ export function installLoadoutFixture({locale,scale}) {
             return {ref,status,eligible:other?null:eligible,exclusion:other?"other_family":status==="unsupported"?"ineligible":null,
               choices:status==="ambiguous"?["d".repeat(64),"e".repeat(64)]:[],
               audit:mixed&&i===records.length-1?"modded":eligible?"replayed":status==="ambiguous"||status==="unsupported"?"unverified":"natural",
+              ...(ref===talisman && !eligible ? {talisman_core:{item_id:2669,level:190,plus:50}} : {}),
               markers_repaired:i===records.length-1};
           });
           const count = status => rows.filter(row=>row.status===status).length;
           const counts = {matched:count("equivalent_local_recipe"),storage:count("storage_only"),missing:count("missing"),
             eligible:rows.filter(row=>row.eligible).length,ambiguous:count("ambiguous")};
           const emptySlots = headers().filter(p=>!p.occupied).map(p=>p.index);
-          const after = applyEquipment(active,requested);
+          const after = applyEquipment(active,requested,sealed);
           const preview = previewEquipment(active,after);
           const gearRefs = new Set(requested.styles.flatMap(style=>style.positions.map(p=>p.ref)).filter(Boolean));
           const blockers = rows => [...new Set(rows.flatMap(row=>({
@@ -208,7 +219,7 @@ export function installLoadoutFixture({locale,scale}) {
           const occupied = preview.positions_written + requested.cores.filter(c=>c.ref).length;
           if (!occupied) presetIssues.push("empty_loadout");
           const gearRows = rows.filter(row=>gearRefs.has(row.ref));
-          const equipIssues = blockers(gearRows);
+          const equipIssues = blockers(gearRows.filter(row=>!(sealed && row.exclusion==="ineligible")));
           if (gearRows.some(row=>row.status==="storage_only")) equipIssues.push("items_in_storage");
           if (!equipIssues.length && !preview.equipment_changed && !preview.scrolls_changed)
             equipIssues.push(preview.positions_written ? "no_changes" : "missing_items");
@@ -287,6 +298,8 @@ export function installLoadoutFixture({locale,scale}) {
               utc_seconds:"1735000000",pkg:plan.requested};
           } else if (plan.kind==="equip") {
             active = plan.after;
+          } else if (plan.kind==="items" && window.__loadoutScenario==="items_batches") {
+            for (const ref of plan.params.selected_refs) added.add(ref);
           } else if (plan.kind==="items") {
             window.__loadoutScenario = window.__loadoutScenario==="items_to_equip" ? "equip_full" : "preset_ready";
           }

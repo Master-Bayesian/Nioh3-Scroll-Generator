@@ -1,6 +1,6 @@
 import React, { useEffect, useReducer, useRef, useState } from "react";
 import type {
-  Family, LoadoutDetail, LoadoutParams, LoadoutResults, LoadoutV1, LocalId,
+  LoadoutDetail, LoadoutParams, LoadoutResults, LoadoutV1, LocalId,
 } from "../../packages/contracts/loadout";
 import {
   isSavePreIntentRefusal, matchesInstalledSave, sameSnapshot, saveReceiptFacts, type ViewSnapshot,
@@ -13,9 +13,9 @@ import {
   legalityLabels, legalityReasons, coreBlockers, equipScope,
   audits, bindings, byteLimit, canPrepare, canPrepareEquip, canPreparePreset, coreLabel,
   coverageText, directEquipCounts, eligible, equipBlockerText, equipPrepareParams, equipReviewBlockers,
-  exclusionReasonText, inventoryNotes, itemBatch, markerRepairedText, parseLoadoutPackage, presetBlockerText, presetNameIssueText,
+  exclusionReasonText, inventoryNotes, allItems, markerRepairedText, nextBatch, parseLoadoutPackage, presetBlockerText, presetNameIssueText,
   presetNameLimit, presetPrepareParams, reduceLoadout, reviewParams, reviewTotals,
-  selectionLimit, slotLabels, validatePresetName, type State, type WriteMode,
+  slotLabels, validatePresetName, type State, type WriteMode,
 } from "./loadout-model";
 
 type Props = {
@@ -34,12 +34,15 @@ type Props = {
 type Choice = LoadoutParams["save.loadout_review"]["choices"][number];
 type ItemsPreview = LoadoutResults["save.prepare_loadout_items"]["preview"]["loadout"];
 
+function itemName(id: number, level: number, plus: number, scroll = false) {
+  const name = itemCatalog[id]?.[0];
+  return <span>{name ? nameLabel(name) : scroll ? "绘卷" : "不可用（缺少名称）"}
+    <small> · {level}{plus > 0 ? " +" + plus : ""}</small></span>;
+}
 function item(pkg: LoadoutV1, ref: LocalId | null) {
   const row = pkg.records.find(r => r.ref === ref);
   if (!row) return "—";
-  const name = itemCatalog[row.item_id]?.[0];
-  return <span>{name ? nameLabel(name) : row.kind === "scroll" ? "绘卷" : "不可用（缺少名称）"}
-    <small> · {row.fields.level}{"plus" in row.fields && row.fields.plus > 0 ? " +" + row.fields.plus : ""}</small></span>;
+  return itemName(row.item_id, row.fields.level, "plus" in row.fields ? row.fields.plus : 0, row.kind === "scroll");
 }
 
 export function LoadoutReview({
@@ -48,6 +51,7 @@ export function LoadoutReview({
   const session = saveSession!;
   const dialog = useRef<HTMLDialogElement>(null);
   const appliedCores = useRef(false);
+  const keptScroll = useRef(false);
   const owner = useRef<string | null>(null);
   const discarding = useRef<Promise<void>>(Promise.resolve());
   const discardingId = useRef<string | null>(null);
@@ -120,7 +124,6 @@ export function LoadoutReview({
   async function check(
     generation: number,
     selection: Choice[],
-    scope: Family | "all" = "all",
     reviewTarget: ViewSnapshot = activeTarget,
     presetCap: boolean = canPresetCap,
     equipCap: boolean = canEquipCap,
@@ -137,7 +140,7 @@ export function LoadoutReview({
       const snapshot = session.getSnapshot();
       if (!snapshot.inventory || !sameSnapshot(reviewTarget, snapshot.inventory) || snapshot.uncertainOperationId || snapshot.plan)
         throw Error("LOADOUT_STALE");
-      const params = reviewParams("save", reviewTarget, raw.current, selection, scope);
+      const params = reviewParams("save", reviewTarget, raw.current, selection);
       const reply = await saveObserver!.run(() => window.operations.execute({ method: "save.loadout_review", params }));
       if (!mounted.current || request !== current.current) return;
       if (!reply || !("loadout_review" in reply) || session.getSnapshot().inventory !== snapshot.inventory)
@@ -179,14 +182,9 @@ export function LoadoutReview({
     if (!reviewed || state.phase !== "reviewed" || expired) return;
     const retained = choices.current.filter(c => c.ref !== ref);
     choices.current = choice_ref ? [...retained, { ref, choice_ref }] : retained;
-    recheck(reviewed.family, reviewed.mode === "items" ? reviewed.family : "all");
-  }
-
-  function recheck(family: Family, scope: Family | "all" = family) {
-    if (!reviewed || state.phase !== "reviewed" || expired) return;
     const generation = state.generation + 1;
-    dispatch({ type: "check", generation, family });
-    void check(generation, choices.current, scope);
+    dispatch({ type: "check", generation });
+    void check(generation, choices.current);
   }
 
   function changeEquipScope(includeCores: boolean) {
@@ -196,8 +194,8 @@ export function LoadoutReview({
     if (state.phase === "prepared") discardInBackground();
     setProblem("");
     const generation = state.generation + 1;
-    dispatch({ type: "check", generation, family: state.family, includeCores });
-    void check(generation, choices.current, "all");
+    dispatch({ type: "check", generation, includeCores });
+    void check(generation, choices.current);
   }
 
   function switchMode(mode: WriteMode) {
@@ -235,13 +233,13 @@ export function LoadoutReview({
     dispatch({ type: "preset", ...update });
   }
 
-  async function freshReviewForPrepare(scope: Family | "all") {
+  async function freshReviewForPrepare() {
     await discard();
     const snapshot = session.getSnapshot();
     if (!snapshot.inventory || !sameSnapshot(activeTarget, snapshot.inventory) || snapshot.uncertainOperationId || snapshot.plan) {
       throw Error("LOADOUT_STALE");
     }
-    const params = reviewParams("save", activeTarget, raw.current, choices.current, scope);
+    const params = reviewParams("save", activeTarget, raw.current, choices.current);
     const reply = await saveObserver!.run(() => window.operations.execute({ method: "save.loadout_review", params }));
     if (!reply || !("loadout_review" in reply) || session.getSnapshot().inventory !== snapshot.inventory) {
       throw Error("LOADOUT_STALE");
@@ -253,29 +251,30 @@ export function LoadoutReview({
     const started = Date.now();
     if (!canPrepareItems || state.phase !== "reviewed" || !canPrepare(state, started)) return;
     if (singleItemImport && (state.refs.length !== 1 || state.refs[0] !== pkg?.records[0]?.ref)) return;
+    const batch = nextBatch(state.result, state.refs);
     dispatch({ type: "prepare", now: started, kind: "items" });
     try {
       let reviewRef = state.result.review_ref;
       if (state.reviewConsumed) {
-        const fresh = await freshReviewForPrepare(state.family);
+        const fresh = await freshReviewForPrepare();
         if (!mounted.current) return;
-        const available = eligible(fresh, state.family);
-        if (fresh.blocked || fresh.counts.ambiguous > 0 || state.refs.some(r => !available.includes(r))) {
+        const available = eligible(fresh, batch.family);
+        if (fresh.blocked || fresh.counts.ambiguous > 0 || batch.refs.some(r => !available.includes(r))) {
           throw Error("LOADOUT_STALE");
         }
         reviewRef = fresh.review_ref;
       }
       const plan = await session.prepareLoadoutItems(activeTarget, {
         review_ref: reviewRef,
-        family: state.family,
-        selected_refs: state.refs,
+        family: batch.family,
+        selected_refs: batch.refs,
       });
       owner.current = plan.plan_id;
       if (!mounted.current) { await discard(); return; }
       const preview = plan.preview.loadout as ItemsPreview | undefined;
-      if (!preview || preview.family !== state.family || preview.count !== state.refs.length ||
-          plan.kind !== (state.family === "equipment" ? "edit" : "install_many") ||
-          JSON.stringify(preview.selected_refs) !== JSON.stringify(state.refs)) {
+      if (!preview || preview.family !== batch.family || preview.count !== batch.refs.length ||
+          plan.kind !== (batch.family === "equipment" ? "edit" : "install_many") ||
+          JSON.stringify(preview.selected_refs) !== JSON.stringify(batch.refs)) {
         await discard();
         throw Error("LOADOUT_STALE");
       }
@@ -283,7 +282,7 @@ export function LoadoutReview({
         type: "prepared",
         planId: plan.plan_id,
         expires: session.getSnapshot().planExpiresAt!,
-        prepared: { kind: "items", family: state.family, refs: state.refs },
+        prepared: { kind: "items", family: batch.family, refs: batch.refs },
       });
     } catch (error) {
       if (mounted.current) dispatch({ type: "failed", generation: state.generation, message: loadoutError(error) });
@@ -298,7 +297,7 @@ export function LoadoutReview({
     try {
       let reviewRef = state.result.review_ref;
       if (state.reviewConsumed) {
-        const fresh = await freshReviewForPrepare("all");
+        const fresh = await freshReviewForPrepare();
         if (!mounted.current) return;
         if (
           !fresh.write_readiness.preset_ready ||
@@ -342,7 +341,7 @@ export function LoadoutReview({
     try {
       let reviewRef = state.result.review_ref;
       if (state.reviewConsumed) {
-        const fresh = await freshReviewForPrepare("all");
+        const fresh = await freshReviewForPrepare();
         if (!mounted.current) return;
         if (state.withCores ? !fresh.write_readiness.equip_all_ready : !fresh.write_readiness.equip_ready) {
           throw Error("LOADOUT_STALE");
@@ -385,6 +384,7 @@ export function LoadoutReview({
         : state.phase === "uncertain"
           ? (state.priorPreset?.presetIndex ?? 0) + 1
           : 1;
+    if (state.phase === "prepared") keptScroll.current = state.prepared.kind === "equip" && Boolean(notes?.pending.size);
     if (state.phase === "prepared") appliedCores.current = state.prepared.kind === "equip" && !state.prepared.preview.soul_cores_untouched;
     dispatch(recovery ? { type: "recover" } : { type: "commit", now: started });
     try {
@@ -416,7 +416,8 @@ export function LoadoutReview({
         message = commitKind === "preset"
           ? localizeFormat("已写入神社战斗准备 {slot}。请进入游戏在神社应用此预设。", { slot: presetSlot })
           : commitKind === "equip"
-            ? appliedCores.current ? "已应用配装，请重新载入存档确认效果。" : "已直接应用装备与绘卷到当前穿戴。请重新载入存档确认效果。"
+            ? keptScroll.current ? "已换上其他装备，绘卷先不变。请在游戏里揭秘新绘卷，再自己换上。"
+              : appliedCores.current ? "已应用配装，请重新载入存档确认效果。" : "已直接应用装备与绘卷到当前穿戴。请重新载入存档确认效果。"
             : "已添加物品。请在游戏内装备。";
       }
       const canChainAfterItems = commitKind === "items" && installed && !session.getSnapshot().uncertainOperationId;
@@ -484,7 +485,7 @@ export function LoadoutReview({
       const nextCoreCap = index.capabilities.includes("prepare_equip_with_cores");
       setCoreCap(nextCoreCap);
       setCanEquipCap(nextEquipCap);
-      await check(generation, [], "all", freshTarget, nextPresetCap, nextEquipCap, nextCoreCap);
+      await check(generation, [], freshTarget, nextPresetCap, nextEquipCap, nextCoreCap);
     } catch (error) {
       if (mounted.current && request === current.current) {
         dispatch({ type: "failed", generation, message: loadoutError(error) });
@@ -495,7 +496,7 @@ export function LoadoutReview({
   const seen = new Set<LocalId>();
   function difference(style: string, title: React.ReactNode, before: LocalId | null, ref: LocalId | null, index: number, showCreateControls: boolean) {
     if (!pkg || !reviewed || (!before && !ref) || (singleItemImport && !ref)) return null;
-    const { result, refs, family } = reviewed;
+    const { result, refs } = reviewed;
     const row = result.rows.find(r => r.ref === ref);
     const first = ref && !seen.has(ref);
     if (ref) seen.add(ref);
@@ -507,7 +508,6 @@ export function LoadoutReview({
     const unread = !!row && !!notes?.unread.has(row.ref);
     const assessed = row && !pending && !unread;
     const manual = row?.audit === "modded" && row.status === "missing";
-    const other = row?.exclusion === "other_family" || (row?.eligible && row.eligible !== family);
     const canChooseAmbiguous = state.phase === "reviewed" && !expired;
     return <div className="lo-diff" key={index}>
       <span id={id + "-slot"}>{title}</span>
@@ -522,12 +522,17 @@ export function LoadoutReview({
         </details>}
       </span>
       <span>
-        {pending ? localize("已在背包") : unread ? localize("仓库未读取") : row && bindings[row.status]}{" "}
+        {pending ? localize("已在背包") : unread ? localize("仓库未读取") : row?.talisman_core ? localize("用已有魂核")
+          : row && bindings[row.status]}{" "}
         {assessed && <small className="lo-badge">{manual ? "手动构造" : audits[row.audit]}</small>}
         {assessed && <small className="lo-badge" data-legality={row.legality} style={{
           color: { verified_native: "green", verified_rules: "teal", unknown_legality: "darkgoldenrod", illegal_modded: "crimson" }[row.legality],
         }}>{localize(legalityLabels[row.legality])}</small>}
         {assessed && row.legality_reasons.map(reason => <small key={reason} style={{ display: "block" }}>{localize(legalityReasons[reason])}</small>)}
+        {row?.talisman_core && <small data-talisman-core style={{ display: "block" }}>
+          {itemName(row.talisman_core.item_id, row.talisman_core.level, row.talisman_core.plus)}{" "}
+          {localize("符咒相同，不再复制")}
+        </small>}
         {row?.markers_repaired && (
           <small className="lo-marker-warn" data-markers-repaired="true">
             {markerRepairedText(row.status)}
@@ -550,17 +555,16 @@ export function LoadoutReview({
             {row.choices.map((choice, i) => <option key={choice} value={choice}>{localizeFormat("候选 {n}", { n: i + 1 })}</option>)}
           </select> : !showCreateControls ? (
             !row ? "空栏位"
-              : row.exclusion && row.exclusion !== "other_family"
+              : row.exclusion
                 ? <small className="lo-exclusion-reason" data-exclusion={row.exclusion}>{localize(exclusionReasonText(row.exclusion))}</small>
                 : row.status === "missing" ? "缺少物品"
                   : row.status === "same_source_identity" || row.status === "equivalent_local_recipe" || row.status === "storage_only"
                     ? "已匹配"
                     : bindings[row.status]
-          ) : other ? <small className="lo-switch-hint">{record?.kind === "scroll" ? "切换至“绘卷”以选择" : "切换至“装备与魂核”以选择"}</small> :
-            row?.exclusion ? <small className="lo-exclusion-reason" data-exclusion={row.exclusion}>{localize(exclusionReasonText(row.exclusion))}</small> :
-              row && eligible(result, family).includes(row.ref) ? <label>
-                <input type="checkbox" aria-labelledby={labels} checked={!!selected} disabled={!editable || (!selected && refs.length >= selectionLimit)}
-                  onChange={() => dispatch({ type: "select", family, refs: selected ? refs.filter(r => r !== ref) : [...refs, row.ref] })} />
+          ) : row?.exclusion ? <small className="lo-exclusion-reason" data-exclusion={row.exclusion}>{localize(exclusionReasonText(row.exclusion))}</small> :
+              row && eligible(result).includes(row.ref) ? <label>
+                <input type="checkbox" aria-labelledby={labels} checked={!!selected} disabled={!editable}
+                  onChange={() => dispatch({ type: "select", refs: selected ? refs.filter(r => r !== ref) : [...refs, row.ref] })} />
                 {selected ? "待创建" : "未选中"}</label> : "不变"}
       </span>
     </div>;
@@ -569,8 +573,9 @@ export function LoadoutReview({
   const result = reviewed?.result;
   const readiness = result?.write_readiness;
   const full = reviewed?.withCores;
-  const equipCounts = pkg && result ? {
-    ...directEquipCounts(pkg, result.rows, activeDetail),
+  const notes = reviewed && pkg && inventoryNotes(reviewed.result, pkg.records);
+  const equipCounts = pkg && result && notes ? {
+    ...directEquipCounts(pkg, result.rows, activeDetail, notes.pending),
     cores: {
       min: pkg.cores.filter((c, i) => Boolean(c.ref) !== Boolean(activeDetail.cores[i].ref)).length,
       max: pkg.cores.filter((c, i) => c.ref || activeDetail.cores[i].ref).length,
@@ -579,8 +584,8 @@ export function LoadoutReview({
   const equipIssues = readiness && equipCounts ? equipReviewBlockers(readiness.equip_blockers, equipCounts) : [];
   const clearAll = equipCounts?.positions === 0 && equipCounts.cleared > 0;
   const totals = reviewed && reviewTotals(reviewed.result, reviewed);
-  const notes = reviewed && pkg && inventoryNotes(reviewed.result, pkg.records);
-  const batch = reviewed && itemBatch(reviewed.result, reviewed);
+  const all = reviewed && allItems(reviewed.result);
+  const batch = reviewed && nextBatch(reviewed.result, reviewed.refs);
   const pendingOnly = notes && notes.pending.size > 0 && result?.rows.every(row =>
     notes.pending.has(row.ref) || row.status === "same_source_identity" ||
     row.status === "equivalent_local_recipe" || row.status === "storage_only");
@@ -626,7 +631,7 @@ export function LoadoutReview({
       {"message" in state && <p role={state.phase === "failed" ? "alert" : "status"}>{state.message}</p>}
       {problem && <p role="alert">{problem}</p>}
       {!allowAnyPrepare && <p role="alert">当前版本或来源不支持此配装操作。</p>}
-      {pkg && reviewed && result && readiness && totals && notes && batch && <>
+      {pkg && reviewed && result && readiness && totals && notes && all && <>
         {hasModeTabs && (
           <div className="lo-mode-tabs" role="tablist" aria-label="配装写入方式" onKeyDown={onModeTabKeyDown}>
             <button
@@ -841,6 +846,9 @@ export function LoadoutReview({
               </div>
             )}
 
+            {notes.pending.size > 0 && <p className="lo-write-card" role="status" data-scroll-kept>
+              {!readiness.equip_ready ? revealHelp : localize("新绘卷要先在游戏里揭秘，这次先保留你现在戴的绘卷，其他装备照常换上。揭秘后在游戏里换上新绘卷就行。")}
+            </p>}
             {equipCounts.cleared > 0 && (
               <div className="lo-preset-blockers" role="alert" data-equip-clear={clearAll ? "all" : "partial"}>
                 {clearAll
@@ -917,7 +925,7 @@ export function LoadoutReview({
           <div id="lo-panel-items" role={hasModeTabs ? "tabpanel" : undefined} aria-labelledby={hasModeTabs ? "lo-tab-items" : undefined}>
             <div className="lo-stats">
               <span>匹配 <b>{totals.matched}</b></span><span>仓库中 <b>{totals.storage}</b></span>
-              <span>{result.eligible_families.length > 1 ? localize("本类可补齐") : localize("可创建物品")} <b>{totals.eligible}</b></span><span>已选择 <b className="lo-selected">{totals.selected}</b></span>
+              <span>{localize("可创建物品")} <b>{totals.eligible}</b></span><span>已选择 <b className="lo-selected">{totals.selected}</b></span>
               <span>有歧义 <b>{totals.ambiguous}</b></span>
               {notes.pending.size > 0 && <span data-pending-total>{localize("待揭秘")} <b>{notes.pending.size}</b></span>}
               {notes.unread.size > 0 && <span data-unread-total>{localize("仓库未读取")} <b>{notes.unread.size}</b></span>}
@@ -934,23 +942,15 @@ export function LoadoutReview({
               <summary>{localize("查看来源说明")}</summary>
               {pkg.coverage.map(code => <small key={code}>{coverageText[code]} </small>)}
             </details>}
-            {!singleItemImport && !!result.eligible_families.length && <div className="lo-actions">
-              <select aria-label="创建类别" value={reviewed.family} disabled={!editable} onChange={e => {
-                const family = e.target.value === "scroll" ? "scroll" : "equipment";
-                recheck(family);
-              }}>{result.eligible_families.map(f => <option key={f} value={f}>{f === "equipment" ? "装备与魂核" : "绘卷"}</option>)}</select>
-              {canPrepareItems && totals.eligible > 1 && <>
-                {batch.refs.length > totals.selected && <button type="button" data-select-batch disabled={!editable}
-                  onClick={() => dispatch({ type: "select", family: reviewed.family, refs: batch.refs })}>
-                  {batch.manual ? localizeFormat("选择本批 {n} 件（含手动构造）", { n: batch.refs.length })
-                    : localizeFormat("选择本批 {n} 件", { n: batch.refs.length })}
-                </button>}
-                {totals.selected > 0 && <button type="button" data-clear-batch disabled={!editable}
-                  onClick={() => dispatch({ type: "select", family: reviewed.family, refs: [] })}>
-                  {localize("清空本批选择")}
-                </button>}
-              </>}
-              <small>最多选择 16 件同类物品。</small>
+            {!singleItemImport && canPrepareItems && all.refs.length > 1 && <div className="lo-actions lo-select-all">
+              <label>
+                <input type="checkbox" data-select-all disabled={!editable} checked={totals.selected === all.refs.length}
+                  ref={box => { if (box) box.indeterminate = totals.selected > 0 && totals.selected < all.refs.length; }}
+                  onChange={event => dispatch({ type: "select", refs: event.currentTarget.checked ? all.refs : [] })} />
+                <b>{localizeFormat("全选缺少的 {n} 件", { n: all.refs.length })}</b>
+              </label>
+              {all.manual > 0 && <small>{localizeFormat("其中手动构造 {n} 件", { n: all.manual })}</small>}
+              {all.illegal > 0 && <small data-illegal-count>{localizeFormat("其中非法或魔改 {n} 件", { n: all.illegal })}</small>}
             </div>}
             {!singleItemImport && <b>当前 → 请求</b>}
             {pkg.styles.map((style, i) => singleItemImport && !style.positions.some(p => p.ref) ? null : <section key={i}>
@@ -1013,14 +1013,15 @@ export function LoadoutReview({
           </button>
         </> : canPrepareItems && state.phase === "reviewed" && state.result.counts.eligible > 0 ? <>
           <span>{state.result.counts.ambiguous ? "先选择匹配的物品，再准备添加。" :
-                state.refs.length > 0 && (state.result.counts.eligible > state.refs.length || state.result.eligible_families.length > 1)
-                  ? localizeFormat("已选 {n} 件，写入后可继续补齐其余物品。", { n: state.refs.length })
+                batch && batch.writes > 1
+                  ? localizeFormat("已选 {n} 件，分 {writes} 次写入，这次先写 {now} 件。", { n: state.refs.length, writes: batch.writes, now: batch.refs.length })
                   : localizeFormat("已选择 {n} 件", { n: state.refs.length })}</span>
           <button className="primary" disabled={!canPrepare(state, now)} onClick={() => void prepareItems()}>检查添加计划</button>
         </> : state.phase === "uncertain" ? <button onClick={() => void submit()}>核对上次写入结果</button>
           : state.phase === "done" && (state.canChainPreset || state.canChainEquip) ? (
             <button className="primary" disabled={busy} onClick={() => void chainRefresh()}>
-              {state.canChainPreset && state.canChainEquip
+              {state.remaining?.length ? localizeFormat("继续添加剩下的 {n} 件", { n: state.remaining.length })
+                : state.canChainPreset && state.canChainEquip
                 ? "刷新并重新检查配装"
                 : state.canChainPreset ? "刷新并继续写入预设" : "刷新并继续直接应用"}
             </button>

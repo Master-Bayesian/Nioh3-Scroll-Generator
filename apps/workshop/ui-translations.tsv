@@ -2846,7 +2846,6 @@ R5 初版	R5 First clear	R5 初版
 游戏已停在标题界面	The game is at the title screen	ゲームはタイトル画面です
 备份并添加 {n} 件	Back up and add {n} items	バックアップして{n}件追加
 备份并添加 1 件	Back up and add 1 item	バックアップして1件追加
-最多选择 16 件同类物品。	Select up to 16 items of one family.	同じ種類から最大16点まで選択できます。
 无法确认写入结果。请核对记录，切勿重复添加。	Write unconfirmed. Check the receipt. Do not add again.	書き込み結果が不明です。再追加せずに記録を確認してください。
 已添加物品。请在游戏内装备。	Items added. Equip them in game.	追加しました。ゲーム内で装備してください。
 已写入但有警告。请核对存档后再继续。	Saved with a warning. Check the save before continuing.	警告付きで保存しました。続行前にセーブデータを確認してください。
@@ -2882,15 +2881,13 @@ R5 初版	R5 First clear	R5 初版
 武士{suffix}	Samurai{suffix}	侍{suffix}
 请先应用或放弃草稿，处理清单和修改计划，并核对未完成的写入。	Apply or discard drafts, resolve queued items and plans, and check pending writes first.	下書きを適用または破棄し、リストと変更計画を処理して、未確認の書き込みを確認してください。
 可创建物品	Eligible items	作成可能な品
-切换至“绘卷”以选择	Switch to Scrolls to select	「絵巻」に切り替えて選択
-切换至“装备与魂核”以选择	Switch to Equipment & Soul Cores to select	「装備と魂代」に切り替えて選択
 等效物品已分配给其他栏位	Equivalent items are assigned to other slots	同等品は他の枠に割り当て済みです
 本地等效物品不可用	Local equivalent is ineligible	手持ちの同等品は使用できません
 手动构造	Manual construction	手動作成
 查看词条详情	View effect details	効果の詳細を表示
 词条数值 {value} · 浮动 {roll}%	Effect value {value} · Roll {roll}%	効果値 {value}・変動 {roll}%
 其他栏位已列出此物品	Listed in another slot	他の枠に表示済み
-切换至其他创建类别以选择	Switch creation category to select	別の作成種別に切り替えて選択
+请重新检查配装后再选择	Check the build again to select this item	ビルドを再確認してから選択してください
 库存未完整核实，无法自动补齐	Inventory coverage unverified; cannot auto-create	所持品の範囲が未確認のため自動作成できません
 目标存档空位已满，无法添加	Target save has no free slots	対象セーブの空き枠が不足しています
 绘卷已被重绘或完成，无法按原生掉落复现	Scroll was modified after drop; cannot replay as a fresh drop	絵巻がドロップ後に変更・完了済みのため、初期状態で再現できません
@@ -3363,12 +3360,7 @@ R5 首通	R5 First clear	R5 初回クリア
 绘卷已在背包中。请在游戏中揭秘并保存，再重新读取存档。	The scrolls are in your inventory. Reveal them in game, save, then reload your save here.	絵巻は所持済みです。ゲーム内で解明してセーブし、再度読み込んでください。
 仓库未读取	Storehouse unread	蔵を読み取れません
 未读到目标存档的仓库。请在游戏中保存后重新读取，避免重复添加仓库已有的物品。	The target storehouse could not be read. Save in game and reload here to avoid duplicating stored items.	書き込み先の蔵を読み取れません。重複を避けるため、ゲーム内でセーブしてから再度読み込んでください。
-选择本批 {n} 件（含手动构造）	Select {n} items including manual builds	手動作成を含む{n}個を選択
-选择本批 {n} 件	Select {n} items	今回の{n}個を選択
-清空本批选择	Clear batch	今回の選択を解除
-本类可补齐	Available in category	この種別で追加可能
 查看来源说明	Source details	取り込み元の詳細
-已选 {n} 件，写入后可继续补齐其余物品。	{n} selected. Continue with the next batch after saving.	{n}個選択中。書き込み後に残りを追加できます。
 第 {slot} 位换成 {name}	Slot {slot} → {name}	{slot}枠目を{name}に変更
 本轮没有可替换的词条	No effects to replace this round	今回は入れ替え可能な特殊効果がありません
 游戏数据已更新，请重新观星。	Game data changed. Start a new forecast.	ゲームデータが更新されました。予測をやり直してください。
@@ -3725,3 +3717,12 @@ R5 首通	R5 First clear	R5 初回クリア
 分类	Categories	分類
 敌人等级	Enemy level	敵レベル
 收起	Collapse	折りたたむ
+全选缺少的 {n} 件	Select all {n} missing items	不足分{n}個をすべて選択
+其中手动构造 {n} 件	{n} manually constructed	うち手動作成{n}個
+其中非法或魔改 {n} 件	{n} illegal or modded	うち違法・改造{n}個
+已选 {n} 件，分 {writes} 次写入，这次先写 {now} 件。	{n} selected, saved in {writes} steps. This step adds {now}.	{n}個選択中。{writes}回に分けて書き込みます。今回は{now}個です。
+继续添加剩下的 {n} 件	Add the remaining {n}	残り{n}個を追加
+用已有魂核	Using your core	所持中の魂代を使用
+符咒相同，不再复制	Same talisman, no copy added	同じ符のため複製しません
+新绘卷要先在游戏里揭秘，这次先保留你现在戴的绘卷，其他装备照常换上。揭秘后在游戏里换上新绘卷就行。	Reveal the new scroll in game first. This keeps the scroll you wear now and equips everything else. Equip the new scroll in game after revealing it.	新しい絵巻は先にゲーム内で解明してください。今回は装備中の絵巻をそのまま残し、ほかの装備だけ変更します。解明後にゲーム内で新しい絵巻を装備してください。
+已换上其他装备，绘卷先不变。请在游戏里揭秘新绘卷，再自己换上。	The other gear is equipped and your scroll is unchanged. Reveal the new scroll in game, then equip it there.	ほかの装備を変更しました。絵巻はそのままです。ゲーム内で新しい絵巻を解明してから装備してください。

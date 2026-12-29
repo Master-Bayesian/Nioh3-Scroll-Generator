@@ -212,7 +212,9 @@ export type LoadoutDetail = Pick<LoadoutV1, "styles" | "cores" | "coverage"> & {
 };
 export type LoadoutReview = {
   review_ref: string; expires_in_seconds: number;
-  rows: { ref: LocalId; status: Binding; exclusion: LoadoutExclusion | null; eligible: Family | null; choices: string[]; audit: Audit; legality: LoadoutLegality; legality_reasons: LoadoutLegalityReason[]; markers_repaired?: boolean }[];
+  rows: { ref: LocalId; status: Binding; exclusion: LoadoutExclusion | null; eligible: Family | null; choices: string[]; audit: Audit; legality: LoadoutLegality; legality_reasons: LoadoutLegalityReason[]; markers_repaired?: boolean;
+    /** An owned core that gives the same Yin talisman and is used instead of adding a copy. */
+    talisman_core?: { item_id: number; level: number; plus: number } }[];
   counts: { matched: number; missing: number; storage: number; ambiguous: number; eligible: number };
   blocked: boolean; unsupported: LocalId[]; unchanged: LocalId[]; eligible_families: Family[];
   write_readiness: LoadoutWriteReadiness;

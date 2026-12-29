@@ -311,10 +311,9 @@ fn loadout_supply_thirty_despite_unrelated_collision() -> TestResult<()> {
         state["write_readiness"]["preset_blockers"],
         json!(["ineligible_items"])
     );
-    assert_eq!(
-        state["write_readiness"]["equip_blockers"],
-        json!(["ineligible_items"])
-    );
+    // Direct equip keeps the worn scrolls until the new ones are revealed.
+    assert_eq!(state["write_readiness"]["equip_blockers"], json!([]));
+    assert_eq!(state["write_readiness"]["equip_ready"], json!(true));
     let supplied = fs::read(&path)?;
     publish_fixture("supplied.bin", &supplied)?;
     // The next independent synthetic fixture starts with two eligible

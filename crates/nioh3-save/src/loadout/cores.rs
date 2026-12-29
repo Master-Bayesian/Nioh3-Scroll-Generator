@@ -271,13 +271,38 @@ struct Candidate {
     bonus: u16,
 }
 
+fn spell_score(level: u16, plus: u16, bonus: u16) -> u32 {
+    let plus = u32::from(plus);
+    u32::from(level) + plus.min(99) * 10 + plus.saturating_sub(99) * 3 + u32::from(bonus)
+}
+
 impl Candidate {
     fn score(&self, cap: u16) -> u32 {
-        let plus = u32::from(self.plus.min(cap));
-        u32::from(self.level)
-            + plus.min(99) * 10
-            + plus.saturating_sub(99) * 3
-            + u32::from(self.bonus)
+        spell_score(self.level, self.plus.min(cap), self.bonus)
+    }
+}
+
+impl VerifiedCoreTables {
+    /// Whether a core gives the wanted core's Yin talisman with at least as
+    /// many uses. A core without a Yin talisman never covers another one.
+    pub fn covers_yin(&self, wanted: u16, held: u16) -> bool {
+        let (Ok(wanted), Ok(held)) = (self.pair(wanted), self.pair(held)) else {
+            return false;
+        };
+        wanted.yin.id == held.yin.id
+            && held.yin.active >= wanted.yin.active
+            && held.yin.inactive >= wanted.yin.inactive
+    }
+
+    /// The game's own order between two cores that give the same talisman.
+    pub fn spell_rank(&self, record: &[u8; 0xe8]) -> u32 {
+        let level = if u(record, 0x18) & WIDE != 0 {
+            0
+        } else {
+            s(record, 6).min(200)
+        };
+        let bonus = self.rarity_bonus.get(usize::from(record[0x30]));
+        spell_score(level, s(record, 10), bonus.copied().unwrap_or(0))
     }
 }
 

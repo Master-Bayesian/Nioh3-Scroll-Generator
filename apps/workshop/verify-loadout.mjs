@@ -425,11 +425,14 @@ try {
         await measure(record,"review");
         const checked=dialog.locator(".lo-diff input:checked");
         const total=dialog.locator(".lo-selected");
-        const family=dialog.locator(".lo-actions select");
+        const all=dialog.locator("[data-select-all]");
         const picker=dialog.locator(".lo-diff select");
+        // Gear and the scroll share one list. Only the manual build starts unselected.
         assert.equal(await checked.count(),2);
         assert.equal(await total.innerText(),"2");
-        assert.equal(await dialog.locator(".lo-switch-hint").count(),1);
+        assert.equal(await dialog.locator(".lo-actions select,.lo-switch-hint").count(),0);
+        assert.deepEqual(await all.evaluate(n=>[n.checked,n.indeterminate]),[false,true]);
+        assert.equal(await dialog.locator("[data-talisman-core]").count(),1);
         assert.equal(await picker.evaluate(s=>s.parentElement.children.length===1 &&
           s.parentElement.textContent===s.textContent && Math.abs(s.clientWidth-s.parentElement.clientWidth)<5),true);
         const labels=await dialog.locator(".lo-action input,.lo-action select").evaluateAll(nodes=>nodes.map(n=>
@@ -454,8 +457,8 @@ try {
           await shot(id+"-dirty-missing");
           if (width===1280 && scale===100) {
             await shot(locale+"-manual");
-            await dialog.locator(".lo-switch-hint").scrollIntoViewIfNeeded();
-            await shot(locale+"-excluded-scroll");
+            await dialog.locator("[data-talisman-core]").scrollIntoViewIfNeeded();
+            await shot(locale+"-talisman-core");
           }
           await dialog.locator(".lo-scroll").evaluate(n=>n.scrollTop=0);
         }
@@ -479,17 +482,17 @@ try {
         await page.waitForFunction(()=>document.querySelector(".lo-dialog[open] footer .primary:enabled"));
         assert.equal(await total.innerText(),"1");
         assert.equal(await checked.count(),1);
-        await family.selectOption("scroll");
-        await dialog.locator(".lo-selected").filter({hasText:"0"}).waitFor();
+        await all.check();
+        assert.equal(await total.innerText(),"3");
+        assert.equal(await checked.count(),3);
+        await all.uncheck();
         assert.equal(await checked.count(),0);
-        assert.equal(await dialog.locator(".lo-switch-hint").count(),3);
         assert.ok(await action.isDisabled());
-        await dialog.locator(".lo-diff input").check();
-        assert.equal(await total.innerText(),"1");
-        await measure(record,"scroll");
-        if(capture) await shot(id+"-scroll-family");
+        await all.check();
+        await measure(record,"all_selected");
+        if(capture) await shot(id+"-all-selected");
         const scopes=await page.evaluate(()=>window.fixtureCalls.filter(c=>c.method==="save.loadout_review").map(c=>c.params.scope));
-        assert.deepEqual(scopes,["all","equipment","scroll"]);
+        assert.deepEqual(scopes,["all","all"]);
         await action.click();
         await dialog.locator("footer input").waitFor();
         assert.ok(await action.isDisabled());
@@ -691,6 +694,45 @@ try {
           await action.click();
           await dialog.locator("footer input[type=checkbox]").waitFor();
           assert.equal(await page.evaluate(()=>window.lastScope),"equipment_and_scrolls");
+          await closeReview();
+          // 6b) One selection across gear and scrolls is written in turn, without picking again.
+          await setScenario("items_batches");
+          await importFile("#lo-panel-items");
+          await all.check();
+          const batchStart = (await calls()).length;
+          for (const family of ["equipment","scroll"]) {
+            await prepareAndConfirm();
+            await dialog.locator(".lo-scroll > p[role=alert]").waitFor();
+            await dialog.locator("footer button").first().click();
+            await action.waitFor();
+            const last = await page.evaluate(()=>window.fixtureCalls.filter(c=>c.method==="save.prepare_loadout_items").at(-1).params);
+            assert.equal(last.family,family);
+            assert.equal(last.selected_refs.length,family==="equipment"?3:1);
+            assert.equal(await action.innerText(),family==="equipment" ? uiCopy(locale,"继续添加剩下的 {n} 件",{n:1})
+              : uiCopy(locale,"刷新并重新检查配装"));
+            await action.click();
+            if (family==="equipment") {
+              await dialog.locator("#lo-panel-items").waitFor();
+              assert.equal(await checked.count(),1);
+              assert.equal(await total.innerText(),"1");
+            }
+          }
+          assert.equal((await calls()).slice(batchStart).filter(m=>m==="save.commit").length,2);
+          await dialog.locator(".lo-mode-tabs").waitFor();
+          assert.equal(await dialog.locator(".lo-diff input[type=checkbox]").count(),0);
+          await closeReview();
+
+          // 6c) A scroll that is still sealed keeps the worn one and does not block the other gear.
+          await setScenario("scroll_sealed");
+          await importFile("#lo-tab-equip","equipFixture");
+          await dialog.locator("#lo-tab-equip").click();
+          await dialog.locator("[data-scroll-kept]").waitFor();
+          assert.equal(await dialog.locator("#lo-panel-equip [data-blocker]").count(),0);
+          assert.ok(await action.isEnabled());
+          await measure(record,"scroll_sealed");
+          await shot(id+"-scroll-sealed");
+          await action.click();
+          await dialog.locator("footer input[type=checkbox]").waitFor();
           await closeReview();
           // 7) A storage match can be cleared and replaced without reimporting the file.
           await setScenario("equip_choice","bad_echo");
@@ -978,7 +1020,7 @@ try {
   }
   assert.equal(report.cases.filter(c=>c.moduleBFlowPassed && c.equipChanges?.activeDetailVerified).length,selected.length*2);
   assert.equal(report.cases.filter(c=>c.shareAndCoreFlowPassed).length,selected.length*2);
-  assert.equal(report.screenshots.length,selected.length*60);
+  assert.equal(report.screenshots.length,selected.length*62);
   report.passed = true;
 } catch (error) {
   report.errors.push(String(error));

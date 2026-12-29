@@ -1808,6 +1808,16 @@
                   },
                   "markers_repaired": {
                     "type": "boolean"
+                  },
+                  "talisman_core": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "item_id": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                      "level": { "type": "integer", "minimum": 0, "maximum": 65535 },
+                      "plus": { "type": "integer", "minimum": 0, "maximum": 65535 }
+                    },
+                    "required": ["item_id", "level", "plus"]
                   }
                 },
                 "required": [

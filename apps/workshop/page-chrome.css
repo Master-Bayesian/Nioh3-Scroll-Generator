@@ -45,3 +45,7 @@ html .shell .editor-page .character-modes button.active{background:var(--a-text)
 html .shell .editor-page .editor-info{background:var(--a-fill);border:0;border-radius:12px;color:var(--a-text2)}
 html .page-bar>.character-hint{flex:1 1 18rem}
 html .page-bar .character-currencies input{width:120px}
+/* The value and its button are one control: same height, same middle line. */
+html .shell .page-bar .character-currencies{align-items:center}
+html .shell .page-bar .character-currencies label>span{min-width:0;white-space:nowrap}
+html .shell .page-bar .character-currencies :is(input,button){box-sizing:border-box;height:34px;min-height:0;padding-block:0;line-height:1.2}

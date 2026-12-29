@@ -776,7 +776,7 @@ try {
       const statusText = (await dialog.locator(`.lo-diff:has(.lo-exclusion-reason[data-exclusion="${code}"]) > span`).nth(2).innerText()).trim();
       assert.ok(statusText.includes(missingLabel), `${locale} ${code} must render real missing status (${missingLabel}), got: ${statusText}`);
     }
-    assert.equal(await dialog.locator(".lo-switch-hint").count(), 1, `${locale} missing other_family switch hint`);
+    assert.equal(await dialog.locator('.lo-exclusion-reason[data-exclusion="other_family"]').count(), 1, `${locale} missing other_family reason`);
     // Verify ambiguous picker keeps 1 child & full width
     const pickerOk = await dialog.locator(".lo-diff select").evaluate(s =>
       s.parentElement.children.length === 1 && Math.abs(s.clientWidth - s.parentElement.clientWidth) < 5);

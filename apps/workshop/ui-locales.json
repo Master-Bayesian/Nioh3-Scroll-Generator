@@ -11392,10 +11392,6 @@
       "Back up and add 1 item",
       "バックアップして1件追加"
     ],
-    "最多选择 16 件同类物品。": [
-      "Select up to 16 items of one family.",
-      "同じ種類から最大16点まで選択できます。"
-    ],
     "无法确认写入结果。请核对记录，切勿重复添加。": [
       "Write unconfirmed. Check the receipt. Do not add again.",
       "書き込み結果が不明です。再追加せずに記録を確認してください。"
@@ -11536,14 +11532,6 @@
       "Eligible items",
       "作成可能な品"
     ],
-    "切换至“绘卷”以选择": [
-      "Switch to Scrolls to select",
-      "「絵巻」に切り替えて選択"
-    ],
-    "切换至“装备与魂核”以选择": [
-      "Switch to Equipment & Soul Cores to select",
-      "「装備と魂代」に切り替えて選択"
-    ],
     "等效物品已分配给其他栏位": [
       "Equivalent items are assigned to other slots",
       "同等品は他の枠に割り当て済みです"
@@ -11568,9 +11556,9 @@
       "Listed in another slot",
       "他の枠に表示済み"
     ],
-    "切换至其他创建类别以选择": [
-      "Switch creation category to select",
-      "別の作成種別に切り替えて選択"
+    "请重新检查配装后再选择": [
+      "Check the build again to select this item",
+      "ビルドを再確認してから選択してください"
     ],
     "库存未完整核实，无法自动补齐": [
       "Inventory coverage unverified; cannot auto-create",
@@ -13460,29 +13448,9 @@
       "The target storehouse could not be read. Save in game and reload here to avoid duplicating stored items.",
       "書き込み先の蔵を読み取れません。重複を避けるため、ゲーム内でセーブしてから再度読み込んでください。"
     ],
-    "选择本批 {n} 件（含手动构造）": [
-      "Select {n} items including manual builds",
-      "手動作成を含む{n}個を選択"
-    ],
-    "选择本批 {n} 件": [
-      "Select {n} items",
-      "今回の{n}個を選択"
-    ],
-    "清空本批选择": [
-      "Clear batch",
-      "今回の選択を解除"
-    ],
-    "本类可补齐": [
-      "Available in category",
-      "この種別で追加可能"
-    ],
     "查看来源说明": [
       "Source details",
       "取り込み元の詳細"
-    ],
-    "已选 {n} 件，写入后可继续补齐其余物品。": [
-      "{n} selected. Continue with the next batch after saving.",
-      "{n}個選択中。書き込み後に残りを追加できます。"
     ],
     "第 {slot} 位换成 {name}": [
       "Slot {slot} → {name}",
@@ -14907,6 +14875,42 @@
     "收起": [
       "Collapse",
       "折りたたむ"
+    ],
+    "全选缺少的 {n} 件": [
+      "Select all {n} missing items",
+      "不足分{n}個をすべて選択"
+    ],
+    "其中手动构造 {n} 件": [
+      "{n} manually constructed",
+      "うち手動作成{n}個"
+    ],
+    "其中非法或魔改 {n} 件": [
+      "{n} illegal or modded",
+      "うち違法・改造{n}個"
+    ],
+    "已选 {n} 件，分 {writes} 次写入，这次先写 {now} 件。": [
+      "{n} selected, saved in {writes} steps. This step adds {now}.",
+      "{n}個選択中。{writes}回に分けて書き込みます。今回は{now}個です。"
+    ],
+    "继续添加剩下的 {n} 件": [
+      "Add the remaining {n}",
+      "残り{n}個を追加"
+    ],
+    "用已有魂核": [
+      "Using your core",
+      "所持中の魂代を使用"
+    ],
+    "符咒相同，不再复制": [
+      "Same talisman, no copy added",
+      "同じ符のため複製しません"
+    ],
+    "新绘卷要先在游戏里揭秘，这次先保留你现在戴的绘卷，其他装备照常换上。揭秘后在游戏里换上新绘卷就行。": [
+      "Reveal the new scroll in game first. This keeps the scroll you wear now and equips everything else. Equip the new scroll in game after revealing it.",
+      "新しい絵巻は先にゲーム内で解明してください。今回は装備中の絵巻をそのまま残し、ほかの装備だけ変更します。解明後にゲーム内で新しい絵巻を装備してください。"
+    ],
+    "已换上其他装备，绘卷先不变。请在游戏里揭秘新绘卷，再自己换上。": [
+      "The other gear is equipped and your scroll is unchanged. Reveal the new scroll in game, then equip it there.",
+      "ほかの装備を変更しました。絵巻はそのままです。ゲーム内で新しい絵巻を解明してから装備してください。"
     ]
   },
   "game": {

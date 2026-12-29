@@ -81,7 +81,7 @@ export const coverageText: Record<Coverage,string> = {
 export const exclusions: Record<LoadoutExclusion,string> = {
   reserved: "等效物品已分配给其他栏位",
   ineligible: "本地等效物品不可用",
-  other_family: "切换至其他创建类别以选择",
+  other_family: "请重新检查配装后再选择",
   unverified_coverage: "库存未完整核实，无法自动补齐",
   capacity_full: "目标存档空位已满，无法添加",
   scroll_modified_from_drop: "绘卷已被重绘或完成，无法按原生掉落复现",
@@ -331,7 +331,8 @@ export function presetPrepareParams(
 
 /** Local refs are scoped to one package. Only occupancy transitions are
  * certain until the worker compares the resolved items in the save. */
-export function directEquipCounts(pkg: LoadoutV1, rows: LoadoutReview["rows"], active: Pick<LoadoutDetail, "styles">) {
+export function directEquipCounts(pkg: LoadoutV1, rows: LoadoutReview["rows"], active: Pick<LoadoutDetail, "styles">,
+  sealed: ReadonlySet<LocalId> = new Set()) {
   const rowByRef = new Map(rows.map(row => [row.ref, row]));
   const kindByRef = new Map(pkg.records.map(record => [record.ref, record.kind]));
   const distinct = new Set<LocalId>();
@@ -342,14 +343,15 @@ export function directEquipCounts(pkg: LoadoutV1, rows: LoadoutReview["rows"], a
   for (const [i, style] of pkg.styles.entries()) {
     for (const [j, slot] of style.positions.entries()) {
       const before = active.styles[i].positions[j].ref;
+      // A scroll that is not revealed yet leaves the worn one in place.
+      const kept = slot.ref !== null && sealed.has(slot.ref);
+      const after = kept ? before : slot.ref;
       const range = slot.code === 15 ? scrolls : equipment;
-      if (before || slot.ref) range.max++;
-      if (Boolean(before) !== Boolean(slot.ref)) range.min++;
-      if (before && !slot.ref) cleared++;
-      if (slot.ref) {
-        positions += 1;
-        distinct.add(slot.ref);
-      }
+      if (before || after) range.max++;
+      if (Boolean(before) !== Boolean(after)) range.min++;
+      if (before && !after) cleared++;
+      if (after) positions += 1;
+      if (slot.ref && !kept) distinct.add(slot.ref);
     }
   }
   let held = 0;
@@ -525,7 +527,7 @@ export function reviewParams(mode: "live" | "save", target: {save_id:string; sou
   return { save_id: target.save_id, source_sha256: target.source_sha256, package: text, scope, choices };
 }
 
-export type SelectionState = {family: Family; refs: LocalId[]};
+export type SelectionState = { refs: LocalId[] };
 export type PreparedTarget =
   | { kind: "items"; family: Family; refs: LocalId[] }
   | { kind: "preset"; preview: LoadoutPresetPreview }
@@ -543,20 +545,20 @@ type Reviewed = {
 } & SelectionState;
 
 export type State = { generation: number } & (
-  | { phase: "checking"; prior?: SelectionState; priorMode?: WriteMode; includeCores?: boolean; priorPreset?: PresetDraft; allowPreset?: boolean; allowEquip?: boolean }
+  | { phase: "checking"; prior?: PickedItem[]; priorMode?: WriteMode; includeCores?: boolean; priorPreset?: PresetDraft; allowPreset?: boolean; allowEquip?: boolean }
   | ({ phase: "reviewed" } & Reviewed)
   | ({ phase: "preparing"; targetKind: WriteMode } & Reviewed)
   | ({ phase: "prepared"; planId: string; acknowledged: boolean; prepared: PreparedTarget } & Reviewed)
-  | { phase: "committing" | "uncertain" | "recovering"; commitKind?: WriteMode; allowPreset?: boolean; allowEquip?: boolean; priorPreset?: PresetDraft }
+  | { phase: "committing" | "uncertain" | "recovering"; commitKind?: WriteMode; remaining?: PickedItem[]; allowPreset?: boolean; allowEquip?: boolean; priorPreset?: PresetDraft }
   | { phase: "failed"; message: string }
-  | { phase: "done"; message: string; commitKind?: WriteMode; canChainPreset?: boolean; canChainEquip?: boolean; allowPreset?: boolean; allowEquip?: boolean; priorPreset?: PresetDraft }
+  | { phase: "done"; message: string; commitKind?: WriteMode; remaining?: PickedItem[]; canChainPreset?: boolean; canChainEquip?: boolean; allowPreset?: boolean; allowEquip?: boolean; priorPreset?: PresetDraft }
 );
 export type Event =
-  | { type: "check"; generation: number; family: Family; includeCores?: boolean }
+  | { type: "check"; generation: number; includeCores?: boolean }
   | { type: "chain"; generation: number; allowPreset: boolean; allowEquip?: boolean }
   | { type: "review"; generation: number; result: LoadoutReview; now: number; coreCap?: boolean; allowPreset?: boolean; allowEquip?: boolean }
   | { type: "mode"; mode: WriteMode }
-  | { type: "select"; family: Family; refs: LocalId[] }
+  | { type: "select"; refs: LocalId[] }
   | { type: "preset"; presetIndex?: number | null; presetName?: string }
   | { type: "prepare"; now: number; kind?: WriteMode }
   | { type: "prepared"; planId: string; expires: number; prepared?: PreparedTarget }
@@ -566,18 +568,52 @@ export type Event =
   | { type: "failed"; generation: number; message: string }
   | { type: "done"; generation: number; message: string; canChainPreset?: boolean; canChainEquip?: boolean };
 
-export function eligible(review: LoadoutReview, family: Family) {
-  return [...new Set(review.rows.filter(row => row.status === "missing" && row.eligible === family
-    && !review.unsupported.includes(row.ref)).map(row => row.ref))];
+export function eligible(review: LoadoutReview, family?: Family) {
+  return [...new Set(review.rows.filter(row => row.status === "missing" && row.eligible !== null &&
+    (!family || row.eligible === family) && !review.unsupported.includes(row.ref)).map(row => row.ref))];
 }
-// A click opts in to the displayed set. Never use this to initialize the
-// checked boxes or to carry manual items over a new review.
-export function itemBatch(review: LoadoutReview, selection: SelectionState) {
-  const available = eligible(review, selection.family);
-  const retained = selection.refs.filter(ref => available.includes(ref));
-  const refs = [...new Set([...retained, ...available])].slice(0, selectionLimit);
-  const manual = review.rows.some(row => refs.includes(row.ref) && row.audit === "modded");
-  return { refs, manual };
+// A click opts in to every displayed item. Never use this to initialize the
+// checked boxes.
+export function allItems(review: LoadoutReview) {
+  const refs = eligible(review);
+  const count = (test: (row: LoadoutReview["rows"][number]) => boolean) =>
+    new Set(review.rows.filter(row => refs.includes(row.ref) && test(row)).map(row => row.ref)).size;
+  return {
+    refs,
+    manual: count(row => row.audit === "modded"),
+    illegal: count(row => row.legality === "illegal_modded"),
+  };
+}
+
+/** One save write holds at most 16 items of one family. Gear goes first. */
+export function nextBatch(review: LoadoutReview, refs: LocalId[]) {
+  const of = (family: Family) => {
+    const available = eligible(review, family);
+    return refs.filter(ref => available.includes(ref));
+  };
+  const equipment = of("equipment");
+  const scrolls = of("scroll");
+  const family: Family = equipment.length ? "equipment" : "scroll";
+  return {
+    family,
+    refs: (equipment.length ? equipment : scrolls).slice(0, selectionLimit),
+    writes: Math.ceil(equipment.length / selectionLimit) + Math.ceil(scrolls.length / selectionLimit),
+  };
+}
+
+/** A pick, with the evidence the player saw when choosing it. */
+export type PickedItem = Pick<LoadoutReview["rows"][number], "ref" | "audit" | "legality">;
+function pickedItems(review: LoadoutReview, refs: LocalId[]): PickedItem[] {
+  return refs.flatMap(ref => {
+    const row = review.rows.find(r => r.ref === ref);
+    return row ? [{ ref, audit: row.audit, legality: row.legality }] : [];
+  });
+}
+/** A later review may only carry picks whose evidence did not change. */
+function carriedRefs(review: LoadoutReview, picks: PickedItem[]) {
+  const available = eligible(review);
+  return picks.filter(pick => available.includes(pick.ref) && review.rows.some(row =>
+    row.ref === pick.ref && row.audit === pick.audit && row.legality === pick.legality)).map(pick => pick.ref);
 }
 
 export function inventoryNotes(review: LoadoutReview, records: readonly { ref: LocalId; kind: string }[]) {
@@ -599,7 +635,7 @@ export function inventoryNotes(review: LoadoutReview, records: readonly { ref: L
 export function reviewTotals(review: LoadoutReview, selection: SelectionState) {
   const rows = new Map(review.rows.map(row=>[row.ref,row]));
   const count = (status:Binding) => [...rows.values()].filter(row=>row.status===status).length;
-  const available = eligible(review,selection.family);
+  const available = eligible(review);
   const selected = new Set(selection.refs.filter(ref=>available.includes(ref))).size;
   return {matched:count("equivalent_local_recipe") + count("same_source_identity"),storage:count("storage_only"),ambiguous:count("ambiguous"),
     eligible:available.length,selected,unchanged:rows.size-selected,
@@ -631,19 +667,22 @@ function reviewedSlice(state: Reviewed): Reviewed {
     allowEquip: state.allowEquip,
     withCores: state.withCores,
     preset: state.preset,
-    family: state.family,
     refs: state.refs,
     ...(state.reviewConsumed ? { reviewConsumed: true } : {}),
   };
+}
+/** Picks that this items write leaves for the next one. */
+function remainingAfter(state: Extract<State, { phase: "prepared" }>): { remaining?: PickedItem[] } {
+  if (state.prepared.kind !== "items") return {};
+  const written = state.prepared.refs;
+  const left = state.refs.filter(ref => !written.includes(ref));
+  return left.length ? { remaining: pickedItems(state.result, left) } : {};
 }
 export function reduceLoadout(state: State, event: Event): State {
   const {generation} = state;
   if (event.type === "check") {
     if (event.generation <= generation || (state.phase !== "reviewed" && !(state.phase === "prepared" && state.mode === "equip" && event.includeCores !== undefined))) return state;
-    const prior: SelectionState = {
-      family: event.family,
-      refs: event.family === state.family ? state.refs : [],
-    };
+    const prior = pickedItems(state.result, state.refs);
     return state.allowPreset || state.allowEquip
       ? {
           phase: "checking",
@@ -664,6 +703,7 @@ export function reduceLoadout(state: State, event: Event): State {
           generation: event.generation,
           allowPreset: event.allowPreset,
           allowEquip: event.allowEquip ?? state.allowEquip ?? false,
+          ...(state.remaining?.length ? { prior: state.remaining, priorMode: "items" as const } : {}),
           ...(state.priorPreset ? { priorPreset: state.priorPreset } : {}),
         }
       : state;
@@ -674,10 +714,8 @@ export function reduceLoadout(state: State, event: Event): State {
       if (state.phase !== "checking") return state;
       const allowPreset = event.allowPreset ?? state.allowPreset ?? false;
       const allowEquip = event.allowEquip ?? state.allowEquip ?? false;
-      const family = state.prior?.family ?? event.result.eligible_families[0] ?? "equipment";
-      const available = eligible(event.result,family);
-      const refs = state.prior ? state.prior.refs.filter(ref=>available.includes(ref) && !event.result.rows.some(r=>r.ref===ref && r.audit==="modded"))
-        : available.filter(ref=>!event.result.rows.some(r=>r.ref===ref && r.audit==="modded")).slice(0,selectionLimit);
+      const refs = state.prior ? carriedRefs(event.result, state.prior)
+        : eligible(event.result).filter(ref=>!event.result.rows.some(r=>r.ref===ref && r.audit==="modded"));
       const mode: WriteMode = state.priorMode
         ? ((state.priorMode === "preset" && !allowPreset) || (state.priorMode === "equip" && !allowEquip)
           ? defaultWriteMode(event.result, allowPreset, allowEquip)
@@ -687,7 +725,6 @@ export function reduceLoadout(state: State, event: Event): State {
       return {
         phase: "reviewed",
         generation,
-        family,
         result: event.result,
         refs,
         mode,
@@ -722,10 +759,9 @@ export function reduceLoadout(state: State, event: Event): State {
       return { ...state, preset };
     }
     case "select":
-      if (state.phase !== "reviewed" || event.family !== state.family || event.refs.length > selectionLimit ||
-          new Set(event.refs).size !== event.refs.length ||
-          event.refs.some(ref => !eligible(state.result,event.family).includes(ref))) return state;
-      return {...state, family:event.family, refs:event.refs};
+      if (state.phase !== "reviewed" || new Set(event.refs).size !== event.refs.length ||
+          event.refs.some(ref => !eligible(state.result).includes(ref))) return state;
+      return {...state, refs:event.refs};
     case "prepare": {
       if (state.phase !== "reviewed") return state;
       const targetKind: WriteMode = event.kind ?? state.mode;
@@ -742,7 +778,7 @@ export function reduceLoadout(state: State, event: Event): State {
         ? (event.prepared?.kind === "preset" ? event.prepared : null)
         : state.targetKind === "equip"
           ? (event.prepared?.kind === "equip" ? event.prepared : null)
-          : (event.prepared?.kind === "items" ? event.prepared : { kind: "items", family: state.family, refs: state.refs });
+          : (event.prepared?.kind === "items" ? event.prepared : null);
       if (!prepared) return state;
       return {
         ...reviewedSlice(state),
@@ -762,6 +798,7 @@ export function reduceLoadout(state: State, event: Event): State {
             phase: "committing",
             generation,
             commitKind: state.prepared.kind,
+            ...remainingAfter(state),
             allowPreset: state.allowPreset,
             allowEquip: state.allowEquip,
             priorPreset: state.preset,
@@ -773,6 +810,7 @@ export function reduceLoadout(state: State, event: Event): State {
             phase: "recovering",
             generation,
             commitKind: state.commitKind,
+            ...(state.remaining ? { remaining: state.remaining } : {}),
             allowPreset: state.allowPreset,
             allowEquip: state.allowEquip,
             priorPreset: state.priorPreset,
@@ -784,6 +822,7 @@ export function reduceLoadout(state: State, event: Event): State {
             phase: "uncertain",
             generation,
             commitKind: state.commitKind,
+            ...(state.remaining ? { remaining: state.remaining } : {}),
             allowPreset: state.allowPreset,
             allowEquip: state.allowEquip,
             priorPreset: state.priorPreset,
@@ -796,6 +835,7 @@ export function reduceLoadout(state: State, event: Event): State {
             generation,
             message: event.message,
             commitKind: state.commitKind,
+            ...(state.remaining ? { remaining: state.remaining } : {}),
             canChainPreset: Boolean(event.canChainPreset && state.commitKind === "items" && state.allowPreset),
             canChainEquip: Boolean(event.canChainEquip && state.commitKind === "items" && state.allowEquip),
             allowPreset: state.allowPreset,

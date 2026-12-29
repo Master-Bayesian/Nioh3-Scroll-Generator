@@ -18,7 +18,7 @@ import {
   directEquipCounts, equipBlockerText, equipBlockers, equipPrepareParams, equipReviewBlockers, exclusionReasonText,
   exclusions, exportName, markerRepairedText, parseLoadoutPackage, portableText, presetBlockerText, presetBlockers, readCachedDrafts,
   presetNameIssueText, presetNameLimit, presetNameUtf16Length, presetPrepareParams, reduceLoadout,
-  inventoryNotes, itemBatch, reviewParams, reviewTotals, suggestedExportName, validatePresetName, type State,
+  allItems, inventoryNotes, nextBatch, reviewParams, reviewTotals, suggestedExportName, validatePresetName, type State,
 } from "../../workshop/loadout-model";
 import { loadoutError, publicError } from "../../workshop/public-errors";
 import { localize, setUiLocale } from "../../workshop/presentation";
@@ -45,14 +45,14 @@ test("a new choice invalidates the token and retains intent until the matching g
     {ref:"r04",status:"ambiguous",exclusion:null,eligible:null,choices:["a","b"],legality:"unknown_legality",legality_reasons:[],audit:"unknown"}]};
   const initial = reduceLoadout(checking,{type:"review",generation:1,result:uncertain,now:0});
   assert.equal(canPrepare(initial,1),false);
-  const next = reduceLoadout(initial,{type:"check",generation:2,family:"equipment"});
-  assert.deepEqual(next,{phase:"checking",generation:2,prior:{family:"equipment",refs:["r01"]}});
+  const next = reduceLoadout(initial,{type:"check",generation:2});
+  assert.deepEqual(next,{phase:"checking",generation:2,prior:["r01","r02"].map(ref=>({ref,audit:"replayed",legality:"unknown_legality"}))});
   assert.equal(reduceLoadout(next,{type:"review",generation:1,result:review,now:1}),next);
   assert.equal(reduceLoadout(next,{type:"failed",generation:1,message:"late"}),next);
   assert.ok(canPrepare(reduceLoadout(next,{type:"review",generation:2,result:review,now:1}),2));
 });
 
-test("batch choice preserves the player's picks, limits one family and requires a click for manual builds", () => {
+test("one click selects both families, writes split into batches and manual builds require that click", () => {
   const rows: LoadoutReview["rows"] = Array.from({ length: 24 }, (_, i) => ({
     ...review.rows[0], ref: ("r" + String(i + 1).padStart(2, "0")) as LocalId, audit: "modded",
   }));
@@ -62,17 +62,49 @@ test("batch choice preserves the player's picks, limits one family and requires 
   };
   const initial = reduceLoadout({ phase: "checking", generation: 1 }, { type: "review", generation: 1, result: many, now: 0 });
   assert.ok(initial.phase === "reviewed");
-  assert.deepEqual(initial.refs, []);
-  const batch = itemBatch(many, { family: "equipment", refs: ["r24", "r03", "r25"] });
-  assert.ok(batch.manual);
-  assert.equal(batch.refs.length, 16);
-  assert.equal(new Set(batch.refs).size, 16);
-  assert.equal(batch.refs[0], "r24");
-  assert.ok(!batch.refs.includes("r03") && !batch.refs.includes("r25"));
-  const selected = reduceLoadout(initial, { type: "select", family: "equipment", refs: batch.refs });
-  assert.ok(canPrepare(selected, 1));
-  assert.deepEqual(itemBatch(many, { family: "scroll", refs: batch.refs }), { refs: ["r25"], manual: false });
-  assert.deepEqual(initial.refs, []);
+  // The natural scroll starts selected. Manual gear never does.
+  assert.deepEqual(initial.refs, ["r25"]);
+  const all = allItems(many);
+  assert.deepEqual([all.refs.length, all.manual, all.illegal], [24, 23, 0]);
+  const selected = reduceLoadout(initial, { type: "select", refs: all.refs });
+  assert.ok(canPrepare(selected, 1) && selected.phase === "reviewed");
+  const first = nextBatch(many, selected.refs);
+  assert.deepEqual([first.family, first.refs.length, first.writes], ["equipment", 16, 3]);
+  assert.deepEqual(nextBatch(many, ["r25"]), { family: "scroll", refs: ["r25"], writes: 1 });
+});
+
+test("the picks a write leaves over return in the next review only with unchanged evidence", () => {
+  const manual = { ...review.rows[0], audit: "modded" as const };
+  const both: LoadoutReview = { ...review, rows: [manual, review.rows[1]] };
+  const start = reduceLoadout({ phase: "checking", generation: 1, allowEquip: true }, { type: "review", generation: 1, result: both, now: 0 });
+  let state = reduceLoadout(start, { type: "select", refs: ["r01", "r02"] });
+  state = reduceLoadout(state, { type: "prepare", now: 1, kind: "items" });
+  state = reduceLoadout(state, { type: "prepared", planId: "p", expires: 100, prepared: { kind: "items", family: "scroll", refs: ["r02"] } });
+  state = reduceLoadout(reduceLoadout(state, { type: "acknowledge", value: true }), { type: "commit", now: 2 });
+  // An unknown outcome must not lose the rest of the selection.
+  state = reduceLoadout(reduceLoadout(state, { type: "uncertain" }), { type: "recover" });
+  state = reduceLoadout(state, { type: "done", generation: 1, message: "ok", canChainEquip: true });
+  assert.ok(state.phase === "done");
+  assert.deepEqual(state.remaining?.map(pick => pick.ref), ["r01"]);
+  const again = reduceLoadout(state, { type: "chain", generation: 2, allowPreset: false, allowEquip: true });
+  const after = (row: LoadoutReview["rows"][number]) => {
+    const next = reduceLoadout(again, { type: "review", generation: 2, result: { ...review, rows: [row] }, now: 3 });
+    return next.phase === "reviewed" ? next.refs : null;
+  };
+  assert.deepEqual(after(manual), ["r01"]);
+  assert.deepEqual(after({ ...manual, legality: "illegal_modded" }), []);
+});
+
+test("direct equip keeps the worn scroll while the new one is still sealed", () => {
+  const styles = (gear: LocalId | null, scroll: LocalId | null) => [0, 1].map(i => ({ positions: [
+    { code: 0, ref: i ? null : gear }, { code: 15, ref: i ? null : scroll },
+  ] }));
+  const pkg = { styles: styles("r01", "r02"), records: [{ ref: "r01", kind: "equipment" }, { ref: "r02", kind: "scroll" }] } as unknown as Parameters<typeof directEquipCounts>[0];
+  const active = { styles: styles("r09", "r08") } as unknown as Parameters<typeof directEquipCounts>[2];
+  const kept = directEquipCounts(pkg, [], active, new Set<LocalId>(["r02"]));
+  assert.deepEqual([kept.positions, kept.cleared, kept.scrolls], [2, 0, { min: 0, max: 1 }]);
+  const none = directEquipCounts(pkg, [], { styles: styles("r09", null) } as unknown as Parameters<typeof directEquipCounts>[2], new Set<LocalId>(["r02"]));
+  assert.deepEqual([none.positions, none.cleared, none.scrolls], [1, 0, { min: 0, max: 0 }]);
 });
 
 test("unread banks, existing unrevealed scrolls and reserved records stay distinct", () => {
@@ -94,28 +126,24 @@ test("unread banks, existing unrevealed scrolls and reserved records stay distin
       ...current, rows: [row], counts: { ...review.counts, eligible: 0, missing: 0 },
     }, true, true), "items");
   }
-  assert.equal(reviewTotals(current, { family: "equipment", refs: [] }).matched, 1);
+  assert.equal(reviewTotals(current, { refs: [] }).matched, 1);
 });
 
-test("single-family selections exclude duplicates, unsupported and unrelated items",()=>{
-  for (const refs of [["r01","r02"],["r01","r01"],["r03"],["r04"]] as const)
-    assert.equal(reduceLoadout(reviewed,{type:"select",family:"equipment",refs:[...refs]}),reviewed);
-  assert.equal(reduceLoadout(reviewed,{type:"select",family:"scroll",refs:["r02"]}),reviewed);
-  const next = reduceLoadout(reviewed,{type:"check",generation:2,family:"scroll"});
-  const scoped = reduceLoadout(next,{type:"review",generation:2,result:review,now:0});
-  assert.ok("refs" in scoped && !scoped.refs.length);
-  const selected = reduceLoadout(scoped,{type:"select",family:"scroll",refs:["r02"]});
-  assert.ok("refs" in selected && selected.family==="scroll");
+test("selections exclude duplicates, unsupported and unrelated items",()=>{
+  for (const refs of [["r01","r01"],["r03"],["r04"]] as const)
+    assert.equal(reduceLoadout(reviewed,{type:"select",refs:[...refs]}),reviewed);
+  const selected = reduceLoadout(reviewed,{type:"select",refs:["r02"]});
+  assert.ok("refs" in selected);
   assert.deepEqual(selected.refs,["r02"]);
   assert.equal(canPrepare(selected,20000),false);
-  assert.equal(canPrepare(reduceLoadout(selected,{type:"select",family:"scroll",refs:[]}),1),false);
+  assert.equal(canPrepare(reduceLoadout(selected,{type:"select",refs:[]}),1),false);
 });
 
 test("re-review retains only an eligible explicit subset and never adds manual or new items",()=>{
-  const empty=reduceLoadout(reviewed,{type:"select",family:"equipment",refs:[]});
+  const empty=reduceLoadout(reviewed,{type:"select",refs:[]});
   const changed:LoadoutReview={...review,rows:[...review.rows,{...review.rows[0],ref:"r04",audit:"modded"}]};
   for (const initial of [empty,reviewed]) {
-    const next=reduceLoadout(initial,{type:"check",generation:2,family:"equipment"});
+    const next=reduceLoadout(initial,{type:"check",generation:2});
     const result=reduceLoadout(next,{type:"review",generation:2,result:changed,now:0});
     assert.ok("refs" in result && "refs" in initial);
     assert.deepEqual(result.refs,initial.refs);
@@ -123,24 +151,21 @@ test("re-review retains only an eligible explicit subset and never adds manual o
   }
 });
 
-test("family changes clear selection and scoped rechecks preserve scroll opt-outs",()=>{
-  const next=reduceLoadout(reviewed,{type:"check",generation:2,family:"scroll"});
-  const scoped=reduceLoadout(next,{type:"review",generation:2,result:review,now:0});
-  assert.ok("refs" in scoped);
-  assert.equal(scoped.family,"scroll");
-  const reply=reduceLoadout(reduceLoadout(scoped,{type:"check",generation:3,family:"scroll"}),
+test("rechecks preserve opt-outs and totals count each item once",()=>{
+  const cleared=reduceLoadout(reviewed,{type:"select",refs:[]});
+  const reply=reduceLoadout(reduceLoadout(cleared,{type:"check",generation:3}),
     {type:"review",generation:3,result:review,now:5});
   assert.ok("refs" in reply);
-  assert.equal(reply.family,"scroll");
   assert.deepEqual(reply.refs,[]);
   const repeated={...review,rows:[...review.rows,review.rows[1]]};
-  assert.deepEqual(reviewTotals(repeated,reply),{matched:0,storage:0,ambiguous:0,eligible:1,selected:0,unchanged:3,excluded:1});
-  assert.equal(reviewTotals(repeated,{family:"scroll",refs:["r02"]}).unchanged,2);
+  assert.deepEqual(reviewTotals(repeated,reply),{matched:0,storage:0,ambiguous:0,eligible:2,selected:0,unchanged:3,excluded:1});
+  assert.equal(reviewTotals(repeated,{refs:["r02"]}).unchanged,2);
 });
 
 test("expired or unacknowledged plans cannot commit and recovery never replays",()=>{
   const preparing = reduceLoadout(reviewed,{type:"prepare",now:10});
-  const plan = reduceLoadout(preparing,{type:"prepared",planId:"p",expires:100});
+  assert.equal(reduceLoadout(preparing,{type:"prepared",planId:"p",expires:100}),preparing);
+  const plan = reduceLoadout(preparing,{type:"prepared",planId:"p",expires:100,prepared:{kind:"items",family:"equipment",refs:["r01"]}});
   assert.equal(reduceLoadout(plan,{type:"commit",now:20}),plan);
   const ready = reduceLoadout(plan,{type:"acknowledge",value:true});
   assert.equal(reduceLoadout(ready,{type:"commit",now:100}),ready);
@@ -908,11 +933,11 @@ test("Module A preset prepare -> edit/tab invalidates plan -> commit -> recovery
 });
 
 test("Module A items commit -> Refresh & continue to preset write -> preset chaining", () => {
-  const start = reduceLoadout(
+  const start = reduceLoadout(reduceLoadout(
     { phase: "checking", generation: 1, allowPreset: true },
     { type: "review", generation: 1, result: review, now: 0, allowPreset: true },
-  );
-  assert.equal(start.phase, "reviewed");
+  ), { type: "select", refs: ["r01"] });
+  assert.ok(start.phase === "reviewed");
   assert.equal(start.mode, "items");
   const preparing = reduceLoadout(start, { type: "prepare", now: 10, kind: "items" });
   const prepared = reduceLoadout(preparing, {
@@ -1130,10 +1155,10 @@ test("Module B Scope 1: canPrepareEquip, equipBlockerText (3 locales), reduceLoa
   assert.equal(done.canChainEquip, false);
 
   // Items commit -> canChainEquip when allowEquip is true (even without allowPreset)
-  const itemsStart = reduceLoadout(
+  const itemsStart = reduceLoadout(reduceLoadout(
     { phase: "checking", generation: 1, allowPreset: false, allowEquip: true },
     { type: "review", generation: 1, result: review, now: 0, allowPreset: false, allowEquip: true },
-  );
+  ), { type: "select", refs: ["r01"] });
   const itemsDone = reduceLoadout(
     reduceLoadout(
       reduceLoadout(
@@ -1156,10 +1181,10 @@ test("Module B Scope 1: canPrepareEquip, equipBlockerText (3 locales), reduceLoa
   assert.equal(landedEquip.mode, "equip");
 
   // With both capabilities, the refreshed readiness decides where to land.
-  const both = reduceLoadout({ phase: "checking", generation: 1 },
-    { type: "review", generation: 1, result: review, now: 0, allowPreset: true, allowEquip: true });
+  const both = reduceLoadout(reduceLoadout({ phase: "checking", generation: 1 },
+    { type: "review", generation: 1, result: review, now: 0, allowPreset: true, allowEquip: true }), { type: "select", refs: ["r01"] });
   const adding = reduceLoadout(reduceLoadout(both, { type: "prepare", kind: "items", now: 10 }),
-    { type: "prepared", planId: "items-both", expires: 1000 });
+    { type: "prepared", planId: "items-both", expires: 1000, prepared: { kind: "items", family: "equipment", refs: ["r01"] } });
   const sent = reduceLoadout(reduceLoadout(adding, { type: "acknowledge", value: true }), { type: "commit", now: 20 });
   const finished = reduceLoadout(sent, { type: "done", generation: 1, message: "added", canChainPreset: true, canChainEquip: true });
   assert.equal(finished.phase, "done");
@@ -1355,7 +1380,7 @@ test("Single item permissions suppress both writes, full scope requires capabili
   assert.equal(initial.phase, "reviewed");
   assert.equal(initial.withCores, false);
   assert.equal(equipPrepareParams("ref", equipScope(ready, initial.withCores)).equip_scope, "equipment_and_scrolls");
-  const checking = reduceLoadout(initial, { type: "check", generation: 1, family: initial.family, includeCores: true });
+  const checking = reduceLoadout(initial, { type: "check", generation: 1, includeCores: true });
   const optedIn = reduceLoadout(checking, { ...response, generation: 1 });
   assert.equal(optedIn.phase, "reviewed");
   assert.equal(equipPrepareParams("ref", equipScope(ready, optedIn.withCores)).equip_scope, "equipment_scrolls_and_cores");

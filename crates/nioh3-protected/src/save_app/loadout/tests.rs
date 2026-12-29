@@ -3082,6 +3082,17 @@ fn loadout_module_b_direct_equip_end_to_end_via_save_application(
     u32_at(&mut plain, st3 + 0x1c, 33);
     u32_at(&mut plain, st3 + 0x28, 6003);
 
+    // A second scroll that the player has not revealed yet.
+    let worn_scroll = layout.scroll(0).ok_or("scroll")?;
+    let sealed_scroll = layout.scroll(1).ok_or("scroll")?;
+    plain.copy_within(worn_scroll..worn_scroll + 232, sealed_scroll);
+    u32_at(&mut plain, sealed_scroll + 20, 456);
+    u32_at(&mut plain, sealed_scroll + 28, 3);
+    u32_at(&mut plain, sealed_scroll + 40, 101);
+    plain[sealed_scroll + 27] = 0;
+    // A different rarity keeps it from matching the worn scroll.
+    plain[sealed_scroll + 48] = 5;
+
     nioh3_save::patch_user_checksum(&mut plain)?;
     fs::write(&path, nioh3_save::crypto::encrypt_container(&plain)?)?;
 
@@ -3287,7 +3298,188 @@ fn loadout_module_b_direct_equip_end_to_end_via_save_application(
         ),
         Err(write_error(WriteError::NoChanges))
     );
-    eprintln!("installed direct equip digest cases executed={executed}, commit round trips=1");
+    // 3. A sealed scroll keeps the worn one and must not hold back the other gear.
+    let mut sealed_view = base_view.clone();
+    let mut revealed = find(Bank::ScrollMain, 1)?;
+    revealed.0[27] = 1;
+    sealed_view.active.positions[1] = Some(find(Bank::Held, 0)?);
+    sealed_view.active.positions[10] = Some(revealed);
+    let sealed_pkg = project(
+        &sealed_view,
+        &json!({"save_id": id, "snapshot_ref": snap, "selection": {"kind": "active"}}),
+        snap,
+        Some(&hash),
+        pc,
+        Path::new(&exe),
+    )?["loadout_detail"]["package"]
+        .take();
+    let request = json!({
+        "save_id": id, "source_sha256": hash_after, "scope": "all",
+        "choices": [], "package": sealed_pkg.to_string(),
+    });
+    let sealed = app.dispatch("loadout_review", request.clone())?;
+    check(&c, "save.loadout_review", &request, &sealed);
+    let sealed = &sealed["loadout_review"];
+    let readiness = &sealed["write_readiness"];
+    assert_eq!(sealed["counts"]["eligible"], json!(0), "{sealed}");
+    assert_eq!(readiness["equip_ready"], json!(true), "{sealed}");
+    assert_eq!(readiness["preset_ready"], json!(false));
+    assert_eq!(readiness["preset_blockers"], json!(["ineligible_items"]));
+    let plan = app.dispatch(
+        "prepare_loadout_equip",
+        json!({
+            "save_id": id, "source_sha256": hash_after, "review_ref": sealed["review_ref"],
+        }),
+    )?;
+    let preview = &plan["preview"]["loadout_equip"];
+    assert_eq!(preview["positions_written"], json!(2));
+    assert_eq!(preview["scrolls_changed"], json!(0));
+    app.dispatch("commit", json!({"plan_id": plan["plan_id"]}))?;
+    let kept = DecryptedSave::from_container(&fs::read(&path)?)?;
+    let kept = inspect(kept.as_bytes(), SourceSelection::Active).map_err(decode_error)?;
+    assert_eq!(kept.equipment[0][15], 0);
+    assert_eq!(kept.equipment[1][0], nioh3_domain::loadout::EMPTY);
+    eprintln!("installed direct equip digest cases executed={executed}, commit round trips=2");
+    fs::remove_dir_all(tmp)?;
+    Ok(())
+}
+
+#[test]
+fn loadout_yin_core_reuses_the_strongest_owned_core_with_the_same_talisman(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+        eprintln!("SKIP installed talisman reuse: NIOH3_PC30001_EXECUTABLE is unset");
+        return Ok(());
+    };
+    const CORE: u16 = 48491;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tmp = std::env::temp_dir().join(format!("loadout-talisman-{}", new_snapshot_id()));
+    let path = tmp.join("123/SAVEDATA00/SAVEDATA.BIN");
+    fs::create_dir_all(path.parent().ok_or("dir")?)?;
+    let pc = crate::pc30001::installed()?;
+    let layout = UserLayout::Pc30001;
+    let tables = pc.r.verified_core_tables().ok_or("core tables")?;
+    let other =
+        pc.r.item
+            .rows()
+            .iter()
+            .map(|row| crate::pc30001::word(row, 338))
+            .find(|&id| tables.covers_yin(id, id) && !tables.covers_yin(CORE, id))
+            .ok_or("core with another talisman")?;
+
+    // Held: purified, stronger, strongest but not purified, another talisman.
+    let mut plain = synthetic()?;
+    for (slot, (item, level, flags)) in [
+        (CORE, 120u16, 0x80u32),
+        (CORE, 140, 0x80),
+        (CORE, 160, 0x480),
+        (other, 180, 0x80),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let core = crate::equipment_rules::new_equipment_for(
+            &root.join("data"),
+            &json!({"item_id":item,"level":level,"rarity":4,"plus":0,"effects":[]}),
+            Some(pc),
+        )?;
+        let serial = slot as u32;
+        let record = build_equipment_record(&[0; 240], &core, 41 + serial, 7001 + serial)?;
+        let at = layout.equipment(slot).ok_or("held")?;
+        plain[at..at + 240].copy_from_slice(&record);
+        u32_at(&mut plain, at + 0x18, flags);
+        u32_at(&mut plain, at + 0xe8, 17);
+        u32_at(&mut plain, at + 0xec, 17);
+    }
+    nioh3_save::patch_user_checksum(&mut plain)?;
+    fs::write(&path, nioh3_save::crypto::encrypt_container(&plain)?)?;
+    let mut app = SaveApplication::from_pc30001_with_contract(
+        tmp.join("state"),
+        &root.join("data"),
+        exe.clone().into(),
+        installed_version(&exe),
+        &root.join("packages/contracts"),
+        None,
+    )?;
+    let c = contract()?;
+    let id = "8".repeat(32);
+    app.saves.insert(id.clone(), path.clone());
+    let hash = sha256_file(&path)?;
+    let index = app.dispatch("loadout_index", json!({"save_id": id}))?;
+    let snap = index["loadout_index"]["snapshot_ref"]
+        .as_str()
+        .ok_or("snap")?;
+    let (_, inventory) = app.current_inventory(&id)?;
+    let base =
+        inspect(inventory.decrypted().as_bytes(), SourceSelection::Active).map_err(decode_error)?;
+    let owned = |slot: usize| base.inventory[slot].payload.clone();
+    // The same core at a level the player does not own.
+    let wanted = |level: u16| {
+        let mut payload = owned(0);
+        payload.0[6..8].copy_from_slice(&level.to_le_bytes());
+        payload.0[8..10].copy_from_slice(&level.to_le_bytes());
+        u32_at(&mut payload.0, 28, 900 + u32::from(level));
+        u32_at(&mut payload.0, 40, 9000 + u32::from(level));
+        payload
+    };
+    let mut review =
+        |items: Vec<(usize, Payload)>| -> std::result::Result<Value, Box<dyn std::error::Error>> {
+            let mut view = base.clone();
+            view.active.positions = Default::default();
+            for (position, payload) in items {
+                view.active.positions[position] = Some(payload);
+            }
+            let package = project(
+                &view,
+                &json!({"save_id": id, "snapshot_ref": snap, "selection": {"kind": "active"}}),
+                snap,
+                Some(&hash),
+                pc,
+                Path::new(&exe),
+            )?["loadout_detail"]["package"]
+                .take();
+            let request = json!({
+                "save_id": id, "source_sha256": hash, "scope": "all",
+                "choices": [], "package": package.to_string(),
+            });
+            let mut reply = app.dispatch("loadout_review", request.clone())?;
+            check(&c, "save.loadout_review", &request, &reply);
+            Ok(reply["loadout_review"].take())
+        };
+    let reused = |row: &Value| row["talisman_core"]["level"].clone();
+
+    // The strongest purified core stands in. The unpurified one never does.
+    let one = review(vec![(24, wanted(100)), (25, owned(3))])?;
+    assert_eq!(reused(&one["rows"][0]), json!(140), "{one}");
+    assert_eq!(one["rows"][0]["talisman_core"]["item_id"], json!(CORE));
+    assert_eq!(one["rows"][0]["eligible"], Value::Null);
+    assert_eq!(one["rows"][1].get("talisman_core"), None);
+    assert_eq!(one["counts"]["missing"], json!(0));
+    assert_eq!(one["write_readiness"]["preset_ready"], json!(true), "{one}");
+
+    // Every core is used once. The third copy is still offered as missing.
+    let three = review(vec![
+        (24, wanted(100)),
+        (25, wanted(101)),
+        (26, wanted(102)),
+    ])?;
+    let levels: Vec<Value> = (0..3).map(|i| reused(&three["rows"][i])).collect();
+    assert_eq!(levels, [json!(140), json!(120), Value::Null], "{three}");
+    assert_eq!(three["counts"]["missing"], json!(1));
+
+    // A listed exact match keeps its core.
+    let exact = review(vec![(24, wanted(100)), (25, owned(1))])?;
+    assert_eq!(reused(&exact["rows"][0]), json!(120), "{exact}");
+
+    // A Yang core gives its passive effects, and a one-item code asks for that item.
+    for items in [
+        vec![(22, wanted(100)), (25, owned(3))],
+        vec![(24, wanted(100))],
+    ] {
+        let kept = review(items)?;
+        assert_eq!(reused(&kept["rows"][0]), Value::Null, "{kept}");
+        assert_eq!(kept["counts"]["missing"], json!(1), "{kept}");
+    }
     fs::remove_dir_all(tmp)?;
     Ok(())
 }

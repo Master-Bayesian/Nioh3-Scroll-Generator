@@ -56,16 +56,15 @@ or an equipment table shared by the sender and recipient.
 | Saving local drafts | New, rename, replace, delete or retry | The v1 cache retains exact standalone JSON once and rebuilds the package on read. Verify persistence by readback. A failed edit stays in the window across panel changes and guards exit. Retry keeps previously unreadable rows when storage returns. An observed concurrent change blocks overwrite. See [LoadoutWorkspace](../../spec/loadout_workspace/README.md). |
 | Viewing | Export with capability | In Tauri desktop, opens a native Save-As dialog (`review:export-loadout`, validated `<= 1 MiB` `nioh3-loadout/v1` JSON, sanitized `.json` filename), writes only the detail package (`LoadoutV1`), shows an inline saved-path confirmation banner, and offers one-click Explorer reveal (`review:reveal-exported-loadout` using host-stored `last_exported_loadout` via `reveal_item_in_dir`, never accepting a caller-supplied path). Browser/demo fallback downloads via `<a download>` and shows the Downloads-folder notice. No source path, preset name, account, identity, binding, write readiness, or review metadata crosses the package boundary. |
 | Viewing | Import with a selected save and current inventory | `save.loadout_review` checks original UTF-8 JSON and returns closed `write_readiness` (empty slots, local bank counts, lock counts, `preset_ready`, `preset_blockers`, `equip_ready`, `equip_blockers`). Live has no import or preparation route. |
-| Reviewing | Choose an equivalent local candidate | Replace the opaque choice token, recheck all choices and keep only still eligible, selected, non-manual references plus preset draft. Ignore stale responses. |
-| Reviewing | Switch family (Add missing items tab) | Request a new scoped review with no selection or acknowledgement. |
+| Reviewing | Choose an equivalent local candidate | Replace the opaque choice token, recheck all choices and keep only selected references that are still eligible with the same audit and legality, plus the preset draft. Ignore stale responses. |
 | Reviewing | Switch write mode (`items` / `preset` / `equip`) or edit preset slot/name | Stay within the review (`items`, Module A `preset`, or Module B Scope 1 `equip`). Defaults to `preset` when `preset_ready` and `counts.eligible === 0`, `equip` when `equip_ready` and `counts.eligible === 0` (when `preset` is not ready), and `items` when missing items exist. |
-| Reviewed (Items) | Select 1–16 eligible missing records of one family, no ambiguity | `save.prepare_loadout_items` consumes one review. Unresolved choices return `LOADOUT_AMBIGUOUS`. Compare returned family, count, and references. |
+| Reviewed (Items) | Select any eligible missing records, no ambiguity | The page always reviews scope `all` and lists gear, cores and scrolls together. `nextBatch` takes 1–16 references of one family, gear before scrolls. `save.prepare_loadout_items` consumes one review. Unresolved choices return `LOADOUT_AMBIGUOUS`. Compare returned family, count, and references. |
 | Reviewed (Preset, Module A) | `write_readiness.preset_ready`, empty slot in `empty_preset_slots`, valid UTF-16LE name `<= 32` units, `lock_referenced_items: true` | `save.prepare_loadout_preset` consumes one review and prepares one `PlanKind::Edit` (`kind: "edit"`) plan with server-echoed `preview.loadout_preset`. Refuses occupied slots, full 20/20 slots, missing/ineligible items, partial coverage, or Storehouse-capacity violations fail-closed. |
 | Reviewed (Direct Equip, Module B Scope 1) | `write_readiness.equip_ready`, all equipment in `Held` (`0x938A61DD`) and scrolls in `ScrollMain` (`0xD73A7C7F`) | `save.prepare_loadout_equip` consumes one review and prepares one `PlanKind::Edit` (`kind: "edit"`) plan with server-echoed `preview.loadout_equip` (`positions_written`, `equipment_changed`, `scrolls_changed`, `hell_bindings_updated`, `active_melee_clamped`, `soul_cores_untouched: true`). Refuses Storehouse items (`LOADOUT_ITEM_IN_STORAGE`), style/slot mismatches (`LOADOUT_EQUIP_INCOMPATIBLE`), missing/ineligible items, or partial coverage fail-closed. |
 | Prepared | Switch write mode, edit preset slot/name, cancel (`Escape` / Cancel), or expire | Immediately discard the owned `SavePlan` (`save.discard`) or refuse commit. Re-review before preparing again so consumed `review_ref` is never reused. |
 | Prepared | Acknowledge title screen and confirm backup + exact preview | `SaveSession` submits `save.commit` once with the reviewed plan ID. Preset write writes `0x7D6AB068[i]` (`0x80D0`), locks referenced local records (`RECORD_LOCK_FLAG`), and folds one user checksum atomically. Direct equip writes `0x6B52DB66` (22 active slots), bidirectional `Held +0xE8/+0xEC` worn-slot words, `0xDE252889`/`0x74A03954` active melee clamp when needed, `0xBAD30588` unmastered Hell weapon skill bindings, and one user checksum atomically while leaving `0xAB0E9943`, `0xBBFB81A6`, `0x938A61DD[0..0xE8)`, `0xFE422A50`, `0xD73A7C7F`, `0x7D6AB068`, `0xFB0387E4`, and `0x7BF6F8B4` 0-byte diff. |
 | Failed commit | Original failed `save.commit` job with the reviewed operation ID and `SAVE_PRE_INTENT_REFUSED` | Consume the plan and require a fresh inventory. Only an explicitly identified legacy worker can translate a known refusal message to this code. Transport failures, mismatched jobs, recovered failures and generic expiry on current workers retain the fence. |
-| Done (Items) | Clean committed status and core outcome, backup ID, matching save ID and installed SHA-256 on refresh, no unresolved fence | Offers one-click `Refresh & continue` chaining (to Shrine preset or direct equip), re-running `save.loadout_index` + `save.loadout_detail(active)` + `save.loadout_review` on the retained in-memory JSON (no file re-picker). |
+| Done (Items) | Clean committed status and core outcome, backup ID, matching save ID and installed SHA-256 on refresh, no unresolved fence | Offers one-click `Refresh & continue` chaining (to Shrine preset or direct equip), re-running `save.loadout_index` + `save.loadout_detail(active)` + `save.loadout_review` on the retained in-memory JSON (no file re-picker). References that the write left over travel through `committing`, `uncertain`, `recovering` and `done` as `remaining` and are selected again in that review. Each write still needs its own preview, confirmation and backup. |
 | Done (Preset / Equip) | Clean committed receipt with backup and matching refreshed installation | Preset write directs the player to apply the preset at a Shrine in game; direct equip directs the player to reload the save to confirm equipped gear and scrolls (Soul Cores untouched). `LoadoutPanel` automatically reloads `save.loadout_index`. |
 | Uncertain | Recover through `save.operation` | Never replay `save.commit`. Executing and unknown outcomes remain fenced. A matching terminal receipt can settle without details, but missing installation proof or a warning disables chaining. Refresh before another review. |
 | Any | Other event, expired review, or stale generation | Ignore stale responses, reject invalid transitions, or require a fresh read. |
@@ -131,10 +130,28 @@ The local serial and index of an existing record never change during
 supply. Existing pending scrolls are reserved and reported separately in
 the item view. A source package's `partial_inventory` is historical
 metadata. The recipient is scanned independently on every review.
-The family batch control retains checked entries and fills up to 16
-distinct eligible references. Including manual builds requires an explicit
-click. Switching scope and refreshing never reselect a manual entry.
+One "select all" control covers every eligible reference and states how many
+are manual builds and how many are illegal or modded. Manual builds start
+unselected, so including them takes a click. A refresh carries that click over
+only while the row keeps the same audit and legality.
 Review, preparation, confirmation and backup still apply to each batch.
+
+### Yin cores and sealed scrolls
+
+A record that only Yin positions use is there for its talisman. When no exact
+match is left, the review assigns an unused owned core whose Yin talisman is the
+same and has at least as many active and inactive uses
+(`VerifiedCoreTables::covers_yin`). The core must be purified and uniquely
+identified. Prefer Held over Storehouse, then the highest `spell_rank`. A core
+that another record matches or may match is never taken, and one core fills one
+record. The row carries `talisman_core` and is not offered for creation. Yang
+positions and one-item codes always ask for the exact item. An incomplete scan
+assigns nothing.
+
+A requested scroll that is owned but not revealed blocks a preset write
+(`ineligible_items`). Direct equip keeps the worn scroll of that gear set, or its
+empty slot, and applies the other positions. The page says so before the write
+and tells the player to equip the new scroll in game after revealing it.
 
 Portable equivalence requires both an exact recipe and the same supported PC 3.x
 preset eligibility check (`preset_eligible`) across all roles. For equipment and
@@ -178,12 +195,12 @@ is unsupported (`ineligible`), and a consumed target is unsupported (`reserved`)
 Neither authorizes replacement. In particular a fresh scroll in the canonical
 `0x06800082` insertion state is present but ineligible; immediate re-import
 leaves it unchanged and blocks preset write (`ineligible_items`) until revealed
-in game. Never set a flag to force a match. Filter reserved targets before the
+in game. Direct equip keeps the worn scroll meanwhile. Never set a flag to force a match. Filter reserved targets before the
 30-choice limit and revalidate choices on prepare.
 
-The review row's closed exclusion field also identifies an otherwise
-constructible item in another family (`other_family`). Count each reference
-once. Eligible is scoped, selected is the exact proposed subset, and unchanged
+A review with a narrower scope marks an otherwise constructible item in another
+family as `other_family`. The page does not request one. Count each reference
+once. Selected is the exact proposed subset, and unchanged
 includes everything outside that subset. Manual construction always requires
 explicit selection. Show requested effects and the construction status
 before confirmation. Empty allocation pairs `(0,0)` never assign a value.
@@ -202,7 +219,8 @@ leakage). Never format request or result objects for this path.
 
 Run `node apps/workshop/verify-loadout.mjs --out-dir <evidence-directory>` with
 the project build root on the delivery volume. The fixture supplies completed
-public jobs, an ambiguous match, separate equipment and scroll subsets, Module A
+public jobs, an ambiguous match, one selection written as a gear and a scroll batch,
+a reused talisman core, a sealed scroll, Module A
 Shrine preset write flows (ready, edit-invalidates-plan, prepared preview,
 committed + dropdown refresh, item-to-preset chaining, and blocked states for
 missing items / 20/20 full slots / invalid preset name), Module B Scope 1 direct

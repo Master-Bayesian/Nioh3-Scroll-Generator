@@ -25,6 +25,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 type Result<T> = std::result::Result<T, HostError>;
+/// Positions 22 and 23 are the Yang cores, 24 to 29 the Yin cores.
+const FIRST_YIN_POSITION: usize = 24;
 pub(super) struct Review {
     token: String,
     resource_digest: String,
@@ -1163,6 +1165,89 @@ impl Target<'_> {
             }
     }
 
+    /// A core worn only in a Yin slot is there for its talisman. Use a core the
+    /// player already owns instead of adding one more copy per imported build.
+    /// Exact matches keep priority, and one core never fills two slots.
+    fn reuse_talisman_cores(
+        &self,
+        package: &Value,
+        records: &[Value],
+        assigned: &mut [Demand],
+    ) -> Result<Vec<bool>> {
+        let mut reused = vec![false; records.len()];
+        let Some(tables) = self.installed.equipment.r.verified_core_tables() else {
+            return Ok(reused);
+        };
+        // A one-item code asks for that very item, not for its talisman.
+        if records.len() < 2 || !self.view.coverage.all_banks_read() {
+            return Ok(reused);
+        }
+        let mut taken = BTreeSet::new();
+        for demand in assigned.iter() {
+            match demand {
+                Demand::Assigned(j) => {
+                    taken.insert(*j);
+                }
+                Demand::Available(choices) => taken.extend(choices.iter().copied()),
+                Demand::Absent | Demand::Exhausted => {}
+            }
+        }
+        for (i, rec) in records.iter().enumerate() {
+            if !matches!(assigned[i], Demand::Absent | Demand::Exhausted) {
+                continue;
+            }
+            let mut positions = (0..MAX_RECORDS)
+                .filter(|&pos| references(package, pos) == &rec["ref"])
+                .peekable();
+            if positions.peek().is_none() || positions.any(|pos| pos < FIRST_YIN_POSITION) {
+                continue;
+            }
+            let wanted = param_u64(rec, "item_id")? as u16;
+            let best = self
+                .view
+                .inventory
+                .iter()
+                .enumerate()
+                .filter(|(j, local)| {
+                    local.bank != Bank::ScrollMain
+                        && !taken.contains(j)
+                        && local.payload.preset_eligible(ItemRole::SoulCore)
+                        && local.payload.key() != 0
+                        && self.view.owns_unique_identity(local.payload.identity().0)
+                        && tables.covers_yin(wanted, local.payload.id())
+                })
+                // A stored core cannot be equipped directly, so prefer the bag.
+                .max_by_key(|(j, local)| {
+                    (
+                        local.bank == Bank::Held,
+                        tables.spell_rank(&local.payload.0),
+                        std::cmp::Reverse(*j),
+                    )
+                });
+            if let Some((j, _)) = best {
+                taken.insert(j);
+                assigned[i] = Demand::Assigned(j);
+                reused[i] = true;
+            }
+        }
+        Ok(reused)
+    }
+
+    /// The scroll a gear set wears now. `Err` means the slot is not readable.
+    fn worn_scroll(&self, pos: usize) -> std::result::Result<Option<usize>, ()> {
+        let code = nioh3_domain::loadout::CODES[pos % 11] as usize;
+        let index = self.view.equipment[pos / 11][code];
+        if index == nioh3_domain::loadout::EMPTY {
+            return Ok(None);
+        }
+        self.view
+            .inventory
+            .iter()
+            .position(|row| row.bank == Bank::ScrollMain && row.index == index as usize)
+            .map(Some)
+            .ok_or(())
+    }
+
     fn review_with_readiness(
         &mut self,
         params: &Value,
@@ -1241,7 +1326,8 @@ impl Target<'_> {
                 .ok_or_else(stale)?;
             chosen.push((i, *j));
         }
-        let assigned = resolve_candidates(&edges, &exact_counts, &chosen)?;
+        let mut assigned = resolve_candidates(&edges, &exact_counts, &chosen)?;
+        let reused = self.reuse_talisman_cores(package, records, &mut assigned)?;
         // Manual additions derive their seed from the assigned serial. Simulate
         // the canonical batch in reference order and re-check the chosen subset.
         let mut inactive = 0;
@@ -1383,16 +1469,23 @@ impl Target<'_> {
                 markers_repaired,
                 binding == Binding::Missing && ineligible[i],
             );
-            rows.push(json!({
+            let mut row = json!({
                 "ref": id, "status": status(binding), "audit": assessment.audit,
                 "legality": assessment.legality.label(), "legality_reasons": assessment.reasons,
                 "exclusion": exclusion, "eligible": create, "choices": choices,
                 "markers_repaired": markers_repaired
-            }));
+            });
+            if let (true, Demand::Assigned(j)) = (reused[i], &assigned[i]) {
+                let local = &self.view.inventory[*j].payload;
+                row["talisman_core"] = json!({
+                    "item_id": local.id(), "level": word(&local.0, 6), "plus": word(&local.0, 10)
+                });
+            }
+            rows.push(row);
         }
 
         let (readiness, resolved_positions) =
-            self.compute_write_readiness(package, records, &assigned, &ineligible)?;
+            self.compute_write_readiness(package, records, &assigned, &ineligible, &unrevealed)?;
         let result = json!({
             "rows": rows,
             "counts": {
@@ -1418,6 +1511,7 @@ impl Target<'_> {
         records: &[Value],
         assigned: &[Demand],
         ineligible: &[bool],
+        unrevealed: &[bool],
     ) -> Result<(WriteReadiness, [Option<ResolvedLocalRef>; MAX_RECORDS])> {
         let plain = self.inventory.decrypted().as_bytes();
         let pc = self.installed.equipment;
@@ -1484,14 +1578,29 @@ impl Target<'_> {
                 unresolved(EquipBlocker::MissingItems);
                 continue;
             };
-            match &assigned[rec_idx] {
+            let resolved = match &assigned[rec_idx] {
                 Demand::Available(_) => {
                     blockers.insert(PresetBlocker::AmbiguousMatches);
                     unresolved(EquipBlocker::AmbiguousMatches);
+                    None
                 }
                 Demand::Exhausted => {
                     blockers.insert(PresetBlocker::MissingItems);
                     unresolved(EquipBlocker::MissingItems);
+                    None
+                }
+                // The scroll is owned but still sealed. Direct equip keeps the
+                // worn scroll, so the other slots do not wait for the reveal.
+                // A preset cannot hold a sealed scroll and stays blocked.
+                Demand::Absent if unrevealed[rec_idx] && is_equip_pos => {
+                    blockers.insert(PresetBlocker::IneligibleItems);
+                    match self.worn_scroll(pos) {
+                        Ok(worn) => worn,
+                        Err(()) => {
+                            unresolved(EquipBlocker::IneligibleItems);
+                            None
+                        }
+                    }
                 }
                 Demand::Absent => {
                     if ineligible[rec_idx] {
@@ -1504,9 +1613,14 @@ impl Target<'_> {
                         blockers.insert(PresetBlocker::CoverageIncomplete);
                         unresolved(EquipBlocker::CoverageIncomplete);
                     }
+                    None
                 }
-                Demand::Assigned(local_idx) => {
-                    let local = &self.view.inventory[*local_idx];
+                Demand::Assigned(local_idx) => Some(*local_idx),
+            };
+            match resolved {
+                None => {}
+                Some(local_idx) => {
+                    let local = &self.view.inventory[local_idx];
                     let item_role = ItemRole::at(pos);
                     let bank_ok = match (item_role, local.bank) {
                         (ItemRole::Scroll, Bank::ScrollMain)

@@ -1007,6 +1007,22 @@ html .lo-dialog .lo-filter-chip.active {
 .lo-actions {
   margin: .25rem 0 .55rem;
 }
+.lo-select-all {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: .5rem .8rem;
+  border: 1px solid var(--a-line2);
+  border-radius: .65rem;
+  background: var(--a-card);
+}
+.lo-select-all label {
+  gap: .5rem;
+  cursor: pointer;
+}
+.lo-select-all [data-illegal-count] {
+  color: var(--a-pri);
+}
 .lo-stats {
   padding: .55rem .8rem;
   border-radius: .65rem;
