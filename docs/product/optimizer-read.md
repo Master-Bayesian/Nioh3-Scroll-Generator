@@ -24,7 +24,7 @@ The StudioWater model controls lifetime. The ReadScope model checks verified act
 
 ## Exact lookup of each effect word
 
-In `water::project` the physical binding happens before any line is examined. A fixed-size payload has seven lines. A full empty sentinel, an unoccupied scroll slot or a core line disabled by its Magic/permission gate has no score and generates no warning. For a remaining line, `recognized` uses the entire unsigned word at entry +4 as the lookup key. Never narrow it by truncation or recover an effect from the prefix. The selected projection is the only input to both the native and fallback solvers.
+In `water::project` the physical binding happens before any line is examined. A fixed-size payload has seven lines. A full empty sentinel, a zero alias on a scroll or a core line disabled by its Magic/permission gate has no score and generates no warning. For a remaining line, `recognized` uses the entire unsigned word at entry +4 as the lookup key. Never narrow it by truncation or recover an effect from the prefix. An active scroll with an exact, nonempty alias contributes even with a zero prefix. Inactive scrolls do not add a set marker to the other page during the current build. In the two-page control, the active scroll changed the count from five to six on the first side and from two to three on the second. The latter also supplied 360 Life from another zero-prefix line. These are combat observations only. The editing and legality gates are unchanged. The selected projection is the only input to both the native and fallback solvers.
 
 | Read outcome | Action |
 | --- | --- |

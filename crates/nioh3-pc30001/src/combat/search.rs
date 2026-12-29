@@ -1,0 +1,277 @@
+//! Bind a supported action to one immutable bag. The model only receives local
+//! physical row numbers from the current read-only snapshot.
+use super::{
+    action::style,
+    equipment::{Assembly, Builder, Family, Gear, Outfit, Skipped},
+    groups::{TierId, REDUCTION},
+    rank::{Line, Trial},
+    solver::{self, Domain, Limit, Mark, Plan, Report, EMPTY, SLOTS},
+    tables::Tables,
+    vitals::Vitals,
+    Issue, Result,
+};
+use crate::catalog::{long, word};
+use std::cmp::Reverse;
+
+pub type References = [Option<u16>; 30];
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub gear: Gear,
+    pub slots: u32,
+}
+impl Entry {
+    pub fn fits(&self, pos: usize) -> bool {
+        pos < 30 && self.slots & (1 << pos) != 0
+    }
+    pub fn known(&self) -> bool {
+        !self
+            .gear
+            .omissions
+            .iter()
+            .flatten()
+            .any(|s| *s != Skipped::EmptyTail)
+    }
+    fn allowed(&self, pos: usize, cap: Option<u16>) -> bool {
+        self.fits(pos)
+            && self.known()
+            && self.gear.permitted
+            && cap.is_none_or(|m| self.gear.reinforcement <= m)
+    }
+    fn mark(&self, t: &Tables) -> Mark {
+        let g = &self.gear;
+        let mut mark = Mark {
+            reduced: g.lines().any(|(key, _)| key == REDUCTION),
+            ..Mark::default()
+        };
+        if g.level == 0 {
+            return mark;
+        }
+        if let Some(row) = t.set(g.marker) {
+            if long(row, 16) == 0 {
+                mark.side = g.marker;
+            } else if (0..7).any(|i| word(row, 24 + 4 * i) == g.id) {
+                mark.side = g.marker;
+                mark.member = g.id;
+                mark.plus = g.plus;
+            }
+        }
+        mark
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct Bag {
+    pub active: References,
+    pub entries: Vec<Entry>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Policy {
+    pub weapon: Option<u16>,
+    pub freeze_cores: bool,
+    pub keep_worn: bool,
+    pub cap: Option<u16>,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Baseline {
+    pub style: u8,
+    pub hand: usize,
+    pub changed_weapon: bool,
+    pub key: Plan,
+}
+impl Baseline {
+    pub fn position(&self, slot: usize) -> usize {
+        if slot < 11 {
+            slot + 11 * usize::from(self.style)
+        } else {
+            22 + slot - 11
+        }
+    }
+}
+impl Bag {
+    pub fn get(&self, id: u16) -> Result<&Entry> {
+        self.entries.get(usize::from(id)).ok_or(Issue::Eligibility)
+    }
+    pub fn check(&self) -> Result<()> {
+        if self.entries.len() >= usize::from(EMPTY) {
+            return Err(Issue::Range);
+        }
+        for (pos, &id) in self.active.iter().enumerate() {
+            if let Some(id) = id {
+                let row = self.get(id)?;
+                if !row.fits(pos) {
+                    return Err(Issue::Conflict);
+                }
+                if !row.known() {
+                    return Err(Issue::Unsupported);
+                }
+                let start = if pos >= 22 { 22 } else { pos / 11 * 11 };
+                if self.active[start..pos].contains(&Some(id)) {
+                    return Err(Issue::Conflict);
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn weapons(&self, family: u8, cap: Option<u16>) -> Result<Vec<u16>> {
+        let base = usize::from(style(family)?) * 11;
+        let mut ids = Vec::new();
+        for (i, row) in self.entries.iter().enumerate() {
+            if !row.gear.weapon.is_some_and(|w| w.family == family) {
+                continue;
+            }
+            let id = u16::try_from(i).map_err(|_| Issue::Range)?;
+            if (base..base + 2).any(|j| self.active[j] == Some(id) || row.allowed(j, cap)) {
+                ids.push(id);
+            }
+        }
+        Ok(ids)
+    }
+    pub fn baseline(&self, family: u8, policy: Policy) -> Result<Baseline> {
+        self.check()?;
+        let style = style(family)?;
+        let start = 11 * usize::from(style);
+        let choices = self.weapons(family, policy.cap)?;
+        let pair = &self.active[start..start + 2];
+        let held = pair.iter().flatten().copied().find(|v| choices.contains(v));
+        let hand = policy
+            .weapon
+            .or(held)
+            .and_then(|id| pair.iter().position(|v| *v == Some(id)))
+            .or_else(|| held.and_then(|id| pair.iter().position(|v| *v == Some(id))))
+            .or_else(|| pair.iter().position(Option::is_none))
+            .unwrap_or(1);
+        let selected = policy
+            .weapon
+            .or(held)
+            .or_else(|| {
+                choices
+                    .iter()
+                    .copied()
+                    .filter(|&id| self.entries[usize::from(id)].fits(start + hand))
+                    .max_by_key(|&id| {
+                        let g = &self.entries[usize::from(id)].gear;
+                        (g.reinforcement, g.level, Reverse(id))
+                    })
+            })
+            .ok_or(Issue::Eligibility)?;
+        if !choices.contains(&selected) || !self.get(selected)?.fits(start + hand) {
+            return Err(Issue::Eligibility);
+        }
+        let mut b = Baseline {
+            style,
+            hand,
+            changed_weapon: pair[hand] != Some(selected),
+            key: [EMPTY; SLOTS],
+        };
+        for i in 0..SLOTS {
+            b.key[i] = self.active[b.position(i)].unwrap_or(EMPTY);
+        }
+        b.key[hand] = selected;
+        Ok(b)
+    }
+    pub fn domain(&self, t: &Tables, family: u8, b: Baseline, policy: Policy) -> Result<Domain> {
+        let mut slots: [Vec<u16>; SLOTS] = std::array::from_fn(|_| Vec::new());
+        let mut marks = Vec::with_capacity(self.entries.len());
+        for (i, row) in self.entries.iter().enumerate() {
+            let id = u16::try_from(i).map_err(|_| Issue::Range)?;
+            marks.push(row.mark(t));
+            for (slot, items) in slots.iter_mut().enumerate() {
+                let locked = slot == b.hand && policy.weapon.is_some()
+                    || slot >= 11 && policy.freeze_cores
+                    || slot < 11 && policy.keep_worn && b.key[slot] != EMPTY;
+                if id != b.key[slot] && (locked || !row.allowed(b.position(slot), policy.cap)) {
+                    continue;
+                }
+                if slot >= 11 && self.active[24..].contains(&Some(id)) {
+                    continue;
+                }
+                if slot == b.hand && !row.gear.weapon.is_some_and(|w| w.family == family) {
+                    continue;
+                }
+                items.push(id);
+            }
+        }
+        for (slot, q) in slots.iter_mut().enumerate() {
+            if b.key[slot] == EMPTY {
+                q.push(EMPTY);
+            }
+        }
+        Ok(Domain {
+            base: b.key,
+            slots,
+            marks,
+        })
+    }
+    pub fn references(&self, b: Baseline, key: Plan) -> References {
+        let mut positions = self.active;
+        for (i, id) in key.into_iter().enumerate() {
+            positions[b.position(i)] = (id != EMPTY).then_some(id);
+        }
+        positions
+    }
+}
+pub struct Evaluation {
+    pub assembly: Assembly,
+    pub vitals: Vitals,
+    pub line: Line,
+}
+pub struct Engine<'a> {
+    pub model: &'a Builder<'a>,
+    pub family: Family<'a>,
+    pub trial: Trial<'a>,
+    pub bag: &'a Bag,
+    pub baseline: Baseline,
+    pub domain: Domain,
+    pub window: u32,
+}
+impl<'a> Engine<'a> {
+    pub fn bind(
+        model: &'a Builder<'a>,
+        bag: &'a Bag,
+        family: u8,
+        policy: Policy,
+        trial: Trial<'a>,
+    ) -> Result<Self> {
+        let baseline = bag.baseline(family, policy)?;
+        let domain = bag.domain(model.tables, family, baseline, policy)?;
+        let family = model.select(family, baseline.style)?;
+        let mut engine = Self {
+            model,
+            family,
+            trial,
+            bag,
+            baseline,
+            domain,
+            window: 0,
+        };
+        engine.window = engine.evaluate(baseline.key, None)?.line.hits;
+        Ok(engine)
+    }
+    fn compute(&self, key: Plan, exclude: Option<TierId>) -> Result<Evaluation> {
+        let slots = self.bag.references(self.baseline, key);
+        let outfit: Outfit = slots.map(|id| id.map(|i| &self.bag.entries[usize::from(i)].gear));
+        let assembly = self
+            .family
+            .assemble_except(&outfit, self.baseline.hand, exclude)?;
+        let vitals = assembly.vitals(self.model.r, self.model.actor)?;
+        let line = self.trial.eval(&assembly, vitals, self.window)?;
+        Ok(Evaluation {
+            assembly,
+            vitals,
+            line,
+        })
+    }
+    pub fn evaluate(&self, key: Plan, exclude: Option<TierId>) -> Result<Evaluation> {
+        if !self.domain.valid(&key) {
+            return Err(Issue::Conflict);
+        }
+        self.compute(key, exclude)
+    }
+    pub fn run(&self, limit: Limit) -> Result<Report> {
+        solver::solve(
+            &self.domain,
+            &|key| self.compute(key, None).map(|v| v.line),
+            self.trial.goals(),
+            limit,
+        )
+    }
+}

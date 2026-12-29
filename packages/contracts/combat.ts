@@ -1,0 +1,44 @@
+// Read-only PC 3.1.1.0 comparisons, bound to a single active loadout snapshot.
+export type Attack = {kind:"water"} | {kind:"direct"; action:number; contact:number};
+export type ComparisonRequest = {
+  mode:"search"; family:number; attack:Attack; prior:number;
+  freeze_cores:boolean; keep_worn:boolean; cap:number|null; weapon:number|null;
+};
+export type CombatRequest = {mode:"menu"} | ComparisonRequest;
+export type CombatItem = {
+  row:number; position:number; item:number; level:number; plus:number;
+  marker:number; upgraded:boolean; reducer:boolean;
+};
+export type Move = {
+  index:number; name:string;
+  kind:"skill"|"variant"|"hell"|"heavy"|"quick"|"other"; enabled:boolean; air:boolean;
+  hits:{ordinal:number; frame:number; unarmed:boolean}[];
+};
+export type WeaponClass = {family:number; style:0|1; weapons:CombatItem[]; actions:Move[]};
+export type CombatMenu = {
+  kind:"menu"; held:number; scrolls:number; admitted:number; excluded:number;
+  ambiguous:number; tails:number; other:number; water:boolean; upgrade:boolean;
+  active:(number|null)[]; families:WeaponClass[];
+};
+export type Metrics = {first:number; six:number; hits:number; window:number; total:number};
+export type SetTier = {count:number; plus:boolean; group:number; without:Metrics|null};
+export type CombatSet = {
+  marker:number; count:number; plus:number; foreign:boolean; reduced:boolean;
+  positions:number[]; tiers:SetTier[];
+};
+export type CombatRecipe = Metrics & {
+  gear:(CombatItem|null)[]; sets:CombatSet[]; reduction:boolean;
+  hp:number; ki:number; attack:number; defense:number; agility:number; weight:number; capacity:number;
+  changes:number; versatile:boolean; core:number; ending:number;
+  phases:{phase:number; before:number; cost:number; after:number}[];
+  split:[number,number,number][];
+};
+export type Objective = "window"|"opening"|"duration";
+export type Leaders = {goal:Objective; best:number; minimal:number; same_gear:number; same_cores:number};
+export type CombatReport = {
+  kind:"result"; family:number; hand:0|1; style:0|1; changed_weapon:boolean;
+  defense:number; prior:number; base:number; goals:Leaders[]; recipes:CombatRecipe[];
+  coverage:"exact"|"partial"|"bounded"; volume:string|null;
+  evaluated:number; skipped:number; set_seeds:number; slots:number[];
+};
+export type CombatReply = CombatMenu | CombatReport;

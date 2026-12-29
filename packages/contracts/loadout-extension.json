@@ -84,6 +84,7 @@
         "params": {
           "type": "object",
           "additionalProperties": false,
+          "not": { "required": ["water", "combat"] },
           "properties": {
             "save_id": {
               "type": "string",
@@ -94,6 +95,40 @@
               "type": "string",
               "pattern": "^[a-fA-F0-9]{64}$",
               "maxLength": 64
+            },
+            "combat": {
+              "oneOf": [
+                {"type":"object","additionalProperties":false,"required":["mode"],"properties":{"mode":{"const":"menu"}}},
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["mode","family","attack","prior","freeze_cores","keep_worn","cap","weapon"],
+                  "properties": {
+                    "mode": {"const":"search"},
+                    "family": {"type":"integer","minimum":0,"maximum":15},
+                    "attack": {
+                      "oneOf": [
+                        {"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"const":"water"}}},
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": ["kind","action","contact"],
+                          "properties": {
+                            "kind": {"const":"direct"},
+                            "action": {"type":"integer","minimum":0,"maximum":65535},
+                            "contact": {"type":"integer","minimum":0,"maximum":65535}
+                          }
+                        }
+                      ]
+                    },
+                    "prior": {"type":"integer","minimum":0,"maximum":9},
+                    "freeze_cores": {"type":"boolean"},
+                    "keep_worn": {"type":"boolean"},
+                    "cap": {"oneOf":[{"type":"null"},{"type":"integer","minimum":0,"maximum":65535}]},
+                    "weapon": {"oneOf":[{"type":"null"},{"type":"integer","minimum":0,"maximum":8191}]}
+                  }
+                }
+              ]
             },
             "water": { "const": true },
             "selection": {
@@ -688,6 +723,302 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "combat": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["kind","held","scrolls","admitted","ambiguous","excluded","tails","other","water","upgrade","active","families"],
+                  "properties": {
+                    "kind": {"const":"menu"},
+                    "held": {"type":"integer","minimum":0,"maximum":4294967295},
+                    "scrolls": {"type":"integer","minimum":0,"maximum":4294967295},
+                    "admitted": {"type":"integer","minimum":0,"maximum":4294967295},
+                    "ambiguous": {"type":"integer","minimum":0,"maximum":4294967295},
+                    "excluded": {"type":"integer","minimum":0,"maximum":4294967295},
+                    "tails": {"type":"integer","minimum":0,"maximum":4294967295},
+                    "other": {"type":"integer","minimum":0,"maximum":4294967295},
+                    "water": {"type":"boolean"},
+                    "upgrade": {"type":"boolean"},
+                    "active": {
+                      "type": "array",
+                      "minItems": 30,
+                      "maxItems": 30,
+                      "items": {"oneOf":[{"type":"null"},{"type":"integer","minimum":0,"maximum":8191}]}
+                    },
+                    "families": {
+                      "type": "array",
+                      "minItems": 16,
+                      "maxItems": 16,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["family","style","weapons","actions"],
+                        "properties": {
+                          "family": {"type":"integer","minimum":0,"maximum":15},
+                          "style": {"type":"integer","minimum":0,"maximum":1},
+                          "weapons": {
+                            "type": "array",
+                            "minItems": 0,
+                            "maxItems": 8192,
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["row","position","item","level","plus","marker","upgraded","reducer"],
+                              "properties": {
+                                "row": {"type":"integer","minimum":0,"maximum":8191},
+                                "position": {"type":"integer","minimum":0,"maximum":8191},
+                                "item": {"type":"integer","minimum":0,"maximum":65535},
+                                "level": {"type":"integer","minimum":0,"maximum":65535},
+                                "plus": {"type":"integer","minimum":0,"maximum":65535},
+                                "marker": {"type":"integer","minimum":0,"maximum":65535},
+                                "upgraded": {"type":"boolean"},
+                                "reducer": {"type":"boolean"}
+                              }
+                            }
+                          },
+                          "actions": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 1200,
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["index","name","kind","enabled","air","hits"],
+                              "properties": {
+                                "index": {"type":"integer","minimum":0,"maximum":65535},
+                                "name": {"type":"string","maxLength":256},
+                                "kind": {"type":"string","enum":["skill","variant","hell","heavy","quick","other"]},
+                                "enabled": {"type":"boolean"},
+                                "air": {"type":"boolean"},
+                                "hits": {
+                                  "type": "array",
+                                  "minItems": 1,
+                                  "maxItems": 1024,
+                                  "items": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["ordinal","frame","unarmed"],
+                                    "properties": {
+                                      "ordinal": {"type":"integer","minimum":0,"maximum":65535},
+                                      "frame": {"type":"integer","minimum":0,"maximum":65535},
+                                      "unarmed": {"type":"boolean"}
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "family",
+                    "hand",
+                    "style",
+                    "changed_weapon",
+                    "defense",
+                    "prior",
+                    "base",
+                    "goals",
+                    "recipes",
+                    "coverage",
+                    "volume",
+                    "evaluated",
+                    "skipped",
+                    "set_seeds",
+                    "slots"
+                  ],
+                  "properties": {
+                    "kind": {"const":"result"},
+                    "family": {"type":"integer","minimum":0,"maximum":15},
+                    "hand": {"type":"integer","minimum":0,"maximum":1},
+                    "style": {"type":"integer","minimum":0,"maximum":1},
+                    "changed_weapon": {"type":"boolean"},
+                    "defense": {"const":2636},
+                    "prior": {"type":"integer","minimum":0,"maximum":9},
+                    "base": {"type":"integer","minimum":0,"maximum":12},
+                    "goals": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 3,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["goal","best","minimal","same_gear","same_cores"],
+                        "properties": {
+                          "goal": {"type":"string","enum":["opening","window","duration"]},
+                          "best": {"type":"integer","minimum":0,"maximum":12},
+                          "minimal": {"type":"integer","minimum":0,"maximum":12},
+                          "same_gear": {"type":"integer","minimum":0,"maximum":12},
+                          "same_cores": {"type":"integer","minimum":0,"maximum":12}
+                        }
+                      }
+                    },
+                    "recipes": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 13,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "gear",
+                          "sets",
+                          "reduction",
+                          "hp",
+                          "ki",
+                          "attack",
+                          "defense",
+                          "agility",
+                          "weight",
+                          "capacity",
+                          "first",
+                          "six",
+                          "hits",
+                          "window",
+                          "total",
+                          "changes",
+                          "versatile",
+                          "core",
+                          "ending",
+                          "phases",
+                          "split"
+                        ],
+                        "properties": {
+                          "gear": {
+                            "type": "array",
+                            "minItems": 30,
+                            "maxItems": 30,
+                            "items": {
+                              "oneOf": [
+                                {"type":"null"},
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": ["row","position","item","level","plus","marker","upgraded","reducer"],
+                                  "properties": {
+                                    "row": {"type":"integer","minimum":0,"maximum":8191},
+                                    "position": {"type":"integer","minimum":0,"maximum":8191},
+                                    "item": {"type":"integer","minimum":0,"maximum":65535},
+                                    "level": {"type":"integer","minimum":0,"maximum":65535},
+                                    "plus": {"type":"integer","minimum":0,"maximum":65535},
+                                    "marker": {"type":"integer","minimum":0,"maximum":65535},
+                                    "upgraded": {"type":"boolean"},
+                                    "reducer": {"type":"boolean"}
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          "sets": {
+                            "type": "array",
+                            "minItems": 0,
+                            "maxItems": 22,
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["marker","count","plus","foreign","reduced","positions","tiers"],
+                              "properties": {
+                                "marker": {"type":"integer","minimum":0,"maximum":65535},
+                                "count": {"type":"integer","minimum":1,"maximum":7},
+                                "plus": {"type":"integer","minimum":0,"maximum":7},
+                                "foreign": {"type":"boolean"},
+                                "reduced": {"type":"boolean"},
+                                "positions": {"type":"array","minItems":1,"maxItems":11,"items":{"type":"integer","minimum":0,"maximum":21}},
+                                "tiers": {
+                                  "type": "array",
+                                  "minItems": 0,
+                                  "maxItems": 7,
+                                  "items": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["count","plus","group","without"],
+                                    "properties": {
+                                      "count": {"type":"integer","minimum":1,"maximum":7},
+                                      "plus": {"type":"boolean"},
+                                      "group": {"type":"integer","minimum":0,"maximum":65535},
+                                      "without": {
+                                        "oneOf": [
+                                          {"type":"null"},
+                                          {
+                                            "type": "object",
+                                            "additionalProperties": false,
+                                            "required": ["first","six","hits","window","total"],
+                                            "properties": {
+                                              "first": {"type":"integer","minimum":0,"maximum":4294967295},
+                                              "six": {"type":"integer","minimum":0,"maximum":4294967295},
+                                              "hits": {"type":"integer","minimum":1,"maximum":2048},
+                                              "window": {"type":"integer","minimum":0,"maximum":4294967295},
+                                              "total": {"type":"integer","minimum":0,"maximum":4294967295}
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "reduction": {"type":"boolean"},
+                          "hp": {"type":"integer","minimum":0,"maximum":4294967295},
+                          "ki": {"type":"integer","minimum":0,"maximum":4294967295},
+                          "attack": {"type":"integer","minimum":0,"maximum":4294967295},
+                          "defense": {"type":"integer","minimum":0,"maximum":4294967295},
+                          "agility": {"type":"integer","minimum":0,"maximum":4294967295},
+                          "weight": {"type":"integer","minimum":0,"maximum":4294967295},
+                          "capacity": {"type":"integer","minimum":0,"maximum":4294967295},
+                          "first": {"type":"integer","minimum":0,"maximum":4294967295},
+                          "six": {"type":"integer","minimum":0,"maximum":4294967295},
+                          "hits": {"type":"integer","minimum":1,"maximum":2048},
+                          "window": {"type":"integer","minimum":0,"maximum":4294967295},
+                          "total": {"type":"integer","minimum":0,"maximum":4294967295},
+                          "changes": {"type":"integer","minimum":0,"maximum":13},
+                          "versatile": {"type":"boolean"},
+                          "core": {"type":"integer","minimum":0,"maximum":4294967295},
+                          "ending": {"type":"integer","minimum":0,"maximum":9},
+                          "phases": {
+                            "type": "array",
+                            "minItems": 0,
+                            "maxItems": 1024,
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["phase","before","cost","after"],
+                              "properties": {
+                                "phase": {"type":"integer","minimum":0,"maximum":9},
+                                "before": {"type":"number"},
+                                "cost": {"type":"number"},
+                                "after": {"type":"number"}
+                              }
+                            }
+                          },
+                          "split": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 2048,
+                            "items": {"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","minimum":0,"maximum":4294967295}}
+                          }
+                        }
+                      }
+                    },
+                    "coverage": {"type":"string","enum":["exact","partial","bounded"]},
+                    "volume": {"oneOf":[{"type":"null"},{"type":"string","pattern":"^[1-9][0-9]{0,38}$"}]},
+                    "evaluated": {"type":"integer","minimum":1,"maximum":10000000},
+                    "skipped": {"type":"integer","minimum":0,"maximum":4294967295},
+                    "set_seeds": {"type":"integer","minimum":0,"maximum":4294967295},
+                    "slots": {"type":"array","minItems":13,"maxItems":13,"items":{"type":"integer","minimum":1,"maximum":8193}}
+                  }
+                }
+              ]
+            },
             "water": {
               "type": "object",
               "additionalProperties": false,

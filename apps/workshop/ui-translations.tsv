@@ -3840,3 +3840,10 @@ R5 首通	R5 First clear	R5 初回クリア
 件标识不完整或重复的装备，仅用于只读比较。	items with duplicate or partial identifiers. Used only for read-only comparisons.	件の識別子が不完全または重複している装備を読み取り専用で使用します。
 另有	Also excluded	ほかに
 件背包物品无法可靠识别，未参与推荐。	inventory items could not be verified and were excluded.	件の所持品を確実に識別できないため除外しました。
+角色或守护灵等级记录不完整，无法建立伤害对照。	The character or Guardian Spirit level data is incomplete. A damage baseline cannot be built.	キャラクターまたは守護霊のレベル情報が不完全なため、ダメージの比較基準を作成できません。
+已穿戴的物品在本机游戏目录中没有对应条目。	An equipped item has no entry in the installed game data.	装備中のアイテムがゲームのデータに見つかりません。
+无法按本机游戏的成长表计算等级或强化值。	The installed growth tables could not resolve the level or reinforcement value.	ゲームの成長テーブルからレベルまたは強化値を算出できません。
+已穿戴物品存在未识别的词条或特殊形态，本次无法可靠计算伤害。	An equipped effect or special form is unrecognized. Damage cannot be calculated reliably.	装備中の特殊効果または形態を判別できないため、ダメージを正確に計算できません。
+配装复算或位置核对不一致，已停止显示结果。	A replay or slot check failed. Results have been withheld.	再計算または装備位置の確認で不一致があり、結果を表示できません。
+该招式、武器或筛选范围当前不可用，请改选或取消限制。	This move, weapon or filter is unavailable. Change your selection or clear the filters.	この攻撃、武器または絞り込み条件は使用できません。選択を変更するか、条件を解除してください。
+无法校验本机游戏的动作数据，请核对游戏版本与文件完整性。	The motion data could not be verified. Check the game version and file integrity.	モーションデータを確認できません。ゲームのバージョンとファイルの整合性を確認してください。

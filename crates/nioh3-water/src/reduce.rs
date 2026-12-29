@@ -1,14 +1,22 @@
 use super::*;
 use factors::Factor;
 pub(super) const DISCOUNT: u16 = 1 << 13;
-const TAIL: u16 = (1 << 10) | (3 << 11);
-const KEY_SPACE: usize = 2048;
+// Only Yang is independent. A scroll can complete the same Grace as a weapon.
+const TAIL: u16 = 3 << 11;
+const JOIN_SLOTS: u16 = (1 << 11) - 1;
+const COMPACT_DISCOUNT: u16 = 1 << 11;
+const KEY_SPACE: usize = 1 << 12;
 // Apply the same ceiling to all pending buckets combined before reducing a layer.
 const FRONTIER_LIMIT: u64 = 700_000;
 
 #[inline]
 fn key_idx(key: u16) -> usize {
-    ((key & 0x3ff) | ((key >> 3) & 0x400)) as usize
+    ((key & JOIN_SLOTS)
+        | if key & DISCOUNT != 0 {
+            COMPACT_DISCOUNT
+        } else {
+            0
+        }) as usize
 }
 
 #[derive(Debug)]
@@ -149,7 +157,7 @@ struct FactorUb {
     support: u16,
     has_discount: bool,
     entries: Vec<(u16, Stats)>,
-    lut: Option<Box<[Option<Stats>; KEY_SPACE]>>,
+    lut: Option<Box<[Option<Stats>]>>,
 }
 impl FactorUb {
     fn build(factor: &Factor) -> Self {
@@ -164,7 +172,7 @@ impl FactorUb {
             }
         }
         let lut = if entries.len() > 16 {
-            let mut table: Box<[Option<Stats>; KEY_SPACE]> = Box::new([None; KEY_SPACE]);
+            let mut table = vec![None; KEY_SPACE].into_boxed_slice();
             for &(k, st) in &entries {
                 table[key_idx(k)] = Some(st);
             }
@@ -173,7 +181,7 @@ impl FactorUb {
             None
         };
         Self {
-            support: factor.support & 0x3ff,
+            support: factor.support & JOIN_SLOTS,
             has_discount: factor.has_discount,
             entries,
             lut,
@@ -199,12 +207,12 @@ fn backward_step(
         }
     };
 
-    let prev_sup10 = prev_sup & 0x3ff;
+    let previous_support = prev_sup & JOIN_SLOTS;
     if let Some(ref lut) = fub.lut {
         for &(next_idx, rem) in &next_ub.active {
-            let next_mask = next_idx & 0x3ff;
-            let next_disc = (next_idx & 0x400) != 0;
-            let must = next_mask & !prev_sup10;
+            let next_mask = next_idx & JOIN_SLOTS;
+            let next_disc = (next_idx & COMPACT_DISCOUNT) != 0;
+            let must = next_mask & !previous_support;
             if must & !fub.support != 0 {
                 continue;
             }
@@ -216,14 +224,14 @@ fn backward_step(
                 let prev_mask = next_mask & !opt_mask;
                 if let Some(opt_stats) = lut[opt_mask as usize] {
                     let combined = rem.plus(opt_stats);
-                    let ki = prev_mask as usize | if next_disc { 0x400 } else { 0 };
+                    let ki = (prev_mask | if next_disc { COMPACT_DISCOUNT } else { 0 }) as usize;
                     insert(ki, combined, scratch);
                 }
                 if next_disc && fub.has_discount {
-                    if let Some(opt_stats) = lut[(opt_mask | 0x400) as usize] {
+                    if let Some(opt_stats) = lut[(opt_mask | COMPACT_DISCOUNT) as usize] {
                         let combined = rem.plus(opt_stats);
                         insert(prev_mask as usize, combined, scratch);
-                        insert((prev_mask | 0x400) as usize, combined, scratch);
+                        insert((prev_mask | COMPACT_DISCOUNT) as usize, combined, scratch);
                     }
                 }
                 if s == 0 {
@@ -234,15 +242,15 @@ fn backward_step(
         }
     } else {
         for &(next_idx, rem) in &next_ub.active {
-            let next_mask = next_idx & 0x3ff;
-            let next_disc = (next_idx & 0x400) != 0;
+            let next_mask = next_idx & JOIN_SLOTS;
+            let next_disc = (next_idx & COMPACT_DISCOUNT) != 0;
             for &(opt_key, opt_stats) in &fub.entries {
-                let opt_mask = opt_key & 0x3ff;
+                let opt_mask = opt_key & JOIN_SLOTS;
                 if opt_mask & !next_mask != 0 {
                     continue;
                 }
                 let prev_mask = next_mask & !opt_mask;
-                if prev_mask & !prev_sup10 != 0 {
+                if prev_mask & !previous_support != 0 {
                     continue;
                 }
                 let opt_disc = (opt_key & DISCOUNT) != 0;
@@ -253,9 +261,9 @@ fn backward_step(
                 if next_disc {
                     if opt_disc {
                         insert(prev_mask as usize, combined, scratch);
-                        insert((prev_mask | 0x400) as usize, combined, scratch);
+                        insert((prev_mask | COMPACT_DISCOUNT) as usize, combined, scratch);
                     } else {
-                        insert((prev_mask | 0x400) as usize, combined, scratch);
+                        insert((prev_mask | COMPACT_DISCOUNT) as usize, combined, scratch);
                     }
                 } else {
                     insert(prev_mask as usize, combined, scratch);
@@ -306,7 +314,7 @@ fn anchor_terminal_ub(
             for p in &leaf.front.points[1..] {
                 lu = lu.join_upper(p.stats);
             }
-            let leaf_mask = leaf.key & 0x3ff;
+            let leaf_mask = leaf.key & JOIN_SLOTS;
             let leaf_disc = (leaf.key & DISCOUNT) != 0;
             for &(s_key, s_stats) in &indep_ub {
                 let s_tail = s_key & TAIL;
@@ -327,9 +335,9 @@ fn anchor_terminal_ub(
                     if discount {
                         if leaf_disc || s_disc {
                             insert(prev_mask as usize, combined, scratch);
-                            insert((prev_mask | 0x400) as usize, combined, scratch);
+                            insert((prev_mask | COMPACT_DISCOUNT) as usize, combined, scratch);
                         } else {
-                            insert((prev_mask | 0x400) as usize, combined, scratch);
+                            insert((prev_mask | COMPACT_DISCOUNT) as usize, combined, scratch);
                         }
                     } else {
                         insert(prev_mask as usize, combined, scratch);
@@ -1041,7 +1049,7 @@ pub(super) fn combine(
     winners: &mut BTreeMap<u16, Winners>,
     work: &mut Budget,
 ) -> Result<()> {
-    // Scroll and Yang positions never share a marker or an identity with
+    // Only Yang positions never share a marker or an identity with
     // armor. Finish their short list once, after removing empty alternatives.
     let mut independent = vec![Bucket {
         key: 0,

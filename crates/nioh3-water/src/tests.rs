@@ -267,3 +267,42 @@ fn replay_includes_seeds_and_does_not_truncate_large_inputs() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn scroll_grace_and_discount_can_complete_a_held_weapon_reward() -> Result<()> {
+    // Numerical admission fixture, not a claim about legal drops.
+    // Weapon, head and scroll plus a discount activate tier four.
+    let marked = |mask| {
+        let mut x = row(mask, 0, 0);
+        x.lines[0].id = 0xedde;
+        x
+    };
+    let mut p = pool(vec![
+        marked(3),
+        marked(8),
+        marked(1024),
+        row(1024, 0xaf2c, 99),
+        row(16, 0x38ba, 1),
+        row(6144, 0, 0),
+        row(6144, 0, 0),
+    ]);
+    let r = solve(&p)?;
+    assert_eq!(r.covered, "4");
+    assert_eq!(r.hands[0].goals[1].bonus, 100);
+    assert_eq!(r.hands[0].goals[1].picks[10], Some(2));
+    p.rows[4].lines.clear();
+    let neutral = solve(&p)?;
+    assert_eq!(neutral.covered, "4");
+    assert_eq!(neutral.hands[0].goals[1].bonus, 99);
+    assert_eq!(neutral.hands[0].goals[1].picks[10], Some(3));
+    // The same discount on the scroll is neither ignored nor doubled.
+    p.rows[2].lines.push(Line {
+        id: 39430,
+        group: 0x38ba,
+        value: 1,
+    });
+    let on_scroll = solve(&p)?;
+    assert_eq!(on_scroll.hands[0].goals[1].bonus, 100);
+    assert_eq!(on_scroll.covered, "4");
+    Ok(())
+}

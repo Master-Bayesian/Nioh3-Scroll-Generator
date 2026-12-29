@@ -20,7 +20,7 @@ import guardians from "./loadout-guardians.json";
 import soulCoreOnmyo from "./soul-core-onmyo.json";
 import { RarityMark } from "./ItemCard";
 import "./loadout.css";
-import { WaterOptimizer } from "./WaterOptimizer";
+import { CombatOptimizer } from "./CombatOptimizer";
 
 type Props = { mode: "live" | "save"; save: SaveSessionState | null; effects: Map<number, string> };
 type Source = { index: LoadoutIndex; active: LoadoutDetail; preset: LoadoutDetail | null };
@@ -854,11 +854,11 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
         <aside className="lo-pane lo-sidebar" aria-label="配装列表">
           {!live && saveObserver && <button type="button" className="wo-open"
             disabled={!synced || blocked || reading || !target || source?.index.build !== "3.1.1.0"}
-            title="读取当前存档，搜索水型剑配装（游戏版本 3.1.1.0）"
+            title="读取当前存档，比较背包装备与套装伤害（游戏版本 3.1.1.0）"
             onClick={() => openOptimizer(source?.index.snapshot_ref ?? null)}>装备优化器</button>}
           {!live && saveObserver && synced && source && source.index.build !== "3.1.1.0" && <LegacyFormatNotice />}
           {optimizer && source && synced && !live && !blocked && target && source.index.snapshot_ref === optimizer &&
-            <WaterOptimizer saveId={target.save_id} snapshot={optimizer} level={source.active.summary.character.level}
+            <CombatOptimizer key={optimizer} saveId={target.save_id} snapshot={optimizer} level={source.active.summary.character.level}
               close={() => openOptimizer(null)} />}
           <button type="button" className="primary lo-new-btn" onClick={createNewDraft}>
             + 新建配装

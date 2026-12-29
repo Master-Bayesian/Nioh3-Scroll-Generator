@@ -831,11 +831,12 @@ type Gear = {
   effects: readonly ({ effect_id: number } | null)[];
 };
 export function setMarker(record: Gear) {
-  if (record.kind !== "equipment") return;
+  if (record.kind !== "equipment" && record.kind !== "scroll") return;
   for (const effect of record.effects) {
     if (!effect || !bonusSets[effect.effect_id]) continue;
     const id = effect.effect_id;
-    return bonusSets[id].kind === "grace" || fixedItems[record.item_id] === id ? id : undefined;
+    if (bonusSets[id].kind === "grace") return id;
+    return record.kind === "equipment" && fixedItems[record.item_id] === id ? id : undefined;
   }
 }
 

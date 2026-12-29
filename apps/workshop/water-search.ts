@@ -120,7 +120,7 @@ export function createScorer({rows, current}: WaterPool) {
       for (let i = 0; i < 9; i++) fixed[i] += vec[i];
     }
   }
-  const ninja = collectSets(current.slice(11,22).flatMap((id,i) =>
+  const ninja = collectSets(current.slice(11,21).flatMap((id,i) =>
     id === null ? [] : [gear(rows[id],11+i)]), effects);
   for (const set of ninja) for (const reward of set.rewards) {
     if (reward.cross_style) addVec(fixed, reward.reward_group_id, reward.value);

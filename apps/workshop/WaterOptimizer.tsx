@@ -213,8 +213,9 @@ export function WaterOptimizer({saveId,snapshot,level,close}: Props) {
 
   return <dialog className="wo-dialog" aria-label="装备优化器" ref={dialog} onCancel={close} data-phase={state.phase}>
     <div className="wo-top">
-      <div className="wo-title"><h2>装备优化器 · 水型剑</h2><button type="button" onClick={close}>关闭</button></div>
+      <div className="wo-title"><h2>旧版词条对照 · 水形剑</h2><button type="button" onClick={close}>返回伤害比较</button></div>
       <div className="wo-dim">当前存档 · {level} 级{pool && <>　背包 {pool.held} 件　绘卷 {pool.scrolls} 张　可选双刀 {swords.length} 把</>}　|　只读预览</div>
+      <div className="wo-dim">本页只按部分词条进行对照，不计算实际伤害。请勿据此拆掉套装。</div>
       {pool && <div className="wo-tools">
         <div>{goals.map(item => <button key={item} type="button" aria-pressed={goal === item}
           className={goal === item ? "primary" : ""} onClick={() => choose(item)}>{item}</button>)}</div>

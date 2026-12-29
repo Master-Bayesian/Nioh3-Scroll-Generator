@@ -1,5 +1,6 @@
 /** PC 3.0.2.0 / 3.1.1.0 extension. Only LoadoutV1 may cross the sharing boundary. */
 import type { SavePlan } from "./protected-responses";
+import type { CombatReply, CombatRequest } from "./combat";
 
 export type Identity64 = string;
 type Digit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
@@ -236,6 +237,7 @@ export type WaterPool = {
 export type LoadoutDetail = Pick<LoadoutV1, "styles" | "cores" | "coverage"> & {
   selection: Selection;
   water?: WaterPool;
+  combat?: CombatReply;
   summary: { character: Character; default_branch_skills: number | null; prestige_cost: number | null };
   bindings: { ref: LocalId; status: Binding; drift: boolean }[];
   audits: { ref: LocalId; status: Audit }[];
@@ -254,7 +256,7 @@ type Detail = { snapshot_ref: string; selection: Selection };
 export type LoadoutParams = {
   "save.loadout_index": Save;
   "runtime.loadout_index": Record<string, never>;
-  "save.loadout_detail": Save & Detail & { water?: true };
+  "save.loadout_detail": Save & Detail & { water?: true; combat?: CombatRequest };
   "runtime.loadout_detail": Detail;
   // Keep original JSON text for duplicate-key and byte-limit checks in the worker.
   "save.loadout_review": Target & { package: string; scope: Family | "all"; choices: { ref: LocalId; choice_ref: string }[] };

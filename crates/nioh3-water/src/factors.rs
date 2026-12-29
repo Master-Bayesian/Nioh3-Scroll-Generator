@@ -80,7 +80,7 @@ pub(super) fn prepare<'a>(
     let mut yang_ids = Vec::new();
     for (i, row) in pool.rows.iter().enumerate() {
         let raw_u64 = Stats::lines_u64(row);
-        if row.mask & 1023 != 0 {
+        if row.mask & 2047 != 0 {
             if let Some(key) = catalog.marker(row) {
                 markers[i] = Some(key);
                 membership.entry(key).or_default().push(row);
@@ -254,12 +254,12 @@ pub(super) fn build_factors(
             }
         }
 
-        // Pre-prune interchangeable items within non-paired single slots (2..=7)
+        // Pre-prune interchangeable items within non-paired single slots (ranged through feet, plus scroll)
         // before enumerating multi-slot fixed sets or level-sensitive graces.
         let mut choices: Vec<(usize, Vec<(u16, u128)>)> = Vec::with_capacity(slots.len());
         let support = slots.keys().fold(0u16, |m, &bit| m | (1 << bit));
         for (slot, ids) in slots {
-            if (2..=7).contains(&slot) && ids.len() > 1 {
+            if matches!(slot, 2..=7 | 10) && ids.len() > 1 {
                 let pruned = preprune_single_slot(
                     pool,
                     marker,
@@ -356,7 +356,7 @@ fn preprune_single_slot(
 
 /// Slot-by-slot DP for Graces where tier values do not vary across member levels.
 /// Since reward depends only on piece count == (key & ALL).count_ones(), Pareto
-/// reduction applies after every single slot and avoids (1 + k)^10 blowup.
+/// reduction applies after every single slot and avoids (1 + k)^11 blowup.
 #[allow(clippy::too_many_arguments)]
 fn grace_slot_dp(
     pool: &Pool,
@@ -392,7 +392,7 @@ fn grace_slot_dp(
         Ok(next)
     };
 
-    for s in 2..=7 {
+    for s in [2, 3, 4, 5, 6, 7, 10] {
         if let Some(ids) = slots.get(&s) {
             let mut mini = Bins::new();
             let empty = mini.entry(0).or_default();

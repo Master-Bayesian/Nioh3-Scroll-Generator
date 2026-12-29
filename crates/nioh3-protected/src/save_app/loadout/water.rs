@@ -203,7 +203,9 @@ pub(super) fn project(s: &ReadOnlySnapshot, r: &Resources, plain: &[u8]) -> Resu
         let mut lines = Vec::with_capacity(7);
         for i in 0..7 {
             let e = record.slot(i).map_err(|_| ReadIssue::Record.error())?;
-            if e.is_empty() || (scroll && e.prefix_id() == 0) {
+            // PC 3.1.1.0 combat reads an exact nonempty alias with or without
+            // an editing prefix. Never derive it from the prefix.
+            if e.is_empty() || (scroll && e.raw_id == 0) {
                 continue;
             }
             if let Some(sub) = core {

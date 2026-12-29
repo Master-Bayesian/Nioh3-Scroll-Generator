@@ -24,6 +24,7 @@ use nioh3_save::transform::SaveTransformHost;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod combat;
 mod read_scope;
 mod water;
 
@@ -46,6 +47,13 @@ enum ReadIssue {
     Pool,
     Catalog,
     Search,
+    CombatActor,
+    CombatItem,
+    CombatGrowth,
+    CombatEffect,
+    CombatReplay,
+    CombatAction,
+    CombatMotions,
 }
 
 impl ReadIssue {
@@ -68,6 +76,13 @@ impl ReadIssue {
             Self::Pool => "LOADOUT_OPT_POOL",
             Self::Catalog => "LOADOUT_OPT_CATALOG",
             Self::Search => "LOADOUT_OPT_SEARCH",
+            Self::CombatActor => "LOADOUT_OPT_ACTOR",
+            Self::CombatItem => "LOADOUT_OPT_ITEM",
+            Self::CombatGrowth => "LOADOUT_OPT_GROWTH",
+            Self::CombatEffect => "LOADOUT_OPT_EFFECT",
+            Self::CombatReplay => "LOADOUT_OPT_REPLAY",
+            Self::CombatAction => "LOADOUT_OPT_ACTION",
+            Self::CombatMotions => "LOADOUT_OPT_MOTIONS",
         })
     }
 }
@@ -88,7 +103,10 @@ fn validate_optimizer_request(
     if op != "loadout_detail"
         || selected
         || params["selection"]["kind"] != "active"
-        || params["water"] != true
+        || !matches!(
+            (params.get("water"), params.get("combat")),
+            (Some(Value::Bool(true)), None) | (None, Some(Value::Object(_)))
+        )
     {
         return Err(ReadIssue::Selection.error());
     }
@@ -1824,6 +1842,17 @@ impl SaveApplication {
             let snapshot = sha256_bytes(format!("{build}/{id}/{hash}").as_bytes());
             let mut result =
                 project_for_build(&view, params, &snapshot, Some(&hash), pc, &exe, build)?;
+            if let Some(input) = params.get("combat") {
+                validate_optimizer_request(
+                    op,
+                    params,
+                    current_game,
+                    build,
+                    view.selected.is_some(),
+                )?;
+                result["loadout_detail"]["combat"] =
+                    combat::project(&view, &pc.r, decrypted.as_bytes(), &exe, input)?;
+            }
             if params.get("water").is_some() {
                 validate_optimizer_request(
                     op,

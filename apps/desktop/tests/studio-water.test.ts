@@ -138,3 +138,39 @@ test("A single eligible accessory cannot be duplicated into the other empty slot
   assert.deepEqual(options.forSlot(9),[]);
   assert.equal(options.select(9,6).kind,"unavailable");
 });
+
+test("Five Susano equipment markers, a scroll and one discount activate Core once", () => {
+  const pool=fixture();
+  pool.current.fill(null);
+  pool.rows=[];
+  for (const [index,mask] of [1,3,4,768,768,1024].entries()){
+    const lines=[{id:0xce68,group:0xa953,value:0}];
+    if(index===3)lines.unshift({id:0x53d4,group:0x38ba,value:1});
+    pool.rows.push({item:100+index,level:190,plus:0,enhanced:false,mask,lines});
+    pool.current[[0,1,2,8,9,10][index]]=index;
+  }
+  const equipped=createScorer(pool).score(pool.current).sets;
+  assert.equal(equipped.length,1);
+  assert.equal(equipped[0].total,6);
+  assert.equal(equipped[0].displayCount,7);
+  assert.deepEqual(equipped[0].rewards.filter(t=>t.reward_group_id===0xe2cd).map(t=>t.value),[200]);
+  pool.current[10]=null;
+  const removed=createScorer(pool).score(pool.current).sets[0];
+  assert.equal(removed.total,5);
+  assert.equal(removed.rewards.some(t=>t.reward_group_id===0xe2cd),false);
+});
+
+test("A scroll moves the qualifying grace ahead of a loose modifier", async () => {
+  const pool=fixture();
+  pool.current.fill(null);
+  const marked=(mask:number):WaterItem=>({mask,item:1,level:190,plus:0,enhanced:false,
+    lines:[{id:0xedde,group:0,value:0}]});
+  const spare=marked(1024);
+  spare.lines=[{id:9876,group:0xaf2c,value:99}];
+  pool.rows=[marked(3),marked(8),marked(1024),spare];
+  pool.rows[1].lines.push({id:39430,group:0x38ba,value:1});
+  const answer=await search(pool,null,()=>false);
+  assert(answer);
+  assert.equal(answer.choices.伤害词条优先.arts,100);
+  assert.equal(answer.choices.伤害词条优先.picks[10],2);
+});

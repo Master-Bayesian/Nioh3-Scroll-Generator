@@ -113,7 +113,8 @@ impl Catalog {
             .iter()
             .find(|l| l.group != 0x38ba && self.sets.contains_key(&l.id))?
             .id;
-        (self.sets[&id].grace || self.members.get(&row.item) == Some(&id)).then_some(id)
+        (self.sets[&id].grace || (row.mask & 1024 == 0 && self.members.get(&row.item) == Some(&id)))
+            .then_some(id)
     }
     pub(super) fn reduces(row: &Item) -> bool {
         row.lines
@@ -133,13 +134,13 @@ impl Catalog {
         }
         let mut banks = BTreeMap::<u16, Vec<&Item>>::new();
         let mut discount = false;
-        for (slot, id) in pool.current[11..22].iter().enumerate() {
-            if let Some(id) = id {
-                let row = &pool.rows[*id as usize];
-                discount |= Self::reduces(row);
-                if let Some(marker) = self.marker(row).filter(|_| slot != 10) {
-                    banks.entry(marker).or_default().push(row);
-                }
+        // When the other style is active it owns its scroll. Here the
+        // inactive scroll contributes only its explicitly shared groups.
+        for &id in pool.current[11..21].iter().flatten() {
+            let row = &pool.rows[id as usize];
+            discount |= Self::reduces(row);
+            if let Some(marker) = self.marker(row) {
+                banks.entry(marker).or_default().push(row);
             }
         }
         for (marker, rows) in banks {
