@@ -1455,7 +1455,7 @@ mod imp {
             if let Some(receipt) = crate::prestige::replay(&self.state_root, params)? {
                 return Ok(receipt);
             }
-            self.admit_runtime_feature("live_prestige")?;
+            let approved = self.admit_runtime_feature("live_prestige")?;
             if !self.safe_to_shutdown()? {
                 return Err(HostError::rejected(
                     "Finish the active runtime operation before editing prestige",
@@ -1470,7 +1470,8 @@ mod imp {
                     use nioh3_runtime::mutation::memory::{TargetProcess, WindowsProcess};
                     let opened = (|| {
                         let identity = crate::compatibility::running_identity()?;
-                        if identity.player_build() != Some(before.build())
+                        if identity != approved
+                            || identity.player_build() != Some(before.build())
                             || identity.pid != before.pid
                             || identity.creation_filetime != before.birth
                         {
@@ -1734,7 +1735,7 @@ mod imp {
             if let Some(receipt) = crate::shura_jade::replay(&self.state_root, params)? {
                 return Ok(receipt);
             }
-            self.admit_runtime_feature("live_shura_jade")?;
+            let approved = self.admit_runtime_feature("live_shura_jade")?;
             if !self.safe_to_shutdown()? {
                 return Err(HostError::rejected(
                     "Finish the active runtime operation before editing Blood Jade",
@@ -1750,7 +1751,8 @@ mod imp {
                     let opened = (|| {
                         let identity = crate::compatibility::running_identity()?;
                         crate::compatibility::validate_feature(&identity, "live_shura_jade")?;
-                        if identity.player_build() != Some(reviewed.build())
+                        if identity != approved
+                            || identity.player_build() != Some(reviewed.build())
                             || (identity.pid, identity.creation_filetime)
                                 != (reviewed.pid, reviewed.birth)
                         {
@@ -3897,7 +3899,9 @@ mod imp {
                             "Finish the active runtime operation",
                         ));
                     }
+                    let approved = self.admit_runtime_feature("live_title_progress")?;
                     crate::title_progress::execute(
+                        approved,
                         &self.state_root,
                         &super::native_executor_directory(&self.state_root),
                         &params,

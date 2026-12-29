@@ -147,6 +147,39 @@ fn reference_identity_needs_no_warning_or_forced_consent() {
 }
 
 #[test]
+fn player_variants_share_equipment_consent_and_lose_it_on_identity_change() {
+    for version in ["2.0.2.0", "3.0.2.0", "3.1.1.0"] {
+        let (root, mut identity) = fixture(version);
+        identity.version = version.into();
+        let mut session = CompatibilitySession::default();
+        let report = prepare(&mut session, &root, &identity);
+        assert_eq!(report["reference_match"], false);
+        assert_eq!(report["warning"], true);
+        let mut features = vec!["live_character", "live_player_resources", "live_prestige"];
+        if version.starts_with("3.") {
+            features.extend(["live_title_progress", "live_shura_jade"]);
+        }
+        for &feature in &features {
+            assert_eq!(report["features"][feature], true);
+            assert!(session.require_feature(&identity, feature).is_err());
+        }
+        session
+            .accept(&identity, plan_id(&report), true, true)
+            .unwrap();
+        for &feature in &features {
+            session.require_feature(&identity, feature).unwrap();
+        }
+        assert!(session
+            .require_feature(&identity, "live_skill_capacity_markers")
+            .is_err());
+        identity.sha256 = "c".repeat(64);
+        for feature in features {
+            assert!(session.require_feature(&identity, feature).is_err());
+        }
+    }
+}
+
+#[test]
 fn known_versions_publish_exact_differences_and_durable_consent() {
     for version in ["2.0.0.2", "2.0.1.0", "2.0.2.0"] {
         let (root, mut identity) = fixture(version);

@@ -15,7 +15,7 @@ fn root() -> std::path::PathBuf {
         .to_path_buf()
 }
 #[test]
-fn resources_have_pointer_free_decimal_contracts_and_exact_build_gates() {
+fn resources_have_pointer_free_decimal_contracts_and_layout_gates() {
     let contract = Contract::load(&root().join("packages/contracts")).unwrap();
     let request = json!({"protocol":1,"id":"resources","method":"runtime.player_edit","params":{
         "operation_id":"11111111-1111-4111-8111-111111111111","process_id":42,"process_birth":"77",
@@ -141,7 +141,8 @@ fn resources_have_pointer_free_decimal_contracts_and_exact_build_gates() {
     assert!(validate_feature(&identity, "live_prestige").is_err());
     identity.version = "3.0.2.0".into();
     identity.sha256 = "0".repeat(64);
-    assert!(validate_feature(&identity, "live_player_resources").is_err());
+    assert!(!identity.reference());
+    assert!(validate_feature(&identity, "live_player_resources").is_ok());
 }
 #[test]
 fn resource_receipt_discovery_requires_no_running_game() {

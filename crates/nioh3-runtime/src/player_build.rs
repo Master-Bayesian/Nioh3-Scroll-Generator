@@ -1,4 +1,4 @@
-//! Exact executable bindings for the Player Editor.
+//! Layout selection and exact executable bindings for the Player Editor.
 use crate::character::{
     CharacterLayout, CURRENT_CHARACTER_LAYOUT, PC_V30002_CHARACTER_LAYOUT,
     PC_V30101_CHARACTER_LAYOUT,
@@ -12,7 +12,7 @@ pub enum PlayerBuild {
     Pc30101,
 }
 
-/// A version match alone never grants a player layout.
+/// Distinguish unknown layouts from non-reference executables.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BindingMismatch {
     Version,
@@ -20,13 +20,22 @@ pub enum BindingMismatch {
 }
 
 impl PlayerBuild {
-    pub fn check(version: &str, sha256: &str) -> Result<Self, BindingMismatch> {
-        let (build, reference) = match version {
+    fn profile(version: &str) -> Result<(Self, &'static str), BindingMismatch> {
+        Ok(match version {
             "2.0.2.0" => (Self::Pc202, INVENTORY_EXECUTABLE_SHA256),
             pc30001::V30002_VERSION => (Self::Pc30002, pc30001::V30002_SHA256),
             pc30001::V30101_VERSION => (Self::Pc30101, pc30001::V30101_SHA256),
             _ => return Err(BindingMismatch::Version),
-        };
+        })
+    }
+
+    /// Select a candidate layout only. Live checks and write consent are separate.
+    pub fn for_version(version: &str) -> Result<Self, BindingMismatch> {
+        Self::profile(version).map(|(build, _)| build)
+    }
+
+    pub fn check(version: &str, sha256: &str) -> Result<Self, BindingMismatch> {
+        let (build, reference) = Self::profile(version)?;
         if sha256.eq_ignore_ascii_case(reference) {
             Ok(build)
         } else {

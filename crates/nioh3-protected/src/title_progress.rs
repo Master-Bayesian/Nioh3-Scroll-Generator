@@ -603,14 +603,18 @@ mod live {
         decode().ok_or_else(|| fail("TITLE_PROGRESS_REFUSED"))
     }
     fn inspect(id: Option<&str>, selected: Option<&tp::Selection>) -> Result<tp::Review> {
-        inspect_bound(id, selected, None)
+        inspect_bound(id, selected, None, None)
     }
     fn inspect_bound(
         id: Option<&str>,
         selected: Option<&tp::Selection>,
         receipt: Option<&Value>,
+        approved: Option<&compatibility::ExecutableIdentity>,
     ) -> Result<tp::Review> {
         let identity = compatibility::running_identity()?;
+        if approved.is_some_and(|expected| *expected != identity) {
+            return Err(stale());
+        }
         let capability = compatibility::title_writer(&identity)?;
         let build = identity
             .player_build()
@@ -675,11 +679,12 @@ mod live {
         Ok(inspect(p["prestige_snapshot_id"].as_str(), selected.as_ref())?.response)
     }
     fn observe(v: &Value) -> Result<String> {
-        let r = inspect_bound(None, None, Some(v))?;
+        let r = inspect_bound(None, None, Some(v), None)?;
         let actual = &r.response["title_progress_review"];
         bound_observation(v, actual, r.sites_verified, r.world_binding(), &r.before)
     }
     struct Hooks {
+        approved: compatibility::ExecutableIdentity,
         root: PathBuf,
         record: Value,
         review: tp::Review,
@@ -687,9 +692,11 @@ mod live {
     }
     impl native::Evidence for Hooks {
         fn recheck(&self) -> bool {
-            inspect(
+            inspect_bound(
                 self.record["prestige_snapshot_id"].as_str(),
                 Some(&self.selection),
+                None,
+                Some(&self.approved),
             )
             .is_ok_and(|r| {
                 r == self.review
@@ -929,6 +936,7 @@ mod live {
     }
 
     pub fn execute(
+        approved: compatibility::ExecutableIdentity,
         root: &Path,
         native_dir: &Path,
         p: &Value,
@@ -965,7 +973,12 @@ mod live {
         {
             return Err(fail("TITLE_PROGRESS_OWNER_PENDING"));
         }
-        let r = inspect(p["prestige_snapshot_id"].as_str(), Some(&selected))?;
+        let r = inspect_bound(
+            p["prestige_snapshot_id"].as_str(),
+            Some(&selected),
+            None,
+            Some(&approved),
+        )?;
         let identity = &r.response["title_progress_review"];
         if [
             "process_id",
@@ -989,6 +1002,7 @@ mod live {
             r.insertion(),
         )?;
         let hooks = Hooks {
+            approved,
             root: root.to_owned(),
             record: v,
             review: r.clone(),

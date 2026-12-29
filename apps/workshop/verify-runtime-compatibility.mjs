@@ -44,7 +44,7 @@ const fixture=()=>{
     f.accepted=true;f.plan.audit_path='D:/fixture-consent/verified.json';
    }
    if(f.partial)return{compatibility:{present:true,reference_match:false,warning:true,accepted:false,game_version:'3.1.1.0',
-     features:{live_prestige:false,live_player_resources:false,live_title_progress:false,live_shura_jade:false,live_skill_capacity_markers:false,
+     features:{live_prestige:true,live_player_resources:true,live_title_progress:true,live_shura_jade:true,live_skill_capacity_markers:false,
       live_character:true,live_scroll_add:true,live_equipment_add:true,offline_search:true,save_edit:true,native_generation:false,unknown_fixture:false},
      differences:[{code:'executable_sha256',expected:'a'.repeat(64),actual:'b'.repeat(64)}],hard_blocks:[],plan:null,backup:null}};
    if(f.reference)return{compatibility:{present:true,reference_match:true,warning:false,accepted:false,plan:null,backup:null,differences:[],hard_blocks:[],game_version:'2.0.2.0',executable:'D:/fixture/Nioh3.exe'}};
@@ -237,7 +237,7 @@ try{
   await page.evaluate(locale=>{window.setLocale(locale);window.testCase.partial=true;window.testCase.version='3.1.1.0';},locale);
   await open();
   const unavailable=dialog.locator('[data-section=unavailable-live-features]');
-  check(locale+' lists only blocked live features',JSON.stringify(await unavailable.locator('li').evaluateAll(rows=>rows.map(row=>row.dataset.feature)))===JSON.stringify(['live_prestige','live_title_progress','live_player_resources','live_shura_jade','live_skill_capacity_markers']));
+  check(locale+' lists only blocked live features',JSON.stringify(await unavailable.locator('li').evaluateAll(rows=>rows.map(row=>row.dataset.feature)))===JSON.stringify(['live_skill_capacity_markers']));
   const text=await unavailable.innerText();
   check(locale+' localized running identity mismatch',!text.includes('live_')&&text.includes(({'zh-CN':'文件与已验证版本不一致','en-US':'differs from the verified executable','ja-JP':'検証済みのものと異なります'})[locale]));
   check(locale+' partial details fit',await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
