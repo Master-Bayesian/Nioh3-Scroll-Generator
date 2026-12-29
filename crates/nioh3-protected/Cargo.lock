@@ -472,6 +472,7 @@ dependencies = [
  "nioh3-pc30001",
  "nioh3-runtime",
  "nioh3-save",
+ "nioh3-water",
  "nioh3-worker",
  "serde",
  "serde_json",
@@ -496,6 +497,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "nioh3-water"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

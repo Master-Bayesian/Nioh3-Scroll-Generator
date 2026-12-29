@@ -36,10 +36,15 @@ function tiers(result: Result) {
 }
 function pct(value: number) { return (value * 100).toFixed(1) + "%"; }
 
-function Report({pool, result, goal}: {pool:WaterPool; result:Comparison; goal:Goal}) {
+function Report({pool, result, goal, select}: {
+  pool:WaterPool; result:Comparison; goal:Goal; select:(id:number)=>void;
+}) {
   const next = result.choices[goal];
   const base = result.baseline;
   const ref = base.picks[1]!;
+  const recommended = next.picks[1]!;
+  const changedSword = recommended !== ref;
+  const count = result.covered ? BigInt(result.covered).toLocaleString("zh-CN") : undefined;
   const empty = positions.filter(slot => pool.current[slot] === null).length;
   const relative = next.factor / base.factor - 1;
   const change = Math.abs(relative) < 0.0005 ? "耗精不变" :
@@ -51,14 +56,22 @@ function Report({pool, result, goal}: {pool:WaterPool; result:Comparison; goal:G
     ["示例攻击段数", contacts(base.factor), contacts(next.factor)],
   ];
   return <>
+    {changedSword && <div className="wo-weapon">
+      <div><strong>词条排名选中了{name(pool.rows[recommended])}</strong>
+        <small>这里没有计入武器攻击力。换刀后即使更省精力，整套伤害也可能下降。</small></div>
+      <button type="button" onClick={() => select(ref)}>锁定对照双刀</button>
+    </div>}
     <div className="wo-stats">{metrics.map(([label,before,after]) =>
       <div key={label}><small>{label}</small><span>{before} → <strong>{after}</strong></span></div>)}</div>
     <div className="wo-notes">
       <div><strong>{change}</strong>　{result.hand === null ? "当前没有装备双刀，模拟换上" : "对照双刀为"}{name(pool.rows[ref])}。{empty > 0 && <>当前有 {empty} 个空位，结果包含补齐空位的收益。</>}</div>
-      <div>上段水型剑按住至耗尽，示例固定精力 1237、敏捷值 20，无回精，含收招。段数只供比较，未测算实际伤害。</div>
+      <div>示例按上段水型剑持续到收招，精力固定为 1237，敏捷值 20，不回精。段数仅供比较，未计算实际伤害。</div>
       <details><summary>查看套装与恩宠变化</summary><div>对照　{tiers(base)}</div><div>推荐　{tiers(next)}</div></details>
     </div>
-    <div className="wo-title"><strong>建议调整 {next.changes} 处</strong><small>已评估 {result.evaluations.toLocaleString("zh-CN")} 次组合 · 未穷举全部组合</small></div>
+    <div className="wo-title"><strong>建议调整 {next.changes} 处</strong><small data-search={count ? "complete" : "bounded"}>
+      {count ? <>按词条公式完整覆盖 {count} 种搭配</> :
+        <>有限搜索 · 已评估 {result.evaluations.toLocaleString("zh-CN")} 次，可能漏掉更好的搭配</>}
+    </small></div>
     <table><thead><tr><th>部位</th><th>当前穿戴</th><th>推荐装备</th><th>候选</th></tr></thead>
       <tbody>{positions.map((slot,bit) => <tr key={slot} data-change={pool.current[slot] !== next.picks[slot]}>
         <th>{slot === 1 ? "近战武器 2（主用）" : slot === 0 ? "近战武器 1" : slotLabels[slot] ?? "阳位 " + (slot-21)}</th>
@@ -68,7 +81,8 @@ function Report({pool, result, goal}: {pool:WaterPool; result:Comparison; goal:G
       </tr>)}</tbody>
     </table>
     <details><summary>计算范围与阴位词条说明</summary>
-      <p>武士页搜索随身装备和绘卷，不搜仓库。忍者页和六个阴位保持不动，魂核只调整两个阳位。阴位每条词条都要有「阴座可用」标记，同时满足槽位和词条的咒要求。阳位无需该标记，词条的咒要求仍有效。</p>
+      <p>武士页搜索随身装备和绘卷，不搜仓库。忍者页和六个阴位保持不动，魂核只调整两个阳位。「阴座可用」指这条魂核词条放在阴位时也能生效。每条单独判断，还要满足阴位和词条各自的咒要求。放在阳位时无需该标记，仍要满足词条的咒要求。</p>
+      {count && <p>已排除同一件物品重复占位的搭配。等效词条合并计算，显示的数量包括合并前的搭配。锁定双刀后只统计这把刀的方案。</p>}
       <p>均衡排序用（1 ＋ 武技伤害 ＋ 近距离攻击伤害）除以耗精比例。只比较上述伤害词条、普通耗精修正及相应套装奖励。另一个近战武器和远程武器只计套装。未计面板攻击力、负重、条件增益、敌人防御及实际命中情况。</p>
     </details>
   </>;
@@ -81,6 +95,11 @@ export function WaterOptimizer({saveId,snapshot,level,close}: Props) {
   const [weapon, lock] = useState<number | null>(null);
   const pool = "pool" in state ? state.pool : null;
   const swords = useMemo(() => pool ? candidatePools(pool)[1] : [],[pool]);
+  function selectWeapon(id:number | null) {
+    if (!pool) return;
+    lock(id);
+    set({phase:"searching",pool});
+  }
   useEffect(() => {
     const el = dialog.current!;
     el.showModal();
@@ -119,10 +138,9 @@ export function WaterOptimizer({saveId,snapshot,level,close}: Props) {
         <div>{goals.map(item => <button key={item} type="button" aria-pressed={goal === item}
           className={goal === item ? "primary" : ""} onClick={() => choose(item)}>{item}</button>)}</div>
         <select aria-label="主用双刀" value={weapon ?? ""} onChange={event => {
-          lock(event.target.value === "" ? null : Number(event.target.value));
-          set({phase:"searching",pool});
+          selectWeapon(event.target.value === "" ? null : Number(event.target.value));
         }}>
-          <option value="">自动选择双刀</option>
+          <option value="">自动选择双刀（仅按词条）</option>
           {swords.map(id => <option key={id} value={id}>{name(pool.rows[id])} {describe(pool.rows[id])}</option>)}
         </select>
       </div>}
@@ -131,7 +149,7 @@ export function WaterOptimizer({saveId,snapshot,level,close}: Props) {
       {state.phase === "reading" && <p role="status">正在读取当前穿戴和背包…</p>}
       {state.phase === "searching" && <p role="status">正在比较水型剑配装…</p>}
       {state.phase === "failed" && <p role="alert">{state.reason}</p>}
-      {state.phase === "ready" && <Report pool={state.pool} result={state.result} goal={goal} />}
+      {state.phase === "ready" && <Report pool={state.pool} result={state.result} goal={goal} select={selectWeapon} />}
     </div>
   </dialog>;
 }

@@ -51,3 +51,35 @@ test("Fixed page, reserved Yin, hand normalization, stowed weapon and resolved i
   assert.equal(await search(pool,null,()=>true),null);
   await assert.rejects(search(pool,2,()=>false),/NO_DUAL/);
 });
+
+test("A native result requires correct occupancy, count and independent score reproduction", async () => {
+  const p=fixture();
+  p.rows=p.rows.slice(0,1);
+  p.current.fill(null);
+  p.current[1]=0;
+  const witness={picks:positions.map(s=>p.current[s]),bonus:100,factor_bits:0x3f800000};
+  const valid=()=>({
+    covered:"1",evaluated:1,extensions:1,peak:1,
+    hands:[{weapon:0,count:"1",goals:[witness,witness,witness] as [typeof witness,typeof witness,typeof witness]}],
+  });
+  const run=(report:ReturnType<typeof valid>)=>search({...p,native:{mode:"complete",report}},null,()=>false);
+  const ok=await run(valid());
+  assert(ok);
+  assert.equal(ok.covered,"1");
+  assert.deepEqual(ok.choices.均衡.picks,p.current);
+  for(const mutation of [
+    {bonus:101},{factor_bits:0x3f800001},{picks:positions.map(()=>0)},{picks:[]},
+  ]){
+    const report=valid();
+    report.hands[0].goals[0]={...witness,...mutation};
+    await assert.rejects(run(report), /INVALID_WATER_RESULT/);
+  }
+  await assert.rejects(run({...valid(),covered:"2"}), /INVALID_WATER_RESULT/);
+  await assert.rejects(run({...valid(),hands:[]}), /INVALID_WATER_RESULT/);
+  await assert.rejects(search({...p,native:{mode:"no_dual"}},null,()=>false),/INVALID_WATER_RESULT/);
+  assert.equal(await search({...p,native:{mode:"complete",report:valid()}},null,()=>true),null);
+  const bounded=await search({...p,native:{mode:"bounded"}},null,()=>false);
+  assert(bounded);
+  assert.equal(bounded.covered,undefined);
+  assert.equal(bounded.choices.均衡.arts,100);
+});

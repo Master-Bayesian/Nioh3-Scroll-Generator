@@ -1,4 +1,4 @@
-import type { WaterItem, WaterPool } from "../../packages/contracts/loadout";
+import type { WaterItem, WaterPool, WaterReport } from "../../packages/contracts/loadout";
 import { collectSets, setMarker } from "./loadout-model";
 
 export const positions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 22, 23];
@@ -64,7 +64,7 @@ export type Result = ReturnType<typeof modifiers> & {
 };
 export type Comparison = {
   actual: Result; baseline: Result; choices: Record<Goal, Result>;
-  pools: number[][]; evaluations: number; hand: number | null;
+  pools: number[][]; evaluations: number; hand: number | null; covered?: string;
 };
 const effects = new Map<number, string>();
 
@@ -87,12 +87,9 @@ export function candidatePools(pool: WaterPool) {
     (row.mask & (1 << bit)) && !(slot >= 22 && reserved.has(index)) ? [index] : []));
 }
 
-// Seed from every available set, then visit every eligible item in retained neighborhoods.
-export async function search(pool: WaterPool, weapon: number | null, stopped: () => boolean): Promise<Comparison | null> {
-  const {rows, current} = pool;
-  const pools = candidatePools(pool);
-  if (weapon !== null) pools[1] = pools[1].filter(i => i === weapon);
-  if (!pools[1].length) throw Error("NO_DUAL");
+// This evaluator also scores the small exhaustive reference populations. It
+// deliberately uses the original UI set collector and the full chosen rows.
+export function createScorer({rows, current}: WaterPool) {
   const gearRows = rows.map(item => gear(item, 0));
   const markers = gearRows.map(setMarker);
   const perRow = rows.map(row => row.lines.filter(line => names.has(line.group)));
@@ -127,6 +124,79 @@ export async function search(pool: WaterPool, weapon: number | null, stopped: ()
     const dual = picks[1] === null ? null : rows[picks[1]];
     return {picks, sets, changes, levels, reinforcement:dual ? dual.plus * 65536 + dual.level : 0,...modifiers(total)};
   }
+  return {score, markers, get evaluations() { return evaluations; }};
+}
+
+function invalid(): never {
+  throw Error("INVALID_WATER_RESULT");
+}
+
+// Independently check the size of the stated domain. Items must fill an
+// eligible position whenever there is a physical copy left to do so.
+function perHandCount(pools: number[][]) {
+  let count = BigInt(Math.max(1, pools[0].length - 1));
+  for (const i of [2, 3, 4, 5, 6, 7, 10]) count *= BigInt(Math.max(1, pools[i].length));
+  for (const i of [8, 11]) {
+    const n = pools[i].length;
+    if (n !== pools[i + 1].length || pools[i].some((id, j) => pools[i+1][j] !== id)) invalid();
+    count *= BigInt(n === 0 ? 1 : n === 1 ? 2 : n * (n - 1));
+  }
+  return count;
+}
+
+function checkedChoices(
+  report: WaterReport, current: Picks, pools: number[][], swords: number[],
+  score: (picks: Picks) => Result,
+) {
+  const count = perHandCount(pools);
+  if (report.hands.length !== swords.length ||
+      (count * BigInt(swords.length)).toString() !== report.covered) invalid();
+  const winners = new Map<Goal, Result>();
+  for (const [index, hand] of report.hands.entries()) {
+    if (hand.weapon !== swords[index] || hand.count !== count.toString() ||
+        hand.goals.length !== goals.length || !pools[0].includes(hand.weapon)) invalid();
+    if (!pools[1].includes(hand.weapon)) continue;
+    for (const witness of hand.goals) {
+      const ids = witness.picks;
+      if (ids.length !== positions.length || ids[1] !== hand.weapon) invalid();
+      const used = new Set<number>();
+      const picks = current.slice();
+      for (const [bit, slot] of positions.entries()) {
+        const id = ids[bit];
+        if (id === null) {
+          if (pools[bit].some(v => !ids.includes(v))) invalid();
+        } else {
+          if (used.has(id) || !pools[bit].includes(id)) invalid();
+          used.add(id);
+        }
+        picks[slot] = id;
+      }
+      const value = score(picks);
+      const bits = new Uint32Array(new Float32Array([value.factor]).buffer)[0];
+      if (!Number.isFinite(value.factor) || bits !== witness.factor_bits ||
+          value.arts + value.melee !== witness.bonus) invalid();
+      for (const goal of goals) {
+        const prev = winners.get(goal);
+        if (!prev || prefer(value, prev, goal)) winners.set(goal, value);
+      }
+    }
+  }
+  return {
+    均衡: winners.get("均衡") ?? invalid(),
+    伤害词条优先: winners.get("伤害词条优先") ?? invalid(),
+    节省精力优先: winners.get("节省精力优先") ?? invalid(),
+  };
+}
+
+export async function search(pool: WaterPool, weapon: number | null, stopped: () => boolean): Promise<Comparison | null> {
+  const {rows, current} = pool;
+  const pools = candidatePools(pool);
+  const swords = pools[1];
+  if (weapon !== null) pools[1] = swords.filter(i => i === weapon);
+  if (!pools[1].length) throw Error("NO_DUAL");
+  if (stopped()) return null;
+  const evaluator = createScorer(pool);
+  const {score, markers} = evaluator;
   // Normalize the held dual to position 2 without duplicating a physical copy.
   const hand = [1,0].find(i => current[i] !== null && (rows[current[i]!].mask & 2)) ?? null;
   const actualPicks = current.slice();
@@ -138,6 +208,19 @@ export async function search(pool: WaterPool, weapon: number | null, stopped: ()
   if (initial[0] === selected) initial[0] = initial[1];
   initial[1] = selected;
   const baseline = score(initial);
+  switch (pool.native?.mode) {
+    case "complete": {
+      const report = pool.native.report;
+      const choices = checkedChoices(report, current, pools, swords, score);
+      const covered = weapon === null ? report.covered : perHandCount(pools).toString();
+      return {actual, baseline, choices, pools, hand, evaluations: report.evaluated, covered};
+    }
+    case "no_dual": return invalid();
+    case "bounded":
+    case undefined: break;
+    default: return invalid();
+  }
+  // The bounded fallback visits every eligible row in retained neighborhoods.
   const markersInPool = new Set<number>();
   const hints = rows.map(row => {
     const total = new Map<number,number>();
@@ -200,5 +283,5 @@ export async function search(pool: WaterPool, weapon: number | null, stopped: ()
       }
     }
   }
-  return {actual, baseline, choices, pools, evaluations, hand};
+  return {actual, baseline, choices, pools, evaluations: evaluator.evaluations, hand};
 }

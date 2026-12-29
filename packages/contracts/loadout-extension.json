@@ -698,6 +698,138 @@
                 "rows"
               ],
               "properties": {
+                "native": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "mode",
+                        "report"
+                      ],
+                      "properties": {
+                        "mode": {
+                          "const": "complete"
+                        },
+                        "report": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "covered",
+                            "evaluated",
+                            "extensions",
+                            "peak",
+                            "hands"
+                          ],
+                          "properties": {
+                            "covered": {
+                              "type": "string",
+                              "pattern": "^[1-9][0-9]{0,38}$"
+                            },
+                            "evaluated": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 120000000
+                            },
+                            "extensions": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 120000000
+                            },
+                            "peak": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 120000000
+                            },
+                            "hands": {
+                              "type": "array",
+                              "minItems": 1,
+                              "maxItems": 512,
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "weapon",
+                                  "count",
+                                  "goals"
+                                ],
+                                "properties": {
+                                  "weapon": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 8191
+                                  },
+                                  "count": {
+                                    "type": "string",
+                                    "pattern": "^[1-9][0-9]{0,38}$"
+                                  },
+                                  "goals": {
+                                    "type": "array",
+                                    "minItems": 3,
+                                    "maxItems": 3,
+                                    "items": {
+                                      "type": "object",
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "picks",
+                                        "bonus",
+                                        "factor_bits"
+                                      ],
+                                      "properties": {
+                                        "picks": {
+                                          "type": "array",
+                                          "minItems": 13,
+                                          "maxItems": 13,
+                                          "items": {
+                                            "oneOf": [
+                                              {
+                                                "type": "integer",
+                                                "minimum": 0,
+                                                "maximum": 8191
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "bonus": {
+                                          "type": "integer",
+                                          "minimum": 0,
+                                          "maximum": 1000000
+                                        },
+                                        "factor_bits": {
+                                          "type": "integer",
+                                          "minimum": 0,
+                                          "maximum": 2139095039
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "mode"
+                      ],
+                      "properties": {
+                        "mode": {
+                          "enum": [
+                            "bounded",
+                            "no_dual"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
                 "held": {
                   "type": "integer",
                   "minimum": 0,

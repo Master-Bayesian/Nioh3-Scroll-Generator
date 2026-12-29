@@ -14,6 +14,10 @@ html dialog.wo-dialog {
 .wo-tools { margin-top:.7rem; }
 .wo-tools > div { display:flex; gap:.3rem; }
 html .wo-dialog .wo-tools select { width:min(47%,26rem); text-overflow:ellipsis; }
+.wo-weapon { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.6rem; padding:.6rem .9rem; margin-bottom:.75rem; border-left:3px solid var(--a-pri); background:var(--a-fill); border-radius:.25rem .65rem .65rem .25rem; }
+.wo-weapon small { margin-top:.15rem; }
+.wo-weapon button { flex:none; color:var(--a-pri); }
+.wo-title small[data-search] { font-variant-numeric:tabular-nums; }
 .wo-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.65rem; }
 .wo-stats > div { border:1px solid var(--a-line); border-radius:.75rem; padding:.65rem .9rem; background:var(--a-fill); }
 .wo-stats span { font-size:1.04rem; font-variant-numeric:tabular-nums; }

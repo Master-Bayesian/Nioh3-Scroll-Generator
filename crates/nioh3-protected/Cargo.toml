@@ -27,6 +27,7 @@ test-fake = []
 # the `GenerationContext` capture, so the protected process speaks byte-for-byte
 # the same transport and publishes the same identity.
 nioh3-worker = { path = "../nioh3-worker" }
+nioh3-water = { path = "../nioh3-water" }
 nioh3-save = { path = "../nioh3-save" }
 nioh3-pc30001 = { path = "../nioh3-pc30001" }
 nioh3-runtime = { path = "../nioh3-runtime" }
@@ -52,3 +53,6 @@ strip = true
 lto = true
 codegen-units = 1
 opt-level = "s"
+
+[profile.release.package.nioh3-water]
+opt-level = 3

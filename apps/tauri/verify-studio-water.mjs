@@ -9,7 +9,7 @@ const [exe, source, out] = process.argv.slice(2).map(value => resolve(value));
 await mkdir(out,{recursive:false});
 const {env,profile,port} = await isolatedEnvironment(out);
 for (const key of Object.keys(env)) {
-  if (/^(?:cargo|node|python|virtual_env|conda|rust|npm|cuda|nioh3_(?:build|game|rust|no_auto)|path$)/i.test(key)) delete env[key];
+  if (/^(?:nioh3_audit|cargo|node|python|virtual_env|conda|rust|npm|cuda|nioh3_(?:build|game|rust|no_auto)|path$)/i.test(key)) delete env[key];
 }
 env.Path = join(env.SystemRoot,"System32") + ";" + env.SystemRoot;
 env.TEMP = env.TMP = join(out,"temp");
@@ -49,6 +49,21 @@ try {
   const open=panel.locator(".wo-open");
   await open.waitFor();
   await page.screenshot({path:join(out,"entry.png")});
+  await page.evaluate(() => {
+    const snapshot=window.operations.snapshot.bind(window.operations);
+    window.operations.snapshot=async (...args)=>{
+      const job=await snapshot(...args);
+      if(job.result?.loadout_detail?.water) window.trialProjection=job.result.loadout_detail.water;
+      return job;
+    };
+    const execute=window.operations.execute.bind(window.operations);
+    window.operations.execute=async cmd=>{
+      const response=await execute(cmd);
+      const water=response.loadout_detail?.water ?? response.job?.result?.loadout_detail?.water ?? response.result?.loadout_detail?.water;
+      if(cmd.method==="save.loadout_detail" && cmd.params.water && water) window.trialProjection=water;
+      return response;
+    };
+  });
   const start=Date.now();
   await open.click();
   const dialog=panel.locator(".wo-dialog");
@@ -56,6 +71,23 @@ try {
   report.elapsedMs=Date.now()-start;
   report.overview=await dialog.locator(".wo-top .wo-dim").innerText();
   check("Integrated optimizer ready",await dialog.getAttribute("data-phase")==="ready");
+  const native = await page.evaluate(async()=>
+    (window.trialProjection ?? (await window.operations.current("save")).job?.result?.loadout_detail?.water)?.native);
+  check("Native complete result reached the packaged UI",native?.mode==="complete" && native.report.hands.length===15);
+  report.native={covered:native.report.covered,hands:native.report.hands.length,
+    evaluated:native.report.evaluated,extensions:native.report.extensions,peak:native.report.peak,
+    witnessHash:digest(Buffer.from(JSON.stringify(native.report.hands)))};
+  for(const {weapon,goals} of native.report.hands) for(const witness of goals) {
+    assert.equal(witness.picks[1],weapon);
+    assert.equal(new Set(witness.picks).size,13);
+    assert(!witness.picks.includes(null));
+  }
+  check("All 45 recommendations have 13 distinct physical items",true);
+  if(process.env.NIOH3_AUDIT_REPORT){
+    const reference=JSON.parse(await readFile(process.env.NIOH3_AUDIT_REPORT,"utf8"));
+    assert.deepEqual(native.report.hands,reference.result.hands);
+    check("All 45 packaged witnesses match the offline control",true);
+  }
   const rows=dialog.locator("tbody tr");
   check("Eleven gear slots plus two Yang",await rows.count()===13);
   report.counts=(await rows.locator("td:last-child").allInnerTexts()).map(Number);
@@ -74,7 +106,36 @@ try {
   check("Goals share all evaluated candidates",scores.every(s=>s[2]>=scores[2][2] && s[0]+s[1]<=scores[1][0]+scores[1][1]+0.001));
   check("No horizontal overflow",await dialog.evaluate(node=>[node,...node.querySelectorAll(".wo-body, table")].every(x=>x.scrollWidth<=x.clientWidth+1)));
   check("No unknown item labels",!(await dialog.innerText()).includes("未收录名称"));
+  const coverage=dialog.locator("[data-search=complete]");
+  report.domain=await coverage.innerText();
+  check("All-hand modifier domain",report.domain.replace(/[^0-9]/g,"")==="445918097076313346402400");
+  check("Weapon trade-off visible",await dialog.locator(".wo-weapon").isVisible());
   const swords=dialog.locator("select");
+  const heldStart=Date.now();
+  await dialog.getByRole("button",{name:"锁定对照双刀"}).click();
+  await dialog.locator("tbody tr").nth(1).locator("td:last-child").filter({hasText:/^1$/}).waitFor();
+  report.referenceLockMs=Date.now()-heldStart;
+  check("The shortcut locks the reference dual",await swords.inputValue()==="735");
+  check("Locked modifier domain",(await coverage.innerText()).replace(/[^0-9]/g,"")==="29727873138420889760160");
+  report.locked=[];
+  for(const button of await dialog.locator(".wo-tools button").all()){
+    await button.click();
+    const stats=await dialog.locator(".wo-stats").innerText();
+    report.locked.push({goal:await button.innerText(),stats});
+  }
+  check("The locked economy loadout displays both verified Yang items",await dialog.locator("tbody tr").nth(11).innerText().then(s=>s.includes("夜叉"))&&await dialog.locator("tbody tr").nth(12).innerText().then(s=>s.includes("夜叉")));
+  await page.screenshot({path:join(out,"locked.png")});
+  const tested=[];
+  for(const selector of await swords.locator("option").all()){
+    const id=await selector.getAttribute("value");
+    if(!id)continue;
+    await swords.selectOption(id);
+    await dialog.locator("[data-search=complete]").waitFor();
+    const row=dialog.locator("tbody tr").nth(1);
+    check("Selected dual reflected in results",await row.locator("td").nth(1).innerText().then(s=>s.includes("保留")||s.includes("级")));
+    tested.push(id);
+  }
+  check("All fifteen hand locks",new Set(tested).size===15);
   await swords.selectOption({index:1});
   await dialog.locator("tbody tr").nth(1).locator("td:last-child").filter({hasText:/^1$/}).waitFor();
   check("Lock one weapon",true);

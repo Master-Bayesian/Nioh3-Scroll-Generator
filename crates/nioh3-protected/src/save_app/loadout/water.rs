@@ -144,12 +144,46 @@ pub(super) fn project(s: &ReadOnlySnapshot, r: &Resources, plain: &[u8]) -> Resu
             current[pos] = Some(id);
         }
     }
-    Ok(json!({"held":held,"scrolls":scrolls,"current":current,"rows":rows}))
+    let mut projection = json!({"held":held,"scrolls":scrolls,"current":current,"rows":rows});
+    attach_search(&mut projection)?;
+    Ok(projection)
+}
+
+fn attach_search(projection: &mut Value) -> Result<()> {
+    use nioh3_water::Error as SearchError;
+    use serde::Deserialize;
+    let pool = nioh3_water::Pool::deserialize(&*projection).map_err(|_| unsupported())?;
+    projection["native"] = match nioh3_water::solve(&pool) {
+        Ok(report) => json!({"mode":"complete","report":report}),
+        Err(SearchError::Budget) => json!({"mode":"bounded"}),
+        Err(SearchError::NoWeapon) => json!({"mode":"no_dual"}),
+        Err(SearchError::BadProjection | SearchError::InvalidCatalog | SearchError::Incomplete) => {
+            return Err(unsupported());
+        }
+    };
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_terminal_outcomes_never_certify_partial_results() -> Result<()> {
+        let mut data = json!({"current":vec![None::<u16>; 30], "rows":[]});
+        attach_search(&mut data)?;
+        assert_eq!(data["native"]["mode"], "no_dual");
+        data["rows"] =
+            json!([{"mask":3,"item":42,"level":181,"plus":20,"enhanced":false,"lines":[]}]);
+        attach_search(&mut data)?;
+        assert_eq!(data["native"]["report"]["covered"], "1");
+        data["rows"][0]["lines"] = json!([{"id":0,"group":0xaf2c,"value":4_000_000u32}]);
+        attach_search(&mut data)?;
+        assert_eq!(data["native"], json!({"mode":"bounded"}));
+        data["rows"][0]["mask"] = json!(2);
+        assert!(attach_search(&mut data).is_err());
+        Ok(())
+    }
 
     #[test]
     fn yin_permission_never_bypasses_magic() {

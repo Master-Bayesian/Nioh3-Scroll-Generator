@@ -1,5 +1,9 @@
 # Product feature catalog
 
+## Local 0.8.33 Water Sword trial
+
+- **[Equipment optimizer](water-native.md).** Read the selected Studio save, compare three modifier goals across held Samurai gear, scrolls and two Yang cores, or lock the reference dual swords. A complete result covers only the documented modifier formula. The interface marks bounded results separately. This local trial does not change the published release.
+
 ## [v0.8.33](releases/v0.8.33.md) (published stable)
 
 - **[Live additions](../../spec/live_add/README.md) (issue #89, RUAAVICTOR).** The worker and the desktop host compile one definition of the PC 3.x reply fields, so a verified addition is accepted and a stuck record settles on the next status check. A v0.7.0-0.7.2 receipt owns only the process it names. If a settled record still blocks an addition, Studio says what to do.

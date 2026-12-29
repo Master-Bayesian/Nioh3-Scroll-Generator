@@ -207,7 +207,19 @@ export type WaterItem = {
   item: number; mask: number; level: number; plus: number; enhanced: boolean;
   lines: { id: number; group: number; value: number }[];
 };
+export type WaterWitness = {
+  picks: (number | null)[]; bonus: number; factor_bits: number;
+};
+export type WaterReport = {
+  covered: string; evaluated: number; extensions: number; peak: number;
+  hands: { weapon: number; count: string; goals: [WaterWitness, WaterWitness, WaterWitness] }[];
+};
+export type WaterSearch =
+  | { mode: "complete"; report: WaterReport }
+  | { mode: "bounded" }
+  | { mode: "no_dual" };
 export type WaterPool = {
+  native?: WaterSearch;
   held: number; scrolls: number; current: (number | null)[]; rows: WaterItem[];
 };
 export type LoadoutDetail = Pick<LoadoutV1, "styles" | "cores" | "coverage"> & {
