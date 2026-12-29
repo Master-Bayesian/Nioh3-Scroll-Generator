@@ -824,7 +824,12 @@ export function combineRaw(key: number, previous: number, value: number) {
   return rewardGroups[-key]?.max_mode_bit ? Math.max(previous, value) : previous + value;
 }
 
-type Gear = LoadoutV1["records"][number];
+type Gear = {
+  kind: LoadoutV1["records"][number]["kind"];
+  item_id: number;
+  fields: { level: number; set_bonus_plus?: boolean };
+  effects: readonly ({ effect_id: number } | null)[];
+};
 export function setMarker(record: Gear) {
   if (record.kind !== "equipment") return;
   for (const effect of record.effects) {
@@ -849,7 +854,7 @@ export function collectSets(records: Gear[], effects: Map<number, string>) {
     if (!id || level <= 0) continue;
     const members = banks.get(id) ?? [];
     const grace = bonusSets[id].kind === "grace";
-    const plus = !grace && "set_bonus_plus" in record.fields && record.fields.set_bonus_plus;
+    const plus = !grace && record.fields.set_bonus_plus === true;
     const duplicate = !grace && members.find(m => m.item === record.item_id);
     if (duplicate) {
       if (level <= duplicate.level) continue;

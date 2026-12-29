@@ -19,6 +19,7 @@ import guardians from "./loadout-guardians.json";
 import soulCoreOnmyo from "./soul-core-onmyo.json";
 import { RarityMark } from "./ItemCard";
 import "./loadout.css";
+import { WaterOptimizer } from "./WaterOptimizer";
 
 type Props = { mode: "live" | "save"; save: SaveSessionState | null; effects: Map<number, string> };
 type Source = { index: LoadoutIndex; active: LoadoutDetail; preset: LoadoutDetail | null };
@@ -270,6 +271,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
   const trigger = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
 
+  const [optimizer, openOptimizer] = useState<string | null>(null);
   const target = mode === "save" ? save?.inventory : null;
   const live = mode === "live";
   const blocked = !live && !!save?.uncertainOperationId;
@@ -304,6 +306,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
     loaded.current = { live, target, blocked };
     const id = ++generation.current;
     let settled = false;
+    openOptimizer(null);
     setSource(null);
     setReading(false);
     setProblem("");
@@ -846,6 +849,13 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
       <div className="lo-workspace">
         {/* Left column: New draft + active gear + local cached drafts + Shrine Battle Preparation presets */}
         <aside className="lo-pane lo-sidebar" aria-label="配装列表">
+          {!live && saveObserver && <button type="button" className="wo-open"
+            disabled={!synced || blocked || reading || !target || source?.index.build !== "3.1.1.0"}
+            title="读取当前存档，搜索水型剑配装（游戏版本 3.1.1.0）"
+            onClick={() => openOptimizer(source?.index.snapshot_ref ?? null)}>装备优化器</button>}
+          {optimizer && source && synced && !live && !blocked && target && source.index.snapshot_ref === optimizer &&
+            <WaterOptimizer saveId={target.save_id} snapshot={optimizer} level={source.active.summary.character.level}
+              close={() => openOptimizer(null)} />}
           <button type="button" className="primary lo-new-btn" onClick={createNewDraft}>
             + 新建配装
           </button>

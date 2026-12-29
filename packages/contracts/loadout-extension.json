@@ -95,6 +95,7 @@
               "pattern": "^[a-fA-F0-9]{64}$",
               "maxLength": 64
             },
+            "water": { "const": true },
             "selection": {
               "oneOf": [
                 {
@@ -687,6 +688,116 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "water": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "held",
+                "scrolls",
+                "current",
+                "rows"
+              ],
+              "properties": {
+                "held": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 65535
+                },
+                "scrolls": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 65535
+                },
+                "current": {
+                  "type": "array",
+                  "maxItems": 30,
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 8191
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "minItems": 30
+                },
+                "rows": {
+                  "type": "array",
+                  "maxItems": 8192,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "item",
+                      "mask",
+                      "level",
+                      "plus",
+                      "enhanced",
+                      "lines"
+                    ],
+                    "properties": {
+                      "item": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 65535
+                      },
+                      "mask": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 8191
+                      },
+                      "level": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 65535
+                      },
+                      "plus": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 65535
+                      },
+                      "enhanced": {
+                        "type": "boolean"
+                      },
+                      "lines": {
+                        "type": "array",
+                        "maxItems": 7,
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "id",
+                            "group",
+                            "value"
+                          ],
+                          "properties": {
+                            "id": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 65535
+                            },
+                            "group": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 65535
+                            },
+                            "value": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 4294967295
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
             "selection": {
               "oneOf": [
                 {

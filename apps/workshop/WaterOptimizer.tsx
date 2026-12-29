@@ -1,0 +1,134 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import type { WaterPool, WaterItem } from "../../packages/contracts/loadout";
+import { saveObserver } from "./save-workspace";
+import { loadoutError } from "./public-errors";
+import { itemCatalog } from "./equipment-facets";
+import { bonusSets, slotLabels } from "./loadout-model";
+import {
+  candidatePools, contacts, describe, goals, marker, positions, search,
+  type Comparison, type Goal, type Result,
+} from "./water-search";
+import "./water.css";
+
+type Phase = { phase:"reading" } | { phase:"failed"; reason:string }
+  | { phase:"searching"; pool:WaterPool }
+  | { phase:"ready"; pool:WaterPool; result:Comparison };
+type Props = { saveId:string; snapshot:string; level:number; close:()=>void };
+
+function name(row: WaterItem) {
+  return (itemCatalog[row.item]?.[0] ?? (row.mask & 1024 ? "绘卷" : "未收录名称")) +
+    " · " + row.level + "级" + (row.plus ? " +" + row.plus : "");
+}
+
+function piece(pool: WaterPool, id: number | null, slot: number) {
+  if (id === null) return <span className="wo-dim">空位</span>;
+  const row = pool.rows[id];
+  const set = marker(row, slot);
+  const detail = [set && bonusSets[set]["zh-CN"] + (row.enhanced ? "＋" : ""),
+    slot !== 0 && slot !== 2 && describe(row)].filter(Boolean).join(" · ");
+  return <><span>{name(row)}</span>{detail && <small>{detail}</small>}</>;
+}
+
+function tiers(result: Result) {
+  return result.sets.filter(set => set.rewards.length).map(set =>
+    bonusSets[set.id]["zh-CN"] + " " + set.total + "件" + (set.displayCount > set.total ? "（需求−1）" : "")
+  ).join("、") || "无已激活套装";
+}
+function pct(value: number) { return (value * 100).toFixed(1) + "%"; }
+
+function Report({pool, result, goal}: {pool:WaterPool; result:Comparison; goal:Goal}) {
+  const next = result.choices[goal];
+  const base = result.baseline;
+  const ref = base.picks[1]!;
+  const empty = positions.filter(slot => pool.current[slot] === null).length;
+  const metrics = [
+    ["武技伤害", pct(base.arts/1000), pct(next.arts/1000)],
+    ["近距离攻击伤害", pct(base.melee/1000), pct(next.melee/1000)],
+    ["耗精比例", pct(base.factor), pct(next.factor)],
+    ["示例攻击段数", contacts(base.factor), contacts(next.factor)],
+  ];
+  return <>
+    <div className="wo-stats">{metrics.map(([label,before,after]) =>
+      <div key={label}><small>{label}</small><span>{before} → <strong>{after}</strong></span></div>)}</div>
+    <div className="wo-notes">
+      <div>{result.hand === null ? "当前未装备双刀，先模拟换上" : "对照双刀为"}{name(pool.rows[ref])}。其余部位按当前穿戴计算，含 {empty} 个空位。</div>
+      <div>上段水型剑按住至耗尽，示例固定精力 1237、敏捷值 20，无回精，含收招。段数只供比较，未测算实际伤害。</div>
+      <div>套装变化　{tiers(base)} → {tiers(next)}</div>
+    </div>
+    <div className="wo-title"><strong>建议调整 {next.changes} 处</strong><small>已评估 {result.evaluations.toLocaleString("zh-CN")} 次组合 · 有限搜索</small></div>
+    <table><thead><tr><th>部位</th><th>当前穿戴</th><th>推荐装备</th><th>候选</th></tr></thead>
+      <tbody>{positions.map((slot,bit) => <tr key={slot} data-change={pool.current[slot] !== next.picks[slot]}>
+        <th>{slot === 1 ? "主用双刀" : slot === 0 ? "近战武器 1" : slotLabels[slot] ?? "阳位 " + (slot-21)}</th>
+        <td>{piece(pool,pool.current[slot],slot)}</td>
+        <td>{pool.current[slot] === next.picks[slot] ? <span className="wo-dim">保留</span> : piece(pool,next.picks[slot],slot)}</td>
+        <td>{result.pools[bit].length}</td>
+      </tr>)}</tbody>
+    </table>
+    <details><summary>计算范围与阴位词条说明</summary>
+      <p>只搜随身装备和绘卷，不搜仓库。保持忍者页和六个阴位不动，只替换两个阳位的魂核。阴位每条词条都要有「阴座可用」标记，同时满足槽位和词条的咒要求。阳位无需该标记，词条的咒要求仍有效。</p>
+      <p>均衡排序用（1 ＋ 武技伤害 ＋ 近距离攻击伤害）除以耗精比例。只比较上述伤害词条、普通耗精修正及相应套装奖励。另一个近战武器和远程武器只计套装。未计面板攻击力、负重、条件增益、敌人防御及实际命中情况。</p>
+    </details>
+  </>;
+}
+
+export function WaterOptimizer({saveId,snapshot,level,close}: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [state, set] = useState<Phase>({phase:"reading"});
+  const [goal, choose] = useState<Goal>("均衡");
+  const [weapon, lock] = useState<number | null>(null);
+  const pool = "pool" in state ? state.pool : null;
+  const swords = useMemo(() => pool ? candidatePools(pool)[1] : [],[pool]);
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    let disposed = false;
+    async function read() {
+      const result = await saveObserver!.run(() => window.operations.execute({
+        method:"save.loadout_detail", params:{save_id:saveId,snapshot_ref:snapshot,selection:{kind:"active"},water:true},
+      }));
+      if (disposed) return;
+      if (!result || !("loadout_detail" in result) || !result.loadout_detail.water ||
+          result.loadout_detail.selection.kind !== "active") throw Error("LOADOUT_UNSUPPORTED");
+      set({phase:"searching",pool:result.loadout_detail.water});
+    }
+    void read().catch(error => {if (!disposed) set({phase:"failed",reason:loadoutError(error)});});
+    return () => { disposed = true; el.close(); };
+  },[saveId,snapshot]);
+
+  useEffect(() => {
+    if (!pool) return;
+    let disposed = false;
+    void search(pool,weapon,() => disposed).then(result => {
+      if (result && !disposed) set({phase:"ready",pool,result});
+    }).catch(error => {
+      if (!disposed) set({phase:"failed",reason:error.message === "NO_DUAL"
+        ? "背包中没有可供武士使用的双刀，暂时无法推荐水型剑配装。"
+        : "无法计算这套配装，请重新读取当前存档。"});
+    });
+    return () => { disposed = true; };
+  },[pool,weapon]);
+
+  return <dialog className="wo-dialog" aria-label="装备优化器" ref={dialog} onCancel={close} data-phase={state.phase}>
+    <div className="wo-top">
+      <div className="wo-title"><h2>装备优化器 · 水型剑</h2><button type="button" onClick={close}>关闭</button></div>
+      <div className="wo-dim">当前存档 · {level} 级{pool && <>　背包 {pool.held} 件　绘卷 {pool.scrolls} 张　可选双刀 {swords.length} 把</>}　只读预览</div>
+      {pool && <div className="wo-tools">
+        <div>{goals.map(item => <button key={item} type="button" aria-pressed={goal === item}
+          className={goal === item ? "primary" : ""} onClick={() => choose(item)}>{item}</button>)}</div>
+        <select aria-label="主用双刀" value={weapon ?? ""} onChange={event => {
+          lock(event.target.value === "" ? null : Number(event.target.value));
+          set({phase:"searching",pool});
+        }}>
+          <option value="">自动选择双刀</option>
+          {swords.map(id => <option key={id} value={id}>{name(pool.rows[id])} {describe(pool.rows[id])}</option>)}
+        </select>
+      </div>}
+    </div>
+    <div className="wo-body">
+      {state.phase === "reading" && <p role="status">正在读取当前穿戴和背包…</p>}
+      {state.phase === "searching" && <p role="status">正在比较水型剑配装…</p>}
+      {state.phase === "failed" && <p role="alert">{state.reason}</p>}
+      {state.phase === "ready" && <Report pool={state.pool} result={state.result} goal={goal} />}
+    </div>
+  </dialog>;
+}

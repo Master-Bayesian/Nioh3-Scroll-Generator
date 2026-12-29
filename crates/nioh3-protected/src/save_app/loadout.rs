@@ -24,6 +24,8 @@ use nioh3_save::transform::SaveTransformHost;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod water;
+
 type Result<T> = std::result::Result<T, HostError>;
 pub(super) struct Review {
     token: String,
@@ -1718,6 +1720,7 @@ impl SaveApplication {
             .filter(|s| matches!(s.file_version, GameFileVersion(3, 0, 2, 0) | GameFileVersion(3, 1, 1, 0))
                 && matches!(s.engine.context(), EngineContext::Production(p) if p.game_file_version == s.file_version))
             .ok_or_else(unsupported)?;
+        let current_game = installed.file_version == GameFileVersion(3, 1, 1, 0);
         let pc = installed.equipment;
         let exe = installed.executable.clone();
         let (hash, inventory) = self.current_inventory(&id)?;
@@ -1737,6 +1740,19 @@ impl SaveApplication {
             let snapshot = sha256_bytes(format!("{build}/{id}/{hash}").as_bytes());
             let mut result =
                 project_for_build(&view, params, &snapshot, Some(&hash), pc, &exe, build)?;
+            if params.get("water").is_some() {
+                if op != "loadout_detail"
+                    || !current_game
+                    || build != BUILD_30101
+                    || view.selected.is_some()
+                    || params["selection"]["kind"] != "active"
+                    || params["water"] != true
+                {
+                    return Err(unsupported());
+                }
+                result["loadout_detail"]["water"] =
+                    water::project(&view, &pc.r, decrypted.as_bytes())?;
+            }
             if op == "loadout_index"
                 && pc.r.verified_core_tables().is_some()
                 && validate_core_layout(decrypted.as_bytes()).is_ok()

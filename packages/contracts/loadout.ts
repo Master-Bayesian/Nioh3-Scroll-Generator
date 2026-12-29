@@ -203,8 +203,16 @@ export type LoadoutIndex = {
       capabilities: Exclude<LoadoutCapability, "prepare_equip" | "prepare_equip_with_cores">[] & Pick<LoadoutCapability[], "includes">;
     }
 );
+export type WaterItem = {
+  item: number; mask: number; level: number; plus: number; enhanced: boolean;
+  lines: { id: number; group: number; value: number }[];
+};
+export type WaterPool = {
+  held: number; scrolls: number; current: (number | null)[]; rows: WaterItem[];
+};
 export type LoadoutDetail = Pick<LoadoutV1, "styles" | "cores" | "coverage"> & {
   selection: Selection;
+  water?: WaterPool;
   summary: { character: Character; default_branch_skills: number | null; prestige_cost: number | null };
   bindings: { ref: LocalId; status: Binding; drift: boolean }[];
   audits: { ref: LocalId; status: Audit }[];
@@ -223,7 +231,7 @@ type Detail = { snapshot_ref: string; selection: Selection };
 export type LoadoutParams = {
   "save.loadout_index": Save;
   "runtime.loadout_index": Record<string, never>;
-  "save.loadout_detail": Save & Detail;
+  "save.loadout_detail": Save & Detail & { water?: true };
   "runtime.loadout_detail": Detail;
   // Keep original JSON text for duplicate-key and byte-limit checks in the worker.
   "save.loadout_review": Target & { package: string; scope: Family | "all"; choices: { ref: LocalId; choice_ref: string }[] };
