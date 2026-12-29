@@ -209,3 +209,61 @@ fn fixed_set_duplicate_items_in_single_slots_preserve_exact_multiplicity() -> Re
     assert_eq!(r.hands[0].goals[1].picks[3], Some(5));
     Ok(())
 }
+
+#[test]
+fn constant_reward_preserves_duplicate_level_and_enhancement() -> Result<()> {
+    let mut rows = Vec::new();
+    // Deliberately give one catalog item two disjoint slot families. The
+    // projection API admits that shape even though Studio will not produce it.
+    for (item, mask, level, enhanced) in [
+        (23175, 3, 150, false),
+        (23175, 4, 100, true),
+        (23175, 4, 160, true),
+        (39620, 8, 120, true),
+        (40824, 16, 120, true),
+        (50167, 32, 120, true),
+        (52711, 64, 120, true),
+        (56888, 128, 120, true),
+    ] {
+        let mut r = row(mask, 0, 0);
+        r.item = item;
+        r.level = level;
+        r.enhanced = enhanced;
+        r.lines[0].id = 62493;
+        rows.push(r);
+    }
+    let mut p = pool(rows);
+    p.current[2] = Some(1);
+    let report = solve(&p)?;
+    assert_eq!(report.covered, "2");
+    for goal in &report.hands[0].goals {
+        assert_eq!(goal.picks[2], Some(2));
+        assert_eq!(goal.bonus, 180);
+    }
+    Ok(())
+}
+
+#[test]
+fn cap_the_unreduced_product_across_an_entire_layer() {
+    let mut rows = vec![row(3, 0, 0)];
+    for (mask, group) in [(8, 0x30a6), (16, 0x0fb2), (32, 0x0bf9)] {
+        for i in 0..90 {
+            rows.push(row(mask, group, 1000 + i));
+        }
+    }
+    assert_eq!(solve(&pool(rows)), Err(Error::Budget));
+}
+
+#[cfg(feature = "audit")]
+#[test]
+fn replay_includes_seeds_and_does_not_truncate_large_inputs() -> Result<()> {
+    let (report, trace) = audit::capture(&pool(vec![row(3, 0, 0)]))?;
+    assert_eq!(report.covered, "1");
+    assert_eq!(report.evaluated, 4);
+    assert_eq!(trace.len(), 4);
+    assert_eq!(
+        audit::score([0, 1u64 << 32, 0, 0, 0, 0, 0, 0]).0,
+        0.1f32.to_bits()
+    );
+    Ok(())
+}

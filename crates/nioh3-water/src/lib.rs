@@ -119,7 +119,10 @@ impl Stats {
     }
     #[inline]
     fn factor(self) -> f32 {
-        let v = |i: usize| (f64::from(self.0[i]) / 1000.0) as f32;
+        Self::factor_from(|i| (f64::from(self.0[i]) / 1000.0) as f32)
+    }
+    #[inline]
+    fn factor_from(v: impl Fn(usize) -> f32) -> f32 {
         let mut rate = 1.0 - (v(1) + v(2));
         rate *= 1.0 - v(3);
         rate *= 1.0 - v(4);
@@ -197,8 +200,7 @@ impl Stats {
         if self.0[0] < rhs.0[0] {
             return false;
         }
-        if open_axes & ((1 << 1) | (1 << 2)) != 0
-            && (self.0[1] < rhs.0[1] || self.0[2] < rhs.0[2])
+        if open_axes & ((1 << 1) | (1 << 2)) != 0 && (self.0[1] < rhs.0[1] || self.0[2] < rhs.0[2])
         {
             return false;
         }
@@ -378,15 +380,6 @@ impl Winners {
         }
     }
     #[inline]
-    fn seed(&mut self, state: State) {
-        let candidate = Final::new(state);
-        for (slot, goal) in self.best.iter_mut().zip(GOALS) {
-            if slot.is_none_or(|prev| candidate.compare(&prev, goal).is_gt()) {
-                *slot = Some(candidate);
-            }
-        }
-    }
-    #[inline]
     fn thresholds(&self) -> Option<(f64, u32, f32)> {
         let [Some(bal), Some(dmg), Some(eco)] = self.best else {
             return None;
@@ -425,6 +418,7 @@ pub struct Hand {
 pub struct Report {
     pub covered: String,
     pub hands: Vec<Hand>,
+    /// Full objective evaluations including greedy seeds. May revisit a layout.
     pub evaluated: u64,
     pub extensions: u64,
     pub peak: u64,

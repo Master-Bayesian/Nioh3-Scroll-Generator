@@ -3,6 +3,8 @@ use factors::Factor;
 pub(super) const DISCOUNT: u16 = 1 << 13;
 const TAIL: u16 = (1 << 10) | (3 << 11);
 const KEY_SPACE: usize = 2048;
+// Apply the same ceiling to all pending buckets combined before reducing a layer.
+const FRONTIER_LIMIT: u64 = 700_000;
 
 #[inline]
 fn key_idx(key: u16) -> usize {
@@ -22,7 +24,7 @@ impl Default for Budget {
     fn default() -> Self {
         Self {
             remaining: 120_000_000,
-            inserts: 700_000,
+            inserts: FRONTIER_LIMIT,
             rule: Pruning::Equal,
             extensions: 0,
             peak: 0,
@@ -35,6 +37,19 @@ impl Budget {
     pub(super) fn charge(&mut self, n: u64) -> Result<()> {
         self.remaining = self.remaining.checked_sub(n).ok_or(Error::Budget)?;
         Ok(())
+    }
+    #[inline]
+    fn accept(&mut self, n: usize) -> Result<()> {
+        self.inserts = self.inserts.checked_sub(n as u64).ok_or(Error::Budget)?;
+        Ok(())
+    }
+    #[inline]
+    fn charge_pairs(&mut self, left: usize, right: usize) -> Result<u64> {
+        let pairs = (left as u64)
+            .checked_mul(right as u64)
+            .ok_or(Error::Budget)?;
+        self.charge(pairs)?;
+        Ok(pairs)
     }
     #[cfg(test)]
     pub(super) fn empty() -> Self {
@@ -677,7 +692,8 @@ fn seed_incumbents(
                                     let joined = x.merge(y);
                                     for &z in &suffix.front.points {
                                         work.charge(1)?;
-                                        win.seed(joined.merge(z));
+                                        work.evaluated += 1;
+                                        win.offer(joined.merge(z));
                                     }
                                 }
                             }
@@ -762,6 +778,7 @@ fn extend_exact(
     let mut index = [u16::MAX; KEY_SPACE];
     let mut out: Vec<Bucket> = Vec::with_capacity(prev.len().min(512));
     let mut contrib_count: Vec<u16> = Vec::with_capacity(prev.len().min(512));
+    let mut pending_left = FRONTIER_LIMIT;
     let can_bb = work.rule != Pruning::Equal && !bb_ubs.is_empty();
     let axes_newly_closed = (prev_open_axes & !open_axes) & 0xfe != 0;
 
@@ -831,6 +848,7 @@ fn extend_exact(
                 if !any_unchecked && n_pairs == 0 {
                     continue;
                 }
+                work.charge_pairs(prefix.front.points.len(), option.front.points.len())?;
                 for &x in &prefix.front.points {
                     for &y in &option.front.points {
                         work.extensions += 1;
@@ -841,11 +859,20 @@ fn extend_exact(
                                 .flatten()
                                 .any(|&(u, t)| can_beat_any(&merged, u, t))
                         {
+                            pending_left = pending_left.checked_sub(1).ok_or(Error::Budget)?;
                             target.points.push(merged);
                         }
                     }
                 }
             } else {
+                // Charge the Cartesian product before allocating even its first point.
+                let count =
+                    work.charge_pairs(prefix.front.points.len(), option.front.points.len())?;
+                pending_left = pending_left.checked_sub(count).ok_or(Error::Budget)?;
+                target
+                    .points
+                    .try_reserve(count as usize)
+                    .map_err(|_| Error::Budget)?;
                 for &x in &prefix.front.points {
                     for &y in &option.front.points {
                         work.extensions += 1;
@@ -857,13 +884,10 @@ fn extend_exact(
     }
 
     for (b, &cc) in out.iter_mut().zip(&contrib_count) {
-        if b.front.points.len() <= 1 {
-            work.peak = work.peak.max(b.front.points.len() as u64);
-            continue;
-        }
         // Translating a single already-reduced frontier by one constant state
         // preserves non-dominance whenever no new cost axes just closed.
-        if cc == 1 && !axes_newly_closed {
+        if b.front.points.len() <= 1 || (cc == 1 && !axes_newly_closed) {
+            work.accept(b.front.points.len())?;
             work.peak = work.peak.max(b.front.points.len() as u64);
             continue;
         }
@@ -964,11 +988,7 @@ fn extend_tail(
     Ok(unpack(out))
 }
 
-fn order_factors(
-    factors: Vec<&Factor>,
-    trailing_support: u16,
-    trailing_axes: u8,
-) -> Vec<&Factor> {
+fn order_factors(factors: Vec<&Factor>, trailing_support: u16, trailing_axes: u8) -> Vec<&Factor> {
     let mut remaining = factors;
     let mut ordered = Vec::with_capacity(remaining.len());
     let mut seen_slots = 0u16;
@@ -1125,7 +1145,8 @@ pub(super) fn combine(
         for i in (0..shared.len()).rev() {
             let mut prev_layer = Vec::with_capacity(k);
             for next_u in &shared_ubs[i + 1] {
-                let mut u = backward_step(next_u, &shared_ord_ubs[i], prefix_sup[i], &mut ub_scratch);
+                let mut u =
+                    backward_step(next_u, &shared_ord_ubs[i], prefix_sup[i], &mut ub_scratch);
                 if i > 0 {
                     u.materialize();
                 }
@@ -1342,7 +1363,9 @@ pub(super) fn combine(
                           work: &mut Budget|
          -> Result<()> {
             let t_sup = target_side.iter().fold(TAIL, |m, f| m | f.support);
-            let t_axes = target_side.iter().fold(indep_axes, |m, f| m | f.active_axes);
+            let t_axes = target_side
+                .iter()
+                .fold(indep_axes, |m, f| m | f.active_axes);
             let t_disc = target_side.iter().any(|f| f.has_discount) || indep_disc;
 
             let mut f_sup = vec![t_sup; fold_side.len() + 1];
@@ -1494,15 +1517,7 @@ pub(super) fn combine(
             work,
         )?;
         run_branch(
-            prefix,
-            left,
-            left_ord,
-            right,
-            right_ord,
-            right_term,
-            winners,
-            ub_scratch,
-            work,
+            prefix, left, left_ord, right, right_ord, right_term, winners, ub_scratch, work,
         )?;
         Ok(())
     }
@@ -1522,4 +1537,49 @@ pub(super) fn combine(
         &mut ub_scratch,
         work,
     )
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    #[test]
+    fn abort_before_materializing_an_oversize_cross_product() {
+        let mut work = Budget::default();
+        let previous = [Bucket {
+            key: 8,
+            front: Frontier {
+                paths: 1024,
+                points: vec![State::default(); 1024],
+            },
+        }];
+        let next = Factor {
+            ordinary: vec![Bucket {
+                key: 16,
+                front: Frontier {
+                    paths: 700,
+                    points: vec![State::default(); 700],
+                },
+            }],
+            hands: BTreeMap::new(),
+            support: 16,
+            active_axes: 0,
+            has_discount: false,
+        };
+        let r = extend_exact(
+            &previous,
+            &next,
+            0,
+            false,
+            0,
+            0,
+            false,
+            &[24],
+            &[],
+            &mut work,
+        );
+        assert!(matches!(r, Err(Error::Budget)));
+        assert_eq!(work.extensions, 0);
+        assert_eq!(work.charge_pairs(262_144, 2048), Err(Error::Budget));
+    }
 }

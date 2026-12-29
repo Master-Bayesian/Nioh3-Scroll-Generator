@@ -317,7 +317,9 @@ fn preprune_single_slot(
     type SlotClassVal = (u128, Vec<State>);
     let mut classes: BTreeMap<SlotClassKey, SlotClassVal> = BTreeMap::new();
     let is_grace = marker.is_none_or(|s| s.grace);
-    let level_inv = marker.is_none_or(|s| s.level_invariant);
+    // Even constant fixed-set rewards depend on which level wins a duplicate
+    // item comparison, and therefore on whether its enhanced flag survives.
+    let level_inv = marker.is_none_or(|s| s.grace && s.level_invariant);
     for &id in ids {
         work.charge(1)?;
         let red = reduces[id as usize];

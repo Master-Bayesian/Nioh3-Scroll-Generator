@@ -165,7 +165,11 @@ impl CompactOp {
             }
         }
         nonsing.sort_unstable_by(|a, b| {
-            (b.1 * b.0.len() as f64).total_cmp(&(a.1 * a.0.len() as f64))
+            // A total order is required at the preconditioner cutoff as well
+            // as during floating-point accumulation in the compact operator.
+            (b.1 * b.0.len() as f64)
+                .total_cmp(&(a.1 * a.0.len() as f64))
+                .then_with(|| a.0.cmp(&b.0))
         });
         let mut starts = Vec::with_capacity(nonsing.len() + 1);
         let mut indices = Vec::with_capacity(nonsing.iter().map(|(s, _)| s.len()).sum());
@@ -502,7 +506,14 @@ fn fit(train: &[Row], d: usize, k: Kernel) -> Result<(f64, Vec<f64>, usize, f64)
     }
 }
 
-fn predict_batch(train: &[Row], test: &[Row], d: usize, k: Kernel, alpha: &[f64], mean: f64) -> Vec<f64> {
+fn predict_batch(
+    train: &[Row],
+    test: &[Row],
+    d: usize,
+    k: Kernel,
+    alpha: &[f64],
+    mean: f64,
+) -> Vec<f64> {
     match k {
         Kernel::Additive => {
             let unit = 1.0 / (1.0 + d as f64);
@@ -691,6 +702,24 @@ impl Report {
                 .total_cmp(&predictions[i])
                 .then(rows[i].x.cmp(&rows[j].x))
         });
+        if rows.iter().all(|r| r.y == 0) {
+            // The blinded stage has predictions, but no observed rank or loss.
+            for (i, &id) in order.iter().enumerate() {
+                writeln!(
+                    self.predictions,
+                    "{split},{method},{},{id},{:.12},0,",
+                    i + 1,
+                    predictions[id]
+                )?;
+            }
+            writeln!(
+                self.metrics,
+                "{split},{method},{},{iterations},{residual:.4e},{fit_ms:.3},{predict_ms:.3}",
+                [""; 12].join(",")
+            )?;
+            println!("{split:24} {method:12}  masked, metrics withheld");
+            return Ok(());
+        }
         let y = |&i: &usize| rows[i].y;
         let best = order.iter().map(y).max().ok_or(std::fmt::Error)?;
         let rank = 1 + order
@@ -741,6 +770,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         let rows = load(&path, d)?;
+        let masked = owned && rows.iter().any(|r| r.stage == 4 && r.y == 0);
+        if rows.iter().any(|r| (r.y == 0) != (masked && r.stage == 4)) {
+            return Err("unexpected or partially masked labels".into());
+        }
         let folds = if owned && rows.iter().any(|r| r.stage == 4) {
             5
         } else {

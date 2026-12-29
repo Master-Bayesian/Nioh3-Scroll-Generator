@@ -94,7 +94,8 @@ export function substitutionOptions(pool: WaterPool, current: Result) {
     // Use this preview's newly evaluated list, not a stale DOM selection.
     select(slot: number, id: number): Transition {
       const cached = verified.get(slot)?.get(id);
-      return cached ? { kind: "available", value: cached } : { kind: "unavailable" };
+      // Result contains mutable arrays. Each caller owns an independent preview.
+      return cached ? { kind: "available", value: structuredClone(cached) } : { kind: "unavailable" };
     },
   };
 }

@@ -143,7 +143,9 @@ impl Catalog {
             }
         }
         for (marker, rows) in banks {
-            let rew = self.bank(marker).reward_u64(rows.into_iter(), discount, true);
+            let rew = self
+                .bank(marker)
+                .reward_u64(rows.into_iter(), discount, true);
             for (dst, src) in stats.iter_mut().zip(rew) {
                 *dst += src;
             }
@@ -182,7 +184,8 @@ impl Set {
         let mut possible = false;
         for tier in &self.tiers {
             if caps[usize::from(tier.plus)] + usize::from(discount) >= tier.pieces {
-                upper[tier.axis] += u64::from(tier.values.iter().max().copied().unwrap_or_default());
+                upper[tier.axis] +=
+                    u64::from(tier.values.iter().max().copied().unwrap_or_default());
                 possible = true;
             }
         }

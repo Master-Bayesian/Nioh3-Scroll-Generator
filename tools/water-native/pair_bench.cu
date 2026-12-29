@@ -14,6 +14,7 @@
 #include <iomanip>
 #include <iostream>
 #include <numeric>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -30,7 +31,7 @@
 
 namespace {
 constexpr int D = 13, width = 256, group_size = 16, max_steps = 4000;
-constexpr int PRECOND_R = 400;
+constexpr int PRECOND_R = 400, pcg_group_size = 8;
 constexpr double ridge = 0.01, tolerance = 1.e-10;
 constexpr double unit = 1. / ((D - 1) * (1. + 1.5 * D));
 using Vec = std::vector<double>;
@@ -59,6 +60,7 @@ Data load(const char* path) {
     ensure(bool(f), "CSV not found");
     std::string s;
     Data data{};
+    std::set<Key> seen;
     while (std::getline(f, s)) {
         std::replace(s.begin(), s.end(), ',', ' ');
         std::istringstream input(s);
@@ -68,6 +70,8 @@ Data load(const char* path) {
         Key key{};
         for (auto& c : key) ensure(bool(input >> c) && c >= 0 && c < 65536, "feature");
         ensure(bool(input >> label) && label >= 0, "label");
+        ensure((input >> std::ws).eof(), "unexpected CSV fields");
+        ensure(seen.insert(key).second, "duplicate feature vector");
         if (fold == 4) {
             ensure(label == 0, "held-out labels must be masked");
             data.test.push_back(key);
@@ -122,17 +126,26 @@ struct Dense {
 struct FlatMap {
     struct Slot { uint64_t key; double val; bool used; };
     std::vector<Slot> tab;
-    size_t mask;
-    explicit FlatMap(size_t pow2) : tab(pow2, {0, 0., false}), mask(pow2 - 1) {}
+    size_t mask, occupied = 0;
+    explicit FlatMap(size_t pow2) : tab(pow2, {0, 0., false}), mask(pow2 - 1) {
+        ensure(pow2 >= 2 && (pow2 & mask) == 0, "invalid table size");
+    }
     static size_t mix(uint64_t k) {
         k ^= k >> 33; k *= 0xff51afd7ed558ccdULL;
         k ^= k >> 33; k *= 0xc4ceb9fe1a85ec53ULL;
         return size_t(k ^ (k >> 33));
     }
     void add(uint64_t key, double delta) {
+        // Preserve an empty slot for every unsuccessful lookup. The frozen
+        // roster does not bound the number of distinct categorical features.
+        if (occupied >= tab.size() - tab.size() / 4 - 1) {
+            FlatMap expanded(tab.size() * 2);
+            for (const auto& s : tab) if (s.used) expanded.add(s.key, s.val);
+            *this = std::move(expanded);
+        }
         size_t i = mix(key) & mask;
         while (tab[i].used && tab[i].key != key) i = (i + 1) & mask;
-        if (!tab[i].used) { tab[i] = {key, delta, true}; }
+        if (!tab[i].used) { tab[i] = {key, delta, true}; ++occupied; }
         else { tab[i].val += delta; }
     }
     double find(uint64_t key) const {
@@ -594,7 +607,7 @@ struct GpuSolver {
             cu(cudaStreamSynchronize(stream));
             cudaGraph_t g{};
             cu(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal));
-            const int iters = (op == 2) ? 8 : group_size;
+            const int iters = (op == 2) ? pcg_group_size : group_size;
             for (int it = 0; it < iters; ++it) {
                 if (op == 0) {
                     mat_dense(p.p, q.p);
@@ -668,7 +681,7 @@ struct GpuSolver {
         cu(cudaMemcpyAsync(r_vec.p, b.data(), bytes, cudaMemcpyHostToDevice, stream));
         precond_gpu(r_vec.p, z_vec.p);
         pcg_init_p<<<1, width, 0, stream>>>(n, state.p, r_vec.p, z_vec.p, p.p);
-        for (int first = 0; first < max_steps; first += 8) {
+        for (int first = 0; first < max_steps; first += pcg_group_size) {
             cu(cudaGraphLaunch(graph[2], stream));
             cu(cudaMemcpyAsync(&st, state.p, sizeof(st), cudaMemcpyDeviceToHost, stream));
             cu(cudaStreamSynchronize(stream));
@@ -680,7 +693,17 @@ struct GpuSolver {
         return {std::move(ans), st.steps, elapsed(t)};
     }
 
-    // Full FP32 cuSOLVER Cholesky factorization (timed from scratch!) + FP64 Compact iterative refinement.
+    void require_solver_success(const char* operation) {
+        // The API status does not include device-side factorization failures.
+        // Inspect the result before consuming the factor or reusing dev_info.
+        int info = -1;
+        cu(cudaMemcpyAsync(&info, dev_info.p, sizeof(info), cudaMemcpyDeviceToHost, stream));
+        cu(cudaStreamSynchronize(stream));
+        if (info != 0) throw std::runtime_error(std::string(operation) + " info=" + std::to_string(info));
+    }
+
+    // The timed solve includes FP32 factorization and FP64 refinement.
+    // Input preparation, graph setup and the subsequent checks are separate.
     Result solve_mixed_cholesky(const Vec& b) {
         auto t = Clock::now();
         const auto bytes = n * sizeof(double);
@@ -691,11 +714,13 @@ struct GpuSolver {
         cu(cudaMemcpyAsync(r_vec.p, b.data(), bytes, cudaMemcpyHostToDevice, stream));
         cu(cudaMemsetAsync(x.p, 0, bytes, stream));
         solver_check(cusolverDnSpotrf(solver, CUBLAS_FILL_MODE_LOWER, n, a32_work.p, n, sol_work.p, sol_lwork, dev_info.p));
+        require_solver_success("Spotrf");
         int steps = 0;
         double rr = 0.;
         for (int s = 1; s <= 10; ++s) {
             d2f_vec<<<(n + width - 1) / width, width, 0, stream>>>(n, r_vec.p, vec32.p);
             solver_check(cusolverDnSpotrs(solver, CUBLAS_FILL_MODE_LOWER, n, 1, a32_work.p, n, vec32.p, n, dev_info.p));
+            require_solver_success("Spotrs");
             add_f2d_vec<<<(n + width - 1) / width, width, 0, stream>>>(n, vec32.p, x.p);
             mat_compact(x.p, q.p);
             residual_vec<<<1, width, 0, stream>>>(n, b_dev.p, q.p, r_vec.p, rr_dev.p);
@@ -704,9 +729,7 @@ struct GpuSolver {
             steps = s;
             if (rr <= stop) break;
         }
-        int info = 0;
-        cu(cudaMemcpy(&info, dev_info.p, sizeof(int), cudaMemcpyDeviceToHost));
-        ensure(info == 0 && rr <= stop, "GPU mixed Cholesky failure");
+        ensure(std::isfinite(rr) && rr <= stop, "GPU mixed Cholesky residual failure");
         cu(cudaMemcpyAsync(ans.data(), x.p, bytes, cudaMemcpyDeviceToHost, stream));
         cu(cudaStreamSynchronize(stream));
         return {std::move(ans), steps, elapsed(t)};
@@ -838,7 +861,8 @@ int main(int argc, char** argv) try {
     cu(cudaSetDevice(0));
     GpuSolver gpu(dense, compact, precond);
     cu(cudaDeviceSynchronize());
-    std::cout << "gpu_joint_setup_ms=" << elapsed(t) << " graph_group=" << group_size << std::endl;
+    std::cout << "gpu_joint_setup_ms=" << elapsed(t) << " cg_group=" << group_size
+              << " pcg_group=" << pcg_group_size << std::endl;
 
     constexpr int NM = 7;
     const char* names[NM]{"cpu_dense", "cpu_compact", "cpu_pcg", "cuda_dense", "cuda_compact", "cuda_pcg", "cuda_mixed"};

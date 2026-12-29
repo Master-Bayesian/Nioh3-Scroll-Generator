@@ -109,6 +109,11 @@ test("Same-score swaps preserve the held hand, item occupancy and all three visi
   }
   const first=options.select(5,4);
   assert(first.kind==="available");
+  const disposable = options.select(5,4);
+  assert(disposable.kind === "available");
+  disposable.value.picks[5] = -1;
+  assert.deepEqual(options.select(5,4), first);
+  assert.equal(first.value.picks[5],4);
   const second=substitutionOptions(pool,first.value).select(23,10);
   assert(second.kind==="available");
   const again=substitutionOptions(pool,second.value);

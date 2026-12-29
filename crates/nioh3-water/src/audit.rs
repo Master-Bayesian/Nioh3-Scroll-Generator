@@ -30,8 +30,8 @@ pub fn capture(pool: &Pool) -> Result<(Report, Trace)> {
 }
 
 pub fn score(values: [u64; 8]) -> (u32, u64) {
-    let stats = Stats(values.map(|v| v as u32));
-    let factor = stats.factor();
+    // Public replay inputs are u64 even though admitted search states fit in u32.
+    let factor = Stats::factor_from(|i| (values[i] as f64 / 1000.0) as f32);
     (
         factor.to_bits(),
         ((1000.0 + values[0] as f64) / f64::from(factor)).to_bits(),
