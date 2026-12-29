@@ -173,6 +173,8 @@ try {
   await swords.selectOption({index:1});
   await dialog.locator("[data-search=complete]").waitFor();
   check("Changing the held hand discards the preview",await compare.isVisible()&&await dialog.locator("select.wo-choice").count()===0);
+  await swords.selectOption({index:1});
+  check("Repeated selection of the locked hand is a no-op",await dialog.getAttribute("data-phase")==="ready"&&await coverage.isVisible());
   const tested=[];
   for(const selector of await swords.locator("option").all()){
     const id=await selector.getAttribute("value");

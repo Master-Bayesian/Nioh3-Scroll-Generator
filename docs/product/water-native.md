@@ -88,4 +88,6 @@ The optional local preview remains bound to the current hand, recommendation and
 
 The abstraction distinguishes two glove choices with equal modifiers, a third with changed modifiers, a second weapon, interchangeable Yang cores and a reserved Yin core. Run Fault=none and inject hand, yin, score, occupied and stale separately. They must violate HandFixed, YinFixed, SameModifiers, UniqueItems and BoundToOrigin respectively. The finite model checks transition guards. Unit and packaged tests exercise the physical masks and scoring code.
 
+A repeated selection of the same held weapon is a no-op, modeled by the unchanged action. It cannot move Ready back to Searching because neither dependency of the existing search effect changes.
+
 A substitute can lose the secondary equipment-level or change-count tie-break. The panel claims equality only of the three visible modifier values. It makes no assertion about panel attack, health, active conditions or total damage. Some combinations can tie only after simultaneous changes. This control lists one-step substitutions, not every layout with that score.

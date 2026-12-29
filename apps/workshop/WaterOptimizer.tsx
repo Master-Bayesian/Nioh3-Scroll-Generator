@@ -140,7 +140,8 @@ export function WaterOptimizer({saveId,snapshot,level,close}: Props) {
   const pool = "pool" in state ? state.pool : null;
   const swords = useMemo(() => pool ? candidatePools(pool)[1] : [],[pool]);
   function selectWeapon(id:number | null) {
-    if (!pool) return;
+    // Reselecting the same hand does not change the search effect dependencies.
+    if (!pool || id === weapon) return;
     lock(id);
     set({phase:"searching",pool});
   }
