@@ -1,4 +1,5 @@
 // Run only against an isolated copy. The executable gets an empty working directory and no toolchain.
+import {openModifiers,leaveModifiers} from "./open-legacy-optimizer.mjs";
 import {mkdir, copyFile, readFile, writeFile} from "node:fs/promises";
 import {join, resolve} from "node:path";
 import {spawn} from "node:child_process";
@@ -68,7 +69,7 @@ try {
     await pick.selectOption({index});
     if (index===1) await page.locator(".character-sections button").nth(2).click();
     await panel.locator('[data-loadout-source="active"]:enabled .lo-nav-meta').waitFor({timeout:45000});
-    await panel.locator(".wo-open").click();
+    await openModifiers(panel,panel.locator(".wo-open"));
     await panel.locator(".wo-dialog[data-phase=ready]").waitFor({timeout:45000});
     check("Successful search in slot "+index,await panel.locator("tbody tr").count()>=13);
     const compare=panel.getByRole("button",{name:"同分替换",exact:true});
@@ -82,7 +83,7 @@ try {
       check("First slot has a live preview before dismissing",await panel.locator('tr[data-replaced="true"]').count()===1);
     }
     await panel.locator(".wo-top button").first().click();
-    await panel.locator(".wo-dialog").waitFor({state:"detached"});
+    await leaveModifiers(panel);
   }
   const observations=await page.evaluate(()=>window.saveObservations());
   check("Both the observed save handle and snapshot changed",observations.changed && observations.current && observations.reads===2);

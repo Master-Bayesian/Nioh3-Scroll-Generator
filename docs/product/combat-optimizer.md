@@ -107,7 +107,13 @@ ailments. Timed buff uptime and damage per second are outside the scope.
 A mixed set can win. Do not assign a score to an item merely for completing a tier.
 
 Each goal retains a highest scorer, a minimum-change option reaching 99%
-of that value, a fixed-equipment option and a fixed-Yang option. One-contact
+of that value, a fixed-equipment option, a fixed-Yang option and a plan
+retaining every active set reward on the baseline page. The last option
+requires the same set, threshold and grade even when an item or the
+requirement reduction changes. Reward magnitudes are recalculated at the
+actual levels. A separate counterfactual removes the single requirement
+credit on this page and rebuilds both eligibility and level-based values.
+Neither it nor the single-reward deltas are summed. One-contact
 goals compare that contact. Paid goals compare the first six contacts, the
 same prefix length as the baseline (requires reaching it), and total damage
 through the finishing phase. Retain hit counts when comparing totals.
@@ -134,3 +140,34 @@ numeric formulas. Run `tools/water-desktop/check-combat.ps1` with a local
 Java runtime and TLC archive to exercise the good model and the deliberate
 late, skip, overclaim and yin faults. Use the packaged acceptance script
 with a disposable copy for actual UI and worker coverage.
+
+## Acceptance and reproduction
+
+| Existing workflow | Trial behavior | Status |
+| --- | --- | --- |
+| Select a save and the active character in Studio | Reuse the existing automatic profile and installation selection | Preserved |
+| Compare modifiers and switch among equivalent candidates | Use the legacy modifier button and return to damage comparison | Preserved |
+| First optimizer view | Compare settled damage and show activation sources before the modifier view | Changed for this local Chinese test |
+| Edit, save, publish or apply a build | No new write, update, automatic upload or live operation | Preserved |
+| Unsupported timings, projectile releases and enemy response | Do not infer them from a contact label | Deferred |
+
+1. Use a private fixture with a PC 3.1.1.0 snapshot and its editor-bound
+   inventory projection. Compile the `bag_compare` example in the normal
+   external project build root. Its positional arguments are the installed
+   game executable, private projection, JSON array of cases and a new JSON
+   file. The first case must be `{"family":2}` for the following two
+   retained controls. The harness accepts an optional reinforcement cap,
+   pinned weapon, distinct previous art count and alignment controls.
+2. Independently verify the physical rows, paid route and each ordered
+   physical and elemental channel, using the research controls for the same
+   build. A private input or raw witness must never be included in a package.
+3. Run `node apps/tauri/verify-studio-combat.mjs EXE COPY NEW_DIRECTORY PROFILE WITNESS --all`.
+   PROFILE is 537 or 639. WITNESS is the private result from step one.
+   Use isolated output paths on the external build volume. This check
+   creates both slots, strips the development environment, loads the
+   outer executable, observes its normal worker replies, verifies the
+   selected placements and totals, and compares both slot hashes.
+4. Re-run the older modifier checks through the legacy control. A zero
+   test failure count is bounded evidence. The production tag, update feed
+   and public release are unchanged. The PC 2.02 retained scoreboard
+   requires separate historical artifacts and cannot attest to this formula.

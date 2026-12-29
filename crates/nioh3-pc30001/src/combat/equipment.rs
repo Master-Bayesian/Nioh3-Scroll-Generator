@@ -1,7 +1,7 @@
 //! Body, weapon, scroll, spirit and Soul Core assembly for one selected style.
 //! The protected snapshot reader owns physical identity, role and uniqueness checks.
 use super::{
-    groups::{Groups, TierId, WornSets, BOTH_SPIRITS, REDUCTION},
+    groups::{Groups, Omission, TierId, WornSets, BOTH_SPIRITS, REDUCTION},
     item::{Items, Record, Weapon},
     profile::{Actor, Spirit},
     tables::Tables,
@@ -225,6 +225,14 @@ impl Family<'_> {
         hand: usize,
         exclude: Option<TierId>,
     ) -> Result<Assembly> {
+        self.project(outfit, hand, exclude.map_or(Omission::None, Omission::Tier))
+    }
+    pub(super) fn project(
+        &self,
+        outfit: &Outfit<'_>,
+        hand: usize,
+        omit: Omission,
+    ) -> Result<Assembly> {
         if hand > 1 {
             return Err(Issue::Eligibility);
         }
@@ -272,10 +280,13 @@ impl Family<'_> {
             }
         }
         sets[style].reduction |= groups.lookup(REDUCTION).is_some();
+        if omit == Omission::ActiveReduction {
+            sets[style].reduction = false;
+        }
         let mut repeated = false;
         for side in [style, 1 - style] {
             repeated |= sets[side].visit(t, side != style, |reward| {
-                if exclude == Some(reward.id) {
+                if omit == Omission::Tier(reward.id) {
                     return Ok(false);
                 }
                 groups.add(r, stats, reward.key, reward.raw)?;

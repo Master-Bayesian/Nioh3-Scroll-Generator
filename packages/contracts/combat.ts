@@ -27,14 +27,14 @@ export type CombatSet = {
   positions:number[]; tiers:SetTier[];
 };
 export type CombatRecipe = Metrics & {
-  gear:(CombatItem|null)[]; sets:CombatSet[]; reduction:boolean;
+  gear:(CombatItem|null)[]; sets:CombatSet[]; reduction:boolean; without_reduction:Metrics|null;
   hp:number; ki:number; attack:number; defense:number; agility:number; weight:number; capacity:number;
   changes:number; versatile:boolean; core:number; ending:number;
   phases:{phase:number; before:number; cost:number; after:number}[];
   split:[number,number,number][];
 };
 export type Objective = "window"|"opening"|"duration";
-export type Leaders = {goal:Objective; best:number; minimal:number; same_gear:number; same_cores:number};
+export type Leaders = {goal:Objective; best:number; minimal:number; same_sets:number; same_gear:number; same_cores:number};
 export type CombatReport = {
   kind:"result"; family:number; hand:0|1; style:0|1; changed_weapon:boolean;
   defense:number; prior:number; base:number; goals:Leaders[]; recipes:CombatRecipe[];

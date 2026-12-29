@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { CombatItem, CombatMenu, CombatRecipe, CombatReport } from "../../../packages/contracts/combat";
 import {
-  checkMenu,checkReport,initial,transition,type PreviewState,delta,metric,
+  checkMenu,checkReport,initial,transition,moveName,type PreviewState,delta,metric,
 } from "../../workshop/combat-model";
 
 const item=(row:number):CombatItem=>({row,position:row,item:row+1,level:180,plus:30,upgraded:false,marker:0,reducer:false});
@@ -13,11 +13,11 @@ function sample(){
     families:Array.from({length:16},(_,family)=>({family,style:0,weapons:family===2?[item(1)]:[],
       actions:[{index:18,name:"",kind:"quick",enabled:true,air:false,hits:[{ordinal:1,frame:45,unarmed:false}]}]}))};
   gear[1]=item(1);
-  const base:CombatRecipe={gear,sets:[],reduction:false,hp:2500,ki:1200,attack:4000,defense:2000,agility:50,weight:20,capacity:45,
+  const base:CombatRecipe={gear,sets:[],reduction:false,without_reduction:null,hp:2500,ki:1200,attack:4000,defense:2000,agility:50,weight:20,capacity:45,
     changes:0,versatile:true,core:200,ending:1,phases:[0,1,9].map((phase,i)=>({phase,before:1200-600*i,cost:600,after:600-600*i})),
     first:10,six:60,hits:6,total:60,window:60,split:Array.from({length:6},(_,i)=>[9,1,Number(i>0)])};
   const report:CombatReport={kind:"result",family:2,style:0,hand:1,changed_weapon:true,defense:2636,prior:0,base:0,
-    goals:(["window","opening","duration"] as const).map(goal=>({goal,best:0,same_cores:0,same_gear:0,minimal:0})),
+    goals:(["window","opening","duration"] as const).map(goal=>({goal,best:0,same_cores:0,same_gear:0,minimal:0,same_sets:0})),
     recipes:[base],coverage:"bounded",volume:"123456789123456789",evaluated:96,skipped:0,set_seeds:18,slots:Array(13).fill(3)};
   return {menu,report,base};
 }
@@ -83,4 +83,32 @@ test("Editing discards the old preview and no late completion can finish an edit
   const fail=transition(run,{type:"error",status:{stage:"search",code:"LOADOUT_OPT_ACTION",reason:"Unavailable"}});
   assert.equal(fail.phase,"rejected");
   assert.equal(transition(fail,{type:"run"}).phase,"searching");
+});
+
+test("An unnamed ordinary swing never shows the null skill label",()=>{
+  const x=sample().menu.families[1].actions[0];
+  assert.equal(moveName({...x,name:"SKILL NAME DUMMY"}),"速攻击");
+  assert.equal(moveName({...x,name:"水形剑"}),"水形剑");
+});
+
+test("Tier-preserving plans must keep the exact reward, side, threshold and grade",()=>{
+  for (const fault of ["grade","key","missing","coverage","goal","reduction"]){
+    const {menu,report,base}=sample();
+    const q=initial(menu);assert.ok(q);
+    for(const i of [4,5]){
+      const v=base.gear[i];assert.ok(v);v.marker=17;v.upgraded=true;
+    }
+    base.sets=[{marker:17,positions:[4,5],count:2,plus:2,reduced:false,foreign:false,
+      tiers:[{count:2,plus:true,group:99,without:null}]}];
+    const retained=structuredClone(base);report.recipes.push(retained);
+    report.goals[0].same_sets=1;
+    checkReport(menu,q,report);
+    if(fault==="grade")retained.sets[0].tiers[0].plus=false;
+    if(fault==="key")retained.sets[0].tiers[0].group=23;
+    if(fault==="missing")retained.sets=[];
+    if(fault==="coverage")report.coverage="exact";
+    if(fault==="goal")report.goals[2].goal="opening";
+    if(fault==="reduction")retained.sets[0].reduced=true;
+    assert.throws(()=>checkReport(menu,q,report),/INVALID_LOADOUT_RESULT/,fault);
+  }
 });

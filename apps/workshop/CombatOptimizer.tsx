@@ -115,10 +115,11 @@ function Filters({run,edit,submit,busy,ready}:{run:Run;edit:(q:ComparisonRequest
 }
 
 type Options=Exclude<keyof Leaders,"goal">;
-const options:Record<Options,string>={best:"最高伤害",minimal:"少换装备",same_gear:"仅换阳座",same_cores:"保留阳座"};
+const options:Record<Options,string>={best:"最高伤害",minimal:"少换装备",same_gear:"仅换阳座",same_cores:"保留阳座",same_sets:"保留套装档位"};
 const comparison:Record<Options,string>={
   best:"本次搜索中该目标得分最高的方案。",
   minimal:"在本次最高值的 99% 以上，优先选择更换件数少的方案。",
+  same_sets:"可更换具体物品，保留对照中本形态已激活的全部套装与恩宠档位。奖励数值可能随装备等级变化。",
   same_gear:"保持对照装备和绘卷，最多更换两枚阳座魂核。",
   same_cores:"保持两枚阳座魂核，比较武器、防具、饰品和绘卷。",
 };
@@ -129,13 +130,21 @@ function impact(p:Metrics,w:Metrics|null,goal:Objective,single:boolean) {
   const d=p[key]-w[key];
   return !d?"此项不变":(d>0?"增加 ":"减少 ")+number(Math.abs(d));
 }
+function withoutReduction(p:CombatRecipe,goal:Objective,single:boolean){
+  const w=p.without_reduction;
+  if(!w)return "该目标无法单独复算";
+  if(goal==="window"&&(!p.window||!w.window))return "可达到的击数改变";
+  const key=single?"first":goal==="opening"?"six":goal==="window"?"window":"total";
+  const d=p[key]-w[key];
+  return d ? "伤害"+(d>0?"减少 ":"增加 ")+number(Math.abs(d))+" 点" : "该目标伤害不变";
+}
 function TierTable({piece,p,goal,single}:{piece:CombatSet;p:CombatRecipe;goal:Objective;single:boolean}){
   const order=[...piece.tiers].sort((a,b)=>b.count-a.count||Number(b.plus)-Number(a.plus));
   const top=order[0];
   return <details className="co-tier" data-set={piece.marker}>
     <summary>
       <b>{setName(piece.marker)}</b>
-      <span>{piece.foreign?"另一形态 · ":""}{piece.count} 件{piece.reduced?" ＋ 减一":""}
+      <span>{piece.foreign?"另一形态 · ":""}{piece.count} 件{piece.reduced?"（需求 −1）":""}
       {top?" → "+top.count+" 件档"+(top.plus?"＋":""):" · 未达门槛"}</span>
       {top&&<span className="co-tier-name">{reward(top.group)}</span>}
     </summary>
@@ -156,7 +165,8 @@ function Sets({p,heading,goal,single,style}:{p:CombatRecipe;heading:string;goal:
   const hasScroll=p.sets.some(s=>!s.foreign&&s.positions.includes(style*11+10));
   return <section className="co-sets">
     <h4>{heading}</h4>
-    <div className="co-source">{p.reduction?<><b>组合效果的所需装备数 −1</b><small>{sources.length?sources.join("、"):"已激活"}{sources.length>1?"（仅生效一次）":""}</small></>:<span>组合效果所需件数未减少</span>}</div>
+    <div className="co-source">{p.reduction?<><b>组合效果的所需装备数 −1</b><small>{sources.length?sources.join("、"):"已激活"}{sources.length>1?"（仅生效一次）":""}</small>
+      <span className="co-impact">单独取消减一后，{withoutReduction(p,goal,single)}</span></>:<span>组合效果所需件数未减少</span>}</div>
     {hasScroll&&<small>已计入本形态的绘卷。</small>}
     {prominent.map((s,i)=><TierTable key={i} piece={s} p={p} goal={goal} single={single}/>)}
     {!prominent.length&&<small>没有已达到的组合档位。</small>}
@@ -176,11 +186,14 @@ function GearCell({item}:{item:CombatItem|null}){
 function Differences({base,p,r}:{base:CombatRecipe;p:CombatRecipe;r:CombatReport}){
   const [showAll,toggle]=useState(false);
   const changed=rowSlots(r.style).filter(i=>!same(base.gear[i],p.gear[i]));
+  const paired=p.gear[22]&&p.gear[23]&&p.gear[22].item===p.gear[23].item;
+  const shared=paired&&p.gear.slice(24).some(q=>q?.item===p.gear[22]?.item);
   return <section>
     <div className="co-row">
       <h3>更换清单 <span>{changed.length} 件</span></h3>
       <label className="co-check"><input type="checkbox" checked={showAll} onChange={e=>toggle(e.target.checked)}/>显示未更换栏位</label>
     </div>
+    {paired&&<p className="co-caution">两个阳座使用背包中同名的两枚魂核，记录不同。{shared?"阴座也有同名魂核。":""}尚未实机确认同名魂核能否同时装备。</p>}
     {!changed.length&&!showAll?<p>该目标下可以保留对照配装。</p>:
     <table className="co-gear"><thead><tr><th>栏位</th><th>对照</th><th>推荐</th></tr></thead>
       <tbody>{(showAll?rowSlots(r.style):changed).map(i=><tr key={i} data-change={changed.includes(i)}>
@@ -243,7 +256,7 @@ function Report({run,r}:{run:Run;r:CombatReport}){
     </div>
     <p className="co-sub">{comparison[option]}{option==="best"&&best.changes>r.recipes[goal.minimal].changes&&<>
       <button type="button" className="co-link" onClick={()=>setOption("minimal")}>
-        少换 {best.changes-r.recipes[goal.minimal].changes} 件，只少 {number(gap)} 点</button>
+        少换 {best.changes-r.recipes[goal.minimal].changes} 件，{gap?"只少 "+number(gap)+" 点":"伤害相同"}</button>
     </>}</p>
     {!single&&<div className="co-columns">
       {lines.map(([label,k])=><div key={k}>
@@ -255,7 +268,8 @@ function Report({run,r}:{run:Run;r:CombatReport}){
     {!single&&<div className="co-paid"><span>整条精力　{base.hits} 击 → <b>{p.hits} 击</b></span>
       <span>{reached?p.hits===base.hits?"双方均含收招":"前 "+base.hits+" 击时推荐方案尚未收招":"推荐方案提前收招，不外推剩余伤害"}</span></div>}
     <div className="co-assume">满血、满精起手 · 固定目标防御 {number(r.defense)} · {single?"单次命中":"全部命中，不回精"} · 不预设其他临时增益</div>
-    <h3>套装与恩宠 <span>展开查看各档增伤</span></h3>
+    <h3>套装与恩宠 <span>展开查看来源和各档影响</span></h3>
+    <p className="co-explain">各档按当前目标分别复算。伤害不变可能是触发条件未满足、效果未模拟，或奖励只影响其他属性。</p>
     <div className="co-duo">
       <Sets p={base} heading="对照" goal={which} single={single} style={r.style}/>
       <Sets p={p} heading="推荐" goal={which} single={single} style={r.style}/>

@@ -843,7 +843,7 @@
                     "changed_weapon": {"type":"boolean"},
                     "defense": {"const":2636},
                     "prior": {"type":"integer","minimum":0,"maximum":9},
-                    "base": {"type":"integer","minimum":0,"maximum":12},
+                    "base": {"type":"integer","minimum":0,"maximum":15},
                     "goals": {
                       "type": "array",
                       "minItems": 1,
@@ -851,20 +851,21 @@
                       "items": {
                         "type": "object",
                         "additionalProperties": false,
-                        "required": ["goal","best","minimal","same_gear","same_cores"],
+                        "required": ["goal","best","minimal","same_gear","same_cores","same_sets"],
                         "properties": {
                           "goal": {"type":"string","enum":["opening","window","duration"]},
-                          "best": {"type":"integer","minimum":0,"maximum":12},
-                          "minimal": {"type":"integer","minimum":0,"maximum":12},
-                          "same_gear": {"type":"integer","minimum":0,"maximum":12},
-                          "same_cores": {"type":"integer","minimum":0,"maximum":12}
+                          "best": {"type":"integer","minimum":0,"maximum":15},
+                          "minimal": {"type":"integer","minimum":0,"maximum":15},
+                          "same_gear": {"type":"integer","minimum":0,"maximum":15},
+                          "same_sets": {"type":"integer","minimum":0,"maximum":15},
+                          "same_cores": {"type":"integer","minimum":0,"maximum":15}
                         }
                       }
                     },
                     "recipes": {
                       "type": "array",
                       "minItems": 1,
-                      "maxItems": 13,
+                      "maxItems": 16,
                       "items": {
                         "type": "object",
                         "additionalProperties": false,
@@ -872,6 +873,7 @@
                           "gear",
                           "sets",
                           "reduction",
+                          "without_reduction",
                           "hp",
                           "ki",
                           "attack",
@@ -968,6 +970,23 @@
                             }
                           },
                           "reduction": {"type":"boolean"},
+                          "without_reduction": {
+                            "oneOf": [
+                              {"type":"null"},
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": ["first","six","hits","window","total"],
+                                "properties": {
+                                  "first": {"type":"integer","minimum":0,"maximum":4294967295},
+                                  "six": {"type":"integer","minimum":0,"maximum":4294967295},
+                                  "hits": {"type":"integer","minimum":1,"maximum":2048},
+                                  "window": {"type":"integer","minimum":0,"maximum":4294967295},
+                                  "total": {"type":"integer","minimum":0,"maximum":4294967295}
+                                }
+                              }
+                            ]
+                          },
                           "hp": {"type":"integer","minimum":0,"maximum":4294967295},
                           "ki": {"type":"integer","minimum":0,"maximum":4294967295},
                           "attack": {"type":"integer","minimum":0,"maximum":4294967295},

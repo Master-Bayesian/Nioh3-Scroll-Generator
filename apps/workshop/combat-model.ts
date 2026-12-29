@@ -8,7 +8,8 @@ export const objectives:Record<Objective,string> = { window:"同击数伤害", o
 const moveNames:Record<Move["kind"],string> = {skill:"武技",variant:"衍生武技",hell:"地狱武技",heavy:"强攻击",quick:"速攻击",other:"其他攻击"};
 export function moveName(a:Move) {
   const name = a.name.replace(/\^[0-9a-z]+~[^~]*~/gi,"").trim();
-  return (name || moveNames[a.kind]) + (a.air?" · 空中":"") + (a.enabled?"":" · 未启用");
+  const localized = /[\u3400-\u9fff]/u.test(name) && !/dummy/i.test(name);
+  return (localized ? name : moveNames[a.kind]) + (a.air?" · 空中":"") + (a.enabled?"":" · 未启用");
 }
 export function indexLabel(a:Move) {
   return moveName(a) + " · 动作 " + (a.index+1) + " · " + a.hits.length + " 个命中点";
@@ -59,6 +60,9 @@ export function checkReport(menu:CombatMenu,request:ComparisonRequest,r:CombatRe
   const f=menu.families[request.family], paid=request.attack.kind==="water";
   requireValue(r.kind==="result" && r.family===f.family && r.style===f.style && r.prior===request.prior);
   requireValue(r.goals.length===(paid?3:1) && r.evaluated>0 && r.slots.length===13);
+  const expected=paid?["opening","window","duration"]:["opening"];
+  requireValue(expected.every(k=>r.goals.some(g=>g.goal===k)));
+  requireValue(r.coverage!=="exact"||(r.volume===String(r.evaluated)&&r.skipped===0&&menu.excluded===0));
   const base=r.recipes[r.base],held=r.hand+r.style*11;
   requireValue(base && base.gear[held] && base.changes===0);
   const ids=(x:CombatItem|null)=>x?.row??null;
@@ -86,14 +90,24 @@ export function checkReport(menu:CombatMenu,request:ComparisonRequest,r:CombatRe
       const rows=a.flatMap(q=>q ? [q.row] : []);
       requireValue(new Set(rows).size===rows.length);
     }
+    requireValue(p.reduction || p.without_reduction===null);
     for(const s of p.sets){
+      requireValue(s.foreign || s.reduced===p.reduction);
       requireValue(s.positions.length>=s.count && s.plus<=s.count && s.positions.every(i=>p.gear[i]?.marker===s.marker));
       requireValue(s.tiers.every(t=>t.count<=(t.plus?s.plus:s.count)+Number(s.reduced)));
     }
   }
   for(const goal of r.goals) {
     const best=r.recipes[goal.best], minimal=r.recipes[goal.minimal], page=r.recipes[goal.same_gear], cores=r.recipes[goal.same_cores];
-    requireValue(best && minimal && page && cores && metric(best,goal.goal)>=metric(base,goal.goal));
+    const retained=r.recipes[goal.same_sets];
+    requireValue(best && minimal && page && cores && retained && metric(best,goal.goal)>=metric(base,goal.goal));
+    requireValue([minimal,page,cores,retained].every(p=>metric(best,goal.goal)>=metric(p,goal.goal)));
+    requireValue(metric(retained,goal.goal)>=metric(base,goal.goal));
+    for(const set of base.sets.filter(s=>!s.foreign&&s.tiers.length)){
+      const candidate=retained.sets.find(x=>!x.foreign&&x.marker===set.marker);
+      requireValue(candidate && set.tiers.every(a=>candidate.tiers.some(b=>
+        a.group===b.group&&a.count===b.count&&a.plus===b.plus)));
+    }
     requireValue(metric(minimal,goal.goal)*100>=metric(best,goal.goal)*99 && minimal.changes<=best.changes);
     requireValue(page.gear.slice(0,22).every((v,i)=>same(v,base.gear[i])));
     requireValue(cores.gear.slice(22).every((v,i)=>same(v,base.gear[i+22])));

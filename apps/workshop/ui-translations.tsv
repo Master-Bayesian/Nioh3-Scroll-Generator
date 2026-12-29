@@ -3847,3 +3847,174 @@ R5 首通	R5 First clear	R5 初回クリア
 配装复算或位置核对不一致，已停止显示结果。	A replay or slot check failed. Results have been withheld.	再計算または装備位置の確認で不一致があり、結果を表示できません。
 该招式、武器或筛选范围当前不可用，请改选或取消限制。	This move, weapon or filter is unavailable. Change your selection or clear the filters.	この攻撃、武器または絞り込み条件は使用できません。選択を変更するか、条件を解除してください。
 无法校验本机游戏的动作数据，请核对游戏版本与文件完整性。	The motion data could not be verified. Check the game version and file integrity.	モーションデータを確認できません。ゲームのバージョンとファイルの整合性を確認してください。
+同击数伤害	Same hit count	同じ攻撃回数のダメージ
+前六击伤害	First six hits	最初の6ヒットのダメージ
+整条精力总伤害	Full Ki bar	気力を使い切るまでの総ダメージ
+衍生武技	Follow-up skill	派生武技
+强攻击	Strong attack	強い攻撃
+速攻击	Quick attack	速い攻撃
+其他攻击	Other attack	その他の攻撃
+· 空中	· Aerial	· 空中
+· 未启用	· Inactive	· 未設定
+· 动作	· Action	· 動作
+个命中点	hit points	個の命中点
+组合效果	Set bonus	揃え効果
+阳座	Yang	陽の座
+阴座	Yin	陰の座
+增益	Buff	有利効果
+异常	Ailment	状態異常
+指定条件	Required condition	指定条件
+组合附加效果	Additional set effect	揃え追加効果
+水形剑	Water Sword	水形剣
+· 含贰段	· Includes II	· 弐を含む
+· 持续至收招	· Through finisher	· 終了動作まで
+· 命中点	· Contact	· 命中点
+单次命中	Single hit	単発
+比较目标	Comparison	比較対象
+武器种类	Weapon type	武器種
+主用武器	Main weapon	使用武器
+自动比较全部	Compare all	すべて自動比較
+· 第	· Item	· 第
+水形剑全程	Full Water Sword	水形剣の全段
+筛选招式	Filter moves	技を絞り込む
+招式名或动作序号	Move name or action number	技名または動作番号
+动作	Action	動作
+· 匹配	· Matches	· 該当
+已选 ·	Selected ·	選択中 ·
+命中点	Contact	命中点
+点 · 第	· Frame	点 · 第
+帧	frames	フレーム
+· 空手	· Bare-handed	· 素手
+只结算选中的一次命中。同名招式的不同动作可能对应不同分支。	Only the selected hit counts. Actions with the same name may be alternative branches.	選んだ1ヒットだけを計算します。同名の技でも動作ごとに分岐が異なる場合があります。
+此招式未在技能配置中启用。只比较招式数值，不保证能直接使用。	This move is inactive in your skill setup. You can compare its damage, but you may need to equip it first.	この技は現在のスキル設定では無効です。数値は比較できますが、使用するには設定の変更が必要な場合があります。
+空手命中使用固定的 180 级 ＋30 参考值。	Bare-handed hits use a fixed level 180 +30 reference.	素手の命中にはレベル180＋30の固定基準値を使用します。
+起手前不同武技数	Distinct skills used before starting	開始前に使った異なる武技の数
+0 · 从零起手	0 · Fresh start	0 · 未発動
+· 假设已触发	· Already triggered	· 発動済みと仮定
+只给已具备对应效果的方案叠层。此前武技与本次不同，假设持续时间未结束。	Only eligible builds gain stacks. Previous skills are different from this move and their effects are assumed to be active.	該当する効果を持つ構成だけに累積数を適用します。事前の武技は今回の技とは異なり、効果は継続中とします。
+允许替换	Allowed replacements	交換の条件
+保留两枚阳座魂核	Keep both Yang cores	陽の座の魂代を2個とも固定
+保留对照装备，只补空位	Keep occupied slots and fill gaps	装備中の品を固定し空き枠のみ補充
+换入装备和魂核的＋值上限	Maximum + value for replacements	交換する装備と魂代の＋値の上限
+换入强化上限	Replacement + limit	交換品の強化上限
+另一形态和六个阴座始终不动。只读背包和可穿戴绘卷，不搜仓库。	The other style and six Yin slots stay fixed. Only inventory items and wearable scrolls are included. Storage is excluded.	別のスタイルと陰の座6枠は固定します。所持品と装備可能な絵巻のみを読み、蔵は対象外です。
+已完成比较	Comparison complete	比較完了
+开始比较	Compare	比較開始
+读取范围 · 可用	Inventory · Eligible	読み取り範囲 · 対象
+件，绘卷	items, scrolls	個、絵巻
+张。只保留可识别且有对应装备位置的物品。	scrolls. Only identified items with a matching slot are included.	枚。識別でき、装備枠が合う品のみが対象です。
+有	Includes	うち
+件仅按当前穿戴位置识别。	items identified solely by their equipped slots.	個は現在の装備位置のみで識別しました。
+件归属或数据不完整，未参与推荐。	items excluded due to incomplete ownership or data.	個は所持情報またはデータが不完全なため除外しました。
+已跳过	Skipped	除外
+行空白占位，保留同件装备的其他词条。	blank placeholders. Other effects on these items were retained.	行の空き枠。ほかの特殊効果は保持しました。
+最高伤害	Highest damage	最大ダメージ
+少换装备	Fewer changes	交換数優先
+仅换阳座	Yang only	陽の座のみ交換
+保留阳座	Keep Yang	陽の座固定
+保留套装档位	Keep set tiers	揃え段階を維持
+本次搜索中该目标得分最高的方案。	The highest score found for this goal.	今回の探索でこの目標の最高値を得た構成です。
+在本次最高值的 99% 以上，优先选择更换件数少的方案。	Use the fewest changes that reach at least 99% of the highest score found.	最高値の99%以上を保つ構成のうち、交換数の少ないものを優先します。
+可更换具体物品，保留对照中本形态已激活的全部套装与恩宠档位。奖励数值可能随装备等级变化。	Keep all active sets and Grace tiers on the reference style. Specific items may change. Values can vary with item level.	基準スタイルで発動中の揃え効果と恩寵の全段階を保持します。装備品は交換でき、レベルにより数値が変わる場合があります。
+保持对照装备和绘卷，最多更换两枚阳座魂核。	Keep equipment and scrolls. Replace up to two Yang cores.	装備と絵巻を固定し、陽の座の魂代を最大2個交換します。
+保持两枚阳座魂核，比较武器、防具、饰品和绘卷。	Keep both Yang cores. Compare weapons, armor, accessories and scrolls.	陽の座の魂代を固定し、武器、防具、小物、絵巻を比較します。
+无法单独复算	Isolated replay unavailable	個別の再計算不可
+可打击数发生变化	Hit count changes	命中回数が変化
+此项不变	Unchanged	変化なし
+增加	Increases by	増加
+减少	Decreases by	減少
+该目标无法单独复算	Cannot replay this goal separately	この目標は個別に再計算できません
+可达到的击数改变	The possible hit count changes	攻撃可能な回数が変化
+伤害	Damage	ダメージ
+点	points	ポイント
+该目标伤害不变	No change to this goal's damage	この目標のダメージは同じ
+另一形态 ·	Other style ·	別スタイル ·
+（需求 −1）	(Req. −1)	（必要数 −1）
+件档	piece tier	つ揃え
+· 未达门槛	· Not reached	· 未達
+· 加强版	· Enhanced	· 強化版
+单独撤掉该档奖励后复算当前目标。各档相互影响，差值不能直接相加。	This goal is recalculated with one tier disabled. Effects interact, so the differences cannot be added together.	該当する1段階のみを除いて再計算します。効果は相互に影響するため、差は合算できません。
+组合效果的所需装备数 −1	Set bonus requirements −1	揃え効果の必要装備品数 −1
+已激活	Active	発動中
+（仅生效一次）	(Does not stack)	(重複なし)
+单独取消减一后，	Without the requirement reduction,	必要数の軽減のみを外すと、
+组合效果所需件数未减少	No set requirement reduction	必要装備品数の軽減なし
+已计入本形态的绘卷。	Includes this style's equipped scroll.	このスタイルの装備中の絵巻を含みます。
+没有已达到的组合档位。	No set thresholds reached.	発動中の揃え効果はありません。
+未达门槛的单件（	Single pieces below threshold (	必要数未満の単品（
+多才多艺 · 首击	Versatility · First hit	多芸多才 · 初撃
+层	stacks	段階
+，末击	, last hit	、最終撃
+多才多艺未激活	Versatility inactive	多芸多才は未発動
+，多艺真髓需叠层后生效。	. The advanced bonus needs a stack.	。奥義効果は累積後に発動します。
+，多艺真髓未计入增伤。	. The advanced bonus adds no damage here.	。奥義効果によるダメージ増加は含みません。
+· 记录	· Record	· 記録
+组合效果所需件数 −1	Set pieces required −1	揃え効果の必要数 −1
+更换清单	Replacements	交換一覧
+显示未更换栏位	Show unchanged slots	変更のない枠も表示
+两个阳座使用背包中同名的两枚魂核，记录不同。	The two Yang cores have the same name but are different inventory items.	陽の座は同名の別の魂代を2個使用しています。
+阴座也有同名魂核。	A Yin core also has that name.	陰の座にも同名の魂代があります。
+尚未实机确认同名魂核能否同时装备。	Simultaneous use of same-name cores has not been verified in game.	同名の魂代を同時に装備できるかどうかは実機では未確認です。
+该目标下可以保留对照配装。	You can keep the reference build for this goal.	この目標では基準の構成を維持できます。
+主用	Main	主用
+逐击核对 · 物理伤害、属性伤害与多才多艺层数	Hit breakdown · Physical, elemental and Versatility stacks	各ヒットの物理・属性ダメージと多芸多才の段階
+击次	Hit	命中順
+物理	Physical	物理
+属性	Element	属性
+层数	Stacks	累積数
+扣精	Ki cost	消費気力
+击伤害	hits, damage	ヒットのダメージ
+命中伤害	Hit damage	命中ダメージ
+首击	First hit	初撃
+前六击	First six hits	最初の6ヒット
+击	hits	ヒット
+全程总伤害	Total damage	総ダメージ
+攻击力	Attack	攻撃力
+体力	Life	体力
+精力	Ki	気力
+防御力	Defense	防御力
+敏捷值	Agility	敏捷さ
+已穷举	Exhaustively checked	全探索済み
+已比较	Compared	比較済み
+套	builds	構成
+只将	Changes only	のみ
+换为	to	に交換
+使用当前	Uses current	現在の装備を使用
+，其余穿戴不变。	, with other slots unchanged.	、ほかの装備はそのままです。
+少换	Change fewer items by	交換数を削減
+件，	items,	個、
+只少	only loses	減少はわずか
+伤害相同	Same damage	ダメージは同じ
+未打满	Falls short	未到達
+整条精力	One Ki bar	気力を使い切るまで
+击 →	hits →	ヒット →
+双方均含收招	Both include the finisher	両方とも終了動作を含む
+击时推荐方案尚未收招	hits, before the recommended build finishes	ヒット時点で推奨構成はまだ終了動作前です
+推荐方案提前收招，不外推剩余伤害	The recommended route ends sooner. No damage is extrapolated.	推奨構成は先に終了するため、残りのダメージを推定しません。
+满血、满精起手 · 固定目标防御	Full Life and Ki · Target defense	体力・気力最大で開始 · 対象の防御力
+全部命中，不回精	Every hit lands, no Ki recovery	全段命中、気力回復なし
+· 不预设其他临时增益	· No other temporary buffs assumed	· ほかの一時的な有利効果なし
+套装与恩宠	Sets and Graces	揃え効果と恩寵
+展开查看来源和各档影响	Expand for sources and tier effects	展開して装備と各段階の影響を確認
+各档按当前目标分别复算。伤害不变可能是触发条件未满足、效果未模拟，或奖励只影响其他属性。	Each tier is checked separately for this goal. An unchanged score may reflect an unmet condition, an unmodeled effect or a bonus to a different stat.	各段階を個別に再計算します。変化なしの場合は条件未達、未対応の効果、または別の能力値に対するボーナスの可能性があります。
+角色面板与装备重量	Character stats and weight	能力値と装備重量
+项目	Stat	項目
+负重比例	Weight ratio	重量比率
+已检查当前限制下全部可选组合。	Checked all combinations under these limits.	現在の条件で可能な全構成を確認しました。
+本次结果来自有限搜索，未证明全局最优。	This search is bounded. A global optimum has not been proved.	探索範囲に限りがあり、全構成中の最適解は証明されていません。
+套无法结算。	builds could not be scored.	構成は計算できませんでした。
+其中有	Of these,	うち
+套按套装门槛组合后复算。	builds were assembled around set thresholds and rechecked.	構成は揃え条件を基に組み、再計算しました。
+只计算当前条件能触发的效果。未模拟敌人异常、闪避、化解、外部增益及实战覆盖率。物品来自存档，未验证自然掉落。	Only supported effects under these conditions count. Enemy ailments, dodges, deflections, external buffs and actual uptime are outside this simulation. Items come from the save. Natural drops have not been verified.	現在の条件で発動する対応済みの効果のみを計算します。敵の状態異常、回避、捌き、外部強化、実戦での持続率は対象外です。品はセーブデータにあるもので、自然入手は未確認です。
+正在读取穿戴、背包和本机招式…	Reading equipment, inventory and installed actions…	装備、所持品、ゲームの動作を読み込み中…
+正在比较背包配装…	Comparing inventory loadouts…	所持品の構成を比較中…
+使用当前已打开的存档	Using the current save	開いているセーブデータを使用します
+按套装门槛组合装备，再逐击结算伤害	Building around set thresholds and scoring each hit	揃え条件を基に構成を作り、各ヒットのダメージを計算します
+级 只读预览	· Read-only preview	レベル 読み取り専用
+旧版词条对照	Legacy modifiers	旧版の効果比較
+背包中未找到可用的近战武器。	No eligible melee weapons in your inventory.	所持品に使用できる近接武器がありません。
+比较条件已更改。选择“开始比较”重新计算。	Conditions changed. Select Compare to run again.	比較条件が変わりました。「比較開始」で再計算します。
+读取当前存档，比较背包装备与套装伤害（游戏版本 3.1.1.0）	Read the current save and compare inventory equipment and set damage (3.1.1.0)	現在のセーブデータを読み、所持品と揃え効果のダメージを比較（3.1.1.0）
+旧版词条对照 · 水形剑	Legacy modifiers · Water Sword	旧版の効果比較 · 水形剣
+返回伤害比较	Return to damage comparison	ダメージ比較へ戻る
+本页只按部分词条进行对照，不计算实际伤害。请勿据此拆掉套装。	This page compares selected modifiers only. It does not calculate damage. Do not break a set based on this page alone.	このページは一部の特殊効果のみを比較し、実際のダメージは計算しません。ここでの結果だけで揃え効果を崩さないでください。

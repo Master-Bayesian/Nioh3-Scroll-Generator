@@ -1,4 +1,5 @@
 // Run only against an isolated copy. The executable gets an empty working directory and no toolchain.
+import {openModifiers,leaveModifiers} from "./open-legacy-optimizer.mjs";
 import {mkdir, copyFile, readFile, writeFile} from "node:fs/promises";
 import {join, resolve} from "node:path";
 import {spawn} from "node:child_process";
@@ -73,8 +74,8 @@ try {
     };
   });
   const start=Date.now();
-  await open.click();
-  const dialog=panel.locator(".wo-dialog");
+  await openModifiers(panel,open);
+  const dialog=panel.locator(".wo-dialog:not(.co-dialog)");
   await dialog.locator("tbody tr, [role=alert]").first().waitFor({timeout:45000});
   report.elapsedMs=Date.now()-start;
   report.overview=await dialog.locator(".wo-top .wo-dim").innerText();
@@ -194,10 +195,10 @@ try {
   await dialog.locator("details p").first().scrollIntoViewIfNeeded();
   await page.screenshot({path:join(out,"details.png")});
   await page.keyboard.press("Escape");
-  await dialog.waitFor({state:"detached"});
-  await open.click();
+  await leaveModifiers(panel);
+  await openModifiers(panel,open);
   await dialog.locator(".wo-top button").first().click();
-  await dialog.waitFor({state:"detached"});
+  await leaveModifiers(panel);
   check("Close and cancel during read",true);
   check("No page errors",!report.errors.length);
   report.pass=true;

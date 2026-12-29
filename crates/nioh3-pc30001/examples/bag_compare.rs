@@ -206,6 +206,7 @@ fn main() -> Result<()> {
                 ("cores", l.same_cores),
                 ("page", l.same_gear),
                 ("minimal", l.minimal),
+                ("sets", l.same_sets),
             ] {
                 record(format!("{:?}-{label}", l.goal), pick)?;
             }

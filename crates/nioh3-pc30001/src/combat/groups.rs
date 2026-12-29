@@ -137,12 +137,38 @@ pub struct Reward {
     pub raw: u32,
 }
 
+/// Remove a single source during replay without changing any physical item.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Omission {
+    #[default]
+    None,
+    Tier(TierId),
+    ActiveReduction,
+}
 #[derive(Clone, Debug, Default)]
 pub struct WornSets {
     pub pieces: Vec<Pieces>,
     pub reduction: bool,
 }
 impl WornSets {
+    /// Preserve tier eligibility, including enhanced tiers. Its numeric value
+    /// can change with the average level of the qualifying members.
+    pub fn preserves(&self, required: &[Reward]) -> bool {
+        let credit = u32::from(self.reduction);
+        required.iter().all(|t| {
+            self.pieces.iter().any(|row| {
+                if row.side != t.id.side || row.count() == 0 {
+                    return false;
+                }
+                let n = if t.plus_only {
+                    row.enhanced()
+                } else {
+                    row.count()
+                };
+                n + credit >= t.threshold
+            })
+        })
+    }
     pub(super) fn add(
         &mut self,
         t: &Tables,
@@ -238,6 +264,39 @@ impl WornSets {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_preserved_tier_requires_the_same_side_and_member_grade() {
+        let id = TierId {
+            side: 42,
+            slot: 0,
+            foreign: false,
+        };
+        let mut t = Reward {
+            id,
+            threshold: 3,
+            plus_only: true,
+            key: 13,
+            raw: 1,
+        };
+        let mut set = WornSets {
+            pieces: vec![Pieces {
+                side: 42,
+                levels: [90, 90, 0, 0, 0, 0, 0],
+                plus: [true, false, false, false, false, false, false],
+            }],
+            reduction: true,
+        };
+        assert!(!set.preserves(&[t]));
+        set.pieces[0].plus[1] = true;
+        assert!(set.preserves(&[t]));
+        set.reduction = false;
+        assert!(!set.preserves(&[t]));
+        set.pieces[0].levels[2] = 90;
+        t.plus_only = false;
+        assert!(set.preserves(&[t]));
+        t.id.side = 7;
+        assert!(!set.preserves(&[t]));
+    }
     #[test]
     fn one_reduction_and_distinct_duplicate_semantics() -> Result<()> {
         let mut v = Value { raw: 11, extra: 0 };

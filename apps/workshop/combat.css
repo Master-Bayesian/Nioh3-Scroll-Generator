@@ -12,6 +12,13 @@ html dialog.wo-dialog.co-dialog {
 }
 .co-header {padding:.95rem 1.35rem;border-bottom:1px solid var(--a-line);}
 .co-header h2 {font-size:1.28rem;}
+html .lo-panel .co-actions button {font-size:.86rem;padding:.45rem .82rem;}
+.co-dialog .co-explain,.co-dialog .co-caution,.co-dialog .co-impact {
+  display:block;color:var(--a-text2);font-size:.79rem;line-height:1.54;
+}
+.co-dialog .co-explain {margin:.28rem 0 .65rem;}
+.co-dialog .co-caution {margin:.45rem 0;padding:.55rem .7rem;background:var(--a-fill);border-left:3px solid var(--a-pri);}
+.co-dialog .co-impact {color:var(--a-text);margin-top:.22rem;}
 .co-dialog .co-sub,.co-dialog small,.co-count,.co-foot,.co-assume,.co-paid,.co-note {
   color:var(--a-text2);font-size:.79rem;overflow-wrap:anywhere;
 }
@@ -104,7 +111,9 @@ html .lo-panel .co-dialog button.co-link {
   .co-columns>div{padding:.38rem .45rem;}
 }
 @media(max-width:790px){
-  .co-work{display:block;overflow-y:auto;}
+  .co-work {display:block;overflow-y:auto;}
+  .co-header h2 {font-size:1.1rem;}
+  html .lo-panel .co-actions button {font-size:.8rem;padding:.25rem .5rem;}
   .co-main,.co-options{overflow:visible;}.co-options{border-right:0;border-bottom:1px solid var(--a-line);}
   .co-options fieldset {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem;}
   .co-options fieldset>small,.co-options .co-modes {grid-column:1/-1;}

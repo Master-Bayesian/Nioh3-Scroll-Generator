@@ -3,7 +3,7 @@
 use super::{
     action::style,
     equipment::{Assembly, Builder, Family, Gear, Outfit, Skipped},
-    groups::{TierId, REDUCTION},
+    groups::{Omission, Reward, TierId, REDUCTION},
     rank::{Line, Trial},
     solver::{self, Domain, Limit, Mark, Plan, Report, EMPTY, SLOTS},
     tables::Tables,
@@ -222,6 +222,7 @@ pub struct Engine<'a> {
     pub baseline: Baseline,
     pub domain: Domain,
     pub window: u32,
+    required: Vec<Reward>,
 }
 impl<'a> Engine<'a> {
     pub fn bind(
@@ -242,18 +243,22 @@ impl<'a> Engine<'a> {
             baseline,
             domain,
             window: 0,
+            required: Vec::new(),
         };
-        engine.window = engine.evaluate(baseline.key, None)?.line.hits;
+        let original = engine.evaluate(baseline.key, None)?;
+        engine.window = original.line.hits;
+        engine.required =
+            original.assembly.sets[usize::from(baseline.style)].rewards(model.tables, false)?;
         Ok(engine)
     }
-    fn compute(&self, key: Plan, exclude: Option<TierId>) -> Result<Evaluation> {
+    fn compute(&self, key: Plan, omit: Omission) -> Result<Evaluation> {
         let slots = self.bag.references(self.baseline, key);
         let outfit: Outfit = slots.map(|id| id.map(|i| &self.bag.entries[usize::from(i)].gear));
-        let assembly = self
-            .family
-            .assemble_except(&outfit, self.baseline.hand, exclude)?;
+        let assembly = self.family.project(&outfit, self.baseline.hand, omit)?;
         let vitals = assembly.vitals(self.model.r, self.model.actor)?;
-        let line = self.trial.eval(&assembly, vitals, self.window)?;
+        let mut line = self.trial.eval(&assembly, vitals, self.window)?;
+        line.lost_tiers =
+            !assembly.sets[usize::from(self.baseline.style)].preserves(&self.required);
         Ok(Evaluation {
             assembly,
             vitals,
@@ -264,12 +269,18 @@ impl<'a> Engine<'a> {
         if !self.domain.valid(&key) {
             return Err(Issue::Conflict);
         }
-        self.compute(key, exclude)
+        self.compute(key, exclude.map_or(Omission::None, Omission::Tier))
+    }
+    pub fn without_reduction(&self, key: Plan) -> Result<Line> {
+        if !self.domain.valid(&key) {
+            return Err(Issue::Conflict);
+        }
+        self.compute(key, Omission::ActiveReduction).map(|e| e.line)
     }
     pub fn run(&self, limit: Limit) -> Result<Report> {
         solver::solve(
             &self.domain,
-            &|key| self.compute(key, None).map(|v| v.line),
+            &|key| self.compute(key, Omission::None).map(|v| v.line),
             self.trial.goals(),
             limit,
         )

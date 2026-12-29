@@ -11,7 +11,7 @@ use nioh3_pc30001::{
         groups::REDUCTION,
         hit::{Correction, REFERENCE_DEFENSE},
         profile::{read_spirits, Actor},
-        rank::{Goal, Trial},
+        rank::{Goal, Line, Trial},
         search::{Bag, Engine, Entry, Policy},
         solver::{Coverage, Limit, Pick, Plan},
         tables::Tables,
@@ -206,6 +206,12 @@ impl Stock {
         )
     }
 }
+// The catalog has an English sentinel for skill key zero. A normal swing
+// needs its own action type, never the message for a null parent.
+fn move_label(name: &str) -> bool {
+    name.chars().any(|c| matches!(c, '\u{3400}'..='\u{9fff}'))
+        && !name.to_ascii_uppercase().contains("DUMMY")
+}
 fn menu(data: &Stock, builder: &Builder<'_>, exe: &Path) -> Result<Value> {
     let actor = builder.actor;
     let books = Book::all(exe, builder.tables).map_err(|_| ReadIssue::CombatMotions.error())?;
@@ -223,10 +229,11 @@ fn menu(data: &Stock, builder: &Builder<'_>, exe: &Path) -> Result<Value> {
             .collect::<Result<Vec<_>>>()?;
         let mut actions = Vec::new();
         for a in book.actions.iter().filter(|a| !a.contacts.is_empty()) {
-            let name = catalog
-                .skills
-                .get(&a.art.key)
-                .or_else(|| catalog.skills.get(&a.art.parent))
+            let name = [a.art.key, a.art.parent]
+                .into_iter()
+                .filter(|&k| k != 0)
+                .filter_map(|k| catalog.skills.get(&k))
+                .find(|s| move_label(s))
                 .map_or("", String::as_str);
             let kind = match a.art.kind {
                 Art::Normal => "skill",
@@ -256,6 +263,9 @@ fn menu(data: &Stock, builder: &Builder<'_>, exe: &Path) -> Result<Value> {
     )
 }
 
+fn metrics(e: Line) -> Value {
+    json!({"first":e.first,"six":e.six,"total":e.total,"hits":e.hits,"window":e.window})
+}
 fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
     let eval = engine
         .evaluate(p.key, None)
@@ -284,9 +294,10 @@ fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
         for entry in &set.pieces {
             let mut tiers = Vec::new();
             for t in rewards.iter().filter(|r| r.id.side == entry.side) {
-                let without=engine.evaluate(p.key,Some(t.id)).ok().map(|e|{
-                    json!({"first":e.line.first,"six":e.line.six,"total":e.line.total,"hits":e.line.hits,"window":e.line.window})
-                });
+                let without = engine
+                    .evaluate(p.key, Some(t.id))
+                    .ok()
+                    .map(|e| metrics(e.line));
                 tiers.push(
                     json!({"count":t.threshold,"plus":t.plus_only,"group":t.key,"without":without}),
                 );
@@ -359,8 +370,13 @@ fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
     {
         return Err(ReadIssue::CombatReplay.error());
     }
+    let without_reduction = if active.reduction {
+        engine.without_reduction(p.key).ok().map(metrics)
+    } else {
+        None
+    };
     Ok(
-        json!({"gear":gear,"sets":sets,"reduction":active.reduction,"hp":v.hp,"ki":v.ki,
+        json!({"gear":gear,"sets":sets,"reduction":active.reduction,"without_reduction":without_reduction,"hp":v.hp,"ki":v.ki,
         "attack":a.attack,"defense":v.defense,"agility":v.agility,"weight":a.weight,"capacity":v.capacity,
         "first":p.line.first,"six":p.line.six,"hits":p.line.hits,"window":p.line.window,"total":p.line.total,
         "changes":p.changes,"versatile":a.groups.lookup(0x8235).is_some(),"core":core,"ending":ending,
@@ -392,10 +408,8 @@ fn solve(data: &Stock, engine: &Engine<'_>) -> Result<Value> {
             Goal::Duration => "duration",
             Goal::Length => return Err(ReadIssue::CombatAction.error()),
         };
-        goals.push(
-            json!({"goal":goal,"best":add(g.best)?,"minimal":add(g.minimal)?,
-            "same_gear":add(g.same_gear)?,"same_cores":add(g.same_cores)?}),
-        );
+        goals.push(json!({"goal":goal,"best":add(g.best)?,"minimal":add(g.minimal)?,
+            "same_sets":add(g.same_sets)?,"same_gear":add(g.same_gear)?,"same_cores":add(g.same_cores)?}));
     }
     let coverage = match report.coverage {
         Coverage::Complete if data.omitted == 0 => "exact",
@@ -483,5 +497,16 @@ pub(super) fn project(
                 .map_err(|e| reason(e).error())?;
             solve(&data, &engine)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::move_label;
+    #[test]
+    fn placeholders_do_not_rename_weapon_actions() {
+        assert!(!move_label(""));
+        assert!(!move_label("SKILL NAME DUMMY"));
+        assert!(move_label("\u{6c34}\u{5f62}\u{5251}"));
     }
 }

@@ -29,6 +29,7 @@ pub struct Line {
     pub defense: u32,
     pub hp: u32,
     pub agility: u32,
+    pub lost_tiers: bool,
 }
 impl Line {
     pub fn value(self, goal: Goal) -> u32 {
@@ -128,6 +129,7 @@ impl Trial<'_> {
             hp: v.hp,
             agility: v.agility,
             defense: v.defense,
+            lost_tiers: false,
         })
     }
 }

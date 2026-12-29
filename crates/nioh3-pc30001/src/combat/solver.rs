@@ -134,6 +134,7 @@ pub struct Leads {
     pub same_gear: Pick,
     pub same_cores: Pick,
     pub minimal: Pick,
+    pub same_sets: Pick,
 }
 #[derive(Clone, Debug)]
 pub struct Report {
@@ -292,10 +293,18 @@ impl<S: Score> Search<'_, S> {
             .max_by_key(|p| (Reverse(p.changes), p.order(goal)))
             .copied()
             .ok_or(Issue::Conflict)?;
+        let same_sets = self
+            .rows
+            .iter()
+            .filter(|p| !p.line.lost_tiers)
+            .max_by_key(|p| p.order(goal))
+            .copied()
+            .ok_or(Issue::Conflict)?;
         Ok(Leads {
             goal,
             best,
             minimal,
+            same_sets,
             same_gear: self.lead(goal, |p| p[..11] == b[..11])?,
             same_cores: self.lead(goal, |p| p[11..] == b[11..])?,
         })
@@ -583,7 +592,7 @@ pub fn solve(domain: &Domain, model: &impl Score, goals: &[Goal], limit: Limit) 
     };
     for p in leads
         .iter()
-        .flat_map(|l| [l.best, l.same_gear, l.same_cores, l.minimal])
+        .flat_map(|l| [l.best, l.same_gear, l.same_cores, l.minimal, l.same_sets])
         .chain([base])
     {
         if !domain.valid(&p.key) || model.eval(p.key)? != p.line {
@@ -619,6 +628,29 @@ mod tests {
             total,
             ..Line::default()
         }
+    }
+    #[test]
+    fn preserving_tiers_does_not_freeze_the_equipment() -> Result<()> {
+        let mut d = blank(3);
+        d.slots[0] = vec![0, 1, 2];
+        d.base[0] = 0;
+        let score = |p: Plan| {
+            Ok(Line {
+                lost_tiers: p[0] == 1,
+                ..line([5, 12, 11][usize::from(p[0])], 0)
+            })
+        };
+        let report = solve(&d, &score, &[Goal::Opening], Limit::default())?;
+        let lead = &report.leads[0];
+        assert_eq!(
+            [
+                lead.same_gear.key[0],
+                lead.best.key[0],
+                lead.same_sets.key[0]
+            ],
+            [0, 1, 2]
+        );
+        Ok(())
     }
     #[test]
     fn every_ordered_assignment_matches_an_independent_oracle() -> Result<()> {

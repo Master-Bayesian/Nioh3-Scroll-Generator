@@ -1,4 +1,5 @@
 // Run only against an isolated copy. The executable gets an empty working directory and no toolchain.
+import {openModifiers,leaveModifiers} from "./open-legacy-optimizer.mjs";
 import {mkdir, copyFile, readFile, writeFile} from "node:fs/promises";
 import {join, resolve} from "node:path";
 import {spawn} from "node:child_process";
@@ -97,7 +98,7 @@ try {
     await panel.locator(".wo-feedback").screenshot({path:join(out,"legacy.png")});
   } else {
     check("Current version",report.revision==="3.1.1.0");
-    await button.click();
+    await openModifiers(panel,button);
     const settled=panel.locator(".wo-dialog:is([data-phase=ready],[data-phase=failed])");
     await settled.waitFor({timeout:65000});
     report.phase=await settled.getAttribute("data-phase");
@@ -200,7 +201,7 @@ try {
       default: assert.fail("Invalid profile");
     }
     await panel.locator(".wo-top button").first().click();
-    await panel.locator(".wo-dialog").waitFor({state:"detached"});
+    await leaveModifiers(panel);
     if(expected==="physical") {
       // Separate negative control on the renderer only. Do not alter the actual save.
       await page.evaluate(()=>{
@@ -213,7 +214,7 @@ try {
         window.testCopy="";
         Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async message=>{window.testCopy=message;}}});
       });
-      await button.click();
+      await openModifiers(panel,button);
       const failure=panel.locator(".wo-dialog[data-phase=failed] .wo-feedback");
       await failure.waitFor();
       const body=await failure.innerText();
@@ -222,6 +223,7 @@ try {
       check("Clipboard limited to fixed text",await page.evaluate(()=>window.testCopy==="0.8.33 · 优化器读取 · LOADOUT_OPT_LINKS"));
       await failure.screenshot({path:join(out,"negative-control.png")});
       await panel.locator(".wo-top button").first().click();
+      await leaveModifiers(panel);
     }
   }
   check("No page errors",!report.errors.length);
