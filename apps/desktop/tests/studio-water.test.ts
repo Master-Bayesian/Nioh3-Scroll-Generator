@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { contacts, modifiers, search, positions, goals } from "../../workshop/water-search";
+import { substitutionOptions } from "../../workshop/water-substitutions";
+import { contacts, createScorer, modifiers, search, positions, goals } from "../../workshop/water-search";
 import type { WaterItem, WaterPool } from "../../../packages/contracts/loadout";
 
 test("Ordinary paid Water Sword reproduces the four PC 3.1.1.0 reference contact counts", () => {
@@ -82,4 +83,53 @@ test("A native result requires correct occupancy, count and independent score re
   assert(bounded);
   assert.equal(bounded.covered,undefined);
   assert.equal(bounded.choices.均衡.arts,100);
+});
+
+test("Same-score swaps preserve the held hand, item occupancy and all three visible modifiers", () => {
+  const row=(mask:number,group=0,value=0):WaterItem=>({
+    mask,item:42,level:185,plus:24,enhanced:false,lines:[{id:0,group,value}],
+  });
+  const current:WaterPool["current"]=Array(30).fill(null);
+  current[0]=0;current[1]=1;current[5]=3;current[22]=7;current[23]=8;current[24]=9;
+  const pool:WaterPool={held:11,scrolls:0,current,rows:[
+    row(1),row(3),row(3),row(32,0xaf2c,150),row(32,0xaf2c,150),
+    row(32,0xeb7a,150),row(32,0x0bf9,1),row(6144),row(6144),row(6144),row(6144),
+  ]};
+  const before=structuredClone(pool);
+  const initial=createScorer(pool).score(current.slice());
+  const options=substitutionOptions(pool,initial);
+  assert.deepEqual(options.forSlot(0),[2]);
+  assert.deepEqual(options.forSlot(1),[]);
+  assert.deepEqual(options.forSlot(5),[4]);
+  assert.deepEqual(options.forSlot(22),[10]);
+  assert.deepEqual(options.forSlot(23),[10]);
+  assert.equal(options.count,4);
+  for (const [slot,id] of [[1,2],[0,1],[0,3],[5,5],[5,6],[22,8],[23,9],[24,10],[-1,1],[11,1],[5,99]]) {
+    assert.equal(options.select(slot,id).kind,"unavailable");
+  }
+  const first=options.select(5,4);
+  assert(first.kind==="available");
+  const second=substitutionOptions(pool,first.value).select(23,10);
+  assert(second.kind==="available");
+  const again=substitutionOptions(pool,second.value);
+  assert.deepEqual(again.forSlot(5),[3]);
+  assert.deepEqual(again.forSlot(22),[8]);
+  assert.equal(again.select(22,10).kind,"unavailable");
+  const chosen=current.slice();chosen[5]=4;chosen[23]=10;
+  assert.deepEqual(second.value.picks,chosen);
+  assert.equal(second.value.changes,2);
+  assert.deepEqual(initial.picks,current);
+  assert.deepEqual(pool,before);
+});
+
+test("A single eligible accessory cannot be duplicated into the other empty slot", () => {
+  const pool=fixture();
+  pool.rows=pool.rows.slice(0,7);
+  pool.current[1]=1;
+  pool.current[22]=4;pool.current[23]=5;pool.current[8]=6;
+  const initial=createScorer(pool).score(pool.current.slice());
+  const options=substitutionOptions(pool,initial);
+  assert.deepEqual(options.forSlot(8),[]);
+  assert.deepEqual(options.forSlot(9),[]);
+  assert.equal(options.select(9,6).kind,"unavailable");
 });

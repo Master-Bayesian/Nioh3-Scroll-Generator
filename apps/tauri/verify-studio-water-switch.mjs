@@ -71,6 +71,16 @@ try {
     await panel.locator(".wo-open").click();
     await panel.locator(".wo-dialog[data-phase=ready]").waitFor({timeout:45000});
     check("Successful search in slot "+index,await panel.locator("tbody tr").count()>=13);
+    const compare=panel.getByRole("button",{name:"同分替换",exact:true});
+    check("No pending same-score choice in slot "+index,await compare.isVisible()&&await panel.locator("select.wo-choice").count()===0);
+    if(index===1){
+      await panel.locator(".wo-tools button").last().click();
+      await panel.getByRole("button",{name:"锁定对照双刀"}).click();
+      await panel.locator(".wo-dialog[data-phase=ready] [data-search=complete]").waitFor();
+      await compare.click();
+      await panel.locator(".wo-dialog tbody tr").nth(5).locator("select.wo-choice").selectOption("858");
+      check("First slot has a live preview before dismissing",await panel.locator('tr[data-replaced="true"]').count()===1);
+    }
     await panel.locator(".wo-top button").first().click();
     await panel.locator(".wo-dialog").waitFor({state:"detached"});
   }

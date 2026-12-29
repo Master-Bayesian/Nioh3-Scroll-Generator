@@ -8,6 +8,7 @@ import {
   candidatePools, contacts, describe, goals, marker, positions, search,
   type Comparison, type Goal, type Result,
 } from "./water-search";
+import { substitutionOptions, type Preview } from "./water-substitutions";
 import "./water.css";
 
 type Phase = { phase:"reading" } | { phase:"failed"; reason:string }
@@ -39,7 +40,18 @@ function pct(value: number) { return (value * 100).toFixed(1) + "%"; }
 function Report({pool, result, goal, select}: {
   pool:WaterPool; result:Comparison; goal:Goal; select:(id:number)=>void;
 }) {
-  const next = result.choices[goal];
+  const original = result.choices[goal];
+  const [preview, setPreview] = useState<Preview>({kind:"original"});
+  const comparing = preview.kind === "comparing" && preview.origin === original;
+  const next = comparing ? preview.value : original;
+  const options = useMemo(() => comparing ? substitutionOptions(pool,next) : null, [pool,next,comparing]);
+  const swaps = positions.filter(slot => next.picks[slot] !== original.picks[slot]).length;
+  function replace(slot: number, id: number) {
+    const candidate = options?.select(slot,id);
+    if (candidate?.kind === "available") {
+      setPreview({kind:"comparing",origin:original,value:candidate.value});
+    }
+  }
   const base = result.baseline;
   const ref = base.picks[1]!;
   const recommended = next.picks[1]!;
@@ -68,17 +80,49 @@ function Report({pool, result, goal, select}: {
       <div>示例按上段水型剑持续到收招，精力固定为 1237，敏捷值 20，不回精。段数仅供比较，未计算实际伤害。</div>
       <details><summary>查看套装与恩宠变化</summary><div>对照　{tiers(base)}</div><div>推荐　{tiers(next)}</div></details>
     </div>
-    <div className="wo-title"><strong>建议调整 {next.changes} 处</strong><small data-search={count ? "complete" : "bounded"}>
+    <div className="wo-switch">
+      <div>
+        <button type="button" aria-pressed={comparing} onClick={() => setPreview(comparing
+          ? {kind:"original"} : {kind:"comparing",origin:original,value:original})}>
+          {comparing ? "结束替换" : "同分替换"}
+        </button>
+        {comparing && <button type="button" disabled={swaps === 0}
+          onClick={() => setPreview({kind:"comparing",origin:original,value:original})}>还原推荐</button>}
+      </div>
+      <span aria-live="polite">{options
+        ? <>已替换 {swaps} 处　{options.count ? <>可继续尝试 {options.count} 种单件替换</> : "没有可用的同分替换"}</>
+        : "固定主用双刀，试换武技伤害、近战伤害和耗精比例相同的搭配。"}</span>
+    </div>
+    {comparing && <p className="wo-help">每换一件都会重新核对套装和物品占用。同分时实际伤害仍可能不同。切换目标、双刀或结束替换会还原推荐，存档不变。</p>}
+    <div className="wo-title"><strong>{comparing ? "预览变更" : "建议调整"} {next.changes} 处</strong><small data-search={count ? "complete" : "bounded"}>
       {count ? <>按词条公式完整覆盖 {count} 种搭配</> :
         <>有限搜索 · 已评估 {result.evaluations.toLocaleString("zh-CN")} 次，可能漏掉更好的搭配</>}
     </small></div>
-    <table><thead><tr><th>部位</th><th>当前穿戴</th><th>推荐装备</th><th>候选</th></tr></thead>
-      <tbody>{positions.map((slot,bit) => <tr key={slot} data-change={pool.current[slot] !== next.picks[slot]}>
-        <th>{slot === 1 ? "近战武器 2（主用）" : slot === 0 ? "近战武器 1" : slotLabels[slot] ?? "阳位 " + (slot-21)}</th>
-        <td>{piece(pool,pool.current[slot],slot)}</td>
-        <td>{pool.current[slot] === next.picks[slot] ? <span className="wo-dim">保留</span> : piece(pool,next.picks[slot],slot)}</td>
-        <td>{result.pools[bit].length}</td>
-      </tr>)}</tbody>
+    <table><thead><tr><th>部位</th><th>当前穿戴</th><th>{comparing ? "替换预览" : "推荐装备"}</th><th>候选</th></tr></thead>
+      <tbody>{positions.map((slot,bit) => {
+        const label = slot === 1 ? "近战武器 2（主用）" : slot === 0 ? "近战武器 1" : slotLabels[slot] ?? "阳位 " + (slot-21);
+        const ids = options?.forSlot(slot) ?? [];
+        const replaced = next.picks[slot] !== original.picks[slot];
+        return <tr key={slot} data-change={pool.current[slot] !== next.picks[slot]} data-replaced={replaced}>
+          <th>{label}{replaced && <small className="wo-tag">已替换</small>}</th>
+          <td>{piece(pool,pool.current[slot],slot)}</td>
+          <td>{pool.current[slot] === next.picks[slot] ? <span className="wo-dim">保留</span> : piece(pool,next.picks[slot],slot)}
+            {ids.length > 0 && <select className="wo-choice" aria-label={label + "同分替换"} value=""
+              onChange={event => { if (event.target.value) replace(slot,Number(event.target.value)); }}>
+              <option value="" disabled>换一件 · {ids.length} 种同分选择</option>
+              {ids.map(id => {
+                const item = pool.rows[id];
+                const set = marker(item,slot);
+                const group = set ? bonusSets[set]["zh-CN"] + (item.enhanced ? "＋" : "") : "";
+                return <option key={id} value={id}>
+                  {name(item)}{group ? " · " + group : ""}{original.picks[slot] === id ? "（原推荐）" : ""}
+                </option>;
+              })}
+            </select>}
+          </td>
+          <td>{result.pools[bit].length}</td>
+        </tr>;
+      })}</tbody>
     </table>
     <details><summary>计算范围与阴位词条说明</summary>
       <p>武士页搜索随身装备和绘卷，不搜仓库。忍者页和六个阴位保持不动，魂核只调整两个阳位。「阴座可用」指这条魂核词条放在阴位时也能生效。每条单独判断，还要满足阴位和词条各自的咒要求。放在阳位时无需该标记，仍要满足词条的咒要求。</p>
@@ -149,7 +193,7 @@ export function WaterOptimizer({saveId,snapshot,level,close}: Props) {
       {state.phase === "reading" && <p role="status">正在读取当前穿戴和背包…</p>}
       {state.phase === "searching" && <p role="status">正在比较水型剑配装…</p>}
       {state.phase === "failed" && <p role="alert">{state.reason}</p>}
-      {state.phase === "ready" && <Report pool={state.pool} result={state.result} goal={goal} select={selectWeapon} />}
+      {state.phase === "ready" && <Report key={JSON.stringify([saveId,snapshot,weapon,goal])} pool={state.pool} result={state.result} goal={goal} select={selectWeapon} />}
     </div>
   </dialog>;
 }

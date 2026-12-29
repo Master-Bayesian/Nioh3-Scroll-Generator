@@ -73,3 +73,19 @@ Write b for the raw sum of the two included damage bonuses. The ordered raw cost
 - Build the batch example with the project Cargo target. Run tools/water-native/parity.ts with the project tsx runner, the batch executable and a fresh JSON output path. This directly enumerates small synthetic pools and independently evaluates every physical layout via the original UI collectors. Run the Rust tests for aliasing, partial results, floor ties, negative products, sparse positions, reduction and large equivalence classes. Exercise the packaged executable with verify-studio-water.mjs and verify-studio-water-switch.mjs in disposable profiles. Set NIOH3_AUDIT_REPORT only in the harness to compare every packaged witness with a local reference.
 - For the controlled timing, enable the optional audit feature in the standalone crate only. The operator example writes the eight final raw coordinates and two expected bit patterns for every retained leaf. Compare the single-threaded host and CUDA paths of tools/water-native/score.cu using the same buffers. Report resident and round-trip timings separately. No learned model, CUDA toolkit or private lab is part of the Studio package.
 - The optional fifth fold uses the previously unseen one-item replacements of the highest previously replayed retained recommendation. Freeze predictions with dummy labels before measurement. Verify feature order, predictions, ranks, label sums and model residuals independently. The historical batches are adaptive and the prospective fold is conditional on this one inventory. Do not infer generalization to another player. Exclude unmodeled event tails from recommendations and separately report ranking sensitivity to them.
+
+## Same-score substitutions
+
+The optional local preview remains bound to the current hand, recommendation and snapshot. It does not issue a new command, replace the solver result or transmit inventory rows. The original automatic selection, goal order, complete or bounded status and coverage count are unchanged. A count of alternatives refers to single-slot actions, not to distinct items across the page. Closing or resetting a preview never changes the save.
+
+| Action in WaterPreview.tla | Implementation | Guard and outcome |
+| --- | --- | --- |
+| Inspect | Report and substitutionOptions | Opt in from an existing result. Start at the original recommendation. |
+| Choose | select(slot,id) and score | Require a non-empty mutable slot other than held hand, an eligible row, no physical reuse within this page, no fixed Yin conflict, and exact equality of arts, melee and f32 cost. Full set collection runs on each candidate. Rebuild the list after every change. Unknown or stale selections have no effect. |
+| Reset | Restore recommendation | Retain the open comparison with zero differences. |
+| Stop | End comparison or dismiss | Return to the original or destroy the component. |
+| ChangeView | Keyed Report and origin identity | New goal, lock, snapshot or active save cannot inherit substitutions. |
+
+The abstraction distinguishes two glove choices with equal modifiers, a third with changed modifiers, a second weapon, interchangeable Yang cores and a reserved Yin core. Run Fault=none and inject hand, yin, score, occupied and stale separately. They must violate HandFixed, YinFixed, SameModifiers, UniqueItems and BoundToOrigin respectively. The finite model checks transition guards. Unit and packaged tests exercise the physical masks and scoring code.
+
+A substitute can lose the secondary equipment-level or change-count tie-break. The panel claims equality only of the three visible modifier values. It makes no assertion about panel attack, health, active conditions or total damage. Some combinations can tie only after simultaneous changes. This control lists one-step substitutions, not every layout with that score.

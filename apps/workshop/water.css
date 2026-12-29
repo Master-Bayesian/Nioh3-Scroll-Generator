@@ -32,3 +32,11 @@ html .wo-dialog .wo-tools select { width:min(47%,26rem); text-overflow:ellipsis;
 .wo-dialog summary { cursor:pointer; font-weight:600; }
 .wo-dialog details { font-size:.81rem; color:var(--a-text2); }
 @media(max-width:800px) { .wo-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+.wo-switch, .wo-switch > div { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; }
+.wo-switch { border-top:1px solid var(--a-line); padding:.75rem 0; }
+.wo-switch button { font-weight:600; }
+.wo-switch button[aria-pressed=true], .wo-dialog .wo-tag { color:var(--a-pri); }
+.wo-switch span, .wo-help { color:var(--a-text2); font-size:.81rem; }
+.wo-help { margin:0 0 .7rem; }
+.wo-dialog tr[data-replaced=true] { background:var(--a-fill); }
+.wo-dialog .wo-choice { display:block; box-sizing:border-box; width:100%; min-width:0; max-width:100%; margin-top:.28rem; padding:.24rem .4rem; font-size:.79rem; cursor:pointer; color:var(--a-pri); }
