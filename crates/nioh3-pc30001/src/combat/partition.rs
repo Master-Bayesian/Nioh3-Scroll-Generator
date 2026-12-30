@@ -469,6 +469,10 @@ impl Shape {
         for i in self.sums..self.width {
             a.0[i] = a.0[i].max(b.0[i]);
         }
+        // Pure presence booleans: clamp to {0, 1} so duplicate sources never split Pareto states.
+        a.0[SPIRIT] = a.0[SPIRIT].min(1);
+        a.0[REAR] = a.0[REAR].min(1);
+        a.0[MYSTIC_DYAD_FLAG] = a.0[MYSTIC_DYAD_FLAG].min(1);
         a
     }
     pub fn emit(&self, v: &mut Value, k: u16, raw: u32) -> Result<()> {
@@ -713,12 +717,22 @@ impl Shape {
             e.load_cap
         };
         let wanted = desired(e, &fixed, &available, &varies, load_cap);
+        let mystic_dyad_active = mystic_dyad_needed
+            && e.family
+                .secondary_mystic
+                .iter()
+                .any(|&(k, _)| wanted.contains(&k));
+        let secondary_active = secondary
+            && extra.iter().any(|&(k, _)| {
+                wanted.contains(&k)
+                    || (mystic_dyad_active && dyad_keys.is_some_and(|ks| ks.contains(&k)))
+            });
         let variable_coat = COAT.iter().any(|k| varies.contains(k) && wanted.contains(k));
         let mut active = BTreeMap::new();
         for (side, key, slope) in tiers {
             let unlocks_dyad =
-                mystic_dyad_needed && dyad_keys.is_some_and(|ks| ks.contains(&key));
-            if wanted.contains(&key) || (secondary && key == BOTH_SPIRITS) || unlocks_dyad {
+                mystic_dyad_active && dyad_keys.is_some_and(|ks| ks.contains(&key));
+            if wanted.contains(&key) || (secondary_active && key == BOTH_SPIRITS) || unlocks_dyad {
                 *active.entry(side).or_default() |= slope;
             }
         }
@@ -835,9 +849,9 @@ impl Shape {
             bonus,
             secondary: None,
             mystic_dyad: None,
-            dyad_keys: mystic_dyad_needed.then_some(dyad_keys).flatten(),
+            dyad_keys: mystic_dyad_active.then_some(dyad_keys).flatten(),
         };
-        if mystic_dyad_needed {
+        if mystic_dyad_active {
             let mut effect = Value::default();
             for &(k, raw) in &e.family.secondary_mystic {
                 shape.emit(&mut effect, k, raw)?;
@@ -845,7 +859,7 @@ impl Shape {
             shape.bonus.seal(&mut effect);
             shape.mystic_dyad = Some(effect);
         }
-        if secondary {
+        if secondary_active {
             let mut effect = Value::default();
             for &(k, raw) in extra {
                 shape.emit(&mut effect, k, raw)?;
