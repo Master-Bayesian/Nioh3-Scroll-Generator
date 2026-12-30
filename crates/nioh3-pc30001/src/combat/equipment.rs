@@ -50,6 +50,16 @@ pub enum Skipped {
     Value,
 }
 
+// Only after an exact alias lookup fails. The PC 3.1.1.0 equipment collectors
+// ignore this zero-valued half-word tail. A valid zero-valued effect still matters.
+fn missing_alias(kind: u8, effect: u16, prefix: u16, value: u32) -> Skipped {
+    if matches!(kind, 1..=3 | 9) && effect == u16::MAX && prefix == 0 && value == 0 {
+        Skipped::EmptyTail
+    } else {
+        Skipped::Unknown
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Gear {
     pub id: u16,
@@ -143,7 +153,7 @@ impl Gear {
                 continue;
             };
             let Ok(alias) = r.effect(effect) else {
-                gear.omissions[i] = Some(Skipped::Unknown);
+                gear.omissions[i] = Some(missing_alias(kind, effect, prefix, value));
                 continue;
             };
             let key = word(alias, 2);
@@ -451,5 +461,21 @@ impl Assembly {
     #[inline]
     pub const fn flat_attack_survives(&self, slot: usize) -> bool {
         slot >= 11 || !self.repeated
+    }
+}
+
+#[cfg(test)]
+mod tail_tests {
+    use super::{missing_alias, Skipped};
+
+    #[test]
+    fn unresolved_halfword_tail_is_narrow_and_never_applies_to_scrolls() {
+        for kind in [1, 2, 3, 9] {
+            assert_eq!(missing_alias(kind, 0xffff, 0, 0), Skipped::EmptyTail);
+            assert_eq!(missing_alias(kind, 0xfffe, 0, 0), Skipped::Unknown);
+            assert_eq!(missing_alias(kind, 0xffff, 1, 0), Skipped::Unknown);
+            assert_eq!(missing_alias(kind, 0xffff, 0, 1), Skipped::Unknown);
+        }
+        assert_eq!(missing_alias(18, 0xffff, 0, 0), Skipped::Unknown);
     }
 }
