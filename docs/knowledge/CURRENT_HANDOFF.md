@@ -1,6 +1,32 @@
-# Current release checkpoint — 2026-12-29
+# Current release checkpoint — 2026-12-30
 
-[0.8.34](../product/releases/v0.8.34.md) is the **published** stable release, superseding [0.8.33](../product/releases/v0.8.33.md). Keep the published tag fixed.
+[0.8.35](../product/releases/v0.8.35.md) is the **published** stable release, superseding [0.8.34](../product/releases/v0.8.34.md). Keep the published tag fixed.
+
+## Published release evidence (`v0.8.35`)
+
+- [GitHub Release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/tag/v0.8.35) · [Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.35/Nioh3Studio-0.8.35-win-x64.exe) · [Stable feed](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest/download/tauri-update.json)
+- Published at `2026-12-30T12:46:07Z` with release ID `503918804`. The annotated tag `v0.8.35` and clean package manifest identify `c2c1cbf14976b771c9be1634cd002b77809434a5`.
+- [Signed build 52749409290](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/52749409290) passed the `extended` profile.
+- [Full Tests 52746012307](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/52746012307) passed on the same source.
+- The read-only plan passed 39 checks. All 55 public checks passed. The published 0.8.34 EXE then downloaded, installed and restarted into 0.8.35 from the public feed.
+
+| Asset | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `Nioh3Studio-0.8.35-win-x64.exe` | `17235737` | `d7837b1ebf9888bf715ddfd25523d74e5ea2dd679d4a0907ab2d884b9e5caa89` |
+| `Nioh3Studio-0.8.35-win-x64.exe.sha256` | `98` | `63c7c8ae5acfbda2a96367e6b1d0f2ac1c484a8567909ea061432f83f4af68d6` |
+| `Nioh3Studio-0.8.35-win-x64.sha256` | `98` | `a76cfa00d8c66dd543f2965a011cd20847d58c4f2a1e704cb81dc615662149af` |
+| `Nioh3Studio-0.8.35-win-x64.zip` | `16590561` | `c0397a3810daa18db4815a249473a09321e08bbbf993515b641e540ab0ef44b7` |
+| `tauri-update.json` | `1540` | `30627d23acbc57748c89c5ae0548723214c66dfc0348926e0ed23ec4db6048ec` |
+| `test-inventory.json` | `2938` | `ead8d5f950019a98e485d631c6747f70257b0166b02dbcf3291679a618ca376b` |
+
+## Acceptance boundaries (`v0.8.35`)
+
+- Collection progress was read from private copies of three saves. No new item was collected in the game to watch a record change.
+- The launcher has no code-signing certificate.
+
+## Historical release checkpoint (`v0.8.34`)
+
+[0.8.34](../product/releases/v0.8.34.md) preceded v0.8.35.
 
 ## Published release evidence (`v0.8.34`)
 

@@ -1,6 +1,6 @@
 # Product feature catalog
 
-## [v0.8.35](releases/v0.8.35.md) (candidate)
+## [v0.8.35](releases/v0.8.35.md) (published stable)
 
 - **[Collections](../knowledge/versions/pc-v3.01.01/collection-progress.md).** The Skill Capacity tab lists defeated Crucible Wraiths, skill books and smithing texts, with counts of what is left and the confirmed sources. An unreadable save table is reported instead of counted as missing.
 - **[Affix forecasts](../../spec/scroll_forecast/README.md).** A scroll or Soul Core target is either a name, which accepts every effect with that name, or one exact effect. Results name the variant.
