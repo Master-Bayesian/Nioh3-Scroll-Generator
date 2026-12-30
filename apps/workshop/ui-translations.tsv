@@ -4159,3 +4159,6 @@ R5 首通	R5 First clear	R5 初回クリア
 逐击结算的代表搭配	Representative loadouts scored	代表構成の厳密計算数
 阳座 {n}	Yang {n}	陽の座 {n}
 阴座 {n}	Yin {n}	陰の座 {n}
+连招总伤害	Combo total damage	連続技の合計ダメージ
+背包 {held} 件 绘卷 {scrolls} 张	Bag {held} · Scrolls {scrolls}	所持品 {held}・絵巻 {scrolls}
+旧版词条对照未完成精确计算。请返回伤害比较。	Legacy modifier comparison did not finish exact evaluation. Return to damage comparison.	旧版特殊効果比較の厳密計算が未完了です。ダメージ比較へ戻ってください。

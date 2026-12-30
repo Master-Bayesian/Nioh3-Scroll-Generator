@@ -87,7 +87,7 @@ impl Model<'_> {
             v,
             condition,
             scenario,
-            hit.uses_unarmed,
+            action.arts_eligible,
             target_full_now && scenario.target_full_hp,
         )?;
         let dual = if action.inherits {

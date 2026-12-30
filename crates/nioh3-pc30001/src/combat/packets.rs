@@ -53,9 +53,10 @@ impl Power {
         ]
     }
 }
-/// Fast conservative upper bound on attack power delta across all 13 slots,
-/// allowing `Rules::new` to verify attack-power monotonicity before diagram construction.
-pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<bool> {
+/// Fast conservative pre-analysis across all 13 slots + active set rewards + secondary spirit:
+/// returns `(attack_monotone, max_pool_up)` so `Rules::new` can verify attack-power monotonicity
+/// and size the exact IEEE-754 binary32 dominance margin over the full loadout space.
+pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<(bool, f64)> {
     let power = Power::new(s);
     let mut hi = Value::default();
     for (slot, ids) in s.slots.iter().enumerate() {
@@ -69,7 +70,7 @@ pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<bool> {
         }
         hi = s.add(hi, &slot_max);
     }
-    // Also add upper bound of all reachable active set rewards on attack axes.
+    // Also add upper bound of all reachable active set rewards on all shape axes.
     let t = e.model.tables;
     for &side in s.active.keys() {
         if let Some(row) = t.set(side) {
@@ -95,55 +96,74 @@ pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<bool> {
         }
     }
     let hull = s.conditional(&Hull::point(hi));
+    let var_up = s.bonus.max_unsealed_up(&hull);
     let delta = power.delta(&hull.hi);
     if delta[0].max(delta[1]) > 100_000 {
-        return Ok(false);
+        return Ok((false, f64::INFINITY));
     }
     let scenario = s.scenario;
-    let check_hit = |m: &Model<'_>, action: &Action, hit: &Contact, target_full: bool| -> Result<bool> {
-        let mut fixed = s.fixed.clone();
-        for &key in &s.bonus.omit {
-            fixed.groups.omit(key);
-        }
-        let d = m.contact_with(&fixed, s.vitals, action, hit, 0, scenario, target_full)?;
-        let src = usize::from(hit.uses_unarmed);
-        let max_imbue = if s.variable_coat {
-            COAT.iter()
-                .map(|&k| Read::new(&s.fixed, &s.axes, k).get(&hull.hi))
-                .max()
-                .unwrap_or(0)
-                .max(d.terms.imbue)
-        } else {
-            d.terms.imbue
-        };
-        let mut top = Raw::default();
-        for i in 0..=delta[src] {
-            let atk = d.power.checked_add(i as u32).ok_or(Issue::Range)?;
-            let raw = m
-                .correction
-                .direct_at(hit.motion, atk, max_imbue, scenario.defense)?;
-            if top.physical > raw.physical.max(0.0) || top.element > raw.element.max(0.0) {
-                return Ok(false);
+    let max_pos = u8::from(e.trial.prior() > 0) * 2
+        + u8::from(scenario.death_dancer > 0)
+        + u8::from(scenario.rock_solid > 0);
+    let mut max_fixed_terms = 1.0f64;
+    let mut check_hit =
+        |m: &Model<'_>, action: &Action, hit: &Contact, target_full: bool| -> Result<bool> {
+            let mut fixed = s.fixed.clone();
+            for &key in &s.bonus.omit {
+                fixed.groups.omit(key);
             }
-            top.physical = top.physical.max(raw.physical);
-            top.element = top.element.max(raw.element);
-        }
-        Ok(true)
-    };
-    match &e.trial {
-        Trial::Contact {
-            model, action, hit, ..
-        } => check_hit(model, action, hit, true),
-        Trial::Series(series) if !series.program.route.paid() => {
-            for (idx, (action, hit)) in series.program.contacts().enumerate() {
-                if !check_hit(&series.model, action, hit, idx == 0)? {
+            let d = m.contact_with(&fixed, s.vitals, action, hit, 0, scenario, target_full)?;
+            max_fixed_terms = max_fixed_terms
+                .max(f64::from(d.terms.physical))
+                .max(f64::from(d.terms.element));
+            if max_pos > 0 {
+                let dp =
+                    m.contact_with(&fixed, s.vitals, action, hit, max_pos, scenario, target_full)?;
+                max_fixed_terms = max_fixed_terms
+                    .max(f64::from(dp.terms.physical))
+                    .max(f64::from(dp.terms.element));
+            }
+            let src = usize::from(hit.uses_unarmed);
+            let max_imbue = if s.variable_coat {
+                COAT.iter()
+                    .map(|&k| Read::new(&s.fixed, &s.axes, k).get(&hull.hi))
+                    .max()
+                    .unwrap_or(0)
+                    .max(d.terms.imbue)
+            } else {
+                d.terms.imbue
+            };
+            let mut top = Raw::default();
+            for i in 0..=delta[src] {
+                let atk = d.power.checked_add(i as u32).ok_or(Issue::Range)?;
+                let raw = m
+                    .correction
+                    .direct_at(hit.motion, atk, max_imbue, scenario.defense)?;
+                if top.physical > raw.physical.max(0.0) || top.element > raw.element.max(0.0) {
                     return Ok(false);
                 }
+                top.physical = top.physical.max(raw.physical);
+                top.element = top.element.max(raw.element);
             }
             Ok(true)
+        };
+    let ordered = match &e.trial {
+        Trial::Contact {
+            model, action, hit, ..
+        } => check_hit(model, action, hit, true)?,
+        Trial::Series(series) if !series.program.route.paid() => {
+            let mut ok = true;
+            for (idx, (action, hit)) in series.program.contacts().enumerate() {
+                if !check_hit(&series.model, action, hit, idx == 0)? {
+                    ok = false;
+                    break;
+                }
+            }
+            ok
         }
-        Trial::Series(_) | Trial::Water(_) => Err(Issue::Eligibility),
-    }
+        Trial::Series(_) | Trial::Water(_) => return Err(Issue::Eligibility),
+    };
+    Ok((ordered, max_fixed_terms + var_up))
 }
 struct Packet {
     source: usize,
@@ -328,13 +348,13 @@ impl Packets {
         }
         let death_dancer = if scenario.death_dancer > 0 {
             let mult = linear_curve(e.model.r, 0x1822, f32::from(scenario.death_dancer.min(9)))?;
-            Some((read(0x5e16), (mult - 1.0).max(0.0)))
+            Some((read(0x5e16), mult.max(1.0)))
         } else {
             None
         };
         let rock_solid = if scenario.rock_solid > 0 {
             let mult = linear_curve(e.model.r, 0x5b15, f32::from(scenario.rock_solid.min(9)))?;
-            Some((read(0xdd84), (mult - 1.0).max(0.0)))
+            Some((read(0xdd84), mult.max(1.0)))
         } else {
             None
         };
@@ -365,16 +385,18 @@ impl Packets {
         } else {
             1.0
         };
-        if let Some((key, extra)) = self.death_dancer {
+        let mut dd_rs = 1.0f32;
+        if let Some((key, mult)) = self.death_dancer {
             if key.raw(&h.hi).is_some() {
-                status += extra;
+                dd_rs *= mult;
             }
         }
-        if let Some((key, extra)) = self.rock_solid {
+        if let Some((key, mult)) = self.rock_solid {
             if key.raw(&h.hi).is_some() {
-                status += extra;
+                dd_rs *= mult;
             }
         }
+        status += dd_rs - 1.0;
         let delta = self.power.delta_sealed(&h.hi);
         let (units, elem, c_hi, c_lo) = s.bonus.upper_units(h);
         if units == u32::MAX || units.saturating_add(elem) == u32::MAX {

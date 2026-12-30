@@ -119,6 +119,23 @@ impl Rules {
             matches: choices.into_iter().collect(),
         })
     }
+    /// Exact PC 3.1.1.0 Arts Proficiency action gate `0x18BC18(param)`:
+    /// - Nonnegative `param+0xDC`: skill table 351 row has `(flags & 0x400 != 0 && mode == 0)`
+    ///   or is one of the two hardcoded exceptions `0x457F` / `0x8677`.
+    /// - Negative `param+0xDC` (e.g. normal/unarmed attacks with `-1`): `param+0xF8` bit 21.
+    fn arts_eligible(&self, param: &[u8]) -> bool {
+        let dc = long(param, 0xdc);
+        if dc & 0x8000_0000 != 0 {
+            return long(param, 0xf8) & (1 << 21) != 0;
+        }
+        let key = (dc & 0xffff) as u16;
+        if matches!(key, 0x457f | 0x8677) {
+            return true;
+        }
+        self.by_key
+            .get(&key)
+            .is_some_and(|row| row.flags & 0x400 != 0 && row.mode == 0)
+    }
 }
 #[derive(Clone, Debug)]
 pub struct ArtLink {
@@ -202,6 +219,8 @@ pub struct Action {
     pub shield_rear: bool,
     pub inherits: bool,
     pub attack_kind: u8,
+    /// Native PC 3.1.1.0 `0x18BC18(param)` Arts Proficiency action eligibility gate.
+    pub arts_eligible: bool,
     pub contacts: Vec<Contact>,
 }
 impl Action {
@@ -369,6 +388,7 @@ fn parse(data: &[u8], count: usize, rules: &Rules) -> Result<Vec<Action>> {
             shield_rear: param[0x19] & 8 != 0,
             inherits: param[0x1b] & 64 != 0,
             attack_kind: param[5] & 3,
+            arts_eligible: rules.arts_eligible(param),
             contacts,
         });
     }

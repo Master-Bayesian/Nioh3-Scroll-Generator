@@ -818,32 +818,42 @@ fn pc3110_verified_multipliers_and_scenarios_exact_parity() {
     let base_rec = make_record(katana_id, 200, 30, 5, 99900, 0, &[]);
     let base_dmg = eval_with(&[], &[], base_rec, None, Scenario::default(), 0);
 
-    // 0. Shinsengumi Clan (0xE890) via style_lines[0]: boosts Samurai, NOT Ninja!
+    // 0. Shinsengumi Clan (0xE890) via style_lines[0]: native 0x69D267 multiplies curve 0x00EF by 0.001f.
+    //    Grade 8 adds +10.2% (NOT +102%!).
     let shin_dmg = eval_with(&[], &[(0xe890, 8)], base_rec, None, Scenario::default(), 0);
-    assert!(shin_dmg > base_dmg, "Shinsengumi 0xE890 must boost Samurai style");
+    let shin_gain = shin_dmg as f64 / base_dmg as f64 - 1.0;
+    assert!(
+        (0.095..=0.110).contains(&shin_gain),
+        "Shinsengumi 0xE890 grade 8 must add ~10.2% (got {:.4}, {base_dmg} -> {shin_dmg})",
+        shin_gain
+    );
 
-    // 1. 0xCD4E: 0 bonus at full Ki (default), strictly positive at low_ki=true!
+    // 1. 0xCD4E: 0 bonus at full Ki (default), exact +25% (param 0x7775 = 0.25) at low_ki=true!
     assert_eq!(
         eval_with(&[(0xcd4e, 1)], &[], base_rec, None, Scenario::default(), 0),
         base_dmg,
         "0xCD4E must be 0 at full Ki!"
     );
+    let low_ki_dmg = eval_with(
+        &[(0xcd4e, 1)],
+        &[],
+        base_rec,
+        None,
+        Scenario {
+            low_ki: true,
+            ..Scenario::default()
+        },
+        0,
+    );
+    let low_ki_gain = low_ki_dmg as f64 / base_dmg as f64 - 1.0;
     assert!(
-        eval_with(
-            &[(0xcd4e, 1)],
-            &[],
-            base_rec,
-            None,
-            Scenario {
-                low_ki: true,
-                ..Scenario::default()
-            },
-            0
-        ) > base_dmg,
-        "0xCD4E must fire at low Ki!"
+        (0.240..=0.260).contains(&low_ki_gain),
+        "0xCD4E at low Ki must add ~25% (got {:.4}, {base_dmg} -> {low_ki_dmg})",
+        low_ki_gain
     );
 
-    // 2. 0x8A17 Familiarity Damage Bonus: scales with raw_familiarity/100, suppressed by bit 23!
+    // 2. 0x8A17 Familiarity Damage Bonus: scales with raw_familiarity/100 via curve 0xDD41 * 0.01
+    //    (~+10.0..10.4% at grade 9, fam=999), suppressed by bit 23!
     let fam_999 = eval_with(
         &[(0x8a17, 9)],
         &[],
@@ -868,11 +878,21 @@ fn pc3110_verified_multipliers_and_scenarios_exact_parity() {
         Scenario::default(),
         0,
     );
-    assert!(fam_999 > fam_0 && fam_sup == base_dmg);
+    let fam_gain = fam_999 as f64 / base_dmg as f64 - 1.0;
+    assert!(
+        (0.095..=0.115).contains(&fam_gain) && fam_999 > fam_0 && fam_sup == base_dmg,
+        "0x8A17 grade 9 @ 999 must add ~10.2% (got {:.4}, {base_dmg} -> {fam_999})",
+        fam_gain
+    );
 
-    // 3. 0x8048 Scroll Path of the Ruthless (+20% into pool.both)!
+    // 3. 0x8048 Scroll Path of the Ruthless (native 0x69DCD2: option 0x3CE1 * 0.01 = +20%, NOT +2000%)!
     let ruth_dmg = eval_with(&[(0x8048, 1)], &[], base_rec, None, Scenario::default(), 0);
-    assert!(ruth_dmg > base_dmg, "0x8048 Ruthless must increase damage");
+    let ruth_gain = ruth_dmg as f64 / base_dmg as f64 - 1.0;
+    assert!(
+        (0.190..=0.210).contains(&ruth_gain),
+        "0x8048 Ruthless must add ~20% (got {:.4}, {base_dmg} -> {ruth_dmg})",
+        ruth_gain
+    );
 
     // 4. 0xCBEE Ii Crimson Zephyr scales with red_count!
     let red_0 = eval_with(&[(0xcbee, 20)], &[], base_rec, None, Scenario::default(), 0);
@@ -1125,4 +1145,581 @@ fn pc3110_verified_multipliers_and_scenarios_exact_parity() {
     .unwrap();
     let report = engine.run(Execution::default()).unwrap();
     brute_force_verify(&engine, &report);
+}
+
+fn find_weapon_id(r: &Resources, builder: &Builder<'_>, fam: u8, pos: usize) -> Option<u16> {
+    for row in r.item.rows() {
+        let id = word(row, 338);
+        if row[0x182] != 1 || !r.item_fits_slot_and_style(id, pos) {
+            continue;
+        }
+        let rec = make_record(id, 190, 30, 5, 99900, 0, &[]);
+        if builder
+            .item(&rec)
+            .is_ok_and(|g| g.weapon.is_some_and(|w| w.family == fam))
+        {
+            return Some(id);
+        }
+    }
+    None
+}
+
+#[test]
+fn dominance_soundness_counterexamples_and_non_compat_verification() {
+    let Some(exe) = game_exe() else {
+        return;
+    };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    let books = Book::all(&exe, &t).unwrap();
+
+    let melee_alias = find_effect_alias(&r, 0xeb7a)
+        .or_else(|| find_effect_alias(&r, 0xb762))
+        .expect("melee damage alias");
+    let fam_alias = find_effect_alias(&r, 0x8a17).expect("0x8a17 familiarity bonus alias");
+    let quick_alias = find_effect_alias(&r, 0x873f).expect("0x873f quick attack alias");
+    let high_alias = find_effect_alias(&r, 0x16c8).expect("0x16c8 high stance alias");
+    let mid_alias = find_effect_alias(&r, 0xd989).expect("0xd989 mid stance alias");
+    let low_alias = find_effect_alias(&r, 0xaa25).expect("0xaa25 low stance alias");
+    let unscathed_alias = find_effect_alias(&r, 0x87d8).expect("0x87d8 full hp alias");
+
+    // -------------------------------------------------------------------------
+    // Counterexample 1: Native PC 3.1.1.0 Arts Proficiency (0x32F458(0x104) / 0x18BC18 / 0x69E707):
+    // - Samurai quick attack (`!arts_eligible`) & Ninja (`style == 1`, even with `arts_eligible`):
+    //   Arts Proficiency + 0x62C5 MUST be strictly 0!
+    // - Samurai strong attack (`dc < 0`, `f8_bit21 == true`) AND Samurai martial-art kick
+    //   (`arts_eligible && uses_unarmed`): Arts Proficiency + 0x62C5 MUST be strictly positive!
+    // - Familiarity 0x8A17 is suppressed when weapon has `suppress_familiarity` (bit 23), and
+    //   must never dominate active melee damage (0xEB7A) when suppressed.
+    // (Direct Gear 0x62C5=200 vs 0x3000=100 dominance is additionally covered in
+    //  dominance::tests::astra_counterexample_0x62c5_gate_never_dominates_active_melee.)
+    // -------------------------------------------------------------------------
+    let (sam_fam, quick_act, quick_hit, kick_act, kick_hit, strong_act, strong_hit) = books
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.style == 0)
+        .find_map(|(fam, book)| {
+            let quick = book.actions.iter().find_map(|a| {
+                (!a.arts_eligible)
+                    .then(|| {
+                        a.contacts
+                            .iter()
+                            .find(|h| !h.uses_unarmed && h.motion.physical > 0)
+                            .map(|h| (a, h))
+                    })
+                    .flatten()
+            })?;
+            let kick = book.actions.iter().find_map(|a| {
+                a.arts_eligible
+                    .then(|| {
+                        a.contacts
+                            .iter()
+                            .find(|h| h.uses_unarmed && h.motion.physical > 0)
+                            .map(|h| (a, h))
+                    })
+                    .flatten()
+            })?;
+            let strong = book.actions.iter().find_map(|a| {
+                (a.arts_eligible && a.art.key == 0)
+                    .then(|| {
+                        a.contacts
+                            .iter()
+                            .find(|h| !h.uses_unarmed && h.motion.physical > 0)
+                            .map(|h| (a, h))
+                    })
+                    .flatten()
+            })?;
+            Some((fam as u8, quick.0, quick.1, kick.0, kick.1, strong.0, strong.1))
+        })
+        .expect("Samurai family with quick, strong, and martial-art kick contacts");
+
+    let actor = default_actor([99; 7]);
+    let builder = Builder::read(&r, &t, &actor).unwrap();
+    let sam_wpn_id = find_weapon_id(&r, &builder, sam_fam, 0).unwrap();
+    let sam_chest_id = find_item_id(&r, 4, 3, None, false).unwrap();
+
+    // Weapon with bit 23 (`suppress_familiarity`): 0x8A17 is strictly 0, so +10% 0xEB7A must win!
+    let wpn_sup = make_record(sam_wpn_id, 190, 30, 5, 99900, 0x800000, &[]);
+    let item_a = make_record(sam_chest_id, 190, 30, 5, 0, 0, &[(fam_alias, 15)]);
+    let item_b = make_record(sam_chest_id, 190, 30, 5, 0, 0, &[(melee_alias, 100)]);
+    let item_base = make_record(sam_chest_id, 190, 30, 5, 0, 0, &[]);
+
+    let mut bag = Bag {
+        active: [None; 30],
+        entries: Vec::new(),
+    };
+    let mut push = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+        let g = builder.item(&rec).unwrap();
+        let id = bag.entries.len() as u16;
+        if let Some(p) = pos {
+            bag.active[p] = Some(id);
+        }
+        bag.entries.push(Entry { gear: g, slots });
+        id
+    };
+    push(wpn_sup, 3, Some(0));
+    let _id_base = push(item_base, 1 << 4, Some(4));
+    let id_a = push(item_a, 1 << 4, None);
+    let id_b = push(item_b, 1 << 4, None);
+    bag.check().unwrap();
+
+    let arts_scen = Scenario {
+        arts_proficiency: true,
+        ..Scenario::default()
+    };
+    let engine = Engine::bind(
+        &builder,
+        &bag,
+        sam_fam,
+        Policy {
+            load_cap: LoadCap::NoOverload,
+            different_cores: true,
+            ..Policy::default()
+        },
+        Trial::Contact {
+            model: Model {
+                r: &r,
+                actor: &actor,
+                correction: &correction,
+            },
+            action: quick_act,
+            hit: quick_hit,
+            prior: 0,
+            scenario: arts_scen,
+        },
+    )
+    .unwrap();
+    let mut plan_a = engine.domain.base;
+    plan_a[4] = id_a;
+    let mut plan_b = engine.domain.base;
+    plan_b[4] = id_b;
+    let dmg_a = engine.evaluate(plan_a, None).unwrap().line.six;
+    let dmg_b = engine.evaluate(plan_b, None).unwrap().line.six;
+    assert!(
+        dmg_b > dmg_a,
+        "With suppress_familiarity, 0xEB7A (+10%) must beat suppressed 0x8A17: B={dmg_b} vs A={dmg_a}"
+    );
+    let report = engine.run(Execution::default()).unwrap();
+    assert_eq!(report.leads[0].best.key[4], id_b);
+    assert_eq!(report.leads[0].best.line.six, dmg_b);
+    brute_force_verify(&engine, &report);
+
+    // Direct 0x62C5 (Sanada Clan Arts Proficiency) + 0x18BC18 + style==0 verification:
+    let wpn_rec = make_record(sam_wpn_id, 190, 30, 5, 99900, 0, &[]);
+    let mut actor_62c5 = actor.clone();
+    actor_62c5.style_lines[0].push((0x62c5, 200));
+    actor_62c5.style_lines[1].push((0x62c5, 200));
+    let b_62c5 = Builder::read(&r, &t, &actor_62c5).unwrap();
+    let eval_with_scen =
+        |b: &Builder<'_>, act_ref: &Actor, fam: u8, wrec: Record, act, hit, sc| -> u32 {
+            let st = usize::from(nioh3_pc30001::combat::action::style(fam).unwrap());
+            let g = b.item(&wrec).unwrap();
+            let mut outfit: Outfit = [None; 30];
+            outfit[st * 11] = Some(&g);
+            let asm = b
+                .select(fam, st as u8)
+                .unwrap()
+                .assemble(&outfit, 0)
+                .unwrap();
+            let vit = asm.vitals(&r, act_ref).unwrap();
+            let m = Model {
+                r: &r,
+                actor: act_ref,
+                correction: &correction,
+            };
+            m.contact_with(&asm, vit, act, hit, 0, sc, true)
+                .unwrap()
+                .settle(1.0)
+                .unwrap()
+                .total() as u32
+        };
+    // (a) Samurai Quick Attack (!arts_eligible): exact 0 delta even with arts_proficiency=true + 0x62C5!
+    assert_eq!(
+        eval_with_scen(&builder, &actor, sam_fam, wpn_rec, quick_act, quick_hit, Scenario::default()),
+        eval_with_scen(&b_62c5, &actor_62c5, sam_fam, wpn_rec, quick_act, quick_hit, arts_scen),
+        "Samurai quick attack (!0x18BC18) must receive 0 Arts Proficiency / 0x62C5 bonus"
+    );
+    // (b) Samurai Strong Attack (dc < 0, f8 bit 21): strictly positive base + 0x62C5!
+    let strong_base = eval_with_scen(&builder, &actor, sam_fam, wpn_rec, strong_act, strong_hit, Scenario::default());
+    let strong_arts = eval_with_scen(&builder, &actor, sam_fam, wpn_rec, strong_act, strong_hit, arts_scen);
+    let strong_62c5 = eval_with_scen(&b_62c5, &actor_62c5, sam_fam, wpn_rec, strong_act, strong_hit, arts_scen);
+    assert!(
+        strong_62c5 > strong_arts && strong_arts > strong_base,
+        "Samurai strong attack (0x18BC18 neg+bit21) must activate Arts Prof + 0x62C5: {strong_base} < {strong_arts} < {strong_62c5}"
+    );
+    // (c) Samurai Martial Art kick (`uses_unarmed == true && arts_eligible == true`): MUST activate Arts Prof + 0x62C5!
+    let kick_base = eval_with_scen(&builder, &actor, sam_fam, wpn_rec, kick_act, kick_hit, Scenario::default());
+    let kick_arts = eval_with_scen(&builder, &actor, sam_fam, wpn_rec, kick_act, kick_hit, arts_scen);
+    let kick_62c5 = eval_with_scen(&b_62c5, &actor_62c5, sam_fam, wpn_rec, kick_act, kick_hit, arts_scen);
+    assert!(
+        kick_62c5 > kick_arts && kick_arts > kick_base,
+        "Samurai martial-art kick (uses_unarmed=true, arts_eligible=true) MUST activate Arts Prof + 0x62C5: {kick_base} < {kick_arts} < {kick_62c5}"
+    );
+    // (d) Ninja (`style == 1`, even with `arts_eligible == true`): exact 0 delta!
+    let (nin_fam, nin_act, nin_hit) = books
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.style == 1)
+        .find_map(|(f, book)| {
+            book.actions.iter().find_map(|a| {
+                a.arts_eligible
+                    .then(|| {
+                        a.contacts
+                            .iter()
+                            .find(|h| !h.uses_unarmed && h.motion.physical > 0)
+                            .map(|h| (f as u8, a, h))
+                    })
+                    .flatten()
+            })
+        })
+        .expect("Ninja arts_eligible action");
+    let nin_wpn_id = find_weapon_id(&r, &builder, nin_fam, 11).unwrap();
+    let nin_wpn_rec = make_record(nin_wpn_id, 190, 30, 5, 99900, 0, &[]);
+    assert_eq!(
+        eval_with_scen(&builder, &actor, nin_fam, nin_wpn_rec, nin_act, nin_hit, Scenario::default()),
+        eval_with_scen(&b_62c5, &actor_62c5, nin_fam, nin_wpn_rec, nin_act, nin_hit, arts_scen),
+        "Ninja (style == 1) must NEVER receive Arts Proficiency / 0x62C5 bonus"
+    );
+
+    // -------------------------------------------------------------------------
+    // Counterexample 2: 0x2E35 on family 15 rear contact when 0x83A4 is FIXED
+    // on actor/fixed gear (NOT in s.axes!) — 0x2E35 is suppressed by !has(0x83a4)
+    // and MUST NOT enter lin_sum or dominate 0x3000!
+    // -------------------------------------------------------------------------
+    if let (Some(rear_alias), Some((rear_act, rear_hit))) = (
+        find_effect_alias(&r, 0x2e35),
+        books[15].actions.iter().find_map(|a| {
+            let c = a.condition_for(1, Stance::None, false, false);
+            if !c.rear {
+                return None;
+            }
+            a.contacts
+                .iter()
+                .find(|h| !h.uses_unarmed && h.motion.physical > 0)
+                .map(|h| (a, h))
+        }),
+    ) {
+        let mut actor_fixed_83a4 = actor.clone();
+        actor_fixed_83a4.extra_lines.push((0x83a4, 50));
+        let b15 = Builder::read(&r, &t, &actor_fixed_83a4).unwrap();
+        let w15_id = find_weapon_id(&r, &b15, 15, 11).unwrap();
+        let c15_id = find_item_id(&r, 11 + 4, 3, None, false).unwrap();
+        let mut bag15 = Bag {
+            active: [None; 30],
+            entries: Vec::new(),
+        };
+        let mut push15 = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+            let g = b15.item(&rec).unwrap();
+            let id = bag15.entries.len() as u16;
+            if let Some(p) = pos {
+                bag15.active[p] = Some(id);
+            }
+            bag15.entries.push(Entry { gear: g, slots });
+            id
+        };
+        push15(make_record(w15_id, 190, 30, 5, 99900, 0, &[]), 3 << 11, Some(11));
+        push15(make_record(c15_id, 190, 30, 5, 0, 0, &[]), 1 << (11 + 4), Some(11 + 4));
+        let id_rear = push15(
+            make_record(c15_id, 190, 30, 5, 0, 0, &[(rear_alias, 200)]),
+            1 << (11 + 4),
+            None,
+        );
+        let id_melee = push15(
+            make_record(c15_id, 190, 30, 5, 0, 0, &[(melee_alias, 100)]),
+            1 << (11 + 4),
+            None,
+        );
+        bag15.check().unwrap();
+        let eng15 = Engine::bind(
+            &b15,
+            &bag15,
+            15,
+            Policy {
+                load_cap: LoadCap::NoOverload,
+                different_cores: true,
+                ..Policy::default()
+            },
+            Trial::Contact {
+                model: Model {
+                    r: &r,
+                    actor: &actor_fixed_83a4,
+                    correction: &correction,
+                },
+                action: rear_act,
+                hit: rear_hit,
+                prior: 0,
+                scenario: Scenario::default(),
+            },
+        )
+        .unwrap();
+        let mut p_rear = eng15.domain.base;
+        p_rear[4] = id_rear;
+        let mut p_melee = eng15.domain.base;
+        p_melee[4] = id_melee;
+        assert!(
+            eng15.evaluate(p_melee, None).unwrap().line.six
+                > eng15.evaluate(p_rear, None).unwrap().line.six,
+            "With fixed 0x83A4 active, 0x2E35 must be suppressed so 0x3000 wins"
+        );
+        let rep15 = eng15.run(Execution::default()).unwrap();
+        assert_eq!(rep15.leads[0].best.key[4], id_melee);
+        brute_force_verify(&eng15, &rep15);
+    }
+
+    // -------------------------------------------------------------------------
+    // Counterexample 3: Near-tie (0/1/2 raw-unit splits across multiple active
+    // linear keys) + high-magnitude dynamic lin_margin scaling vs brute force!
+    // -------------------------------------------------------------------------
+    let katana_id = find_weapon_id(&r, &builder, 0, 0).unwrap();
+    let chest_id = find_item_id(&r, 4, 3, None, false).unwrap();
+    let head_id = find_item_id(&r, 3, 3, None, false).unwrap();
+    let (quick_act, quick_hit) = books[0]
+        .actions
+        .iter()
+        .find_map(|a| {
+            let c = a.condition_for(0, Stance::High, false, false);
+            if c.art != nioh3_pc30001::combat::contact::Art::None || (c.attack_kind & 2) != 0 || (c.attack_kind & 1) == 0 {
+                return None;
+            }
+            a.contacts
+                .iter()
+                .find(|h| !h.uses_unarmed && h.motion.physical > 0)
+                .map(|h| (a, h))
+        })
+        .expect("samurai quick attack");
+    let mut bag_tie = Bag {
+        active: [None; 30],
+        entries: Vec::new(),
+    };
+    let mut push_t = |rec: Record, slots: u32, pos: Option<usize>| {
+        let g = builder.item(&rec).unwrap();
+        let id = bag_tie.entries.len() as u16;
+        if let Some(p) = pos {
+            bag_tie.active[p] = Some(id);
+        }
+        bag_tie.entries.push(Entry { gear: g, slots });
+    };
+    push_t(make_record(katana_id, 190, 30, 5, 99900, 0, &[]), 0b11, Some(0));
+    push_t(make_record(chest_id, 190, 30, 5, 0, 0, &[]), 1 << 4, Some(4));
+    // Near-ties differing by 0, 1, 2 raw units across 4 distinct active linear keys
+    push_t(make_record(chest_id, 190, 30, 5, 0, 0, &[(melee_alias, 50), (quick_alias, 50)]), 1 << 4, None);
+    push_t(make_record(chest_id, 190, 30, 5, 0, 0, &[(high_alias, 51), (unscathed_alias, 50)]), 1 << 4, None);
+    push_t(make_record(chest_id, 190, 30, 5, 0, 0, &[(melee_alias, 101)]), 1 << 4, None);
+    push_t(make_record(chest_id, 190, 30, 5, 0, 0, &[(high_alias, 52), (quick_alias, 50)]), 1 << 4, None);
+    // Large-magnitude suffix on head slot so U_max is huge (~500 -> dynamic lin_margin scales up!)
+    push_t(make_record(head_id, 190, 30, 5, 0, 0, &[(melee_alias, 200_000)]), 1 << 3, None);
+    push_t(make_record(head_id, 190, 30, 5, 0, 0, &[(quick_alias, 200_001)]), 1 << 3, None);
+    bag_tie.check().unwrap();
+    let eng_tie = Engine::bind(
+        &builder,
+        &bag_tie,
+        0,
+        Policy {
+            load_cap: LoadCap::NoOverload,
+            different_cores: true,
+            ..Policy::default()
+        },
+        Trial::Contact {
+            model: Model {
+                r: &r,
+                actor: &actor,
+                correction: &correction,
+            },
+            action: quick_act,
+            hit: quick_hit,
+            prior: 0,
+            scenario: Scenario::default(),
+        },
+    )
+    .unwrap();
+    let rep_tie = eng_tie.run(Execution::default()).unwrap();
+    brute_force_verify(&eng_tie, &rep_tie);
+
+    // -------------------------------------------------------------------------
+    // Counterexample 4: Direct NON-COMPAT (Scenario::default()) verification of
+    // PC 3.1.1.0 fixes: Ninja stance isolation (High/Mid/Low), Samurai stance
+    // sensitivity, 0xCD4E full-Ki == 0, per-style Clan isolation, and allow_min[1].
+    // -------------------------------------------------------------------------
+    let ninja_wpn_id = find_weapon_id(&r, &builder, 1, 11).unwrap();
+    let ninja_chest_id = find_item_id(&r, 11 + 4, 3, None, false).unwrap();
+    let (ninja_act, ninja_hit) = books[1]
+        .actions
+        .iter()
+        .find_map(|a| {
+            a.contacts
+                .iter()
+                .find(|h| !h.uses_unarmed && h.motion.physical > 0)
+                .map(|h| (a, h))
+        })
+        .expect("ninja katana physical hit");
+
+    // Ninja with +30% High/Mid/Low stance chest must get IDENTICAL damage to plain chest
+    // under Scenario::default() across ALL three stance settings!
+    let mut ninja_bag = Bag {
+        active: [None; 30],
+        entries: Vec::new(),
+    };
+    let mut push_n = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+        let g = builder.item(&rec).unwrap();
+        let id = ninja_bag.entries.len() as u16;
+        if let Some(p) = pos {
+            ninja_bag.active[p] = Some(id);
+        }
+        ninja_bag.entries.push(Entry { gear: g, slots });
+        id
+    };
+    push_n(make_record(ninja_wpn_id, 190, 30, 5, 99900, 0, &[]), 3 << 11, Some(11));
+    let n_plain = push_n(make_record(ninja_chest_id, 190, 30, 5, 0, 0, &[]), 1 << 15, Some(15));
+    let n_stances = push_n(
+        make_record(
+            ninja_chest_id,
+            190,
+            30,
+            5,
+            0,
+            0,
+            &[(high_alias, 300), (mid_alias, 300), (low_alias, 300)],
+        ),
+        1 << 15,
+        None,
+    );
+    ninja_bag.check().unwrap();
+    for stance in [Stance::High, Stance::Mid, Stance::Low] {
+        let eng_n = Engine::bind(
+            &builder,
+            &ninja_bag,
+            1,
+            Policy::default(),
+            Trial::Contact {
+                model: Model {
+                    r: &r,
+                    actor: &actor,
+                    correction: &correction,
+                },
+                action: ninja_act,
+                hit: ninja_hit,
+                prior: 0,
+                scenario: Scenario {
+                    stance,
+                    ..Scenario::default()
+                },
+            },
+        )
+        .unwrap();
+        let mut p_plain = eng_n.domain.base;
+        p_plain[4] = n_plain;
+        let mut p_st = eng_n.domain.base;
+        p_st[4] = n_stances;
+        assert_eq!(
+            eng_n.evaluate(p_plain, None).unwrap().line.six,
+            eng_n.evaluate(p_st, None).unwrap().line.six,
+            "Ninja must ignore Samurai stance {stance:?} under non-compat Scenario::default()"
+        );
+    }
+
+    // Per-style Clan isolation: Samurai clan (style_lines[0]) must NOT affect Ninja,
+    // and Ninja clan (style_lines[1]) must NOT affect Samurai.
+    let mut sam_clan_actor = actor.clone();
+    sam_clan_actor.style_lines[0].push((0xe890, 10));
+    let b_sam_clan = Builder::read(&r, &t, &sam_clan_actor).unwrap();
+    let sam_base_rec = make_record(katana_id, 190, 30, 5, 99900, 0, &[]);
+    let eval_single = |b: &Builder<'_>, act_ref: &Actor, fam: u8, rec: &Record, act, hit| -> u32 {
+        let style = usize::from(nioh3_pc30001::combat::action::style(fam).unwrap());
+        let g = b.item(rec).unwrap();
+        let mut outfit: Outfit = [None; 30];
+        outfit[style * 11] = Some(&g);
+        let fam_sel = b.select(fam, style as u8).unwrap();
+        let asm = fam_sel.assemble(&outfit, 0).unwrap();
+        let vit = asm.vitals(&r, act_ref).unwrap();
+        let m = Model {
+            r: &r,
+            actor: act_ref,
+            correction: &correction,
+        };
+        m.contact_with(&asm, vit, act, hit, 0, Scenario::default(), true)
+            .unwrap()
+            .settle(1.0)
+            .unwrap()
+            .total() as u32
+    };
+    let sam_no_clan = eval_single(&builder, &actor, 0, &sam_base_rec, quick_act, quick_hit);
+    let sam_with_sam_clan = eval_single(&b_sam_clan, &sam_clan_actor, 0, &sam_base_rec, quick_act, quick_hit);
+    assert!(
+        sam_with_sam_clan > sam_no_clan,
+        "Samurai Shinsengumi 0xE890 clan must boost Samurai damage"
+    );
+    let nin_base_rec = make_record(ninja_wpn_id, 190, 30, 5, 99900, 0, &[]);
+    let nin_no_clan = eval_single(&builder, &actor, 1, &nin_base_rec, ninja_act, ninja_hit);
+    let nin_with_sam_clan = eval_single(&b_sam_clan, &sam_clan_actor, 1, &nin_base_rec, ninja_act, ninja_hit);
+    assert_eq!(
+        nin_no_clan, nin_with_sam_clan,
+        "Samurai-only clan style_lines[0] must NOT leak to Ninja style!"
+    );
+
+    // Non-compat 0xCD4E: exact 0 delta at full Ki (low_ki=false), >0 at low_ki=true.
+    let mut cd4e_actor = actor.clone();
+    cd4e_actor.extra_lines.push((0xcd4e, 1));
+    let b_cd4e = Builder::read(&r, &t, &cd4e_actor).unwrap();
+    let cd4e_full_ki = eval_single(&b_cd4e, &cd4e_actor, 0, &sam_base_rec, quick_act, quick_hit);
+    assert_eq!(
+        cd4e_full_ki, sam_no_clan,
+        "0xCD4E must contribute exact 0 at full Ki (Scenario::default())"
+    );
+    let g_cd4e = b_cd4e.item(&sam_base_rec).unwrap();
+    let mut outfit_cd4e: Outfit = [None; 30];
+    outfit_cd4e[0] = Some(&g_cd4e);
+    let asm_cd4e = b_cd4e.select(0, 0).unwrap().assemble(&outfit_cd4e, 0).unwrap();
+    let vit_cd4e = asm_cd4e.vitals(&r, &cd4e_actor).unwrap();
+    let m_cd4e = Model {
+        r: &r,
+        actor: &cd4e_actor,
+        correction: &correction,
+    };
+    let cd4e_low_ki = m_cd4e
+        .contact_with(
+            &asm_cd4e,
+            vit_cd4e,
+            quick_act,
+            quick_hit,
+            0,
+            Scenario {
+                low_ki: true,
+                ..Scenario::default()
+            },
+            true,
+        )
+        .unwrap()
+        .settle(1.0)
+        .unwrap()
+        .total() as u32;
+    assert!(cd4e_low_ki > cd4e_full_ki, "0xCD4E must activate when low_ki=true");
+
+    // Non-compat allow_min[1]: elemental-motion action with no coating/no fixed element
+    // must settle elemental channel to 0 (NOT 1).
+    if let Some((el_act, el_hit)) = books[0].actions.iter().find_map(|a| {
+        if !a.inherits {
+            return None;
+        }
+        a.contacts
+            .iter()
+            .find(|h| !h.uses_unarmed && h.motion.element > 0 && h.element.is_none())
+            .map(|h| (a, h))
+    }) {
+        let g0 = builder.item(&sam_base_rec).unwrap();
+        let mut outfit0: Outfit = [None; 30];
+        outfit0[0] = Some(&g0);
+        let asm0 = builder.select(0, 0).unwrap().assemble(&outfit0, 0).unwrap();
+        let vit0 = asm0.vitals(&r, &actor).unwrap();
+        let m0 = Model {
+            r: &r,
+            actor: &actor,
+            correction: &correction,
+        };
+        let d0 = m0
+            .contact_with(&asm0, vit0, el_act, el_hit, 0, Scenario::default(), true)
+            .unwrap();
+        assert!(!d0.allow_min[1], "Uncoated inherited hit must have allow_min[1] == false");
+        assert_eq!(d0.settle(1.0).unwrap().element, 0);
+    }
 }

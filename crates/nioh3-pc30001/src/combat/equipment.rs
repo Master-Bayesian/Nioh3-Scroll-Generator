@@ -54,6 +54,14 @@ impl Gear {
     pub fn lines(&self) -> impl Iterator<Item = (u16, u32)> + '_ {
         self.lines.iter().map(|l| (l.key, l.value))
     }
+    #[cfg(test)]
+    pub(super) fn push_test_line(&mut self, key: u16, value: u32) {
+        self.lines.push(Line {
+            key,
+            value,
+            yin: false,
+        });
+    }
     fn build(items: &Items<'_>, r: &Resources, actor: &Actor, b: &Record) -> Result<Self> {
         let id = word(b, 0);
         let item = items.get(id)?;

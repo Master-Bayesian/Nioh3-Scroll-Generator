@@ -74,7 +74,7 @@ struct Stat {
     initial: u32,
 }
 impl Stat {
-    fn new(r: &Resources, axis: Axis, curve: u16, x: u32) -> Result<Self> {
+    fn new(r: &Resources, axis: Axis, curve: u16, x: u32, scale: f32) -> Result<Self> {
         if axis.count.is_none()
             || r.bonus_rows(curve)
                 .iter()
@@ -84,7 +84,7 @@ impl Stat {
         }
         let mut upper = [0u32; 20];
         for rank in 0..19 {
-            upper[rank + 1] = upper[rank].max(ceiling(grade(r, curve, x, rank as u32)? * 0.01)?);
+            upper[rank + 1] = upper[rank].max(ceiling(grade(r, curve, x, rank as u32)? * scale)?);
         }
         let initial = axis
             .fixed
@@ -318,7 +318,7 @@ impl Bonus {
         }
         for (k, t, i) in BY_ATTRIBUTE {
             if let Some(axis) = group(axes, k) {
-                stats.push(Stat::new(r, axis, t, attr[i])?);
+                stats.push(Stat::new(r, axis, t, attr[i], 0.01)?);
                 omit.push(k);
             }
         }
@@ -329,17 +329,19 @@ impl Bonus {
                     axis,
                     0xdd41,
                     fixed.weapon.raw_familiarity / 100,
+                    0.01,
                 )?);
                 omit.push(0x8a17);
             }
         }
         if let Some(axis) = group(axes, 0xe890) {
-            stats.push(Stat::new(r, axis, 0x00ef, 0)?);
+            // Native 0x69D267 multiplies curve 0x00EF (75..107) by 0.001f.
+            stats.push(Stat::new(r, axis, 0x00ef, 0, 0.001)?);
             omit.push(0xe890);
         }
         if let Some(k) = fixed.enhanced_attack_key {
             if let Some(axis) = group(axes, k) {
-                stats.push(Stat::new(r, axis, 0x1df9, 0)?);
+                stats.push(Stat::new(r, axis, 0x1df9, 0, 0.01)?);
                 omit.push(k);
             }
         }
@@ -437,7 +439,7 @@ impl Bonus {
             omit.push(x.key);
             flags.push((
                 read(x.key),
-                ceiling(r.param(0x3ce1).map_err(|_| Issue::Layout)?)?,
+                ceiling(r.param(0x3ce1).map_err(|_| Issue::Layout)? * 0.01)?,
             ));
         }
         if scenario.ailments.any() {
@@ -580,6 +582,22 @@ impl Bonus {
         let c_hi = self.total_initial.saturating_add(hi.0[COUPLED_HI]);
         let c_lo = self.total_initial.saturating_add(hi.0[COUPLED_LO]);
         (units, hi.0[ELEMENTAL], c_hi, c_lo)
+    }
+    /// Conservative upper bound on all variable additive `Factors::up` contributions
+    /// over an unsealed hull `h` (used to size the IEEE-754 binary32 dominance margin
+    /// before diagram compilation).
+    pub fn max_unsealed_up(&self, h: &Hull) -> f64 {
+        let hi = &h.hi;
+        let lin_raw: u64 = self.linear.iter().map(|a| u64::from(amount(a, hi))).sum();
+        let elem_raw: u64 = self.element.iter().map(|a| u64::from(amount(a, hi))).sum();
+        let stats_units: u64 = self.stats.iter().map(|s| u64::from(s.upper[19])).sum();
+        let tables_units: u64 = self.tables.iter().map(|g| u64::from(g.upper_rank[19])).sum();
+        let flags_units: u64 = self.flags.iter().map(|&(_, amt)| u64::from(amt)).sum();
+        let crimson_raw: u64 = self
+            .crimson
+            .map_or(0, |(c, _)| u64::from(c.get(hi)).saturating_mul(5));
+        (lin_raw + elem_raw + crimson_raw) as f64 * 0.001
+            + (stats_units + tables_units + flags_units) as f64 * 0.00001
     }
     #[inline]
     pub fn units_to_bonus(units: u32, elem: u32) -> [f32; 2] {

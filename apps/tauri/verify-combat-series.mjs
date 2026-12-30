@@ -195,13 +195,20 @@ export async function checkExact({ report, menu, dialog, calculate, ready, check
       report.fixed.length >= 4,
   );
 
-  // 2. Test LoadCap modes (NoOverload -> AgilityB -> Unlimited) on Dual Swords
+  // 2. Test LoadCap modes (NoOverload -> AgilityB -> AgilityA -> Unlimited) on Dual Swords
   await select(family, 2);
   await select(loadCap, "agility_b");
   const agiB = await calculate();
   proof(agiB);
   assert.equal(agiB.load_cap, "agility_b");
   report.other.push({ tag: "agility_b", ...summary(agiB) });
+
+  await select(loadCap, "agility_a");
+  const agiA = await calculate();
+  proof(agiA);
+  assert.equal(agiA.load_cap, "agility_a");
+  assert.ok(best(agiB).total >= best(agiA).total);
+  report.other.push({ tag: "agility_a", ...summary(agiA) });
 
   await select(loadCap, "unlimited");
   const unlim = await calculate();

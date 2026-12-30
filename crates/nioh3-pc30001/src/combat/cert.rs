@@ -498,7 +498,7 @@ fn diagram(
         return Ok(a);
     };
     let fixed_reduction = s.fixed.sets[usize::from(e.baseline.style)].reduction;
-    let mut pre_ordered = attack_ordered(e, &s)?;
+    let (mut pre_ordered, max_pool_up) = attack_ordered(e, &s)?;
     let (factors, mut yang_set, rules, pre_packets, pre_hull, core_hull) = loop {
         let mut budget = WorkBudget::new(
             execution.max_work,
@@ -506,7 +506,7 @@ fn diagram(
             execution.max_states,
             cancel,
         );
-        let rules = Rules::new(e.model.r, &s, &e.trial, pre_ordered)?;
+        let rules = Rules::new(e.model.r, &s, &e.trial, pre_ordered, max_pool_up)?;
         let factors = parts::compile_factors(e, &s, &rules, &mut budget)?;
         let Some(pre_hull) = parts::cardinality_hull(&factors, &s, s.credit, fixed_reduction)
         else {

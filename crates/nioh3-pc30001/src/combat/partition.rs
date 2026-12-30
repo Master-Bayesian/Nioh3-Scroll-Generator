@@ -160,7 +160,6 @@ fn desired(
         0xdf3f,
         0xeb7a,
         0x3000,
-        0x8a17,
         0x8048,
         0xcbee,
         0xe890,
@@ -216,9 +215,6 @@ fn desired(
     }
     if scenario.rock_solid > 0 {
         keys.extend([0xdd84, 0xf2ca]);
-    }
-    if scenario.arts_proficiency {
-        keys.insert(0x62c5);
     }
     if load_cap.active() {
         keys.extend([0x4329, 0xb3fe, 0xe63f]);
@@ -278,11 +274,17 @@ fn desired(
     }
     let mut elements = [false; 4];
     let mut inherit = false;
-    let mut insert = |c: Condition, infused: bool, element: Option<usize>| {
+    let mut insert = |c: Condition, infused: bool, element: Option<usize>, arts_eligible: bool| {
         if let Some(i) = element {
             elements[i] = true;
         }
         inherit |= infused;
+        if !w.suppress_familiarity {
+            keys.insert(0x8a17);
+        }
+        if scenario.arts_proficiency && a.style == 0 && arts_eligible {
+            keys.insert(0x62c5);
+        }
         let ordinary = !c.hell_weapon && c.art != Art::Hell && w.token != 0x3c2e;
         if ordinary {
             keys.insert(0xb762);
@@ -290,7 +292,7 @@ fn desired(
         if c.pierce {
             keys.insert(0x53ca);
         }
-        if c.rear && w.family == 15 {
+        if c.rear && w.family == 15 && a.groups.lookup(0x83a4).is_none() {
             keys.insert(0x2e35);
         }
         if c.hell_weapon {
@@ -349,6 +351,7 @@ fn desired(
             },
             true,
             None,
+            true,
         ),
         Trial::Contact { action, hit, .. } => insert(
             Condition {
@@ -362,6 +365,7 @@ fn desired(
             },
             action.inherits && !hit.uses_unarmed,
             hit.element.map(|x| x.index()),
+            action.arts_eligible,
         ),
         Trial::Series(s) => {
             for (action, hit) in s.program.contacts() {
@@ -377,6 +381,7 @@ fn desired(
                     },
                     action.inherits && !hit.uses_unarmed,
                     hit.element.map(|x| x.index()),
+                    action.arts_eligible,
                 );
             }
         }

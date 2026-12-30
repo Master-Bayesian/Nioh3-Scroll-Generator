@@ -174,22 +174,22 @@ pub fn status_multiplier(
     let vers = history.coefficient(rate(g, 0xe2cd));
     let mut positive =
         u8::from(history.damage_stacks() > 0) + u8::from(history.cost_stacks() > 0);
-    let mut extra = 0.0f32;
+    let mut dd_rs = 1.0f32;
     if scenario.death_dancer > 0 && has(g, 0x5e16) {
         let dd = linear_curve(r, 0x1822, f32::from(scenario.death_dancer.min(9)))?;
         if dd > 1.0 {
-            extra += dd - 1.0;
+            dd_rs *= dd;
             positive += 1;
         }
     }
     if scenario.rock_solid > 0 && has(g, 0xdd84) {
         let rs = linear_curve(r, 0x5b15, f32::from(scenario.rock_solid.min(9)))?;
         if rs > 1.0 {
-            extra += rs - 1.0;
+            dd_rs *= rs;
             positive += 1;
         }
     }
-    Ok((vers + extra, positive))
+    Ok((vers + (dd_rs - 1.0), positive))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -295,7 +295,7 @@ impl Modifiers {
         v: Vitals,
         c: Condition,
         scenario: Scenario,
-        uses_unarmed: bool,
+        arts_eligible: bool,
         target_full_now: bool,
     ) -> Result<Self> {
         let g = &a.groups;
@@ -388,13 +388,16 @@ impl Modifiers {
         for (dest, (key, curve, i)) in attributes[4..].iter_mut().zip(BY_ATTRIBUTE) {
             *dest = graded(key, curve, attr[i])?;
         }
-        // Verified PC 3.1.1.0 Familiarity Damage Bonus (0x8A17, curve 0xDD41, raw_fam // 100).
-        let familiarity = if !uses_unarmed && !a.weapon.suppress_familiarity {
+        // Verified PC 3.1.1.0 Familiarity Damage Bonus (0x69F855..0x69F8F3, 0x348B00, 0x230E684):
+        // curve 0xDD41 * 0.01 evaluated on active held melee weapon's raw_familiarity / 100
+        // (gated by !suppress_familiarity bit 23; native 0x69F855 does not exclude uses_unarmed).
+        let familiarity = if !a.weapon.suppress_familiarity {
             graded(0x8a17, 0xdd41, a.weapon.raw_familiarity / 100)?
         } else {
             0.0
         };
-        // Verified PC 3.1.1.0 BANK+0x118: 16 weapon-family Enhanced Attack & Defense (0x1DF9) + Ii Crimson Inferno (0xCBEE).
+        // Verified PC 3.1.1.0 BANK+0x118: 16 weapon-family Enhanced Attack & Defense (0x230E004,
+        // curve 0x1DF9 * 0.01) + Ii Crimson Inferno (0x1BE3DEF, 0xCBEE * 0.001 * red_count).
         let enhanced_weapon = match a.enhanced_attack_key {
             Some(k) => graded(k, 0x1df9, 0)?,
             None => 0.0,
@@ -405,11 +408,16 @@ impl Modifiers {
             0.0
         };
         let enhanced_bank = enhanced_weapon + crimson;
-        // Verified PC 3.1.1.0 Shinsengumi Clan benefit 0xE890 (0x69D23B..0x69D289, curve 0x00EF).
-        let shinsengumi = graded(0xe890, 0x00ef, 0)?;
-        // Verified PC 3.1.1.0 Scroll Path of the Ruthless (0x8048 -> param 0x3CE1 = +0.20).
+        // Verified PC 3.1.1.0 Shinsengumi Clan benefit 0xE890 (0x69D23B..0x69D289, 0x2311358):
+        // curve 0x00EF stores permille values (75..107) and native 0x69D267 multiplies by 0.001f.
+        let shinsengumi = match g.lookup(0xe890) {
+            Some(level) => grade(r, 0x00ef, 0, level)? * 0.001,
+            None => 0.0,
+        };
+        // Verified PC 3.1.1.0 Scroll Path of the Ruthless (0x69DCC5..0x69DCE8):
+        // option 0x3CE1 returns 20.0 (ar03[1473]) and native 0x69DCD2 multiplies by 0.01f = +0.20.
         let ruthless = if has(g, 0x8048) {
-            r.param(0x3ce1).map_err(|_| Issue::Layout)?
+            r.param(0x3ce1).map_err(|_| Issue::Layout)? * 0.01
         } else {
             0.0
         };
@@ -446,8 +454,10 @@ impl Modifiers {
         } else {
             0.0
         };
-        // Verified PC 3.1.1.0 Arts Proficiency (0xEACD + 0x62C5), unarmed packets have 0.
-        let arts_prof = if scenario.arts_proficiency && !uses_unarmed {
+        // Verified PC 3.1.1.0 Arts Proficiency (0x4EEF7F -> 0x32F458(0x104) @ 0x33171F -> 0x18BC18 -> 0x6C3DEC -> 0x69E707):
+        // Active iff Samurai style (style == 0) AND action passes 0x18BC18 (eligible martial art or strong/unarmed strong
+        // attack with +0xF8 bit 21). Native 0x69E707 gates only on packet+0x178 > 0 (does not exclude uses_unarmed).
+        let arts_prof = if scenario.arts_proficiency && a.style == 0 && arts_eligible {
             let skill_row = r
                 .challenge_control
                 .row(attr[4].clamp(1, 999) as usize)
