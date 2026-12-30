@@ -658,6 +658,26 @@ async function runExpanded(page, matrix, locale, theme) {
     await dismissOrdinaryDialog(page, `${locale}/${theme}/${matrix.label}/settings`);
     await page.locator(".topbar .icon-button.settings").click();
     await page.locator(".side-popup.settings-menu").waitFor({ state: "visible", timeout: 3000 });
+    const codes = await page.locator(".settings-menu").evaluate(async panel => {
+      await Promise.all(panel.getAnimations().map(animation => animation.finished));
+      const images = Array.from(panel.querySelectorAll(".settings-support img"));
+      await Promise.all(images.map(image => image.decode()));
+      const controls = panel.querySelector(".settings-controls").getBoundingClientRect();
+      const menu = panel.getBoundingClientRect();
+      return images.map(image => {
+        const box = image.getBoundingClientRect();
+        return {
+          distinct: images.filter(other => other.src === image.src).length === 1,
+          local: image.src.startsWith("data:image/png;base64,"),
+          visible: image.checkVisibility() && box.width >= 150 && box.width === box.height && box.left >= controls.right &&
+            box.right <= menu.right && box.top >= menu.top && box.bottom <= menu.bottom,
+          alt: image.alt,
+        };
+      });
+    });
+    check(`${locale}/${theme}/${matrix.label}: both support codes are visible beside settings`,
+      codes.length === 2 && codes.every(code => code.distinct && code.local && code.visible && code.alt) &&
+      codes[0].alt !== codes[1].alt, codes);
     await capture(page, run, "settings-popup", matrix, locale, theme, { recoveryGeometrySettings: await recoveryGeometry(page) });
     await checkLightTheme(page, `${locale}/${theme}/${matrix.label}/settings`, "system");
     const accent = ".side-popup.settings-menu .appearance-choice [data-choice='vermilion']";
