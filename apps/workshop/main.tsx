@@ -19,6 +19,7 @@ import { Updates, UpdateNotice } from "./Updates";
 import { StarIcon } from "./StarIcon";
 import { SectionHelp } from "./SectionHelp";
 import { BrandMark } from "./BrandMark";
+import { SettingsSupport } from "./SettingsSupport";
 import { BetaStartupNotice, shouldShowStartupBetaNotice } from "./BetaStartupNotice";
 import React, {
   createContext,
@@ -3225,7 +3226,7 @@ function App() {
                 </div>
               </>
             ) : popup === "settings" ? (
-              <>
+              <div className="settings-controls">
                 {accentChoices}
                 {styleChoices}
                 {fontScaleControl}
@@ -3347,7 +3348,7 @@ function App() {
                   <span>关于与安全</span>
                   <i aria-hidden="true">›</i>
                 </button>
-              </>
+              </div>
             ) : (
               <>
                 <h2>界面语言</h2>
@@ -3372,6 +3373,7 @@ function App() {
                 ))}
               </>
             )}
+            {popup === "settings" && <SettingsSupport onClose={shellMenu.dismiss} />}
           </section>
         </>
       )}

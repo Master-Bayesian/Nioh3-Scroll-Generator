@@ -1382,7 +1382,76 @@ html .side-popup {
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
 }
-html .side-popup.settings-menu { width: max(300px, 19rem); }
+html .side-popup.settings-menu {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 49%);
+  width: calc(max(300px, 19rem) + max(294px, 18rem));
+  padding: 0;
+}
+.settings-controls { min-width: 0; padding: 14px; }
+.settings-support {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 18px 12px 64px;
+  border-inline-start: 1px solid var(--a-line);
+  background: linear-gradient(170deg, var(--a-card), color-mix(in srgb, var(--a-accent) 5%, var(--a-card)));
+  text-align: center;
+  font-size: .8125rem;
+}
+html .side-popup .support-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 28px;
+  padding: 0;
+  font-size: 20px;
+  line-height: 28px;
+  color: var(--a-text2);
+  text-align: center;
+}
+.side-popup .settings-support h2, .settings-support figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.side-popup .settings-support h2 { margin: 0 22px; font-size: 1.0625rem; }
+.settings-support p { margin: 0; color: var(--a-text2); text-wrap: balance; }
+.settings-support figure {
+  margin: 0;
+  background: white;
+  border-radius: var(--a-radius);
+  overflow: hidden;
+  box-shadow: var(--a-shadow), 0 0 0 1px var(--a-line);
+}
+.settings-support figcaption { padding: 5px; background: color-mix(in srgb, currentColor 8%, white); }
+.support-wechat figcaption { color: rgb(18 103 64); }
+.support-alipay figcaption { color: rgb(22 88 174); }
+.settings-support img { display: block; margin: auto; width: 180px; height: auto; }
+.support-landscape {
+  position: absolute;
+  bottom: 0;
+  width: 100%;
+  height: 70px;
+  z-index: -1;
+  color: color-mix(in srgb, var(--a-accent) 55%, var(--a-text2));
+  fill: currentColor;
+}
+@media (max-height: 740px) {
+  .settings-support { justify-content: flex-start; gap: 6px; padding-block: 12px 20px; }
+  .settings-support img { width: 164px; }
+  .support-landscape { display: none; }
+}
+@media (max-width: 560px) {
+  html .side-popup.settings-menu { grid-template-columns: minmax(0, 1fr); }
+  .settings-support { border-inline-start: 0; border-top: 1px solid var(--a-line); }
+}
 html .side-popup.settings-menu .menu-item { white-space: normal; }
 html .side-popup.settings-menu .menu-item > span { min-width: 0; }
 html .side-popup:focus { outline: none; }
