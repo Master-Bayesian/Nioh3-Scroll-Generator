@@ -117,12 +117,12 @@ try {
   const data=await ready();
   report.firstMs=Date.now()-start;
   const menu=await page.evaluate(()=>window.testMenu);
-  const {held,scrolls,stored,admitted,tails,excluded,other,shura_attack,shura_defense,clan_bonuses}=menu;
+  const {held,scrolls,stored,admitted,tails,excluded,other,shura_attack,shura_defense,clan_bonuses,unarmed_level,unarmed_upgrade,unarmed_base,arts_secret,mystic_arts}=menu;
   const contacts=menu.families.reduce((s,f)=>s+f.actions.reduce((v,a)=>v+a.hits.length,0),0);
-  report.read={held,scrolls,stored,admitted,excluded,tails,other,contacts,styles:menu.families.length,shura_attack,shura_defense,clan_bonuses};
+  report.read={held,scrolls,stored,admitted,excluded,tails,other,contacts,styles:menu.families.length,shura_attack,shura_defense,clan_bonuses,unarmed_level,unarmed_upgrade,unarmed_base,arts_secret,mystic_arts};
   const screenshot=async name=>dialog.screenshot({path:join(out,name+".png")});
   await screenshot("result");
-  check("All weapon families and direct contact options",menu.families.length===16 && contacts===8342 && menu.water);
+  check("All weapon families (16 armed + 2 bare-handed) and direct contact options",menu.families.length===18 && contacts===8486 && menu.water);
   check("Complete eligible inventory",held===(tester?571:1458) && scrolls===(tester?6:93) && admitted===(tester?573:1465));
   check("Default legality enforces no_overload and distinct cores",data.load_cap==="no_overload" && data.include_storage===false);
   check("No English placeholders in the Chinese action catalog",menu.families.every(f=>f.actions.every(a=>!a.name||(/[\u3400-\u9fff]/u.test(a.name)&&!/dummy/i.test(a.name)))));

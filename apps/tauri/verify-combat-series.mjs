@@ -117,6 +117,7 @@ export async function checkExact({ report, menu, dialog, calculate, ready, check
 
   report.direct = [];
   report.fixed = [];
+  report.bare = [];
   report.other = [];
 
   // 1. Test all 16 weapon families (direct default quick hit) + all 5 authored fixed routes!
@@ -191,9 +192,27 @@ export async function checkExact({ report, menu, dialog, calculate, ready, check
   }
   check(
     "All owned weapon families and enabled fixed routes solved with exact 5-bucket proof",
-    report.direct.length === menu.families.filter((x) => x.weapons.length).length &&
+    report.direct.length === menu.families.filter((x) => x.family < 16 && x.weapons.length).length &&
       report.fixed.length >= 4,
   );
+
+  // 1b. Test Pure Bare-Handed (0x3C2E): Samurai (family 16) and Ninja (family 17)
+  for (const bareFam of [16, 17]) {
+    await select(family, bareFam);
+    const tb = Date.now();
+    const br = await calculate();
+    proof(br);
+    assert.equal(br.family, bareFam);
+    assert.equal(br.style, bareFam === 16 ? 0 : 1);
+    const bestBare = best(br);
+    assert.equal(bestBare.gear[bestBare.hand + br.style * 11], null);
+    report.bare.push({ ...summary(br), ms: Date.now() - tb });
+    if (bareFam === 16) {
+      await top();
+      await screenshot("bare");
+    }
+  }
+  check("Pure Bare-Handed (Samurai 16 & Ninja 17) solved with exact 5-bucket proof", report.bare.length === 2);
 
   // 2. Test LoadCap modes (NoOverload -> AgilityB -> AgilityA -> Unlimited) on Dual Swords
   await select(family, 2);
@@ -218,35 +237,44 @@ export async function checkExact({ report, menu, dialog, calculate, ready, check
   report.other.push({ tag: "unlimited", ...summary(unlim) });
   await select(loadCap, "no_overload");
 
-  // 3. Test Combat Scenario panel (Endgame Defense 4771 + Saturated + Critical + Low Ki + Arts Prof)
+  // 3. Test Combat Scenario panel (Endgame Defense 4771 + Saturated + Critical + Low Ki + Rear Hit + Arts Prof/History + Extra Positive)
   const scenDetails = dialog.locator("details.co-scenario");
   await scenDetails.locator("summary").click();
   await select(dialog.locator('select[aria-label="目标防御"]'), 4771);
   await select(dialog.locator('select[aria-label="武士架势"]'), "mid");
   await select(dialog.locator('select[aria-label="自身体力状态"]'), "critical");
   await dialog.getByRole("checkbox", { name: "低精力状态（精力耗竭增伤）" }).check();
+  await dialog.getByRole("checkbox", { name: "背后攻击（背击倍率与奥义）" }).check();
   await dialog.getByRole("checkbox", { name: "饱和" }).check();
   await dialog.getByRole("checkbox", { name: "启用武技熟练度加成" }).check();
+  await select(dialog.locator('select[aria-label="琢技累计权重"]'), 5);
+  await select(dialog.locator('select[aria-label="额外正面效果数（黑田等）"]'), 6);
   const scenRes = await calculate();
   proof(scenRes);
   assert.equal(scenRes.defense, 4771);
   assert.equal(scenRes.scenario.stance, "mid");
   assert.equal(scenRes.scenario.player_hp, "critical");
   assert.equal(scenRes.scenario.low_ki, true);
+  assert.equal(scenRes.scenario.rear_hit, true);
   assert.equal(scenRes.scenario.ailments.saturated, true);
   assert.equal(scenRes.scenario.arts_proficiency, true);
+  assert.equal(scenRes.scenario.arts_history, 5);
+  assert.equal(scenRes.scenario.extra_positive, 6);
   report.other.push({ tag: "scenario_endgame", ...summary(scenRes) });
   await top();
   await screenshot("scenario");
-  check("Scenario controls (4771 defense, stance, critical, low Ki, ailments, arts prof) verified", true);
+  check("Scenario controls (4771 defense, stance, critical, low Ki, rear hit, ailments, arts history, extra positive) verified", true);
 
   // Reset scenario back to defaults
   await select(dialog.locator('select[aria-label="目标防御"]'), 2636);
   await select(dialog.locator('select[aria-label="武士架势"]'), "high");
   await select(dialog.locator('select[aria-label="自身体力状态"]'), "full");
   await dialog.getByRole("checkbox", { name: "低精力状态（精力耗竭增伤）" }).uncheck();
+  await dialog.getByRole("checkbox", { name: "背后攻击（背击倍率与奥义）" }).uncheck();
   await dialog.getByRole("checkbox", { name: "饱和" }).uncheck();
+  await select(dialog.locator('select[aria-label="琢技累计权重"]'), 0);
   await dialog.getByRole("checkbox", { name: "启用武技熟练度加成" }).uncheck();
+  await select(dialog.locator('select[aria-label="额外正面效果数（黑田等）"]'), 0);
   await scenDetails.locator("summary").click();
 
   // 4. Test prior=9, +value cap, keep_worn, freeze_cores, weapon pin, named search

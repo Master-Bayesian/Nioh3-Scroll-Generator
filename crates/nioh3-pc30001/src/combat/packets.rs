@@ -26,7 +26,10 @@ impl Power {
                 .map(|k| Read::new(&s.fixed, &s.axes, k))
                 .collect()
         };
-        let mut specific = vec![if s.fixed.style == 0 { 0xf919 } else { 0x052d }, 0x8c47];
+        let mut specific = vec![if s.fixed.style == 0 { 0xf919 } else { 0x052d }];
+        if s.fixed.weapon.token != 0x3c2e {
+            specific.push(0x8c47);
+        }
         if let Some(kin) = s.kin {
             specific.push(kin);
         }
@@ -104,7 +107,8 @@ pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<(bool, f64)> {
     let scenario = s.scenario;
     let max_pos = u8::from(e.trial.prior() > 0) * 2
         + u8::from(scenario.death_dancer > 0)
-        + u8::from(scenario.rock_solid > 0);
+        + u8::from(scenario.rock_solid > 0)
+        + scenario.extra_positive.min(14);
     let mut max_fixed_terms = 1.0f64;
     let mut check_hit =
         |m: &Model<'_>, action: &Action, hit: &Contact, target_full: bool| -> Result<bool> {
@@ -192,7 +196,8 @@ impl Packet {
         let mut direct = m.contact_with(&fixed, s.vitals, action, hit, 0, scenario, target_full)?;
         let max_pos = u8::from(prior > 0) * 2
             + u8::from(scenario.death_dancer > 0)
-            + u8::from(scenario.rock_solid > 0);
+            + u8::from(scenario.rock_solid > 0)
+            + scenario.extra_positive.min(14);
         if max_pos > 0 {
             for pos in 1..=max_pos {
                 let x =
@@ -374,7 +379,7 @@ impl Packets {
     #[inline]
     pub fn upper(&self, s: &Shape, h: &Hull) -> u32 {
         let augmented;
-        let h = if s.secondary.is_some() {
+        let h = if s.secondary.is_some() || s.mystic_dyad.is_some() {
             augmented = s.conditional(h);
             &augmented
         } else {

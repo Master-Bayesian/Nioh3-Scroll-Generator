@@ -19,7 +19,9 @@ pub(super) fn run<'a>(
         let mut spaces = 0;
         let mut features = [0u64; 6];
         let f = b.family;
-        if bag.weapons(f, None).map_err(|_| "family")?.is_empty() {
+        if !nioh3_pc30001::combat::action::is_bare_handed(f)
+            && bag.weapons(f, None).map_err(|_| "family")?.is_empty()
+        {
             return Err("missing weapon".into());
         }
         for a in &b.actions {

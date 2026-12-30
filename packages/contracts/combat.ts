@@ -20,6 +20,9 @@ export type CombatScenario = {
   death_dancer: number;
   rock_solid: number;
   arts_proficiency: boolean;
+  arts_history: number;
+  rear_hit: boolean;
+  extra_positive: number;
 };
 export type ComparisonRequest = {
   mode:"search"; family:number; attack:Attack; prior:number;
@@ -44,7 +47,10 @@ export type CombatMenu = {
   kind:"menu"; held:number; scrolls:number; stored:number; include_storage:boolean;
   admitted:number; excluded:number; ambiguous:number; tails:number; other:number;
   water:boolean; upgrade:boolean; shura_attack:number; shura_defense:number;
-  clan_bonuses:[number,number]; active:(number|null)[]; families:WeaponClass[];
+  clan_bonuses:[number,number];
+  unarmed_level:number; unarmed_upgrade:number; unarmed_base:number;
+  arts_secret:boolean; mystic_arts:number;
+  active:(number|null)[]; families:WeaponClass[];
 };
 export type Metrics = {first:number; six:number; hits:number; window:number; total:number};
 export type SetTier = {count:number; plus:boolean; group:number; without:Metrics|null};

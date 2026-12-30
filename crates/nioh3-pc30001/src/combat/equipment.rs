@@ -1,6 +1,7 @@
 //! Body, weapon, scroll, spirit and Soul Core assembly for one selected style.
 //! The protected snapshot reader owns physical identity, role and uniqueness checks.
 use super::{
+    action::is_bare_handed,
     groups::{Groups, Omission, TierId, WornSets, BOTH_SPIRITS, REDUCTION},
     item::{Items, Record, Weapon},
     profile::{Actor, Spirit},
@@ -11,6 +12,22 @@ use crate::{
     catalog::{long, word},
     Resources,
 };
+
+/// Individual per-weapon Mystic Dyad group IDs (`0x59A40C`, indices 0..16).
+pub(super) const MYSTIC_DYAD: [u16; 16] = [
+    0xe16d, 0x336f, 0x75b8, 0xb6e8, 0xfdda, 0xb932, 0x3b94, 0x87e3, 0x58fa, 0x337b, 0x6afb,
+    0x5f71, 0x7321, 0xba9a, 0xb2c9, 0x8414,
+];
+pub(super) fn mystic_dyad_keys(family: u8, style: u8) -> Option<[u16; 3]> {
+    if family >= 16 {
+        return None;
+    }
+    Some([
+        MYSTIC_DYAD[usize::from(family)],
+        if style == 0 { 0xf0e7 } else { 0x8ce2 },
+        0xafd5,
+    ])
+}
 
 const FOREIGN_SCROLL: [u16; 19] = [
     0xf79f, 0x62cb, 0x17b4, 0xe16d, 0x75b8, 0xfdda, 0xb932, 0x87e3, 0x6afb, 0x7321, 0x3b94, 0x58fa,
@@ -171,6 +188,7 @@ pub struct Assembly {
     pub red_count: u8,
     pub repeated: bool,
     pub(super) peer_spirit: bool,
+    pub(super) secondary_mystic_active: bool,
     pub sets: [WornSets; 2],
     pub groups: Groups,
     pub attack: u32,
@@ -186,22 +204,26 @@ pub struct Builder<'a> {
     pub actor: &'a Actor,
     pub tables: &'a Tables,
     spirits: [Spirit; 2],
+    pub unarmed_base: u32,
 }
 pub struct Family<'a> {
     pub style: u8,
     pub family: u8,
     model: &'a Builder<'a>,
     start: Groups,
+    pub(super) secondary_mystic: Vec<(u16, u32)>,
 }
 impl<'a> Builder<'a> {
     pub fn read(r: &'a Resources, t: &'a Tables, actor: &'a Actor) -> Result<Self> {
         let items = Items::read(r, actor.stage, actor.attributes)?;
+        let unarmed_base = items.unarmed_base(actor.unarmed_level, actor.unarmed_upgrade)?;
         Ok(Self {
             items,
             r,
             tables: t,
             actor,
             spirits: [actor.spirit(t, 0)?, actor.spirit(t, 1)?],
+            unarmed_base,
         })
     }
     pub(super) fn secondary_lines(&self, style: u8) -> &[(u16, u32)] {
@@ -217,11 +239,13 @@ impl<'a> Builder<'a> {
             &self.actor.attributes,
             &self.actor.skills(self.r, self.tables, style, family)?,
         )?;
+        let secondary_mystic = self.actor.mystic_groups(self.tables, family, 1)?;
         Ok(Family {
             family,
             style,
             model: self,
             start,
+            secondary_mystic,
         })
     }
 }
@@ -258,12 +282,21 @@ impl Family<'_> {
         let stats = &model.actor.attributes;
         let t = model.tables;
         let style = usize::from(self.style);
-        let held = outfit[style * 11 + hand]
-            .and_then(|x| x.weapon)
-            .ok_or(Issue::Eligibility)?;
-        if held.family != self.family {
-            return Err(Issue::Eligibility);
-        }
+        let bare = is_bare_handed(self.family);
+        let held = if bare {
+            if outfit[style * 11 + hand].is_some() {
+                return Err(Issue::Eligibility);
+            }
+            Weapon::bare_handed(self.family, model.unarmed_base)
+        } else {
+            let w = outfit[style * 11 + hand]
+                .and_then(|x| x.weapon)
+                .ok_or(Issue::Eligibility)?;
+            if w.family != self.family {
+                return Err(Issue::Eligibility);
+            }
+            w
+        };
         let mut groups = self.start.clone();
         let mut sets = [WornSets::default(), WornSets::default()];
         let mut flat = [0; 2];
@@ -316,7 +349,7 @@ impl Family<'_> {
             })?;
         }
         let mut intrinsic = held.intrinsic;
-        if repeated {
+        if repeated && !bare {
             if let Some(peer) = outfit[11 * (1 - style) + hand].and_then(|x| x.weapon) {
                 intrinsic = held.remask(model.items.points(held.token, peer.mask)?)?;
             }
@@ -348,6 +381,15 @@ impl Family<'_> {
                 }
             }
         }
+        let mut secondary_mystic_active = false;
+        if !self.secondary_mystic.is_empty() {
+            if let Some(dyad_keys) = mystic_dyad_keys(self.family, self.style) {
+                if dyad_keys.iter().any(|&k| groups.lookup(k).is_some()) {
+                    secondary_mystic_active = true;
+                    groups.collect(r, stats, &self.secondary_mystic)?;
+                }
+            }
+        }
         let mut unarmed_add = flat[0];
         for k in [0x8459, 0x6a7c] {
             increase(&mut unarmed_add, groups.get(k))?;
@@ -358,14 +400,21 @@ impl Family<'_> {
             &mut attack,
             groups.get(if style == 0 { 0xf919 } else { 0x052d }),
         )?;
-        increase(&mut attack, groups.get(0x8c47))?;
-        if let Some(&key) = t.family_keys.get(&held.token) {
-            increase(&mut attack, groups.get(key))?;
+        // Native Unicorn verification: empty melee slot 0 receives style attack (0xF919/0x052D)
+        // plus common flat attack (flat[0] + 0x8459 + 0x6A7C), NOT 0x8C47 or weapon family_keys.
+        if !bare {
+            increase(&mut attack, groups.get(0x8c47))?;
+            if let Some(&key) = t.family_keys.get(&held.token) {
+                increase(&mut attack, groups.get(key))?;
+            }
         }
-        // The controlled unarmed projection is the fixed 180/+30 role-0 reference.
-        let mut unarmed = 2442u32;
+        let mut unarmed = model.unarmed_base;
         increase(&mut unarmed, unarmed_add)?;
-        let enhanced_attack_key = t.enhanced_attack_keys.get(&held.token).copied();
+        let enhanced_attack_key = if bare {
+            None
+        } else {
+            t.enhanced_attack_keys.get(&held.token).copied()
+        };
         Ok(Assembly {
             unarmed,
             style: self.style,
@@ -374,6 +423,7 @@ impl Family<'_> {
             red_count,
             repeated,
             peer_spirit,
+            secondary_mystic_active,
             sets,
             groups,
             attack,

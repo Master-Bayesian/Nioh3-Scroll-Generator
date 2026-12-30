@@ -4,7 +4,7 @@
 use super::{
     contact::{Art, Condition, PlayerHp, Scenario, Stance},
     curves::Read,
-    equipment::{Assembly, Gear, Outfit},
+    equipment::{mystic_dyad_keys, Assembly, Gear, Outfit},
     groups::{Reward, BOTH_SPIRITS, REDUCTION, REQUIREMENTS},
     rank::Trial,
     search::{Engine, LoadCap},
@@ -31,7 +31,8 @@ pub(super) const ATK_ARMED: usize = 11;
 pub(super) const ATK_UNARMED: usize = 12;
 pub(super) const COUPLED_HI: usize = 13;
 pub(super) const COUPLED_LO: usize = 14;
-pub(super) const FIRST: usize = 15;
+pub(super) const MYSTIC_DYAD_FLAG: usize = 15;
+pub(super) const FIRST: usize = 16;
 pub(super) const WIDTH: usize = 64;
 pub(super) const COAT: [u16; 8] = [
     0x3503, 0x684f, 0xbb6d, 0x794d, 0x7808, 0x5344, 0xf791, 0xa024,
@@ -106,6 +107,8 @@ pub(super) struct Shape {
     pub attributes: [u32; 7],
     pub active: BTreeMap<u16, bool>,
     pub secondary: Option<Value>,
+    pub mystic_dyad: Option<Value>,
+    pub dyad_keys: Option<[u16; 3]>,
     pub credit: bool,
     pub bonus: super::curves::Bonus,
 }
@@ -154,7 +157,6 @@ fn desired(
     let mut keys = BTreeSet::from([
         0x8459,
         0x6a7c,
-        0x8c47,
         if a.style == 0 { 0xf919 } else { 0x052d },
         0x83a4,
         0xdf3f,
@@ -180,6 +182,11 @@ fn desired(
         0x5609,
         0x037d,
     ]);
+    if w.token == 0x3c2e {
+        keys.insert(0xb489);
+    } else {
+        keys.insert(0x8c47);
+    }
     match scenario.player_hp {
         PlayerHp::Full => {
             keys.insert(0x87d8);
@@ -208,13 +215,16 @@ fn desired(
         keys.insert(0x8b9e);
     }
     if scenario.ailments.any() {
-        keys.insert(0xe71c);
+        keys.extend([0xe71c, 0x89ed]);
     }
     if scenario.death_dancer > 0 {
         keys.extend([0x5e16, 0xf2ca]);
     }
     if scenario.rock_solid > 0 {
         keys.extend([0xdd84, 0xf2ca]);
+    }
+    if scenario.extra_positive > 0 {
+        keys.insert(0xf2ca);
     }
     if load_cap.active() {
         keys.extend([0x4329, 0xb3fe, 0xe63f]);
@@ -274,7 +284,12 @@ fn desired(
     }
     let mut elements = [false; 4];
     let mut inherit = false;
-    let mut insert = |c: Condition, infused: bool, element: Option<usize>, arts_eligible: bool| {
+    let mut insert = |c: Condition,
+                      infused: bool,
+                      element: Option<usize>,
+                      arts_eligible: bool,
+                      uses_unarmed: bool,
+                      second: bool| {
         if let Some(i) = element {
             elements[i] = true;
         }
@@ -292,8 +307,28 @@ fn desired(
         if c.pierce {
             keys.insert(0x53ca);
         }
-        if c.rear && w.family == 15 && a.groups.lookup(0x83a4).is_none() {
+        let rear_possible =
+            (scenario.rear_hit || (c.rear && w.family == 15)) && a.groups.lookup(0x83a4).is_none();
+        if rear_possible {
             keys.insert(0x2e35);
+        }
+        match w.token {
+            0x1909 if rear_possible && !uses_unarmed => {
+                keys.insert(0xdb3c);
+            }
+            0x5fff if rear_possible && !uses_unarmed => {
+                keys.insert(0x5589);
+            }
+            0x5095 if c.pierce => {
+                keys.insert(0x134b);
+            }
+            0x2d3f => {
+                keys.insert(if second { 0x4bb4 } else { 0x33c9 });
+            }
+            0x33c9 if !second && !uses_unarmed => {
+                keys.insert(0x4702);
+            }
+            _ => {}
         }
         if c.hell_weapon {
             keys.insert(0x1a25);
@@ -352,6 +387,8 @@ fn desired(
             true,
             None,
             true,
+            false,
+            false,
         ),
         Trial::Contact { action, hit, .. } => insert(
             Condition {
@@ -366,6 +403,8 @@ fn desired(
             action.inherits && !hit.uses_unarmed,
             hit.element.map(|x| x.index()),
             action.arts_eligible,
+            hit.uses_unarmed,
+            hit.second,
         ),
         Trial::Series(s) => {
             for (action, hit) in s.program.contacts() {
@@ -382,6 +421,8 @@ fn desired(
                     action.inherits && !hit.uses_unarmed,
                     hit.element.map(|x| x.index()),
                     action.arts_eligible,
+                    hit.uses_unarmed,
+                    hit.second,
                 );
             }
         }
@@ -436,6 +477,10 @@ impl Shape {
         }
         if k == BOTH_SPIRITS && self.secondary.is_some() {
             v.0[SPIRIT] = 1;
+            return Ok(());
+        }
+        if self.mystic_dyad.is_some() && self.dyad_keys.is_some_and(|ks| ks.contains(&k)) {
+            v.0[MYSTIC_DYAD_FLAG] = 1;
             return Ok(());
         }
         let Some(x) = self.index(k) else {
@@ -493,23 +538,27 @@ impl Shape {
         }
         Ok(v)
     }
-    /// The second guardian is collected once after both pages and before
-    /// Yang. Its unlock is presence-based even when the tier's raw value is 0.
+    /// Apply conditional unlocks: secondary guardian spirit (`0x8508`) and secondary Mystic Art (`0x59A40C`).
     #[inline]
     pub fn conditional(&self, h: &Hull) -> Hull {
+        let mut out = *h;
         if let Some(extra) = &self.secondary {
-            if h.hi.0[SPIRIT] > 0 {
-                return Hull {
-                    hi: self.add(h.hi, extra),
-                    lo: if h.lo.0[SPIRIT] > 0 {
-                        self.add(h.lo, extra)
-                    } else {
-                        h.lo
-                    },
-                };
+            if out.hi.0[SPIRIT] > 0 {
+                out.hi = self.add(out.hi, extra);
+                if out.lo.0[SPIRIT] > 0 {
+                    out.lo = self.add(out.lo, extra);
+                }
             }
         }
-        *h
+        if let Some(extra) = &self.mystic_dyad {
+            if out.hi.0[MYSTIC_DYAD_FLAG] > 0 {
+                out.hi = self.add(out.hi, extra);
+                if out.lo.0[MYSTIC_DYAD_FLAG] > 0 {
+                    out.lo = self.add(out.lo, extra);
+                }
+            }
+        }
+        out
     }
     /// Admissible feasibility test for LoadCap over a hull of loadouts.
     /// Returns false only when EVERY assignment enclosed by `h` provably violates `self.load_cap`.
@@ -519,7 +568,7 @@ impl Shape {
             return true;
         }
         let augmented;
-        let h = if self.secondary.is_some() {
+        let h = if self.secondary.is_some() || self.mystic_dyad.is_some() {
             augmented = self.conditional(h);
             &augmented
         } else {
@@ -544,17 +593,23 @@ impl Shape {
         let b = e.baseline;
         let mut slots = e.domain.slots.clone();
         slots[hand] = vec![held];
-        slots[1 - hand].retain(|&x| x != held);
+        if held != EMPTY {
+            slots[1 - hand].retain(|&x| x != held);
+        }
         if slots[1 - hand].is_empty() {
             return Ok(None);
         }
-        let mut fixed_items = e.bag.references(b, [EMPTY; SLOTS]);
-        fixed_items[b.position(hand)] = Some(held);
-        let mut weapon = e.bag.get(held)?.gear.clone();
-        weapon.marker = 0;
+        let fixed_items = e.bag.references(b, [EMPTY; SLOTS]);
+        let mut owned_weapon;
         let mut outfit: Outfit =
             fixed_items.map(|x| x.map(|id| &e.bag.entries[usize::from(id)].gear));
-        outfit[b.position(hand)] = Some(&weapon);
+        if held == EMPTY {
+            outfit[b.position(hand)] = None;
+        } else {
+            owned_weapon = e.bag.get(held)?.gear.clone();
+            owned_weapon.marker = 0;
+            outfit[b.position(hand)] = Some(&owned_weapon);
+        }
         let fixed = e.family.assemble(&outfit, hand)?;
         let r = e.model.r;
         let t = e.model.tables;
@@ -609,6 +664,14 @@ impl Shape {
             limit += extra.len();
             varies.extend(extra.iter().map(|x| x.0));
         }
+        let dyad_keys = mystic_dyad_keys(e.family.family, b.style);
+        let mystic_dyad_needed = !fixed.secondary_mystic_active
+            && !e.family.secondary_mystic.is_empty()
+            && dyad_keys.is_some_and(|ks| ks.iter().any(|k| varies.contains(k)));
+        if mystic_dyad_needed {
+            limit += e.family.secondary_mystic.len();
+            varies.extend(e.family.secondary_mystic.iter().map(|x| x.0));
+        }
         let mut available = varies.clone();
         available.extend(fixed.groups.rows().map(|x| x.0));
         // Groups::add caps distinct keys at 256. Bound by exact distinct reachable keys
@@ -653,7 +716,9 @@ impl Shape {
         let variable_coat = COAT.iter().any(|k| varies.contains(k) && wanted.contains(k));
         let mut active = BTreeMap::new();
         for (side, key, slope) in tiers {
-            if wanted.contains(&key) || secondary && key == BOTH_SPIRITS {
+            let unlocks_dyad =
+                mystic_dyad_needed && dyad_keys.is_some_and(|ks| ks.contains(&key));
+            if wanted.contains(&key) || (secondary && key == BOTH_SPIRITS) || unlocks_dyad {
                 *active.entry(side).or_default() |= slope;
             }
         }
@@ -690,6 +755,12 @@ impl Shape {
                     | 0xe71c
                     | 0x5e16
                     | 0xdd84
+                    | 0xdb3c
+                    | 0x5589
+                    | 0x134b
+                    | 0x4bb4
+                    | 0x33c9
+                    | 0x4702
             );
             let count = if !flag && row[80] & 4 != 0 {
                 let i = index;
@@ -763,7 +834,17 @@ impl Shape {
             credit,
             bonus,
             secondary: None,
+            mystic_dyad: None,
+            dyad_keys: mystic_dyad_needed.then_some(dyad_keys).flatten(),
         };
+        if mystic_dyad_needed {
+            let mut effect = Value::default();
+            for &(k, raw) in &e.family.secondary_mystic {
+                shape.emit(&mut effect, k, raw)?;
+            }
+            shape.bonus.seal(&mut effect);
+            shape.mystic_dyad = Some(effect);
+        }
         if secondary {
             let mut effect = Value::default();
             for &(k, raw) in extra {

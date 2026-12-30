@@ -77,6 +77,7 @@ fn main() -> Result<()> {
         ranks: owned.skills.clone(),
         extra_lines: Vec::new(),
         style_lines: [Vec::new(), Vec::new()],
+        ..Actor::default()
     };
     let builder = Builder::read(&r, &t, &actor).map_err(|e| format!("builder {e:?}"))?;
     let mut gear = Vec::new();

@@ -88,6 +88,7 @@ impl Model<'_> {
             condition,
             scenario,
             action.arts_eligible,
+            action.arts_history_eligible,
             target_full_now && scenario.target_full_hp,
         )?;
         let dual = if action.inherits {
@@ -115,13 +116,20 @@ impl Model<'_> {
         let enhanced = action.art.enhanced(w.enhanced);
         let has = |k| a.groups.lookup(k).is_some();
         let param = |k| self.r.param(k).map_err(|_| Issue::Layout);
-        let rear = if action.shield_rear && w.family == 15 && !has(0x83a4) {
-            (param(if a.style == 1 && !hit.ignore_style {
+        let effective_rear =
+            (scenario.rear_hit || (action.shield_rear && w.family == 15)) && !has(0x83a4);
+        let shield_only = !scenario.rear_hit && action.shield_rear && w.family == 15;
+        let rear = if effective_rear {
+            let base_rear = param(if a.style == 1 && !hit.ignore_style {
                 0x6737
             } else {
                 0x6afe
-            })? * param(0x7717)?)
-            .max(1.0)
+            })?;
+            if shield_only {
+                (base_rear * param(0x7717)?).max(1.0)
+            } else {
+                base_rear
+            }
         } else {
             1.0
         };

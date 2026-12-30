@@ -1,7 +1,7 @@
 //! Bind a supported action to one immutable bag. The model only receives local
 //! physical row numbers from the current read-only snapshot.
 use super::{
-    action::style,
+    action::{is_bare_handed, style},
     equipment::{Assembly, Builder, Family, Gear, Outfit, Skipped},
     groups::{Omission, Reward, TierId, REDUCTION},
     rank::{Line, Trial},
@@ -146,6 +146,9 @@ impl Bag {
     }
     pub fn weapons(&self, family: u8, cap: Option<u16>) -> Result<Vec<u16>> {
         let base = usize::from(style(family)?) * 11;
+        if is_bare_handed(family) {
+            return Ok(Vec::new());
+        }
         let mut ids = Vec::new();
         for (i, row) in self.entries.iter().enumerate() {
             if !row.gear.weapon.is_some_and(|w| w.family == family) {
@@ -162,8 +165,25 @@ impl Bag {
         self.check()?;
         let style = style(family)?;
         let start = 11 * usize::from(style);
-        let choices = self.weapons(family, policy.cap)?;
         let pair = &self.active[start..start + 2];
+        if is_bare_handed(family) {
+            if policy.weapon.is_some() {
+                return Err(Issue::Eligibility);
+            }
+            let hand = pair.iter().position(Option::is_none).unwrap_or(0);
+            let mut b = Baseline {
+                style,
+                hand,
+                changed_weapon: pair[hand].is_some(),
+                key: [EMPTY; SLOTS],
+            };
+            for i in 0..SLOTS {
+                b.key[i] = self.active[b.position(i)].unwrap_or(EMPTY);
+            }
+            b.key[hand] = EMPTY;
+            return Ok(b);
+        }
+        let choices = self.weapons(family, policy.cap)?;
         let held = pair.iter().flatten().copied().find(|v| choices.contains(v));
         let hand = policy
             .weapon
@@ -202,12 +222,14 @@ impl Bag {
         Ok(b)
     }
     pub fn domain(&self, t: &Tables, family: u8, b: Baseline, policy: Policy) -> Result<Domain> {
+        let bare = is_bare_handed(family);
         let mut slots: [Vec<u16>; SLOTS] = std::array::from_fn(|_| Vec::new());
         let mut marks = Vec::with_capacity(self.entries.len());
         for (i, row) in self.entries.iter().enumerate() {
             let id = u16::try_from(i).map_err(|_| Issue::Range)?;
             let mut mark = row.mark(t);
-            mark.attacks = row.gear.weapon.is_some_and(|w| w.family == family)
+            mark.attacks = !bare
+                && row.gear.weapon.is_some_and(|w| w.family == family)
                 && policy.weapon.is_none_or(|x| x == id);
             let conflicts_yin = if policy.different_cores && (row.fits(22) || row.fits(23)) {
                 mark.core_kind = Some(row.gear.id);
@@ -221,7 +243,9 @@ impl Bag {
             marks.push(mark);
             for (slot, items) in slots.iter_mut().enumerate() {
                 let locked = slot >= 11 && policy.freeze_cores
-                    || slot < 11 && policy.keep_worn && b.key[slot] != EMPTY;
+                    || slot < 11
+                        && policy.keep_worn
+                        && (b.key[slot] != EMPTY || (bare && slot == b.hand));
                 if id != b.key[slot] && (locked || !row.allowed(b.position(slot), policy.cap)) {
                     continue;
                 }
@@ -247,6 +271,7 @@ impl Bag {
             base: b.key,
             slots,
             marks,
+            bare_handed: bare,
         })
     }
     pub fn references(&self, b: Baseline, key: Plan) -> References {
@@ -302,7 +327,12 @@ impl<'a> Engine<'a> {
         Ok(engine)
     }
     fn compute(&self, key: Plan, hand: usize, omit: Omission) -> Result<Evaluation> {
-        if hand > 1 || !self.domain.valid(&key) || !self.domain.mark(key[hand]).attacks {
+        let attack_ok = if self.domain.bare_handed {
+            key[hand] == EMPTY
+        } else {
+            self.domain.mark(key[hand]).attacks
+        };
+        if hand > 1 || !self.domain.valid(&key) || !attack_ok {
             return Err(Issue::Conflict);
         }
         let slots = self.bag.references(self.baseline, key);

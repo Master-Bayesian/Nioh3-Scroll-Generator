@@ -33,6 +33,7 @@ import {
   familyNames,
   firstAttack,
   indexLabel,
+  isBareHanded,
   metric,
   moveName,
   rowSlots,
@@ -198,34 +199,43 @@ function Filters({
               set({ family, weapon: null, attack: firstAttack(menu.families[family]) });
             }}
           >
-            {menu.families.map((x) => (
-              <option key={x.family} disabled={!x.weapons.length} value={x.family}>
-                {localize(x.style === 0 ? "武士" : "忍者")} · {localize(familyNames[x.family])}（
-                {x.weapons.length}）
-              </option>
-            ))}
+            {menu.families.map((x) => {
+              const bare = isBareHanded(x.family);
+              return (
+                <option key={x.family} disabled={!bare && !x.weapons.length} value={x.family}>
+                  {localize(x.style === 0 ? "武士" : "忍者")} · {localize(familyNames[x.family])}
+                  {bare ? "" : `（${x.weapons.length}）`}
+                </option>
+              );
+            })}
           </select>
         </label>
         <label>
           {localize("主用武器")}
-          <select
-            value={q.weapon ?? ""}
-            aria-label={localize("主用武器")}
-            onChange={(e) =>
-              set({ weapon: e.target.value === "" ? null : Number(e.target.value) })
-            }
-          >
-            <option value="">
-              {localizeFormat("自动比较全部{family}", { family: localize(familyNames[q.family]) })}
-            </option>
-            {f.weapons.map((w) => (
-              <option value={w.row} key={w.row}>
-                {itemName(w)} ·{" "}
-                {localizeFormat("第 {n} 件", { n: w.position + 1 })}
-                {w.storage ? " · " + localize("仓库") : ""}
+          {isBareHanded(q.family) ? (
+            <select value="" aria-label={localize("主用武器")} disabled>
+              <option value="">{localize("空手（主用武器栏留空，副手可配装）")}</option>
+            </select>
+          ) : (
+            <select
+              value={q.weapon ?? ""}
+              aria-label={localize("主用武器")}
+              onChange={(e) =>
+                set({ weapon: e.target.value === "" ? null : Number(e.target.value) })
+              }
+            >
+              <option value="">
+                {localizeFormat("自动比较全部{family}", { family: localize(familyNames[q.family]) })}
               </option>
-            ))}
-          </select>
+              {f.weapons.map((w) => (
+                <option value={w.row} key={w.row}>
+                  {itemName(w)} ·{" "}
+                  {localizeFormat("第 {n} 件", { n: w.position + 1 })}
+                  {w.storage ? " · " + localize("仓库") : ""}
+                </option>
+              ))}
+            </select>
+          )}
         </label>
         <small>{localize("比较单次命中或固定连招。水形剑等持续技暂不计算全程伤害。")}</small>
         {f.routes.length > 0 && (
@@ -327,10 +337,17 @@ function Filters({
                 {localize("此招式未在技能配置中启用。只比较招式数值，不保证能直接使用。")}
               </small>
             )}
-            {a.hits.some(
-              (x) => x.unarmed && q.attack.kind === "direct" && x.ordinal === q.attack.contact,
-            ) && (
-              <small className="co-warn">{localize("空手命中使用固定的 180 级 ＋30 参考值。")}</small>
+            {(isBareHanded(q.family) ||
+              a.hits.some(
+                (x) => x.unarmed && q.attack.kind === "direct" && x.ordinal === q.attack.contact,
+              )) && (
+              <small className="co-warn">
+                {localizeFormat("空手攻击力按存档记录（{level} 级 ＋{plus}，基础 {base}）计算。", {
+                  level: menu.unarmed_level,
+                  plus: menu.unarmed_upgrade,
+                  base: formatNum(menu.unarmed_base, locale),
+                })}
+              </small>
             )}
           </>
         )}
@@ -503,11 +520,39 @@ function Filters({
           <label className="co-check">
             <input
               type="checkbox"
+              checked={q.scenario.rear_hit}
+              onChange={(e) => setScenario({ rear_hit: e.target.checked })}
+            />
+            {localize("背后攻击（背击倍率与奥义）")}
+          </label>
+          <label className="co-check">
+            <input
+              type="checkbox"
               checked={q.scenario.arts_proficiency}
               onChange={(e) => setScenario({ arts_proficiency: e.target.checked })}
             />
             {localize("启用武技熟练度加成")}
           </label>
+          {f.style === 0 && (
+            <label>
+              {localize("琢技累计权重")}
+              {menu.arts_secret
+                ? " · " + localize("上限 +100%（秘奥·武士）")
+                : " · " + localize("上限 +50%")}
+              <select
+                value={q.scenario.arts_history}
+                aria-label={localize("琢技累计权重")}
+                disabled={!q.scenario.arts_proficiency}
+                onChange={(e) => setScenario({ arts_history: Number(e.target.value) })}
+              >
+                {Array.from({ length: 11 }, (_, i) => (
+                  <option key={i} value={i}>
+                    {i}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label>{localize("敌人异常状态")}</label>
           <div className="co-ailments">
             <label className="co-check">
@@ -571,6 +616,20 @@ function Filters({
               ))}
             </select>
           </label>
+          <label>
+            {localize("额外正面效果数（黑田等）")}
+            <select
+              value={q.scenario.extra_positive}
+              aria-label={localize("额外正面效果数（黑田等）")}
+              onChange={(e) => setScenario({ extra_positive: Number(e.target.value) })}
+            >
+              {Array.from({ length: 15 }, (_, i) => (
+                <option key={i} value={i}>
+                  {i}
+                </option>
+              ))}
+            </select>
+          </label>
         </fieldset>
       </details>
 
@@ -605,6 +664,14 @@ function Filters({
             })}
           </div>
         )}
+        <div>
+          {localizeFormat("已载入空手基础：{level} 级 ＋{plus}（基础 {base}），武器奥义 {mystic} 项。", {
+            level: menu.unarmed_level,
+            plus: menu.unarmed_upgrade,
+            base: formatNum(menu.unarmed_base, locale),
+            mystic: menu.mystic_arts,
+          })}
+        </div>
         {menu.ambiguous > 0 && (
           <div>
             {localizeFormat("有 {n} 件仅按当前穿戴位置识别。", { n: menu.ambiguous })}
@@ -846,7 +913,9 @@ function Differences({ base, p, r }: { base: CombatRecipe; p: CombatRecipe; r: C
         <p className="co-caution">
           {localizeFormat("切换至{slot}使用{weapon}。切换主用位置不计入换件数。", {
             slot: slotName(r.style * 11 + p.hand),
-            weapon: itemTitle(p.gear[r.style * 11 + p.hand]),
+            weapon: isBareHanded(r.family)
+              ? localize("空手")
+              : itemTitle(p.gear[r.style * 11 + p.hand]),
           })}
         </p>
       )}
@@ -1035,14 +1104,22 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
         </span>
       </div>
       <div className="co-sub">
-        {r.changed_weapon
-          ? localizeFormat("对照仅将{slot}模拟替换为{weapon}，其余穿戴不变。", {
-              slot: slotName(held),
-              weapon: itemName(base.gear[held]!),
-            })
-          : localizeFormat("对照使用当前{weapon}，其余穿戴不变。", {
-              weapon: itemName(base.gear[held]!),
-            })}
+        {isBareHanded(r.family)
+          ? r.changed_weapon
+            ? localizeFormat("对照仅将{slot}模拟卸下为空手，其余穿戴不变。", {
+                slot: slotName(held),
+              })
+            : localizeFormat("对照使用当前{slot}空手，其余穿戴不变。", {
+                slot: slotName(held),
+              })
+          : r.changed_weapon
+            ? localizeFormat("对照仅将{slot}模拟替换为{weapon}，其余穿戴不变。", {
+                slot: slotName(held),
+                weapon: itemName(base.gear[held]!),
+              })
+            : localizeFormat("对照使用当前{weapon}，其余穿戴不变。", {
+                weapon: itemName(base.gear[held]!),
+              })}
       </div>
       {!r.base_feasible && (
         <p className="co-caution">
@@ -1137,7 +1214,16 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
         {sc.rock_solid > 0
           ? " · " + localizeFormat("坚如磐石 {n} 层", { n: sc.rock_solid })
           : ""}
-        {sc.arts_proficiency ? " · " + localize("武技熟练度") : ""}
+        {sc.arts_proficiency
+          ? " · " +
+            (sc.arts_history > 0
+              ? localizeFormat("武技熟练度（权重 {n}）", { n: sc.arts_history })
+              : localize("武技熟练度"))
+          : ""}
+        {sc.rear_hit ? " · " + localize("背后攻击") : ""}
+        {sc.extra_positive > 0
+          ? " · " + localizeFormat("额外正面效果 {n} 个", { n: sc.extra_positive })
+          : ""}
       </div>
       {series && (
         <p className="co-caution">

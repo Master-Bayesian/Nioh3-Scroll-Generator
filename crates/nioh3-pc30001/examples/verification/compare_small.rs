@@ -101,7 +101,12 @@ pub(super) fn verify(e: &Engine<'_>, report: &Report) -> Result<u64> {
         let type_ok =
             p[11..] == d.base[11..] || kind(p[11]).is_none() || kind(p[11]) != kind(p[12]);
         for hand in 0..2 {
-            if positions && type_ok && p[hand] != EMPTY && d.marks[usize::from(p[hand])].attacks {
+            let can_attack = if d.bare_handed {
+                p[hand] == EMPTY
+            } else {
+                p[hand] != EMPTY && d.marks[usize::from(p[hand])].attacks
+            };
+            if positions && type_ok && can_attack {
                 count += 1;
                 let row = e
                     .evaluate_at(p, hand, None)

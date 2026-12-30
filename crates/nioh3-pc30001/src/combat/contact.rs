@@ -127,6 +127,12 @@ pub struct Scenario {
     pub death_dancer: u8,
     pub rock_solid: u8,
     pub arts_proficiency: bool,
+    /// Accumulated Arts Proficiency history weight (`0..=10`; `0x6C3DEC` caps at `0.50` or `1.00` with `0xFA29`).
+    pub arts_history: u8,
+    /// Attacking target from behind (`packet+0x282`; enables `0x2E35`, rear multiplier `0x6AFE`/`0x6737`, and rear Mystic Arts unless `0x83A4` suppresses it).
+    pub rear_hit: bool,
+    /// External positive status object count (`0..=14`) feeding `0xF2CA` (`0xB554`, e.g., Kuroda Clan).
+    pub extra_positive: u8,
     /// Compatibility flag for archived Unicorn fixtures whose packet template left stale Stance::High on Ninja.
     pub compat_ninja_stance: bool,
     /// Compatibility flag for archived Unicorn fixtures that did not decrement target HP across multi-hit sequences.
@@ -144,6 +150,9 @@ impl Default for Scenario {
             death_dancer: 0,
             rock_solid: 0,
             arts_proficiency: false,
+            arts_history: 0,
+            rear_hit: false,
+            extra_positive: 0,
             compat_ninja_stance: false,
             compat_keep_target_full: false,
         }
@@ -172,8 +181,9 @@ pub fn status_multiplier(
 ) -> Result<(f32, u8)> {
     let history = History::new(g, prior)?;
     let vers = history.coefficient(rate(g, 0xe2cd));
-    let mut positive =
-        u8::from(history.damage_stacks() > 0) + u8::from(history.cost_stacks() > 0);
+    let mut positive = u8::from(history.damage_stacks() > 0)
+        + u8::from(history.cost_stacks() > 0)
+        + scenario.extra_positive.min(14);
     let mut dd_rs = 1.0f32;
     if scenario.death_dancer > 0 && has(g, 0x5e16) {
         let dd = linear_curve(r, 0x1822, f32::from(scenario.death_dancer.min(9)))?;
@@ -263,6 +273,12 @@ pub struct Modifiers {
     ailment_sum: f32,
     ailment_count: f32,
     arts_prof: f32,
+    weapon_token: u32,
+    effective_rear: bool,
+    /// Active Mystic Art flags `[0xDB3C, 0x5589, 0x134B, 0x4BB4, 0x33C9, 0x4702]` for contact-level evaluation.
+    mystic_flags: [bool; 6],
+    /// Resolved Mystic Art option parameter key (if any fires on the bound contact).
+    mystic_opt: Option<u16>,
     stealth: f32,
     airborne: f32,
     assassinate: f32,
@@ -285,7 +301,17 @@ impl Modifiers {
         v: Vitals,
         c: Condition,
     ) -> Result<Self> {
-        Self::prepare_with(r, actor, a, v, c, Scenario::oracle_fixture(), false, true)
+        Self::prepare_with(
+            r,
+            actor,
+            a,
+            v,
+            c,
+            Scenario::oracle_fixture(),
+            false,
+            false,
+            true,
+        )
     }
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_with(
@@ -296,6 +322,7 @@ impl Modifiers {
         c: Condition,
         scenario: Scenario,
         arts_eligible: bool,
+        arts_history_eligible: bool,
         target_full_now: bool,
     ) -> Result<Self> {
         let g = &a.groups;
@@ -324,7 +351,11 @@ impl Modifiers {
         if c.pierce {
             start.both(value(0x53ca))?;
         }
-        if c.rear && a.weapon.family == 15 && !has(g, 0x83a4) {
+        // Native 0x931536..0x9316a9 & 0x69D1DE: packet+0x282 is set on ordinary rear hits for ALL weapons
+        // or on Ninja Katana (fam 15) shield-rear hits, and suppressed whenever 0x83A4 (BANK+0x349) is active.
+        let effective_rear =
+            (scenario.rear_hit || (c.rear && a.weapon.family == 15)) && !has(g, 0x83a4);
+        if effective_rear {
             start.both(value(0x2e35))?;
         }
         if let Some(tier) = g.lookup(0xdf3f) {
@@ -343,7 +374,13 @@ impl Modifiers {
             Stance::None => 0.0,
         };
         let melee = value(0xeb7a) + value(0x3000);
-        start.both(melee + stance)?;
+        // Native 0x69df75..0x69dfa7: 0xB489 (BANK+0x278) is added into xmm6 after melee + stance when token == 0x3C2E.
+        let bare_bonus = if a.weapon.token == 0x3c2e {
+            value(0xb489)
+        } else {
+            0.0
+        };
+        start.both((melee + stance) + bare_bonus)?;
         if c.hell_weapon {
             start.both(value(0x1a25))?;
         }
@@ -449,6 +486,10 @@ impl Modifiers {
         if scenario.ailments.blustered {
             ailment_sum += value(0x8b9e);
         }
+        // Native 0x69D8B1: 0x89ED (BANK+0x364, Melee Damage vs. Afflicted Enemy) adds into xmm6 when any ailment is active.
+        if scenario.ailments.any() {
+            ailment_sum += value(0x89ed);
+        }
         let ailment_count = if has(g, 0xe71c) && scenario.ailments.any() {
             linear_curve(r, 0x0329, scenario.ailments.primary_count() as f32)?
         } else {
@@ -456,7 +497,8 @@ impl Modifiers {
         };
         // Verified PC 3.1.1.0 Arts Proficiency (0x4EEF7F -> 0x32F458(0x104) @ 0x33171F -> 0x18BC18 -> 0x6C3DEC -> 0x69E707):
         // Active iff Samurai style (style == 0) AND action passes 0x18BC18 (eligible martial art or strong/unarmed strong
-        // attack with +0xF8 bit 21). Native 0x69E707 gates only on packet+0x178 > 0 (does not exclude uses_unarmed).
+        // attack with +0xF8 bit 21). History weight (`0x6C5B6C`, param+0xDC >= 0) adds `min(0.10 * history, 1.0 if 0xFA29 else 0.5)`.
+        // Native 0x69E707 gates only on packet+0x178 > 0 (does not exclude uses_unarmed or 0x3C2E).
         let arts_prof = if scenario.arts_proficiency && a.style == 0 && arts_eligible {
             let skill_row = r
                 .challenge_control
@@ -464,10 +506,24 @@ impl Modifiers {
                 .map_err(|_| Issue::Growth)?;
             let stat_1bc = f32::from(word(skill_row, 0x10));
             let base_arts = (linear_curve(r, 0xeacd, stat_1bc)? - 1.0) + 0.10;
-            base_arts + value(0x62c5)
+            let history_add = if arts_history_eligible && scenario.arts_history > 0 {
+                let cap = if actor.has_skill(0xfa29) { 1.0f32 } else { 0.5f32 };
+                (f32::from(scenario.arts_history.min(10)) * 0.10f32).min(cap)
+            } else {
+                0.0
+            };
+            (base_arts + history_add) + value(0x62c5)
         } else {
             0.0
         };
+        let mystic_flags = [
+            has(g, 0xdb3c),
+            has(g, 0x5589),
+            has(g, 0x134b),
+            has(g, 0x4bb4),
+            has(g, 0x33c9),
+            has(g, 0x4702),
+        ];
         let mut imbue = 0;
         let mut elemental = 0.0;
         let mut coating = None;
@@ -523,6 +579,10 @@ impl Modifiers {
             ailment_sum,
             ailment_count,
             arts_prof,
+            weapon_token: a.weapon.token,
+            effective_rear,
+            mystic_flags,
+            mystic_opt: None,
             positive_rank: g.lookup(0xf2ca),
             stealth: if has(g, 0x33e4) {
                 graded(0x33e4, 0xbb2b, g.get(0x52ac))?
@@ -580,6 +640,20 @@ impl Modifiers {
             self.imbue = 0;
             self.elemental = 0.0;
         }
+        // Native 0x6A0232..0x6A0522: resolve combat-damage Mystic Art option for this exact contact.
+        self.mystic_opt = match self.weapon_token {
+            0x1909 if self.mystic_flags[0] && self.effective_rear && !hit.uses_unarmed => {
+                Some(0x075d)
+            }
+            0x5fff if self.mystic_flags[1] && self.effective_rear && !hit.uses_unarmed => {
+                Some(0xe056)
+            }
+            0x5095 if self.mystic_flags[2] && hit.pierce => Some(0x1da9),
+            0x2d3f if self.mystic_flags[3] && hit.second => Some(0xdc8a),
+            0x2d3f if self.mystic_flags[4] && !hit.second => Some(0x9305),
+            0x33c9 if self.mystic_flags[5] && !hit.second && !hit.uses_unarmed => Some(0xa907),
+            _ => None,
+        };
         self
     }
     pub fn dynamic(&self) -> bool {
@@ -608,6 +682,11 @@ impl Modifiers {
             }
         }
         pool.both(self.low_ki)?;
+        if let Some(opt) = self.mystic_opt {
+            let m = r.param(u32::from(opt)).map_err(|_| Issue::Layout)?;
+            pool.physical.push(m)?;
+            pool.element.push(m)?;
+        }
         pool.both(self.strike)?;
         pool.both(self.assassinate)?;
         pool.both(self.luck)?;

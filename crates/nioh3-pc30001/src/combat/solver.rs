@@ -28,6 +28,9 @@ pub struct Domain {
     pub base: Plan,
     pub slots: [Vec<u16>; SLOTS],
     pub marks: Vec<Mark>,
+    /// True when solving Pure Bare-Handed (`0x3C2E`, families 16..=17), where the attacking
+    /// melee hand must be `EMPTY` while the offhand melee slot may hold any weapon or `EMPTY`.
+    pub bare_handed: bool,
 }
 impl Domain {
     pub(super) fn mark(&self, id: u16) -> Mark {
@@ -104,23 +107,33 @@ impl Domain {
             .count();
         a.len() as u128 * b.len() as u128 - duplicate as u128
     }
-    pub(super) fn hands(&self) -> impl Iterator<Item = (usize, u16)> + '_ {
-        (0..2).flat_map(|hand| {
-            self.slots[hand]
-                .iter()
-                .copied()
-                .filter(|&id| self.mark(id).attacks)
-                .map(move |id| (hand, id))
-        })
+    pub(super) fn hands(&self) -> Vec<(usize, u16)> {
+        if self.bare_handed {
+            return (0..2)
+                .filter(|&hand| self.slots[hand].binary_search(&EMPTY).is_ok())
+                .map(|hand| (hand, EMPTY))
+                .collect();
+        }
+        (0..2)
+            .flat_map(|hand| {
+                self.slots[hand]
+                    .iter()
+                    .copied()
+                    .filter(|&id| self.mark(id).attacks)
+                    .map(move |id| (hand, id))
+            })
+            .collect()
     }
     /// Count (physical assignment, attacking position). Both positions can
     /// attack with the same equipment, without changing a single item.
     pub fn volume(&self) -> Option<u128> {
         let pair = self
             .hands()
+            .into_iter()
             .map(|(i, x)| {
                 let other = &self.slots[1 - i];
-                (other.len() - usize::from(other.binary_search(&x).is_ok())) as u128
+                let dup = usize::from(x != EMPTY && other.binary_search(&x).is_ok());
+                (other.len() - dup) as u128
             })
             .sum();
         let sizes = [pair, self.pair_count(8, 9), self.pair_count(11, 12)]
@@ -320,6 +333,7 @@ mod tests {
             base: [EMPTY; SLOTS],
             slots: std::array::from_fn(|_| vec![EMPTY]),
             marks: vec![Mark::default(); n],
+            bare_handed: false,
         }
     }
     #[test]

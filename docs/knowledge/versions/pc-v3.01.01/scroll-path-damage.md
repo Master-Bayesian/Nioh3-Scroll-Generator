@@ -23,7 +23,7 @@ Read the following as isolated coefficients before the two HP channels truncate 
 
 | Side and gate | Parameter and route | Controlled result (physical + elemental) |
 | --- | --- | --- |
-| Attacker `D+76F`, standard route with packet `+288` | `3CE1` adds 20 points near `0x69DCA6` to the tested pool | 608 + 352 = 960 becomes 729 + 422 = 1,151 |
+| Attacker `D+76F`, standard route with packet `+288` | `3CE1` stores `20.0` (percentage points) and native `0x69DCD2` multiplies by `0.01f` (`+0.20` additive to the tested pool near `0x69DCA6`) | 608 + 352 = 960 becomes 729 + 422 = 1,151 |
 | Same, with 60 points already at `D+154` | Pool goes from 1.60 to 1.80 | 973 + 563 = 1,536 becomes 1,094 + 634 = 1,728, a 12.5% increase |
 | Attacker `D+76E`, replacement route with `+296` | `446F` gives ×1.30 HP, `855D` gives ×1.20 Ki near `0x6A19A6` | 322 + 162 = 484 becomes 418 + 210 = 628. Ki rises from 122.99 to 147.59. |
 | Receiver `D+76F` | `344C` gives ×1.30 HP at `0x6A3629` on both routes | 960 becomes 1,248. Ki stays at 122.99. |

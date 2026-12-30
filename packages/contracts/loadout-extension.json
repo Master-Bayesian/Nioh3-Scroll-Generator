@@ -114,7 +114,7 @@
                   "required": ["mode","family","attack","prior","freeze_cores","keep_worn","cap","weapon"],
                   "properties": {
                     "mode": {"const":"search"},
-                    "family": {"type":"integer","minimum":0,"maximum":15},
+                    "family": {"type":"integer","minimum":0,"maximum":17},
                     "attack": {
                       "oneOf": [
                         {"type":"object","additionalProperties":false,"required":["kind","start"],"properties":{"kind":{"const":"series"},"start":{"type":"integer","minimum":0,"maximum":65535}}},
@@ -157,7 +157,10 @@
                         },
                         "death_dancer": {"type":"integer","minimum":0,"maximum":9},
                         "rock_solid": {"type":"integer","minimum":0,"maximum":9},
-                        "arts_proficiency": {"type":"boolean"}
+                        "arts_proficiency": {"type":"boolean"},
+                        "arts_history": {"type":"integer","minimum":0,"maximum":10},
+                        "rear_hit": {"type":"boolean"},
+                        "extra_positive": {"type":"integer","minimum":0,"maximum":14}
                       }
                     },
                     "cap": {"oneOf":[{"type":"null"},{"type":"integer","minimum":0,"maximum":65535}]},
@@ -764,7 +767,7 @@
                 {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["kind","held","scrolls","stored","include_storage","admitted","ambiguous","excluded","tails","other","water","upgrade","shura_attack","shura_defense","clan_bonuses","active","families"],
+                  "required": ["kind","held","scrolls","stored","include_storage","admitted","ambiguous","excluded","tails","other","water","upgrade","shura_attack","shura_defense","clan_bonuses","unarmed_level","unarmed_upgrade","unarmed_base","arts_secret","mystic_arts","active","families"],
                   "properties": {
                     "kind": {"const":"menu"},
                     "held": {"type":"integer","minimum":0,"maximum":4294967295},
@@ -786,6 +789,11 @@
                       "maxItems": 2,
                       "items": {"type":"integer","minimum":0,"maximum":2}
                     },
+                    "unarmed_level": {"type":"integer","minimum":0,"maximum":4294967295},
+                    "unarmed_upgrade": {"type":"integer","minimum":0,"maximum":4294967295},
+                    "unarmed_base": {"type":"integer","minimum":0,"maximum":65535},
+                    "arts_secret": {"type":"boolean"},
+                    "mystic_arts": {"type":"integer","minimum":0,"maximum":32},
                     "active": {
                       "type": "array",
                       "minItems": 30,
@@ -794,14 +802,14 @@
                     },
                     "families": {
                       "type": "array",
-                      "minItems": 16,
-                      "maxItems": 16,
+                      "minItems": 18,
+                      "maxItems": 18,
                       "items": {
                         "type": "object",
                         "additionalProperties": false,
                         "required": ["family","style","weapons","actions","routes"],
                         "properties": {
-                          "family": {"type":"integer","minimum":0,"maximum":15},
+                          "family": {"type":"integer","minimum":0,"maximum":17},
                           "style": {"type":"integer","minimum":0,"maximum":1},
                           "weapons": {
                             "type": "array",
@@ -906,7 +914,7 @@
                   "properties": {
                     "kind": {"const":"result"},
                     "route": {"oneOf":[{"type":"null"},{"type":"integer","minimum":0,"maximum":65535}]},
-                    "family": {"type":"integer","minimum":0,"maximum":15},
+                    "family": {"type":"integer","minimum":0,"maximum":17},
                     "hand": {"type":"integer","minimum":0,"maximum":1},
                     "style": {"type":"integer","minimum":0,"maximum":1},
                     "changed_weapon": {"type":"boolean"},
@@ -918,7 +926,7 @@
                     "scenario": {
                       "type": "object",
                       "additionalProperties": false,
-                      "required": ["defense","stance","player_hp","target_full_hp","low_ki","ailments","death_dancer","rock_solid","arts_proficiency"],
+                      "required": ["defense","stance","player_hp","target_full_hp","low_ki","ailments","death_dancer","rock_solid","arts_proficiency","arts_history","rear_hit","extra_positive"],
                       "properties": {
                         "defense": {"type":"integer","minimum":1,"maximum":20000},
                         "stance": {"type":"string","enum":["high","mid","low"]},
@@ -938,7 +946,10 @@
                         },
                         "death_dancer": {"type":"integer","minimum":0,"maximum":9},
                         "rock_solid": {"type":"integer","minimum":0,"maximum":9},
-                        "arts_proficiency": {"type":"boolean"}
+                        "arts_proficiency": {"type":"boolean"},
+                        "arts_history": {"type":"integer","minimum":0,"maximum":10},
+                        "rear_hit": {"type":"boolean"},
+                        "extra_positive": {"type":"integer","minimum":0,"maximum":14}
                       }
                     },
                     "base": {"type":"integer","minimum":0,"maximum":15},

@@ -51,10 +51,15 @@ function sample() {
     shura_attack: 150,
     shura_defense: 150,
     clan_bonuses: [2, 2],
+    unarmed_level: 200,
+    unarmed_upgrade: 50,
+    unarmed_base: 2652,
+    arts_secret: true,
+    mystic_arts: 8,
     active: gear.map((x) => x?.row ?? null),
-    families: Array.from({ length: 16 }, (_, family) => ({
+    families: Array.from({ length: 18 }, (_, family) => ({
       family,
-      style: 0,
+      style: family === 17 ? 1 : 0,
       routes: [],
       weapons: family === 2 ? [item(1)] : [],
       actions: [
@@ -248,10 +253,67 @@ test("A non-dual family without a paid route is still available; choices cannot 
   assert.throws(() => checkMenu(menu));
   menu.families[1].weapons = [];
   menu.families[0].weapons = [];
-  assert.equal(initial(menu), null);
+  // With no melee weapons owned, initial() falls back cleanly to Samurai Bare-Handed (family 16).
+  assert.equal(initial(menu)?.family, 16);
+  const emptyMenu = { ...menu, families: [] };
+  assert.equal(initial(emptyMenu), null);
   assert.equal(
-    transition({ phase: "reading", includeStorage: false }, { type: "read", menu }).phase,
+    transition({ phase: "reading", includeStorage: false }, { type: "read", menu: emptyMenu }).phase,
     "unavailable",
+  );
+});
+
+test("Pure bare-handed (family 16/17) enforces null active hand and validates new scenario fields", () => {
+  const { menu, report, base } = sample();
+  const bareBase = structuredClone(base);
+  bareBase.hand = 1;
+  bareBase.gear[1] = null;
+  const bareReq = initial(menu, 16);
+  assert.ok(bareReq);
+  assert.equal(bareReq.family, 16);
+  assert.equal(bareReq.weapon, null);
+  bareReq.scenario.rear_hit = true;
+  bareReq.scenario.arts_proficiency = true;
+  bareReq.scenario.arts_history = 5;
+  bareReq.scenario.extra_positive = 6;
+  const bareReport: CombatReport = {
+    ...report,
+    family: 16,
+    style: 0,
+    hand: 1,
+    changed_weapon: false,
+    scenario: structuredClone(bareReq.scenario),
+    recipes: [bareBase],
+  };
+  checkReport(menu, bareReq, bareReport);
+  // Equipping a weapon into the bare-handed attacking hand MUST fail closed!
+  bareBase.gear[1] = item(1);
+  assert.throws(() => checkReport(menu, bareReq, bareReport), /INVALID_LOADOUT_RESULT/);
+  bareBase.gear[1] = null;
+  // Mismatched rear_hit / arts_history / extra_positive MUST fail closed!
+  assert.throws(
+    () =>
+      checkReport(menu, bareReq, {
+        ...bareReport,
+        scenario: { ...bareReq.scenario, rear_hit: false },
+      }),
+    /INVALID_LOADOUT_RESULT/,
+  );
+  assert.throws(
+    () =>
+      checkReport(menu, bareReq, {
+        ...bareReport,
+        scenario: { ...bareReq.scenario, arts_history: 4 },
+      }),
+    /INVALID_LOADOUT_RESULT/,
+  );
+  assert.throws(
+    () =>
+      checkReport(menu, bareReq, {
+        ...bareReport,
+        scenario: { ...bareReq.scenario, extra_positive: 7 },
+      }),
+    /INVALID_LOADOUT_RESULT/,
   );
 });
 

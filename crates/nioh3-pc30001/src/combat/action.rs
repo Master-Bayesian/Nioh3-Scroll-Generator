@@ -15,9 +15,15 @@ use std::{
 };
 
 const BANK_DIGEST: &str = "4d9af9326c90213b3be8295fb5b065991c26c67c7895bc4fc86a1a638f956a4f";
+pub const FAMILY_COUNT: usize = 18;
+pub const fn is_bare_handed(family: u8) -> bool {
+    family >= 16
+}
 // Archive 03 table 559 -> directory of archive 01. Ordinal, weapon token,
 // parameter count and active style. Bound to the exact current motion bank.
-const BINDINGS: [(usize, u32, usize, u8); 16] = [
+// Families 0..16 are the 16 melee weapon classes; 16 = Samurai Bare-Handed (0x3C2E),
+// 17 = Ninja Bare-Handed (0x3C2E), both bound to archive 01 ordinal 346 (365 actions).
+const BINDINGS: [(usize, u32, usize, u8); FAMILY_COUNT] = [
     (446, 0x1909, 736, 0),
     (441, 0x5fff, 368, 1),
     (99, 0x6e73, 716, 0),
@@ -34,6 +40,8 @@ const BINDINGS: [(usize, u32, usize, u8); 16] = [
     (417, 0x2552, 416, 1),
     (266, 0x1302, 739, 0),
     (80, 0x33c9, 460, 1),
+    (346, 0x3c2e, 365, 0),
+    (346, 0x3c2e, 365, 1),
 ];
 pub fn style(family: u8) -> Result<u8> {
     BINDINGS
@@ -221,6 +229,10 @@ pub struct Action {
     pub attack_kind: u8,
     /// Native PC 3.1.1.0 `0x18BC18(param)` Arts Proficiency action eligibility gate.
     pub arts_eligible: bool,
+    /// Native PC 3.1.1.0 `0x6C5B6C(param)` (`param+0xDC >= 0`) Arts Proficiency history scaling gate.
+    /// Strong attacks & bare-handed strong attacks pass `0x18BC18` via `+0xF8` bit 21 with `param+0xDC = -1`,
+    /// receiving only the base Arts Proficiency bonus (0 history).
+    pub arts_history_eligible: bool,
     pub contacts: Vec<Contact>,
 }
 impl Action {
@@ -283,7 +295,7 @@ impl Book {
             return Err(Issue::Conflict);
         }
         let rules = Rules::read(t)?;
-        (0..16)
+        (0..FAMILY_COUNT as u8)
             .map(|family| Self::from_bank(&bank, &rules, family))
             .collect()
     }
@@ -389,6 +401,7 @@ fn parse(data: &[u8], count: usize, rules: &Rules) -> Result<Vec<Action>> {
             inherits: param[0x1b] & 64 != 0,
             attack_kind: param[5] & 3,
             arts_eligible: rules.arts_eligible(param),
+            arts_history_eligible: long(param, 0xdc) & 0x8000_0000 == 0,
             contacts,
         });
     }
@@ -415,6 +428,8 @@ mod tests {
         }
         assert_eq!(style(2), Ok(0));
         assert_eq!(style(15), Ok(1));
-        assert_eq!(style(16), Err(Issue::Eligibility));
+        assert_eq!(style(16), Ok(0));
+        assert_eq!(style(17), Ok(1));
+        assert_eq!(style(18), Err(Issue::Eligibility));
     }
 }

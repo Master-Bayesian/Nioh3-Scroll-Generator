@@ -72,9 +72,9 @@ fn main() -> Result<()> {
     let r = Resources::load(exe)?;
     let t = Tables::read(exe, &r).map_err(|e| format!("catalog {e:?}"))?;
     let books = Book::all(exe, &t).map_err(|e| format!("books {e:?}"))?;
-    let total = books.iter().map(Book::count).sum::<usize>();
-    println!("families={} direct={total}", books.len());
-    if books.len() != 16 || total != 8342 {
+    let total = books[..16].iter().map(Book::count).sum::<usize>();
+    println!("families={} weapon_direct={total} bare_direct={}", books.len(), books[16].count());
+    if books.len() != 18 || total != 8342 || books[16].count() != 72 {
         return Err("action catalog".into());
     }
     let field = |k: &str| parse(owned.fields.get(k).ok_or("missing field")?);
@@ -90,6 +90,7 @@ fn main() -> Result<()> {
         ranks: owned.skills.clone(),
         extra_lines: Vec::new(),
         style_lines: [Vec::new(), Vec::new()],
+        ..Actor::default()
     };
     let builder = Builder::read(&r, &t, &actor).map_err(|e| format!("builder {e:?}"))?;
     let mut gear = Vec::new();

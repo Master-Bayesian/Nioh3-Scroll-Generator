@@ -31,7 +31,12 @@ export const familyNames = [
   "手甲钩",
   "盾矛",
   "忍盾矛",
+  "空手",
+  "空手",
 ];
+export function isBareHanded(family: number): boolean {
+  return family >= 16;
+}
 export const objectives: Record<Objective, string> = {
   window: "同击数伤害",
   opening: "前六击伤害",
@@ -68,6 +73,9 @@ export const DEFAULT_SCENARIO: CombatScenario = {
   death_dancer: 0,
   rock_solid: 0,
   arts_proficiency: false,
+  arts_history: 0,
+  rear_hit: false,
+  extra_positive: 0,
 };
 
 export function defaultScenario(): CombatScenario {
@@ -152,18 +160,20 @@ export function firstAttack(f: WeaponClass): Attack {
 }
 
 export function initial(menu: CombatMenu, preferredFamily?: number): ComparisonRequest | null {
-  const possible = menu.families.filter((x) => x.weapons.length);
+  const selectable = (x: WeaponClass) => x.weapons.length > 0 || isBareHanded(x.family);
+  const owned = menu.families.filter((x) => !isBareHanded(x.family) && x.weapons.length > 0);
   const preferred =
     preferredFamily !== undefined
-      ? possible.find((x) => x.family === preferredFamily)
+      ? menu.families.find((x) => x.family === preferredFamily && selectable(x))
       : undefined;
   const held = [0, 11, 1, 12]
     .map((i) => menu.active[i])
     .filter((row): row is number => row !== null);
   const f =
     preferred ??
-    held.map((row) => possible.find((x) => x.weapons.some((w) => w.row === row))).find(Boolean) ??
-    possible[0];
+    held.map((row) => owned.find((x) => x.weapons.some((w) => w.row === row))).find(Boolean) ??
+    owned[0] ??
+    menu.families.find((x) => isBareHanded(x.family) && x.actions.length > 0);
   return f
     ? {
         mode: "search",
@@ -196,6 +206,9 @@ function sameScenario(a: CombatScenario, b: CombatScenario): boolean {
     a.death_dancer === b.death_dancer &&
     a.rock_solid === b.rock_solid &&
     a.arts_proficiency === b.arts_proficiency &&
+    a.arts_history === b.arts_history &&
+    a.rear_hit === b.rear_hit &&
+    a.extra_positive === b.extra_positive &&
     a.ailments.scorched === b.ailments.scorched &&
     a.ailments.saturated === b.ailments.saturated &&
     a.ailments.electrified === b.ailments.electrified &&
@@ -207,14 +220,19 @@ export function checkMenu(menu: CombatMenu) {
   requireValue(
     menu.kind === "menu" &&
       menu.active.length === 30 &&
-      menu.families.length === 16 &&
+      menu.families.length === 18 &&
       typeof menu.include_storage === "boolean" &&
       Number.isInteger(menu.stored) &&
       menu.stored >= 0 &&
       Number.isInteger(menu.shura_attack) &&
       Number.isInteger(menu.shura_defense) &&
       Array.isArray(menu.clan_bonuses) &&
-      menu.clan_bonuses.length === 2,
+      menu.clan_bonuses.length === 2 &&
+      Number.isInteger(menu.unarmed_level) &&
+      Number.isInteger(menu.unarmed_upgrade) &&
+      Number.isInteger(menu.unarmed_base) &&
+      typeof menu.arts_secret === "boolean" &&
+      Number.isInteger(menu.mystic_arts),
   );
   const rows = new Set<number>();
   for (const [i, f] of menu.families.entries()) {
@@ -308,8 +326,14 @@ export function checkReport(menu: CombatMenu, request: ComparisonRequest, r: Com
       volume,
   );
   const base = r.recipes[r.base],
-    held = r.hand + r.style * 11;
-  requireValue(base && base.hand === r.hand && base.gear[held] && base.changes === 0);
+    held = r.hand + r.style * 11,
+    bare = isBareHanded(f.family);
+  requireValue(
+    base &&
+      base.hand === r.hand &&
+      (bare ? base.gear[held] === null : base.gear[held] !== null) &&
+      base.changes === 0,
+  );
   requireValue(
     r.base_feasible === loadCapSatisfied(r.load_cap, base.weight, base.capacity, base.agility),
   );
@@ -329,10 +353,14 @@ export function checkReport(menu: CombatMenu, request: ComparisonRequest, r: Com
       requireValue(loadCapSatisfied(r.load_cap, p.weight, p.capacity, p.agility));
     }
     const used = p.hand + r.style * 11;
-    requireValue(
-      f.weapons.some((w) => same(w, p.gear[used])) &&
-        (request.weapon === null || ids(p.gear[used]) === request.weapon),
-    );
+    if (bare) {
+      requireValue(p.gear[used] === null && request.weapon === null);
+    } else {
+      requireValue(
+        f.weapons.some((w) => same(w, p.gear[used])) &&
+          (request.weapon === null || ids(p.gear[used]) === request.weapon),
+      );
+    }
     for (const [i, q] of p.gear.entries()) {
       if (i !== held) requireValue(ids(base.gear[i]) === menu.active[i]);
       if (

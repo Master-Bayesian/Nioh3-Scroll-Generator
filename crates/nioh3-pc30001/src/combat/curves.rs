@@ -297,18 +297,20 @@ impl Bonus {
                 0xb762 | 0x53ca | 0x2e35 | 0x83a4 | 0x72ea | 0x16c8 | 0xd989 | 0xaa25 | 0xeb7a
                 | 0x3000 | 0x1a25 | 0xb08a | 0x873f | 0xaf2c | 0x9dfc | 0x09f1 | 0x46f3
                 | 0x0347 | 0x0a05 | 0x5049 | 0x2f6e | 0x87d8 | 0x8039 | 0x3c09 | 0xc342
-                | 0x43b5 | 0x3864 | 0x35e2 | 0xae4b | 0x3d3d | 0x8b9e | 0x62c5 => {
+                | 0x43b5 | 0x3864 | 0x35e2 | 0xae4b | 0x3d3d | 0x8b9e | 0x89ed | 0x62c5
+                | 0xb489 => {
                     linear.push(axis)
                 }
                 0x7000 | 0xb628 | 0xbf4a | 0x5c3d | 0x4dcb | 0x5350 | 0xfe30 | 0x5b9d | 0xa69e
                 | 0x0899 => element.push(axis),
                 // Each remaining group is handled by a grade, an attribute,
-                // attack power, a trigger, coating, or a non-positive resistance.
+                // attack power, a trigger, coating, Mystic Art flag, or a non-positive resistance.
                 0x8459 | 0x6a7c | 0x8c47 | 0xf919 | 0x052d | 0x8235 | 0xe2cd | 0xd227 | 0x4329
                 | 0xb3fe | 0xb556 | 0xcd4e | 0xdf3f | 0xc2b4 | 0xae3d | 0x267e | 0xd764
                 | 0x9bec | 0xb6a5 | 0x3af1 | 0xf2ca | 0x33e4 | 0x52ac | 0xa61b | 0x3b0e
                 | 0xd903 | 0x5609 | 0x037d | 0x0f5d | 0x90d7 | 0xa15d | 0x0526 | 0x8a17
-                | 0x8048 | 0xcbee | 0xe63f | 0xe71c | 0x5e16 | 0xdd84 | 0xe890 => {}
+                | 0x8048 | 0xcbee | 0xe63f | 0xe71c | 0x5e16 | 0xdd84 | 0xe890 | 0xdb3c
+                | 0x5589 | 0x134b | 0x4bb4 | 0x33c9 | 0x4702 => {}
                 k if COAT.contains(&k) => {}
                 k if e.model.tables.family_keys.get(&fixed.weapon.token) == Some(&k) => {}
                 k if fixed.enhanced_attack_key == Some(k) => {}
@@ -361,7 +363,8 @@ impl Bonus {
         };
         let max_pos = 2u32
             + u32::from(scenario.death_dancer > 0)
-            + u32::from(scenario.rock_solid > 0);
+            + u32::from(scenario.rock_solid > 0)
+            + u32::from(scenario.extra_positive.min(14));
         add(0x267e, 0x8e2d, Position::Weight(fixed.weight), true, false)?;
         add(
             0xae3d,
@@ -449,6 +452,20 @@ impl Bonus {
                 flags.push((read(x.key), ceiling(val)?));
             }
         }
+        for (grp_key, opt_key) in [
+            (0xdb3c, 0x075d),
+            (0x5589, 0xe056),
+            (0x134b, 0x1da9),
+            (0x4bb4, 0xdc8a),
+            (0x33c9, 0x9305),
+            (0x4702, 0xa907),
+        ] {
+            if let Some(x) = group(axes, grp_key) {
+                omit.push(x.key);
+                let val = (r.param(opt_key).map_err(|_| Issue::Layout)? - 1.0).max(0.0);
+                flags.push((read(x.key), ceiling(val)?));
+            }
+        }
         let cbee = read(0xcbee);
         let crimson = if cbee.possible() && (track_red || cbee.axis.is_some()) {
             omit.push(0xcbee);
@@ -478,7 +495,10 @@ impl Bonus {
             .into_iter()
             .filter_map(|k| group(axes, k))
             .collect();
-        let mut atk_armed_keys = vec![if fixed.style == 0 { 0xf919 } else { 0x052d }, 0x8c47];
+        let mut atk_armed_keys = vec![if fixed.style == 0 { 0xf919 } else { 0x052d }];
+        if fixed.weapon.token != 0x3c2e {
+            atk_armed_keys.push(0x8c47);
+        }
         if let Some(k) = kin {
             atk_armed_keys.push(k);
         }

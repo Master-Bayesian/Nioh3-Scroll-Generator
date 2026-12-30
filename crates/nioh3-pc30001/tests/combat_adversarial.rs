@@ -52,12 +52,7 @@ fn default_actor(attrs: [u32; 7]) -> Actor {
         stage: 3,
         level: 600,
         attributes: attrs,
-        roster: [[0, 0], [0, 0]],
-        threshold: 0,
-        prestige: Vec::new(),
-        ranks: Vec::new(),
-        extra_lines: Vec::new(),
-        style_lines: [Vec::new(), Vec::new()],
+        ..Actor::default()
     }
 }
 
@@ -245,7 +240,12 @@ fn brute_force_verify(e: &Engine<'_>, report: &Report) {
             p[11..] == d.base[11..] || kind(p[11]).is_none() || kind(p[11]) != kind(p[12]);
         if distinct_phys && type_ok {
             for hand in 0..2 {
-                if p[hand] != EMPTY && d.marks[usize::from(p[hand])].attacks {
+                let can_attack = if d.bare_handed {
+                    p[hand] == EMPTY
+                } else {
+                    p[hand] != EMPTY && d.marks[usize::from(p[hand])].attacks
+                };
+                if can_attack {
                     let ev = e.evaluate_at(p, hand, None).unwrap();
                     let ok = e.load_cap.satisfies(
                         ev.assembly.weight,
@@ -1118,6 +1118,9 @@ fn pc3110_verified_multipliers_and_scenarios_exact_parity() {
         death_dancer: 7,
         rock_solid: 4,
         arts_proficiency: true,
+        arts_history: 5,
+        rear_hit: false,
+        extra_positive: 4,
         compat_ninja_stance: false,
         compat_keep_target_full: false,
     };
@@ -1721,5 +1724,774 @@ fn dominance_soundness_counterexamples_and_non_compat_verification() {
             .unwrap();
         assert!(!d0.allow_min[1], "Uncoated inherited hit must have allow_min[1] == false");
         assert_eq!(d0.settle(1.0).unwrap().element, 0);
+    }
+}
+
+/// Verified PC 3.1.1.0 Mystic Art skill IDs (`0xE6DE8251` -> `ord 351`/`ord 1329`) for each combat-damage group.
+fn find_mystic_skill(wanted_group: u16) -> Option<u16> {
+    match wanted_group {
+        0xdb3c => Some(0xd609),
+        0x5589 => Some(0x9125),
+        0x134b => Some(0xff2c),
+        0x4bb4 => Some(0xe58f),
+        0x33c9 => Some(0x1e71),
+        0x4702 => Some(0xcdd4),
+        _ => None,
+    }
+}
+
+/// Find a scroll item ID (`kind == 18`) fitting slot `pos`.
+fn find_scroll_id(r: &Resources, pos: usize) -> Option<u16> {
+    for row in r.item.rows() {
+        let id = word(row, 338);
+        if row[0x182] == 18 && r.item_fits_slot_and_style(id, pos) {
+            return Some(id);
+        }
+    }
+    None
+}
+
+#[test]
+fn bare_handed_0x3c2e_exact_solver_and_brute_force_parity() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let correction = Correction::read(&r).unwrap();
+
+    let sam_bare = Book::load(&exe, &t, 16).unwrap();
+    let nin_bare = Book::load(&exe, &t, 17).unwrap();
+    assert_eq!((sam_bare.token, sam_bare.style), (0x3c2e, 0));
+    assert_eq!((nin_bare.token, nin_bare.style), (0x3c2e, 1));
+    assert_eq!(sam_bare.count(), 72);
+    assert_eq!(nin_bare.count(), 72);
+
+    // Pick a bare-handed hit with impact == 1 (must receive 0.8x blunt channel penalty!)
+    let (bare_act, bare_hit) = sam_bare
+        .actions
+        .iter()
+        .find_map(|a| {
+            a.contacts
+                .iter()
+                .find(|h| !h.uses_unarmed && h.impact == 1 && h.motion.physical > 0)
+                .map(|h| (a, h))
+        })
+        .expect("0x3c2e impact==1 contact");
+    // Also pick a Samurai bare-handed strong attack (arts_eligible && !arts_history_eligible)
+    let (bare_strong_act, bare_strong_hit) = sam_bare
+        .actions
+        .iter()
+        .find_map(|a| {
+            (a.arts_eligible && !a.arts_history_eligible)
+                .then(|| {
+                    a.contacts
+                        .iter()
+                        .find(|h| h.motion.physical > 0)
+                        .map(|h| (a, h))
+                })
+                .flatten()
+        })
+        .expect("0x3c2e strong attack with arts_eligible && !arts_history_eligible");
+
+    let eval_bare = |act_ref: &Actor, fam: u8, action, hit, scen: Scenario| -> (u64, f32) {
+        let b = Builder::read(&r, &t, act_ref).unwrap();
+        let st = usize::from(nioh3_pc30001::combat::action::style(fam).unwrap());
+        let o: Outfit = [None; 30];
+        let asm = b.select(fam, st as u8).unwrap().assemble(&o, 0).unwrap();
+        let vit = asm.vitals(&r, act_ref).unwrap();
+        let m = Model {
+            r: &r,
+            actor: act_ref,
+            correction: &correction,
+        };
+        let d = m
+            .contact_with(&asm, vit, action, hit, 0, scen, true)
+            .unwrap();
+        (d.settle(1.0).unwrap().total(), d.impact)
+    };
+
+    // 1. Save-backed unarmed base attack (0x6DF759E5 / 0x2EC1E76C) & blunt impact == 0.8
+    let mut actor_hi = default_actor([99; 7]);
+    actor_hi.unarmed_level = 190;
+    actor_hi.unarmed_upgrade = 30;
+    let mut actor_lo = actor_hi.clone();
+    actor_lo.unarmed_level = 1;
+    actor_lo.unarmed_upgrade = 0;
+    let (dmg_hi, imp_hi) = eval_bare(&actor_hi, 16, bare_act, bare_hit, Scenario::default());
+    let (dmg_lo, _) = eval_bare(&actor_lo, 16, bare_act, bare_hit, Scenario::default());
+    assert!((imp_hi - 0.8).abs() < 1e-6, "0x3c2e impact==1 must apply 0.8x blunt channel");
+    assert!(dmg_hi > dmg_lo, "higher unarmed level/upgrade must increase bare-handed damage");
+
+    // 2. 0xB489 boosts 0x3C2E; 0x8C47 / 0xB762 / 0x8A17 give EXACT 0 delta on 0x3C2E; 0xF919 boosts 0x3C2E!
+    let mut actor_b489 = actor_hi.clone();
+    actor_b489.extra_lines.push((0xb489, 500));
+    let mut actor_excluded = actor_hi.clone();
+    actor_excluded
+        .extra_lines
+        .extend_from_slice(&[(0x8c47, 500), (0xb762, 500), (0x8a17, 15)]);
+    let mut actor_f919 = actor_hi.clone();
+    actor_f919.extra_lines.push((0xf919, 200));
+    assert!(eval_bare(&actor_b489, 16, bare_act, bare_hit, Scenario::default()).0 > dmg_hi);
+    assert_eq!(
+        eval_bare(&actor_excluded, 16, bare_act, bare_hit, Scenario::default()).0,
+        dmg_hi,
+        "0x8C47, 0xB762, and 0x8A17 must contribute exact 0 on 0x3C2E"
+    );
+    assert!(eval_bare(&actor_f919, 16, bare_act, bare_hit, Scenario::default()).0 > dmg_hi);
+
+    // 3. Samurai 0x3C2E strong attack gets Arts Prof base + 0x62C5, with 0 history even at stack 10 + 0xFA29
+    let mut actor_fa29 = actor_hi.clone();
+    actor_fa29.ranks.push([0xfa29, 1, 1]);
+    let s_off = eval_bare(&actor_fa29, 16, bare_strong_act, bare_strong_hit, Scenario::default()).0;
+    let s_h0 = eval_bare(
+        &actor_fa29,
+        16,
+        bare_strong_act,
+        bare_strong_hit,
+        Scenario {
+            arts_proficiency: true,
+            arts_history: 0,
+            ..Scenario::default()
+        },
+    )
+    .0;
+    let s_h10 = eval_bare(
+        &actor_fa29,
+        16,
+        bare_strong_act,
+        bare_strong_hit,
+        Scenario {
+            arts_proficiency: true,
+            arts_history: 10,
+            ..Scenario::default()
+        },
+    )
+    .0;
+    assert!(s_h0 > s_off && s_h0 == s_h10, "0x3c2e strong attack: base Arts > 0, history == 0");
+
+    // 4. Exact solver + brute-force parity on BOTH Samurai (16) & Ninja (17) bare-handed,
+    //    verifying offhand Grace + `-1` reduction weapon and `0xB489` vs `0x8C47` dominance!
+    let builder = Builder::read(&r, &t, &actor_hi).unwrap();
+    let melee_alias = find_effect_alias(&r, 0xeb7a).unwrap();
+    let b489_alias = find_effect_alias(&r, 0xb489).expect("0xb489 bare-handed damage alias");
+    let atk_common_alias = find_effect_alias(&r, 0x8459).expect("0x8459 flat attack alias");
+    let fam_alias = find_effect_alias(&r, 0x8a17).expect("0x8a17 familiarity bonus alias");
+    let red_alias = find_effect_alias(&r, REDUCTION).unwrap();
+    // Pick Tajikarao (or any Grace with a 0xB489 / 0xEB7A damage tier at 6..=7 pieces) so
+    // 5 armor pieces give 5pc and adding the offhand weapon (+ Grace + `-1` reduction) unlocks 7pc!
+    let (grace_alias, _) = find_grace_effect(&r, &t, 0xb489)
+        .or_else(|| find_grace_effect(&r, &t, 0xeb7a))
+        .expect("bare-handed or melee damage Grace");
+
+    for (fam, book) in [(16u8, &sam_bare), (17u8, &nin_bare)] {
+        let st = usize::from(book.style);
+        let base_slot = st * 11;
+        let wpn_id = find_item_id(&r, base_slot, 1, None, false).unwrap();
+        let armor_ids: [u16; 5] =
+            std::array::from_fn(|k| find_item_id(&r, base_slot + 3 + k, 3, None, false).unwrap());
+        let mut bag = Bag {
+            active: [None; 30],
+            entries: Vec::new(),
+        };
+        let mut push = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+            let g = builder.item(&rec).unwrap();
+            let id = bag.entries.len() as u16;
+            if let Some(p) = pos {
+                bag.active[p] = Some(id);
+            }
+            bag.entries.push(Entry { gear: g, slots });
+            id
+        };
+        // Active slot 0 starts with an armed weapon (solver must vacate attacking hand to EMPTY!)
+        push(
+            make_record(wpn_id, 190, 30, 5, 99900, 0, &[(melee_alias, 500)]),
+            3 << base_slot,
+            Some(base_slot),
+        );
+        // Offhand candidate weapon with Grace + `-1` reduction (legal offhand for bare-handed;
+        // lifts 5 armor pieces from 5pc to 7pc to unlock Tajikarao 7pc 0xB489!)
+        let offhand_grace = push(
+            make_record(wpn_id, 190, 30, 5, 99900, 0, &[(grace_alias, 1), (red_alias, 1)]),
+            3 << base_slot,
+            None,
+        );
+        // 5 armor slots with Grace (plus competing head/chest pieces testing 0xB489, 0x8459, inactive 0x8A17)
+        push(make_record(armor_ids[0], 190, 30, 5, 0, 0, &[(grace_alias, 1)]), 1 << (base_slot + 3), Some(base_slot + 3));
+        push(
+            make_record(armor_ids[0], 190, 30, 5, 0, 0, &[(grace_alias, 1), (b489_alias, 200)]),
+            1 << (base_slot + 3),
+            None,
+        );
+        push(
+            make_record(armor_ids[1], 190, 30, 5, 0, 0, &[(grace_alias, 1), (fam_alias, 15)]),
+            1 << (base_slot + 4),
+            Some(base_slot + 4),
+        );
+        push(
+            make_record(
+                armor_ids[1],
+                190,
+                30,
+                5,
+                0,
+                0,
+                &[(melee_alias, 100), (atk_common_alias, 40), (grace_alias, 1)],
+            ),
+            1 << (base_slot + 4),
+            None,
+        );
+        for (k, &armor_id) in armor_ids.iter().enumerate().skip(2) {
+            push(
+                make_record(armor_id, 190, 30, 5, 0, 0, &[(grace_alias, 1)]),
+                1 << (base_slot + 3 + k),
+                Some(base_slot + 3 + k),
+            );
+        }
+        bag.check().unwrap();
+
+        // Reject explicit weapon pin on bare-handed!
+        let bad = Engine::bind(
+            &builder,
+            &bag,
+            fam,
+            Policy {
+                weapon: Some(0),
+                ..Policy::default()
+            },
+            Trial::Contact {
+                model: Model {
+                    r: &r,
+                    actor: &actor_hi,
+                    correction: &correction,
+                },
+                action: bare_act,
+                hit: bare_hit,
+                prior: 0,
+                scenario: Scenario::default(),
+            },
+        );
+        assert!(matches!(bad, Err(Issue::Eligibility)));
+
+        for keep_worn in [false, true] {
+            let engine = Engine::bind(
+                &builder,
+                &bag,
+                fam,
+                Policy {
+                    load_cap: LoadCap::NoOverload,
+                    different_cores: true,
+                    keep_worn,
+                    ..Policy::default()
+                },
+                Trial::Contact {
+                    model: Model {
+                        r: &r,
+                        actor: &actor_hi,
+                        correction: &correction,
+                    },
+                    action: bare_act,
+                    hit: bare_hit,
+                    prior: 0,
+                    scenario: Scenario::default(),
+                },
+            )
+            .unwrap();
+            let report = engine.run(Execution::default()).unwrap();
+            let pick = report.leads[0].best;
+            assert_eq!(pick.key[pick.hand], EMPTY, "attacking hand must be EMPTY");
+            if !keep_worn {
+                assert_eq!(
+                    pick.key[1 - pick.hand],
+                    offhand_grace,
+                    "bare-handed solver should equip Grace+-1 weapon in offhand"
+                );
+            }
+            brute_force_verify(&engine, &report);
+        }
+    }
+}
+
+#[test]
+fn arts_proficiency_history_and_0xfa29_secret_gate_parity() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    let sam_book = Book::load(&exe, &t, 0).unwrap();
+    let nin_book = Book::load(&exe, &t, 1).unwrap();
+
+    let (ma_act, ma_hit) = sam_book
+        .actions
+        .iter()
+        .find_map(|a| {
+            (a.arts_eligible && a.arts_history_eligible)
+                .then(|| a.contacts.iter().find(|h| !h.uses_unarmed && h.motion.physical > 0).map(|h| (a, h)))
+                .flatten()
+        })
+        .expect("Samurai martial art eligible for arts history");
+    let (strong_act, strong_hit) = sam_book
+        .actions
+        .iter()
+        .find_map(|a| {
+            (a.arts_eligible && !a.arts_history_eligible)
+                .then(|| a.contacts.iter().find(|h| !h.uses_unarmed && h.motion.physical > 0).map(|h| (a, h)))
+                .flatten()
+        })
+        .expect("Samurai strong attack ineligible for arts history");
+    let (quick_act, quick_hit) = sam_book
+        .actions
+        .iter()
+        .find_map(|a| {
+            (!a.arts_eligible)
+                .then(|| a.contacts.iter().find(|h| !h.uses_unarmed && h.motion.physical > 0).map(|h| (a, h)))
+                .flatten()
+        })
+        .expect("Samurai quick attack");
+    let (nin_act, nin_hit) = nin_book
+        .actions
+        .iter()
+        .find_map(|a| {
+            (a.arts_eligible && a.arts_history_eligible)
+                .then(|| a.contacts.iter().find(|h| !h.uses_unarmed && h.motion.physical > 0).map(|h| (a, h)))
+                .flatten()
+        })
+        .expect("Ninja arts-eligible action");
+
+    let actor_no_sec = default_actor([99; 7]);
+    let mut actor_sec = actor_no_sec.clone();
+    actor_sec.ranks.push([0xfa29, 1, 1]);
+    let b_no = Builder::read(&r, &t, &actor_no_sec).unwrap();
+    let b_sec = Builder::read(&r, &t, &actor_sec).unwrap();
+    let sam_wpn = make_record(find_weapon_id(&r, &b_no, 0, 0).unwrap(), 190, 30, 5, 99900, 0, &[]);
+    let nin_wpn = make_record(find_weapon_id(&r, &b_no, 1, 11).unwrap(), 190, 30, 5, 99900, 0, &[]);
+
+    let eval_h = |b: &Builder<'_>, act_ref: &Actor, fam: u8, wrec: Record, act, hit, on: bool, h: u8| -> u64 {
+        let st = usize::from(nioh3_pc30001::combat::action::style(fam).unwrap());
+        let g = b.item(&wrec).unwrap();
+        let mut o: Outfit = [None; 30];
+        o[st * 11] = Some(&g);
+        let asm = b.select(fam, st as u8).unwrap().assemble(&o, 0).unwrap();
+        let vit = asm.vitals(&r, act_ref).unwrap();
+        let m = Model { r: &r, actor: act_ref, correction: &correction };
+        m.contact_with(
+            &asm,
+            vit,
+            act,
+            hit,
+            0,
+            Scenario {
+                arts_proficiency: on,
+                arts_history: h,
+                ..Scenario::default()
+            },
+            true,
+        )
+        .unwrap()
+        .settle(1.0)
+        .unwrap()
+        .total()
+    };
+
+    // Without 0xFA29: caps strictly at 5 stacks (+50%)
+    let no_0 = eval_h(&b_no, &actor_no_sec, 0, sam_wpn, ma_act, ma_hit, true, 0);
+    let no_3 = eval_h(&b_no, &actor_no_sec, 0, sam_wpn, ma_act, ma_hit, true, 3);
+    let no_5 = eval_h(&b_no, &actor_no_sec, 0, sam_wpn, ma_act, ma_hit, true, 5);
+    let no_8 = eval_h(&b_no, &actor_no_sec, 0, sam_wpn, ma_act, ma_hit, true, 8);
+    let no_10 = eval_h(&b_no, &actor_no_sec, 0, sam_wpn, ma_act, ma_hit, true, 10);
+    assert!(no_0 < no_3 && no_3 < no_5 && no_5 == no_8 && no_8 == no_10);
+
+    // With 0xFA29: scales strictly up to 10 stacks (+100%)
+    let sec_5 = eval_h(&b_sec, &actor_sec, 0, sam_wpn, ma_act, ma_hit, true, 5);
+    let sec_8 = eval_h(&b_sec, &actor_sec, 0, sam_wpn, ma_act, ma_hit, true, 8);
+    let sec_10 = eval_h(&b_sec, &actor_sec, 0, sam_wpn, ma_act, ma_hit, true, 10);
+    assert_eq!(sec_5, no_5);
+    assert!(sec_5 < sec_8 && sec_8 < sec_10);
+
+    // Strong attack (!arts_history_eligible): 0 history delta even with 0xFA29
+    assert_eq!(
+        eval_h(&b_sec, &actor_sec, 0, sam_wpn, strong_act, strong_hit, true, 0),
+        eval_h(&b_sec, &actor_sec, 0, sam_wpn, strong_act, strong_hit, true, 10),
+    );
+    // Quick attack & Ninja: 0 Arts Prof delta
+    assert_eq!(
+        eval_h(&b_sec, &actor_sec, 0, sam_wpn, quick_act, quick_hit, false, 0),
+        eval_h(&b_sec, &actor_sec, 0, sam_wpn, quick_act, quick_hit, true, 10),
+    );
+    assert_eq!(
+        eval_h(&b_sec, &actor_sec, 1, nin_wpn, nin_act, nin_hit, false, 0),
+        eval_h(&b_sec, &actor_sec, 1, nin_wpn, nin_act, nin_hit, true, 10),
+    );
+
+    // Exact solver + brute force with arts_history = 8 + 0xFA29 + 0x62C5 vs 0xEB7A
+    let chest_id = find_item_id(&r, 4, 3, None, false).unwrap();
+    let melee_alias = find_effect_alias(&r, 0xeb7a).unwrap();
+    let mut bag = Bag { active: [None; 30], entries: Vec::new() };
+    let w_g = b_sec.item(&sam_wpn).unwrap();
+    let c0 = b_sec.item(&make_record(chest_id, 190, 30, 5, 0, 0, &[])).unwrap();
+    let c1 = b_sec.item(&make_record(chest_id, 190, 30, 5, 0, 0, &[(melee_alias, 150)])).unwrap();
+    bag.entries.push(Entry { gear: w_g, slots: 3 });
+    bag.entries.push(Entry { gear: c0, slots: 1 << 4 });
+    bag.entries.push(Entry { gear: c1, slots: 1 << 4 });
+    bag.active[0] = Some(0);
+    bag.active[4] = Some(1);
+    bag.check().unwrap();
+    let eng = Engine::bind(
+        &b_sec,
+        &bag,
+        0,
+        Policy { load_cap: LoadCap::NoOverload, different_cores: true, ..Policy::default() },
+        Trial::Contact {
+            model: Model { r: &r, actor: &actor_sec, correction: &correction },
+            action: ma_act,
+            hit: ma_hit,
+            prior: 0,
+            scenario: Scenario { arts_proficiency: true, arts_history: 8, ..Scenario::default() },
+        },
+    )
+    .unwrap();
+    let rep = eng.run(Execution::default()).unwrap();
+    brute_force_verify(&eng, &rep);
+}
+
+#[test]
+fn general_rear_hit_and_0x83a4_suppression_dominance_and_brute_force() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    let sword_book = Book::load(&exe, &t, 0).unwrap();
+    let nin_sword_book = Book::load(&exe, &t, 1).unwrap();
+    let (sw_act, sw_hit) = sword_book
+        .actions
+        .iter()
+        .find_map(|a| a.contacts.iter().find(|h| !h.uses_unarmed && h.motion.physical > 0).map(|h| (a, h)))
+        .unwrap();
+    let (ns_act, ns_hit) = nin_sword_book
+        .actions
+        .iter()
+        .find_map(|a| a.contacts.iter().find(|h| !h.uses_unarmed && !h.ignore_style && h.motion.physical > 0).map(|h| (a, h)))
+        .unwrap();
+
+    // 1. Rear multiplier verification: 1.20x (Samurai 0x6AFE) vs 2.60x (Ninja 0x6737), suppressed to 1.0x by 0x83A4
+    let mut actor = default_actor([99; 7]);
+    let db3c_skill = find_mystic_skill(0xdb3c).expect("Sword 0xDB3C Mystic Art");
+    actor.mystic_assignments[0][0] = db3c_skill;
+    let b = Builder::read(&r, &t, &actor).unwrap();
+    let sw_id = find_weapon_id(&r, &b, 0, 0).unwrap();
+    let ns_id = find_weapon_id(&r, &b, 1, 11).unwrap();
+    let head_id = find_item_id(&r, 3, 3, None, false).unwrap();
+    let chest_id = find_item_id(&r, 4, 3, None, false).unwrap();
+    let rear_alias = find_effect_alias(&r, 0x2e35).expect("0x2e35 rear damage alias");
+    let melee_alias = find_effect_alias(&r, 0xeb7a).unwrap();
+
+    // Verify Ninja 0x6737 rear multiplier is 2.60x (not attenuated by 0x7717 shield-only 0.65x)
+    let ns_g = b.item(&make_record(ns_id, 190, 30, 5, 99900, 0, &[])).unwrap();
+    let mut o_ns: Outfit = [None; 30];
+    o_ns[11] = Some(&ns_g);
+    let asm_ns = b.select(1, 1).unwrap().assemble(&o_ns, 0).unwrap();
+    let vit_ns = asm_ns.vitals(&r, &actor).unwrap();
+    let m = Model { r: &r, actor: &actor, correction: &correction };
+    let d_ns_rear = m
+        .contact_with(&asm_ns, vit_ns, ns_act, ns_hit, 0, Scenario { rear_hit: true, ..Scenario::default() }, true)
+        .unwrap();
+    assert!((d_ns_rear.rear - 2.60).abs() < 1e-4, "Ninja general rear must be 2.60x, got {}", d_ns_rear.rear);
+
+    // 2. General rear_hit=true exact solver + brute force:
+    //    - Without 0x83A4: 0x2E35 (+30%) + 1.20x rear + 0xDB3C (+20%) beats 0xEB7A (+15%)!
+    //    - With 0x83A4 active (on actor): 0x83A4 kills rear (1.0x), 0x2E35, and 0xDB3C -> 0xEB7A MUST beat 0x2E35!
+    //    (Variable gear 0x83A4 trade-off is additionally tested in dominance::tests::variable_83a4_89ed_and_bare_8c47_dominance_soundness.)
+    for has_83a4 in [false, true] {
+        let mut act_run = actor.clone();
+        if has_83a4 {
+            act_run.extra_lines.push((0x83a4, 120));
+        }
+        let b_run = Builder::read(&r, &t, &act_run).unwrap();
+        let mut bag = Bag { active: [None; 30], entries: Vec::new() };
+        let mut push = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+            let g = b_run.item(&rec).unwrap();
+            let id = bag.entries.len() as u16;
+            if let Some(p) = pos {
+                bag.active[p] = Some(id);
+            }
+            bag.entries.push(Entry { gear: g, slots });
+            id
+        };
+        push(make_record(sw_id, 190, 30, 5, 99900, 0, &[]), 3, Some(0));
+        push(make_record(head_id, 190, 30, 5, 0, 0, &[]), 1 << 3, Some(3));
+        push(make_record(chest_id, 190, 30, 5, 0, 0, &[]), 1 << 4, Some(4));
+        let c_rear = push(make_record(chest_id, 190, 30, 5, 0, 0, &[(rear_alias, 300)]), 1 << 4, None);
+        let c_melee = push(make_record(chest_id, 190, 30, 5, 0, 0, &[(melee_alias, 150)]), 1 << 4, None);
+        bag.check().unwrap();
+
+        let eng = Engine::bind(
+            &b_run,
+            &bag,
+            0,
+            Policy { load_cap: LoadCap::NoOverload, different_cores: true, ..Policy::default() },
+            Trial::Contact {
+                model: Model { r: &r, actor: &act_run, correction: &correction },
+                action: sw_act,
+                hit: sw_hit,
+                prior: 0,
+                scenario: Scenario { rear_hit: true, ..Scenario::default() },
+            },
+        )
+        .unwrap();
+        let rep = eng.run(Execution::default()).unwrap();
+        let best = rep.leads[0].best;
+        if !has_83a4 {
+            assert_eq!(best.key[4], c_rear, "Without 0x83A4, 0x2E35 (+30%) must beat 0xEB7A (+15%)");
+        } else {
+            assert_eq!(best.key[4], c_melee, "With 0x83A4 active, 0xEB7A must beat suppressed 0x2E35");
+        }
+        brute_force_verify(&eng, &rep);
+    }
+}
+
+#[test]
+fn mystic_arts_and_dynamic_mystic_dyad_solver_brute_force() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    let books = Book::all(&exe, &t).unwrap();
+
+    // 1. Verify all 5 combat-damage Mystic Arts (6 group triggers) fire ONLY on matching contacts!
+    struct MysticCase {
+        fam: u8,
+        grp: u16,
+        want_rear: bool,
+        want_pierce: Option<bool>,
+        want_second: Option<bool>,
+    }
+    let checks = [
+        MysticCase { fam: 0, grp: 0xdb3c, want_rear: true, want_pierce: None, want_second: None },
+        MysticCase { fam: 1, grp: 0x5589, want_rear: true, want_pierce: None, want_second: None },
+        MysticCase { fam: 4, grp: 0x134b, want_rear: false, want_pierce: Some(true), want_second: None },
+        MysticCase { fam: 6, grp: 0x4bb4, want_rear: false, want_pierce: None, want_second: Some(true) },
+        MysticCase { fam: 6, grp: 0x33c9, want_rear: false, want_pierce: None, want_second: Some(false) },
+        MysticCase { fam: 15, grp: 0x4702, want_rear: false, want_pierce: None, want_second: Some(false) },
+    ];
+    for MysticCase {
+        fam,
+        grp,
+        want_rear,
+        want_pierce,
+        want_second,
+    } in checks
+    {
+        let skill = find_mystic_skill(grp).expect("mystic skill");
+        let book = &books[usize::from(fam)];
+        let (act, hit) = book
+            .actions
+            .iter()
+            .find_map(|a| {
+                a.contacts
+                    .iter()
+                    .find(|h| {
+                        !h.uses_unarmed
+                            && h.motion.physical > 0
+                            && want_pierce.is_none_or(|p| h.pierce == p)
+                            && want_second.is_none_or(|s| h.second == s)
+                    })
+                    .map(|h| (a, h))
+            })
+            .expect("matching contact for mystic art");
+        let base_actor = default_actor([99; 7]);
+        let mut mystic_actor = base_actor.clone();
+        mystic_actor.mystic_assignments[usize::from(fam)][0] = skill;
+        let b0 = Builder::read(&r, &t, &base_actor).unwrap();
+        let b1 = Builder::read(&r, &t, &mystic_actor).unwrap();
+        let st = usize::from(book.style);
+        let wid = find_weapon_id(&r, &b0, fam, st * 11).unwrap();
+        let wrec = make_record(wid, 190, 30, 5, 99900, 0, &[]);
+        let eval_m = |b: &Builder<'_>, act_ref: &Actor, sc: Scenario| -> u64 {
+            let g = b.item(&wrec).unwrap();
+            let mut o: Outfit = [None; 30];
+            o[st * 11] = Some(&g);
+            let asm = b.select(fam, st as u8).unwrap().assemble(&o, 0).unwrap();
+            let vit = asm.vitals(&r, act_ref).unwrap();
+            Model { r: &r, actor: act_ref, correction: &correction }
+                .contact_with(&asm, vit, act, hit, 0, sc, true)
+                .unwrap()
+                .settle(1.0)
+                .unwrap()
+                .total()
+        };
+        let sc = Scenario { rear_hit: want_rear, ..Scenario::default() };
+        let d0 = eval_m(&b0, &base_actor, sc);
+        let d1 = eval_m(&b1, &mystic_actor, sc);
+        assert!(d1 > d0, "Mystic Art {grp:#x} on fam {fam} must boost damage: {d0} -> {d1}");
+        if want_rear {
+            // Must NOT fire when rear_hit == false!
+            let sc_front = Scenario { rear_hit: false, ..Scenario::default() };
+            assert_eq!(eval_m(&b0, &base_actor, sc_front), eval_m(&b1, &mystic_actor, sc_front));
+        }
+    }
+
+    // 2. Dynamic Mystic Dyad Solver Verification:
+    //    Actor has Sword secondary Mystic Art = 0xDB3C (+20% rear), primary = 0.
+    //    Scroll A has +10% 0xEB7A (no Dyad); Scroll B has Sword Mystic Dyad (0xE16D).
+    //    - With rear_hit = true: solver MUST choose Scroll B (unlocking +20% 0xDB3C)!
+    //    - With rear_hit = false: solver MUST choose Scroll A (+10% 0xEB7A)!
+    let db3c_skill = find_mystic_skill(0xdb3c).unwrap();
+    let dyad_alias = find_effect_alias(&r, 0xe16d)
+        .or_else(|| find_effect_alias(&r, 0xf0e7))
+        .or_else(|| find_effect_alias(&r, 0xafd5))
+        .expect("Mystic Dyad effect alias");
+    let melee_alias = find_effect_alias(&r, 0xeb7a).unwrap();
+    let mut dyad_actor = default_actor([99; 7]);
+    dyad_actor.mystic_assignments[0][1] = db3c_skill;
+    let b = Builder::read(&r, &t, &dyad_actor).unwrap();
+    let sw_id = find_weapon_id(&r, &b, 0, 0).unwrap();
+    let scroll_id = find_scroll_id(&r, 10).expect("Samurai scroll item id");
+    let (sw_act, sw_hit) = books[0]
+        .actions
+        .iter()
+        .find_map(|a| a.contacts.iter().find(|h| !h.uses_unarmed && h.motion.physical > 0).map(|h| (a, h)))
+        .unwrap();
+
+    let mut bag = Bag { active: [None; 30], entries: Vec::new() };
+    let mut push = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+        let g = b.item(&rec).unwrap();
+        let id = bag.entries.len() as u16;
+        if let Some(p) = pos {
+            bag.active[p] = Some(id);
+        }
+        bag.entries.push(Entry { gear: g, slots });
+        id
+    };
+    push(make_record(sw_id, 190, 30, 5, 99900, 0, &[]), 3, Some(0));
+    push(make_record(scroll_id, 190, 0, 5, 0, 0, &[]), 1 << 10, Some(10));
+    let sc_melee = push(make_record(scroll_id, 190, 0, 5, 0, 0, &[(melee_alias, 100)]), 1 << 10, None);
+    let sc_dyad = push(make_record(scroll_id, 190, 0, 5, 0, 0, &[(dyad_alias, 1)]), 1 << 10, None);
+    bag.check().unwrap();
+
+    for rear_hit in [true, false] {
+        let eng = Engine::bind(
+            &b,
+            &bag,
+            0,
+            Policy { load_cap: LoadCap::NoOverload, different_cores: true, ..Policy::default() },
+            Trial::Contact {
+                model: Model { r: &r, actor: &dyad_actor, correction: &correction },
+                action: sw_act,
+                hit: sw_hit,
+                prior: 0,
+                scenario: Scenario { rear_hit, ..Scenario::default() },
+            },
+        )
+        .unwrap();
+        let rep = eng.run(Execution::default()).unwrap();
+        let want = if rear_hit { sc_dyad } else { sc_melee };
+        assert_eq!(
+            rep.leads[0].best.key[10], want,
+            "rear_hit={rear_hit}: expected scroll {want}, got {}",
+            rep.leads[0].best.key[10]
+        );
+        brute_force_verify(&eng, &rep);
+    }
+}
+
+#[test]
+fn afflicted_0x89ed_and_extra_positive_0xf2ca_exact_brute_force() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    let book = Book::load(&exe, &t, 0).unwrap();
+    let (act, hit) = book
+        .actions
+        .iter()
+        .find_map(|a| a.contacts.iter().find(|h| !h.uses_unarmed && h.motion.physical > 0).map(|h| (a, h)))
+        .unwrap();
+
+    let melee_alias = find_effect_alias(&r, 0xeb7a).unwrap();
+    let scorch_alias = find_effect_alias(&r, 0x35e2).expect("0x35e2 scorched enemy alias");
+
+    // 1. Kuroda Clan 0xF2CA scales strictly with extra_positive (0 < 4 < 10)
+    //    AND 0x89ED (Melee Damage vs. Afflicted Enemy) activates iff ailments.any()!
+    let mut kuroda_actor = default_actor([99; 7]);
+    kuroda_actor.style_lines[0].push((0xf2ca, 10));
+    let mut aff_actor = kuroda_actor.clone();
+    aff_actor.extra_lines.push((0x89ed, 250));
+    let bk = Builder::read(&r, &t, &kuroda_actor).unwrap();
+    let ba = Builder::read(&r, &t, &aff_actor).unwrap();
+    let wid = find_weapon_id(&r, &bk, 0, 0).unwrap();
+    let wrec = make_record(wid, 190, 30, 5, 99900, 0, &[]);
+    let eval_k = |b_ref: &Builder<'_>, act_ref: &Actor, ep: u8, ail: Ailments| -> u64 {
+        let wg = b_ref.item(&wrec).unwrap();
+        let mut o: Outfit = [None; 30];
+        o[0] = Some(&wg);
+        let asm = b_ref.select(0, 0).unwrap().assemble(&o, 0).unwrap();
+        let vit = asm.vitals(&r, act_ref).unwrap();
+        let sc = Scenario { extra_positive: ep, ailments: ail, ..Scenario::default() };
+        let (st, pos) = status_multiplier(&r, &asm.groups, 0, sc).unwrap();
+        Model { r: &r, actor: act_ref, correction: &correction }
+            .contact_with(&asm, vit, act, hit, pos, sc, true)
+            .unwrap()
+            .settle(st)
+            .unwrap()
+            .total()
+    };
+    let d0 = eval_k(&bk, &kuroda_actor, 0, Ailments::default());
+    let d4 = eval_k(&bk, &kuroda_actor, 4, Ailments::default());
+    let d10 = eval_k(&bk, &kuroda_actor, 10, Ailments::default());
+    assert!(d0 < d4 && d4 < d10, "0xF2CA must scale with extra_positive: {d0} < {d4} < {d10}");
+    // 0x89ED exact 0 with no ailments; strictly positive for every individual ailment!
+    assert_eq!(eval_k(&ba, &aff_actor, 0, Ailments::default()), d0);
+    for ail in [
+        Ailments { scorched: true, ..Default::default() },
+        Ailments { saturated: true, ..Default::default() },
+        Ailments { electrified: true, ..Default::default() },
+        Ailments { blustered: true, ..Default::default() },
+    ] {
+        assert!(
+            eval_k(&ba, &aff_actor, 0, ail) > eval_k(&bk, &kuroda_actor, 0, ail),
+            "0x89ED must activate for {ail:?}"
+        );
+    }
+
+    // 2. Exact solver + brute force with Kuroda 0xF2CA + extra_positive=6 + 0x89ED + scorched vs melee!
+    let chest_id = find_item_id(&r, 4, 3, None, false).unwrap();
+    let mut bag = Bag { active: [None; 30], entries: Vec::new() };
+    let mut push = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+        let g = ba.item(&rec).unwrap();
+        let id = bag.entries.len() as u16;
+        if let Some(p) = pos {
+            bag.active[p] = Some(id);
+        }
+        bag.entries.push(Entry { gear: g, slots });
+        id
+    };
+    push(wrec, 3, Some(0));
+    push(make_record(chest_id, 190, 30, 5, 0, 0, &[]), 1 << 4, Some(4));
+    let c_aff = push(make_record(chest_id, 190, 30, 5, 0, 0, &[(scorch_alias, 250)]), 1 << 4, None);
+    let c_mel = push(make_record(chest_id, 190, 30, 5, 0, 0, &[(melee_alias, 100)]), 1 << 4, None);
+    bag.check().unwrap();
+
+    for scorched in [false, true] {
+        let sc = Scenario {
+            ailments: Ailments { scorched, ..Ailments::default() },
+            extra_positive: 6,
+            ..Scenario::default()
+        };
+        let eng = Engine::bind(
+            &ba,
+            &bag,
+            0,
+            Policy { load_cap: LoadCap::NoOverload, different_cores: true, ..Policy::default() },
+            Trial::Contact {
+                model: Model { r: &r, actor: &aff_actor, correction: &correction },
+                action: act,
+                hit,
+                prior: 0,
+                scenario: sc,
+            },
+        )
+        .unwrap();
+        let rep = eng.run(Execution::default()).unwrap();
+        let want = if scorched { c_aff } else { c_mel };
+        assert_eq!(rep.leads[0].best.key[4], want, "scorched={scorched}: expected {want}");
+        brute_force_verify(&eng, &rep);
     }
 }

@@ -41,6 +41,28 @@ impl Weapon {
     pub fn remask(self, extra: u32) -> Result<u32> {
         attack_with(self.base, extra).map(|(_, v)| v)
     }
+    /// Synthetic bare-handed weapon representation for pure bare-handed (`0x3C2E`, families 16..=17).
+    /// Native Unicorn verification confirms blunt impact channel `2` (`0.8x` on `hit.impact == 1`)
+    /// and suppressed Familiarity Damage Bonus (`0x8A17 == 0`) when the active weapon slot is empty.
+    pub const fn bare_handed(family: u8, base: u32) -> Self {
+        Self {
+            family,
+            crucible: false,
+            enhanced: 0,
+            impact: 2,
+            familiarity: 0,
+            raw_familiarity: 0,
+            suppress_familiarity: true,
+            rarity: 0,
+            mask: 0,
+            token: 0x3c2e,
+            base,
+            extra: 0,
+            granted: 0,
+            intrinsic: base,
+            permitted: true,
+        }
+    }
 }
 
 fn attack_with(base: u32, extra: u32) -> Result<(u32, u32)> {
@@ -139,6 +161,15 @@ impl<'a> Items<'a> {
     }
     fn price(&self, index: usize) -> Result<&[u8; 148]> {
         self.r.prices.row(index).map_err(|_| Issue::Growth)
+    }
+    /// Exact PC 3.1.1.0 bare-handed base attack (`0x3137B0 -> 0x3137CC`):
+    /// `piece_rates[min(210, unarmed_level)].u16(0x22) + piece_rates[min(stage_ceiling + opt(0xAEAC), unarmed_upgrade)].u16(0x24)`.
+    pub fn unarmed_base(&self, level: u32, upgrade: u32) -> Result<u32> {
+        let lv = usize::try_from(level).unwrap_or(210).min(210);
+        let up = usize::try_from(upgrade)
+            .unwrap_or(self.ceiling + self.offset)
+            .min(self.ceiling + self.offset);
+        Ok(u32::from(word(self.price(lv)?, 0x22)) + u32::from(word(self.price(up)?, 0x24)))
     }
     pub fn get(&self, id: u16) -> Result<&'a Item> {
         self.r.item(id).map_err(|_| Issue::UnknownItem)

@@ -4162,3 +4162,16 @@ R5 首通	R5 First clear	R5 初回クリア
 连招总伤害	Combo total damage	連続技の合計ダメージ
 背包 {held} 件 绘卷 {scrolls} 张	Bag {held} · Scrolls {scrolls}	所持品 {held}・絵巻 {scrolls}
 旧版词条对照未完成精确计算。请返回伤害比较。	Legacy modifier comparison did not finish exact evaluation. Return to damage comparison.	旧版特殊効果比較の厳密計算が未完了です。ダメージ比較へ戻ってください。
+空手（主用武器栏留空，副手可配装）	Bare-handed (active hand empty; offhand slot usable)	素手（主用武器欄を空にし、副武器枠は装備可）
+空手攻击力按存档记录（{level} 级 ＋{plus}，基础 {base}）计算。	Bare-handed attack uses your save record (Lv. {level} +{plus}, base {base}).	素手攻撃力はセーブ記録（Lv.{level} ＋{plus}、基礎 {base}）を使用します。
+背后攻击（背击倍率与奥义）	Rear attack (backstab multiplier & Mystic Arts)	背後攻撃（背後倍率・奥義を反映）
+琢技累计权重	Arts Proficiency history weight	琢技の履歴ウェイト
+上限 +100%（秘奥·武士）	Cap +100% (Secret of Samurai)	上限 +100%（秘奥・サムライ）
+上限 +50%	Cap +50%	上限 +50%
+额外正面效果数（黑田等）	Extra positive effects (Kuroda, etc.)	追加の有利効果数（黒田など）
+已载入空手基础：{level} 级 ＋{plus}（基础 {base}），武器奥义 {mystic} 项。	Loaded bare-handed base: Lv. {level} +{plus} (base {base}); {mystic} weapon Mystic Arts.	素手基礎を反映済み：Lv.{level} ＋{plus}（基礎 {base}）、武器奥義 {mystic}件。
+对照仅将{slot}模拟卸下为空手，其余穿戴不变。	Baseline only unequips {slot} for bare-handed comparison; all other slots stay unchanged.	基準は{slot}のみ素手として外し、他の装備は変更しません。
+对照使用当前{slot}空手，其余穿戴不变。	Baseline uses your currently empty {slot} bare-handed; all other slots stay unchanged.	基準は現在の空欄{slot}（素手）を使用し、他の装備は変更しません。
+武技熟练度（权重 {n}）	Arts Proficiency (weight {n})	武技熟練度（重み {n}）
+背后攻击	Rear attack	背後攻撃
+额外正面效果 {n} 个	+{n} positive effects	有利効果 +{n}個

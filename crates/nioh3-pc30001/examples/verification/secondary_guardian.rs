@@ -24,7 +24,9 @@ pub(super) fn run<'a>(
         let mut policy = Policy::default();
         let mut bag = source.clone();
         let base = bag.baseline(f, policy).map_err(|_| "baseline")?;
-        policy.weapon = Some(base.key[base.hand]);
+        if !nioh3_pc30001::combat::action::is_bare_handed(f) {
+            policy.weapon = Some(base.key[base.hand]);
+        }
         let d = bag
             .domain(builder.tables, f, base, policy)
             .map_err(|_| "positions")?;

@@ -4,7 +4,7 @@ use super::read_scope::{Disposition, Scope};
 use super::*;
 use nioh3_pc30001::{
     combat::{
-        action::{style, Book},
+        action::{is_bare_handed, style, Book},
         contact::{status_multiplier, Ailments, Art, PlayerHp, Scenario, Stance},
         direct::Model,
         equipment::{Builder, Skipped},
@@ -128,6 +128,9 @@ struct ScenarioInput {
     death_dancer: Option<u8>,
     rock_solid: Option<u8>,
     arts_proficiency: Option<bool>,
+    arts_history: Option<u8>,
+    rear_hit: Option<bool>,
+    extra_positive: Option<u8>,
 }
 impl ScenarioInput {
     fn resolve(self) -> Result<(Scenario, Value)> {
@@ -142,10 +145,13 @@ impl ScenarioInput {
         let ail = self.ailments.unwrap_or_default();
         let death_dancer = self.death_dancer.unwrap_or(0);
         let rock_solid = self.rock_solid.unwrap_or(0);
-        if death_dancer > 9 || rock_solid > 9 {
+        let arts_history = self.arts_history.unwrap_or(0);
+        let extra_positive = self.extra_positive.unwrap_or(0);
+        if death_dancer > 9 || rock_solid > 9 || arts_history > 10 || extra_positive > 14 {
             return Err(ReadIssue::CombatAction.error());
         }
         let arts_proficiency = self.arts_proficiency.unwrap_or(false);
+        let rear_hit = self.rear_hit.unwrap_or(false);
         let scenario = Scenario {
             defense,
             stance: stance.into_stance(),
@@ -161,6 +167,9 @@ impl ScenarioInput {
             death_dancer,
             rock_solid,
             arts_proficiency,
+            arts_history,
+            rear_hit,
+            extra_positive,
             compat_ninja_stance: false,
             compat_keep_target_full: false,
         };
@@ -179,6 +188,9 @@ impl ScenarioInput {
             "death_dancer": death_dancer,
             "rock_solid": rock_solid,
             "arts_proficiency": arts_proficiency,
+            "arts_history": arts_history,
+            "rear_hit": rear_hit,
+            "extra_positive": extra_positive,
         });
         Ok((scenario, echoed))
     }
@@ -238,6 +250,25 @@ struct ActorSummary {
     shura_attack: u32,
     shura_defense: u32,
     clan_bonuses: [usize; 2],
+    mystic_arts: usize,
+}
+
+fn read_mystic_assignments(raw: &[u8]) -> Result<[[u16; 2]; 16]> {
+    // Verified PC 3.1.1.0 0xE6DE8251 (4B count=27 + 27 x 20B rows -> player+0x6110):
+    // Each 20B row has nested tag 0x601F2285 (4B), len 12 (4B), count 4 (4B), and 4 x u16 lanes.
+    if raw.len() != 4 + 27 * 20 || long(raw, 0) != 27 {
+        return Err(ReadIssue::CombatActor.error());
+    }
+    let mut out = [[0u16; 2]; 16];
+    for (idx, row) in raw[4..].as_chunks::<20>().0.iter().enumerate() {
+        if long(row, 0) != 0x601f2285 || long(row, 4) != 12 || long(row, 8) != 4 {
+            return Err(ReadIssue::CombatActor.error());
+        }
+        if idx < 16 {
+            out[idx] = [word(row, 12), word(row, 14)];
+        }
+    }
+    Ok(out)
 }
 
 fn read_clan_lines(raw: &[u8], r: &Resources) -> Result<[Vec<(u16, u32)>; 2]> {
@@ -313,6 +344,31 @@ fn active_actor(s: &ReadOnlySnapshot, r: &Resources, plain: &[u8]) -> Result<Act
         Err(_) => [Vec::new(), Vec::new()],
     };
     let clan_bonuses = [style_lines[0].len(), style_lines[1].len()];
+    let unarmed_level = match field(0x6df759e5) {
+        Ok(bytes) => u32::from_le_bytes(
+            bytes
+                .try_into()
+                .map_err(|_| ReadIssue::CombatActor.error())?,
+        ),
+        Err(_) => 180,
+    };
+    let unarmed_upgrade = match field(0x2ec1e76c) {
+        Ok(bytes) => u32::from_le_bytes(
+            bytes
+                .try_into()
+                .map_err(|_| ReadIssue::CombatActor.error())?,
+        ),
+        Err(_) => 30,
+    };
+    let mystic_assignments = match field(0xe6de8251) {
+        Ok(raw) => read_mystic_assignments(raw)?,
+        Err(_) => [[0u16; 2]; 16],
+    };
+    let mystic_arts = mystic_assignments
+        .iter()
+        .flatten()
+        .filter(|&&k| k != 0)
+        .count();
     Ok(ActorSummary {
         actor: Actor {
             stage,
@@ -324,10 +380,14 @@ fn active_actor(s: &ReadOnlySnapshot, r: &Resources, plain: &[u8]) -> Result<Act
             ranks: a.config.skills.clone(),
             extra_lines,
             style_lines,
+            unarmed_level,
+            unarmed_upgrade,
+            mystic_assignments,
         },
         shura_attack,
         shura_defense,
         clan_bonuses,
+        mystic_arts,
     })
 }
 
@@ -602,6 +662,11 @@ fn menu(
         "shura_attack": summary.shura_attack,
         "shura_defense": summary.shura_defense,
         "clan_bonuses": summary.clan_bonuses,
+        "unarmed_level": actor.unarmed_level,
+        "unarmed_upgrade": actor.unarmed_upgrade,
+        "unarmed_base": builder.unarmed_base,
+        "arts_secret": actor.has_skill(0xfa29),
+        "mystic_arts": summary.mystic_arts,
         "active": data.bag.active,
         "families": families
     }))
@@ -919,7 +984,7 @@ pub(super) fn project(
             scenario,
             ..
         } => {
-            if prior > 9 || style(family).is_err() {
+            if prior > 9 || style(family).is_err() || (is_bare_handed(family) && weapon.is_some()) {
                 return Err(ReadIssue::CombatAction.error());
             }
             let (scenario, scenario_json) = scenario.resolve()?;

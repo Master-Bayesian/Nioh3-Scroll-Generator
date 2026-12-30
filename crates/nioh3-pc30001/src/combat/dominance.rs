@@ -105,12 +105,13 @@ fn active_single_contact_linear(
     match key {
         0xb762 => ordinary,
         0x53ca => c.pierce,
-        0x2e35 => c.rear && w.family == 15 && !has_83a4,
+        0x2e35 => (scenario.rear_hit || (c.rear && w.family == 15)) && !has_83a4,
         0x72ea => matches!(w.token, 0x1909 | 0x5fff),
         0x16c8 => c.stance == Stance::High,
         0xd989 => c.stance == Stance::Mid,
         0xaa25 => c.stance == Stance::Low,
         0xeb7a | 0x3000 => true,
+        0xb489 => w.token == 0x3c2e,
         0x1a25 => c.hell_weapon,
         0xb08a => c.art == Art::None && (c.attack_kind & 2 != 0),
         0x873f => c.art == Art::None && (c.attack_kind & 2 == 0) && (c.attack_kind & 1 != 0),
@@ -129,6 +130,7 @@ fn active_single_contact_linear(
         0xae4b => scenario.ailments.saturated,
         0x3d3d => scenario.ailments.electrified,
         0x8b9e => scenario.ailments.blustered,
+        0x89ed => scenario.ailments.any(),
         0x62c5 => {
             scenario.arts_proficiency
                 && s.fixed.style == 0
@@ -218,6 +220,9 @@ impl Rules {
         if s.secondary.is_some() {
             same.push(super::partition::SPIRIT);
         }
+        if s.mystic_dyad.is_some() {
+            same.push(super::partition::MYSTIC_DYAD_FLAG);
+        }
         if s.track_red {
             if !has_ae3d || good(0x4354)? {
                 up.push(RED);
@@ -250,8 +255,9 @@ impl Rules {
             same.push(FLAT);
         }
         for a in &s.axes {
-            let is_atk_key = matches!(a.key, 0x8459 | 0x6a7c | 0x8c47)
+            let is_atk_key = matches!(a.key, 0x8459 | 0x6a7c)
                 || a.key == style_atk_key
+                || (s.fixed.weapon.token != 0x3c2e && a.key == 0x8c47)
                 || Some(a.key) == s.kin;
             if is_atk_key
                 && attack
@@ -293,7 +299,9 @@ impl Rules {
                 0xe63f => !has_ae3d || good(0x4354)?,
                 0x8048 => ruthless_nonneg,
                 0xe71c => ailment_curve_nonneg,
-                0xcbee | 0x3864 | 0x35e2 | 0xae4b | 0x3d3d | 0x8b9e | 0x62c5 => true,
+                0xcbee | 0x3864 | 0x35e2 | 0xae4b | 0x3d3d | 0x8b9e | 0x89ed | 0x62c5
+                | 0xb489 | 0x134b | 0x4bb4 | 0x33c9 | 0x4702 => true,
+                0xdb3c | 0x5589 => !has_83a4,
                 0x5e16 | 0xdd84 => {
                     s.index(0xf2ca).is_none() && s.fixed.groups.lookup(0xf2ca).is_none()
                 }
@@ -485,12 +493,7 @@ mod tests {
             stage: 3,
             level: 600,
             attributes: [99; 7],
-            roster: [[0, 0], [0, 0]],
-            threshold: 0,
-            prestige: Vec::new(),
-            ranks: Vec::new(),
-            extra_lines: Vec::new(),
-            style_lines: [Vec::new(), Vec::new()],
+            ..Actor::default()
         };
         let builder = Builder::read(&r, &t, &actor).unwrap();
         let build_bag = |fam: u8| -> Bag {
@@ -657,5 +660,210 @@ mod tests {
         let rep_nin = eng_nin.run(Execution::default()).unwrap();
         assert_eq!(rep_nin.leads[0].best.key[4], 3);
         assert_eq!(rep_nin.leads[0].best.line.six, nin_b);
+    }
+
+    /// Direct dominance soundness verification for the three new PC 3.1.1.0 conditional gates:
+    /// 1. Variable `0x83A4` vs `0x2E35` + primary `0xDB3C` on `rear_hit=true` (both trade-off regimes).
+    /// 2. Inactive `0x89ED` when `!ailments.any()` vs active `0x89ED` when `ailments.scorched`.
+    /// 3. Inactive `0x8C47` on Pure Bare-Handed `0x3C2E` (`family=16`) vs active `0x8459` / `0xB489`.
+    #[test]
+    fn variable_83a4_89ed_and_bare_8c47_dominance_soundness() {
+        let Some(exe) = game_exe() else {
+            return;
+        };
+        let r = Resources::load(&exe).unwrap();
+        let t = Tables::read(&exe, &r).unwrap();
+        let correction = Correction::read(&r).unwrap();
+        let sword_book = Book::load(&exe, &t, 0).unwrap();
+        let bare_book = Book::load(&exe, &t, 16).unwrap();
+        let (sw_act, sw_hit) = sword_book
+            .actions
+            .iter()
+            .find_map(|a| {
+                a.contacts
+                    .iter()
+                    .find(|h| !h.uses_unarmed && h.motion.physical > 0)
+                    .map(|h| (a, h))
+            })
+            .unwrap();
+        let (bare_act, bare_hit) = bare_book
+            .actions
+            .iter()
+            .find_map(|a| {
+                a.contacts
+                    .iter()
+                    .find(|h| !h.uses_unarmed && h.motion.physical > 0)
+                    .map(|h| (a, h))
+            })
+            .unwrap();
+
+        let mut actor = Actor {
+            stage: 3,
+            level: 600,
+            attributes: [99; 7],
+            ..Actor::default()
+        };
+        actor.mystic_assignments[0][0] = 0xd609; // Sword 0xDB3C (+20% rear)
+        let builder = Builder::read(&r, &t, &actor).unwrap();
+        let sw_id = r
+            .item
+            .rows()
+            .iter()
+            .find_map(|row| {
+                let id = word(row, 338);
+                (row[0x182] == 1 && r.item_fits_slot_and_style(id, 0))
+                    .then(|| builder.item(&mk_rec(id, 99900)).ok())
+                    .flatten()
+                    .filter(|g| g.weapon.is_some_and(|w| w.family == 0))
+                    .map(|_| id)
+            })
+            .unwrap();
+        let head_id = r
+            .item
+            .rows()
+            .iter()
+            .find_map(|row| {
+                let id = word(row, 338);
+                (row[0x182] == 3 && r.item_fits_slot_and_style(id, 3)).then_some(id)
+            })
+            .unwrap();
+        let chest_id = r
+            .item
+            .rows()
+            .iter()
+            .find_map(|row| {
+                let id = word(row, 338);
+                (row[0x182] == 3 && r.item_fits_slot_and_style(id, 4)).then_some(id)
+            })
+            .unwrap();
+
+        // 1. Variable 0x83A4 on head vs 0x2E35 (+30%) & 0x3000 (+15%) on chest under rear_hit=true!
+        for suppress_val in [100u32, 950u32] {
+            let g_wpn = builder.item(&mk_rec(sw_id, 99900)).unwrap();
+            let g_h0 = builder.item(&mk_rec(head_id, 0)).unwrap();
+            let mut g_h1 = builder.item(&mk_rec(head_id, 0)).unwrap();
+            g_h1.push_test_line(0x83a4, suppress_val);
+            let g_c0 = builder.item(&mk_rec(chest_id, 0)).unwrap();
+            let mut g_c_rear = builder.item(&mk_rec(chest_id, 0)).unwrap();
+            g_c_rear.push_test_line(0x2e35, 300);
+            let mut g_c_mel = builder.item(&mk_rec(chest_id, 0)).unwrap();
+            g_c_mel.push_test_line(0x3000, 150);
+            let mut bag = Bag {
+                active: [None; 30],
+                entries: vec![
+                    Entry { gear: g_wpn, slots: 3 },
+                    Entry { gear: g_h0, slots: 1 << 3 },
+                    Entry { gear: g_h1, slots: 1 << 3 },
+                    Entry { gear: g_c0, slots: 1 << 4 },
+                    Entry { gear: g_c_rear, slots: 1 << 4 },
+                    Entry { gear: g_c_mel, slots: 1 << 4 },
+                ],
+            };
+            bag.active[0] = Some(0);
+            bag.active[3] = Some(1);
+            bag.active[4] = Some(3);
+            bag.check().unwrap();
+            let eng = Engine::bind(
+                &builder,
+                &bag,
+                0,
+                Policy { load_cap: LoadCap::NoOverload, different_cores: true, ..Policy::default() },
+                Trial::Contact {
+                    model: Model { r: &r, actor: &actor, correction: &correction },
+                    action: sw_act,
+                    hit: sw_hit,
+                    prior: 0,
+                    scenario: Scenario { rear_hit: true, ..Scenario::default() },
+                },
+            )
+            .unwrap();
+            let rep = eng.run(Execution::default()).unwrap();
+            let best = rep.leads[0].best;
+            if suppress_val == 100 {
+                assert_ne!(best.key[3], 2);
+                assert_eq!(best.key[4], 4, "Rear + 0x2E35 must win when 0x83A4 is small");
+            } else {
+                assert_eq!(best.key[3], 2, "Huge 0x83A4 must win");
+                assert_eq!(best.key[4], 5, "0x3000 must beat suppressed 0x2E35 under 0x83A4");
+            }
+        }
+
+        // 2. 0x89ED (+25%) vs 0x3000 (+10%) with scorched=false vs scorched=true
+        let g_wpn = builder.item(&mk_rec(sw_id, 99900)).unwrap();
+        let g_c0 = builder.item(&mk_rec(chest_id, 0)).unwrap();
+        let mut g_aff = builder.item(&mk_rec(chest_id, 0)).unwrap();
+        g_aff.push_test_line(0x89ed, 250);
+        let mut g_mel = builder.item(&mk_rec(chest_id, 0)).unwrap();
+        g_mel.push_test_line(0x3000, 100);
+        let mut bag_aff = Bag {
+            active: [None; 30],
+            entries: vec![
+                Entry { gear: g_wpn, slots: 3 },
+                Entry { gear: g_c0, slots: 1 << 4 },
+                Entry { gear: g_aff, slots: 1 << 4 },
+                Entry { gear: g_mel, slots: 1 << 4 },
+            ],
+        };
+        bag_aff.active[0] = Some(0);
+        bag_aff.active[4] = Some(1);
+        bag_aff.check().unwrap();
+        for scorched in [false, true] {
+            let eng = Engine::bind(
+                &builder,
+                &bag_aff,
+                0,
+                Policy { load_cap: LoadCap::NoOverload, different_cores: true, ..Policy::default() },
+                Trial::Contact {
+                    model: Model { r: &r, actor: &actor, correction: &correction },
+                    action: sw_act,
+                    hit: sw_hit,
+                    prior: 0,
+                    scenario: Scenario {
+                        ailments: crate::combat::contact::Ailments {
+                            scorched,
+                            ..Default::default()
+                        },
+                        ..Scenario::default()
+                    },
+                },
+            )
+            .unwrap();
+            let rep = eng.run(Execution::default()).unwrap();
+            let want = if scorched { 2 } else { 3 };
+            assert_eq!(rep.leads[0].best.key[4], want, "0x89ed scorched={scorched}");
+        }
+
+        // 3. Bare-handed 0x3C2E: 0x8C47 (+500) is INACTIVE and must NEVER dominate 0x8459 (+50)!
+        let g_b0 = builder.item(&mk_rec(chest_id, 0)).unwrap();
+        let mut g_8c47 = builder.item(&mk_rec(chest_id, 0)).unwrap();
+        g_8c47.push_test_line(0x8c47, 500);
+        let mut g_8459 = builder.item(&mk_rec(chest_id, 0)).unwrap();
+        g_8459.push_test_line(0x8459, 50);
+        let mut bag_bare = Bag {
+            active: [None; 30],
+            entries: vec![
+                Entry { gear: g_b0, slots: 1 << 4 },
+                Entry { gear: g_8c47, slots: 1 << 4 },
+                Entry { gear: g_8459, slots: 1 << 4 },
+            ],
+        };
+        bag_bare.active[4] = Some(0);
+        bag_bare.check().unwrap();
+        let eng_bare = Engine::bind(
+            &builder,
+            &bag_bare,
+            16,
+            Policy { load_cap: LoadCap::NoOverload, different_cores: true, ..Policy::default() },
+            Trial::Contact {
+                model: Model { r: &r, actor: &actor, correction: &correction },
+                action: bare_act,
+                hit: bare_hit,
+                prior: 0,
+                scenario: Scenario::default(),
+            },
+        )
+        .unwrap();
+        let rep_bare = eng_bare.run(Execution::default()).unwrap();
+        assert_eq!(rep_bare.leads[0].best.key[4], 2, "0x8459 must beat inactive 0x8C47 on 0x3C2E");
     }
 }

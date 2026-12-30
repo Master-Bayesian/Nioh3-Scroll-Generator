@@ -707,10 +707,11 @@ pub(super) fn solve(
     let mut initial_wins = Winners::new(base, base_feasible);
     let mut ranked_hands: Vec<(u32, u32, bool, usize, u16)> = d
         .hands()
+        .into_iter()
         .map(|(h, id)| {
             let mut probe = d.base;
             probe[h] = id;
-            if probe[1 - h] == id {
+            if id != super::solver::EMPTY && probe[1 - h] == id {
                 probe[1 - h] = d.slots[1 - h]
                     .iter()
                     .copied()
@@ -733,10 +734,14 @@ pub(super) fn solve(
             } else {
                 0
             };
-            let intrinsic = e.bag.entries[usize::from(id)]
-                .gear
-                .weapon
-                .map_or(0, |w| w.intrinsic);
+            let intrinsic = if id == super::solver::EMPTY {
+                e.model.unarmed_base
+            } else {
+                e.bag.entries[usize::from(id)]
+                    .gear
+                    .weapon
+                    .map_or(0, |w| w.intrinsic)
+            };
             (quick, intrinsic, h != e.baseline.hand, h, id)
         })
         .collect();

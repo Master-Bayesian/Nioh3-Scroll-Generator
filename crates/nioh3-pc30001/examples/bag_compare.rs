@@ -92,6 +92,7 @@ fn main() -> Result<()> {
         ranks: owned.skills.clone(),
         extra_lines: Vec::new(),
         style_lines: [Vec::new(), Vec::new()],
+        ..Actor::default()
     };
     let builder = Builder::read(&r, &t, &actor).map_err(|e| format!("builder {e:?}"))?;
 
@@ -187,10 +188,11 @@ fn main() -> Result<()> {
                     .any(|&[k, n, on]| k == 0x2e74 && n != 0 && on != 0),
             })
         };
-        if bag
-            .weapons(c.family, c.cap)
-            .map_err(|_| "family")?
-            .is_empty()
+        if !nioh3_pc30001::combat::action::is_bare_handed(c.family)
+            && bag
+                .weapons(c.family, c.cap)
+                .map_err(|_| "family")?
+                .is_empty()
         {
             eprintln!("no weapon {}", c.family);
             continue;
