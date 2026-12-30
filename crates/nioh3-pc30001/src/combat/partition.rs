@@ -34,7 +34,7 @@ pub(super) const COUPLED_LO: usize = 14;
 pub(super) const MYSTIC_DYAD_FLAG: usize = 15;
 pub(super) const COAT_MASK: usize = 16;
 pub(super) const FIRST: usize = 17;
-pub(super) const WIDTH: usize = 72;
+pub(super) const WIDTH: usize = 64;
 pub(super) const COAT: [u16; 8] = [
     0x3503, 0x684f, 0xbb6d, 0x794d, 0x7808, 0x5344, 0xf791, 0xa024,
 ];

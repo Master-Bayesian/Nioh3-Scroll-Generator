@@ -4,12 +4,14 @@
 //! Every elemental bound is decomposed over the finite reachable element modes (0..4) using:
 //!   - exact fixed affinities from `contact.rs::Modifiers::at_factors_for_element` (F3),
 //!   - exact `COAT_MASK` presence distinguishing present-zero coatings from absence (F2),
-//!   - directed-interval correction upper bounds `Correction::element_upper_at` across
-//!     reachable imbue ranges (F4), and
+//!   - exact reachable imbue superset (<= 64 distinct values) or directed-interval
+//!     correction upper bounds `Correction::element_upper_at` over `[min_pos, max_pos]` (F4),
+//!   - full `(atk, imbue)` attack-monotonicity certification across every reachable imbue
+//!     before dominance runs (failing closed when imbues overflow 64 distinct values), and
 //!   - outward `f64` widening covering all binary32 pool/product roundings.
 use super::{
     action::{Action, Contact},
-    contact::{Modifiers, Raw, Scenario},
+    contact::{Modifiers, Scenario},
     curves::{Bonus, Read, LAMBDA_HI, LAMBDA_LO},
     direct::Model,
     hit::linear_curve,
@@ -21,6 +23,7 @@ use super::{
     Issue, Result,
 };
 use nioh3_water::exact::Algebra;
+use std::collections::BTreeSet;
 
 /// Dual-coating `(first_element, second_element)` mapping mirroring `contact.rs:556-561`.
 const DUAL_PAIRS: [[usize; 2]; 4] = [[2, 0], [1, 2], [0, 1], [0, 2]];
@@ -38,6 +41,148 @@ const fn coat_element(c: usize, second: bool) -> usize {
 /// Outer directed rounding multiplier covering all binary32 operations in
 /// `Direct::unrounded`, `status_multiplier`, and `History::multiplier`.
 const WIDEN_F64: f64 = 1.0 + 1024.0 * (f32::EPSILON as f64);
+const UP_WIDEN_F64: f64 = 512.0 * (f32::EPSILON as f64);
+
+/// Exact finite superset (or sound `[min_pos, max_pos]` enclosure when > 64 values) of
+/// positive raw imbue magnitudes reachable by one coating key `COAT[c]` on a `Shape`.
+#[derive(Clone, Debug)]
+struct CoatReach {
+    /// Positive reachable imbues when `!overflow` (`len <= 64`).
+    exact: BTreeSet<u32>,
+    overflow: bool,
+    min_pos: u32,
+    max_pos: u32,
+}
+impl CoatReach {
+    fn empty() -> Self {
+        Self {
+            exact: BTreeSet::new(),
+            overflow: false,
+            min_pos: u32::MAX,
+            max_pos: 0,
+        }
+    }
+    fn merge_raw_choices(&mut self, choices: &[u32], cap: u32) {
+        for &v in choices {
+            if v > 0 {
+                self.min_pos = self.min_pos.min(v.min(cap));
+            }
+        }
+        if choices.is_empty() || (choices.len() == 1 && choices[0] == 0) {
+            return;
+        }
+        let max_add = choices.iter().copied().max().unwrap_or(0);
+        self.max_pos = self.max_pos.saturating_add(max_add).min(cap);
+        if self.overflow {
+            return;
+        }
+        let mut next = BTreeSet::new();
+        for &a in &self.exact {
+            for &b in choices {
+                next.insert(a.saturating_add(b).min(cap));
+                if next.len() > 64 {
+                    self.overflow = true;
+                    self.exact.clear();
+                    return;
+                }
+            }
+        }
+        self.exact = next;
+    }
+}
+
+/// Scan the entire `set_levels` table for the true maximum multiplier rate per column.
+fn max_set_level_rates(e: &Engine<'_>) -> [i64; 5] {
+    let mut max_col_rate = [0i64; 5];
+    for row in e.model.tables.set_levels.rows() {
+        for (col, slot) in max_col_rate.iter_mut().enumerate() {
+            let rate = i64::from(crate::catalog::word(row.as_slice(), col * 2));
+            if rate > *slot {
+                *slot = rate;
+            }
+        }
+    }
+    max_col_rate
+}
+
+/// Compute a 100% complete superset / enclosure of all positive imbues reachable on each
+/// of the 8 `COAT` keys across all 13 slots, active set rewards, secondary spirit, and Mystic Dyad.
+fn reachable_coat_imbues(e: &Engine<'_>, s: &Shape, max_col_rate: &[i64; 5]) -> Result<[CoatReach; 8]> {
+    let mut out = std::array::from_fn(|_| CoatReach::empty());
+    let t = e.model.tables;
+    for (c, &key) in COAT.iter().enumerate() {
+        let fixed_raw = s.fixed.groups.lookup(key).unwrap_or(0);
+        let Some(axis) = s.index(key) else {
+            if fixed_raw > 0 {
+                out[c].exact.insert(fixed_raw);
+                out[c].min_pos = fixed_raw;
+                out[c].max_pos = fixed_raw;
+            }
+            continue;
+        };
+        let mut reach = CoatReach::empty();
+        reach.exact.insert(fixed_raw);
+        if fixed_raw > 0 {
+            reach.min_pos = fixed_raw;
+            reach.max_pos = fixed_raw;
+        }
+        // 1. All non-hand slots
+        for (slot, ids) in s.slots.iter().enumerate() {
+            if slot == s.hand || slot < 2 {
+                continue;
+            }
+            let mut slot_vals: Vec<u32> = Vec::new();
+            for &id in ids {
+                let gear = (id != EMPTY).then(|| &e.bag.entries[usize::from(id)].gear);
+                let v = s.item(slot, id, gear)?.0[axis.pos];
+                if !slot_vals.contains(&v) {
+                    slot_vals.push(v);
+                }
+            }
+            reach.merge_raw_choices(&slot_vals, axis.cap);
+        }
+        // 2. Active set rewards
+        for &side in s.active.keys() {
+            if let Some(row) = t.set(side) {
+                for off in (52..220).step_by(24) {
+                    if crate::catalog::word(row, off + 8) != key {
+                        continue;
+                    }
+                    let base = i64::from(crate::catalog::long(row, off + 16) as i32);
+                    let slope = i64::from(crate::catalog::long(row, off + 20) as i32);
+                    let col = crate::catalog::long(row, off + 12) as usize;
+                    let rate = if col < 5 { max_col_rate[col] } else { 0 };
+                    let lo_r = base.max(0) as u32;
+                    let hi_r = (base + (slope.max(0) * rate) / 1000).max(0) as u32;
+                    if slope == 0 {
+                        reach.merge_raw_choices(&[0, lo_r], axis.cap);
+                    } else if hi_r > 0 {
+                        reach.min_pos = reach.min_pos.min(lo_r.max(1).min(axis.cap));
+                        if hi_r.saturating_sub(lo_r) <= 32 {
+                            let mut vals = vec![0u32];
+                            vals.extend(lo_r..=hi_r);
+                            reach.merge_raw_choices(&vals, axis.cap);
+                        } else {
+                            reach.max_pos = reach.max_pos.saturating_add(hi_r).min(axis.cap);
+                            reach.overflow = true;
+                            reach.exact.clear();
+                        }
+                    }
+                }
+            }
+        }
+        // 3. Conditional unlocks (secondary guardian spirit / Mystic Dyad)
+        for extra in [&s.secondary, &s.mystic_dyad].into_iter().flatten() {
+            let v = extra.0[axis.pos];
+            if v > 0 {
+                reach.merge_raw_choices(&[0, v], axis.cap);
+            }
+        }
+        reach.exact.remove(&0);
+        out[c] = reach;
+    }
+    Ok(out)
+}
 
 struct Power {
     common: Vec<Read>,
@@ -121,8 +266,8 @@ fn fixed_modifiers(
 /// Returns `(attack_monotone, max_pre_penalty_pool_up)` BEFORE any diagram compilation or
 /// dominance pruning runs:
 /// - `attack_monotone` is `true` ONLY when every contact's raw correction is verified
-///   monotonically non-decreasing across the full reachable attack range (and fails closed
-///   to `false` whenever variable coatings can change a positive elemental channel's imbue).
+///   monotonically non-decreasing across the full reachable attack range for EVERY
+///   reachable imbue value (failing closed to `false` if distinct imbues exceed 64).
 /// - `max_pre_penalty_pool_up` bounds the PRE-penalty `Factors::up` pool over all positive
 ///   object counts `0..=max_pos` and all 5 element modes (`None`, `0..4`).
 /// - Any emit/range error fails closed to `(false, f64::INFINITY)`.
@@ -143,18 +288,8 @@ pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<(bool, f64)> {
         }
         total_hull = s.product(&total_hull, &slot_hull);
     }
-    // Scan the entire set_levels table for the exact maximum rate per column (never assume
-    // a single row such as row 500 dominates all rows).
+    let max_col_rate = max_set_level_rates(e);
     let t = e.model.tables;
-    let mut max_col_rate = [0i64; 5];
-    for row in t.set_levels.rows() {
-        for (col, slot) in max_col_rate.iter_mut().enumerate() {
-            let rate = i64::from(crate::catalog::word(row.as_slice(), col * 2));
-            if rate > *slot {
-                *slot = rate;
-            }
-        }
-    }
     // Enclose ALL reachable active set rewards, INCLUDING non-axis unlock providers
     // (BOTH_SPIRITS, MYSTIC_DYAD, 0x83A4); fail closed on any emit error.
     let mut hi = total_hull.hi;
@@ -188,6 +323,11 @@ pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<(bool, f64)> {
     if delta[0].max(delta[1]) > 100_000 {
         return Ok((false, f64::INFINITY));
     }
+    let coat_reach = if s.variable_coat {
+        Some(reachable_coat_imbues(e, s, &max_col_rate)?)
+    } else {
+        None
+    };
     let scenario = s.scenario;
     let max_pos = u8::from(e.trial.prior() > 0) * 2
         + u8::from(scenario.death_dancer > 0)
@@ -211,31 +351,79 @@ pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<(bool, f64)> {
             if !ordered {
                 return Ok(());
             }
-            // If variable coatings can alter a positive elemental channel's imbue, we do NOT
-            // certify attack monotonicity from a single imbue slice (AUDIT.md Section 3 & F4).
-            if hit.motion.element > 0 && s.variable_coat && action.inherits && !hit.uses_unarmed {
-                ordered = false;
-                return Ok(());
-            }
             let src = usize::from(hit.uses_unarmed);
             let base_power = if hit.uses_unarmed {
                 s.fixed.unarmed
             } else {
                 s.fixed.attack
             };
-            let singleton_imbue = bound.imbue;
-            let mut top = Raw::default();
-            for i in 0..=delta[src] {
-                let atk = base_power.checked_add(i as u32).ok_or(Issue::Range)?;
-                let raw = m
-                    .correction
-                    .direct_at(hit.motion, atk, singleton_imbue, scenario.defense)?;
-                if top.physical > raw.physical.max(0.0) || top.element > raw.element.max(0.0) {
+            // 1. Check physical monotonicity over full reachable attack range.
+            if hit.motion.physical > 0 {
+                let mut top_p = 0.0f32;
+                for i in 0..=delta[src] {
+                    let atk = base_power.checked_add(i as u32).ok_or(Issue::Range)?;
+                    let p = m
+                        .correction
+                        .physical(hit.motion.physical, atk, scenario.defense)?;
+                    if top_p > p.max(0.0) {
+                        ordered = false;
+                        return Ok(());
+                    }
+                    top_p = top_p.max(p);
+                }
+            }
+            // 2. Check elemental monotonicity over EVERY reachable positive imbue value!
+            if hit.motion.element > 0 {
+                let mut imbues = BTreeSet::new();
+                if s.variable_coat && action.inherits && !hit.uses_unarmed {
+                    let reach = coat_reach.as_ref().ok_or(Issue::Layout)?;
+                    let hi_mask = s.fixed_coat_mask | hull.hi.0[COAT_MASK];
+                    if hit.element.is_some() {
+                        imbues.insert(100);
+                        for (c, rc) in reach.iter().enumerate() {
+                            if (hi_mask & (1u32 << c)) == 0 {
+                                continue;
+                            }
+                            if rc.overflow {
+                                ordered = false;
+                                return Ok(());
+                            }
+                            imbues.extend(rc.exact.iter().copied());
+                        }
+                    } else if !hit.fixed_only {
+                        for (c, rc) in reach.iter().enumerate() {
+                            if (hi_mask & (1u32 << c)) == 0 {
+                                continue;
+                            }
+                            if rc.overflow {
+                                ordered = false;
+                                return Ok(());
+                            }
+                            imbues.extend(rc.exact.iter().copied());
+                        }
+                    }
+                } else if bound.imbue > 0 {
+                    imbues.insert(bound.imbue);
+                }
+                if imbues.len() > 64 {
                     ordered = false;
                     return Ok(());
                 }
-                top.physical = top.physical.max(raw.physical);
-                top.element = top.element.max(raw.element);
+                for im in imbues {
+                    let mut top_e = 0.0f32;
+                    for i in 0..=delta[src] {
+                        let atk = base_power.checked_add(i as u32).ok_or(Issue::Range)?;
+                        let e_raw = m
+                            .correction
+                            .direct_at(hit.motion, atk, im, scenario.defense)?
+                            .element;
+                        if top_e > e_raw.max(0.0) {
+                            ordered = false;
+                            return Ok(());
+                        }
+                        top_e = top_e.max(e_raw);
+                    }
+                }
             }
             Ok(())
         };
@@ -278,7 +466,7 @@ enum ElemPlan {
     },
     /// Variable-coating element plan covering every reachable mode `0..4`, including
     /// present-zero coatings (F2), fixed+variable affinities (F3), `fixed_only` intrinsic
-    /// inheritance, and non-monotonic imbue interval bounds (F4).
+    /// inheritance, and exact-set / interval imbue bounds (F4).
     Variable {
         intrinsic: Option<usize>,
         dual_factor: f32,
@@ -290,16 +478,13 @@ struct Packet {
     source: usize,
     phys_raws: Vec<f32>,
     phys_allow_min: bool,
-    phys_up: f32,
-    phys_down: f32,
-    elem_up: [f32; 4],
-    elem_down: [f32; 4],
+    phys_up: f64,
+    /// Precomputed `impact * last_p * receiver_vuln[0] * phys_down * WIDEN_F64`.
+    phys_scale: f64,
+    elem_up: [f64; 4],
+    /// Precomputed `last_e * receiver_vuln[1] * elem_down[m] * WIDEN_F64` per element mode.
+    elem_scale: [f64; 4],
     elem_plan: ElemPlan,
-    impact: f32,
-    style: f32,
-    rear: f32,
-    skill: [f32; 2],
-    receiver_vuln: [f32; 2],
     ordered: bool,
 }
 
@@ -315,6 +500,7 @@ impl Packet {
         scenario: Scenario,
         target_full: bool,
         whole_hull: &Hull,
+        coat_reach: Option<&[CoatReach; 8]>,
     ) -> Result<Self> {
         let bound = fixed_modifiers(s, m, action, hit, scenario, target_full)?;
         let max_pos = u8::from(prior > 0) * 2
@@ -351,8 +537,6 @@ impl Packet {
         let enhanced = action.art.enhanced(w.enhanced);
         let has_fixed_83a4 = s.fixed.groups.lookup(0x83a4).is_some();
         let param = |k| m.r.param(k).map_err(|_| Issue::Layout);
-        // If 0x83A4 is variable (absent in fixed), `effective_rear` is evaluated without 0x83A4,
-        // yielding `rear >= 1.0` which upper-bounds both with and without 0x83A4.
         let effective_rear =
             (scenario.rear_hit || (action.shield_rear && w.family == 15)) && !has_fixed_83a4;
         let shield_only = !scenario.rear_hit && action.shield_rear && w.family == 15;
@@ -435,7 +619,7 @@ impl Packet {
             phys_raws.push(top_phys);
         }
 
-        // 2. Exact elemental mode & outward-interval raw table
+        // 2. Exact elemental mode & exact-set / outward-interval raw table
         let intrinsic = hit.element.map(|e| e.index());
         let can_inherit = action.inherits && !hit.uses_unarmed;
         let read = |k| Read::new(&s.fixed, &s.axes, k);
@@ -445,7 +629,6 @@ impl Packet {
         let elem_plan = if hit.motion.element == 0 {
             ElemPlan::None
         } else if !s.variable_coat {
-            // Coating state is 100% fixed from `s.fixed`.
             let active_elem = intrinsic.or_else(|| {
                 (can_inherit && !hit.fixed_only)
                     .then_some(bound.coating)
@@ -480,8 +663,6 @@ impl Packet {
                 }
             }
         } else if !can_inherit {
-            // Contact ignores coatings for imbue/element, but `direct.rs:94` still applies
-            // `dual_factor` if `action.inherits` and a dual coating is present!
             match intrinsic {
                 None => ElemPlan::None,
                 Some(elem_idx) => {
@@ -515,11 +696,11 @@ impl Packet {
         } else if intrinsic.is_none() && (hit.fixed_only || hi_mask == 0) {
             ElemPlan::None
         } else {
-            // Variable coating can actively affect imbue and/or active element mode!
-            // Never claim single-slice attack monotonicity when imbue varies.
-            ordered = false;
+            let reach = coat_reach.ok_or(Issue::Layout)?;
             let mut modes: [Option<ModeRaws>; 4] = [None, None, None, None];
             let uncoated_reachable = lo_mask == 0;
+            let mut mode_exact: [BTreeSet<u32>; 4] = Default::default();
+            let mut mode_overflow = [false; 4];
             let mut mode_min_pos = [u32::MAX; 4];
             let mut mode_max = [0u32; 4];
             let mut mode_present = [false; 4];
@@ -530,46 +711,51 @@ impl Packet {
                 if uncoated_reachable {
                     mode_min_pos[intr] = mode_min_pos[intr].min(100);
                     mode_max[intr] = mode_max[intr].max(100);
+                    mode_exact[intr].insert(100);
                 }
-                for (c, &k) in COAT.iter().enumerate() {
-                    if (hi_mask & (1u32 << c)) == 0 {
-                        continue;
+            }
+
+            let mut add_coat = |m_idx: usize, c: usize, k: u16| {
+                mode_present[m_idx] = true;
+                mode_bits[m_idx] |= 1u32 << c;
+                let r = read(k);
+                let hi_v = r.get(&whole_hull.hi);
+                if hi_v == 0 {
+                    return;
+                }
+                let rc = &reach[c];
+                mode_max[m_idx] = mode_max[m_idx].max(hi_v);
+                if rc.min_pos != u32::MAX {
+                    mode_min_pos[m_idx] = mode_min_pos[m_idx].min(rc.min_pos);
+                } else {
+                    mode_min_pos[m_idx] = 1;
+                }
+                if rc.overflow || mode_overflow[m_idx] {
+                    mode_overflow[m_idx] = true;
+                    mode_exact[m_idx].clear();
+                } else {
+                    for &im in &rc.exact {
+                        if im <= hi_v {
+                            mode_exact[m_idx].insert(im);
+                        }
                     }
-                    mode_bits[intr] |= 1u32 << c;
-                    let r = read(k);
-                    let hi_v = r.get(&whole_hull.hi);
-                    let lo_v = r.get(&whole_hull.lo);
-                    if hi_v > 0 {
-                        let pos_lo = if lo_v > 0 && (lo_mask & (1u32 << c)) != 0 {
-                            lo_v
-                        } else {
-                            1
-                        };
-                        mode_min_pos[intr] = mode_min_pos[intr].min(pos_lo);
-                        mode_max[intr] = mode_max[intr].max(hi_v);
+                    if mode_exact[m_idx].len() > 64 {
+                        mode_overflow[m_idx] = true;
+                        mode_exact[m_idx].clear();
+                    }
+                }
+            };
+
+            if let Some(intr) = intrinsic {
+                for (c, &k) in COAT.iter().enumerate() {
+                    if (hi_mask & (1u32 << c)) != 0 {
+                        add_coat(intr, c, k);
                     }
                 }
             } else {
-                // intrinsic is None && !hit.fixed_only: each reachable coating activates its
-                // element mode (even with raw == 0 -> present-zero F2, allow_min = true!).
                 for (c, &k) in COAT.iter().enumerate() {
-                    if (hi_mask & (1u32 << c)) == 0 {
-                        continue;
-                    }
-                    let m_idx = coat_element(c, hit.second);
-                    mode_present[m_idx] = true;
-                    mode_bits[m_idx] |= 1u32 << c;
-                    let r = read(k);
-                    let hi_v = r.get(&whole_hull.hi);
-                    let lo_v = r.get(&whole_hull.lo);
-                    if hi_v > 0 {
-                        let pos_lo = if lo_v > 0 && (lo_mask & (1u32 << c)) != 0 {
-                            lo_v
-                        } else {
-                            1
-                        };
-                        mode_min_pos[m_idx] = mode_min_pos[m_idx].min(pos_lo);
-                        mode_max[m_idx] = mode_max[m_idx].max(hi_v);
+                    if (hi_mask & (1u32 << c)) != 0 {
+                        add_coat(coat_element(c, hit.second), c, k);
                     }
                 }
             }
@@ -580,8 +766,49 @@ impl Packet {
                 }
                 let raws = if mode_max[m_idx] == 0 {
                     Vec::new()
+                } else if !mode_overflow[m_idx] && !mode_exact[m_idx].is_empty() {
+                    // Exact zero-bloat maximum over every reachable imbue value in this mode,
+                    // AND verify attack monotonicity across every single reachable imbue!
+                    let ims: Vec<u32> = mode_exact[m_idx].iter().copied().collect();
+                    for &im in &ims {
+                        if !ordered {
+                            break;
+                        }
+                        let mut prev = 0.0f32;
+                        for i in 0..=delta[source] {
+                            let atk = base_power.checked_add(i as u32).ok_or(Issue::Range)?;
+                            let raw_e = m
+                                .correction
+                                .direct_at(hit.motion, atk, im, scenario.defense)?
+                                .element;
+                            if prev > raw_e.max(0.0) {
+                                ordered = false;
+                                break;
+                            }
+                            prev = prev.max(raw_e);
+                        }
+                    }
+                    let mut v = Vec::with_capacity(delta[source] + 1);
+                    let mut top_el = 0.0f32;
+                    for i in 0..=delta[source] {
+                        let atk = base_power.checked_add(i as u32).ok_or(Issue::Range)?;
+                        let mut atk_max = 0.0f32;
+                        for &im in &ims {
+                            let raw_e = m
+                                .correction
+                                .direct_at(hit.motion, atk, im, scenario.defense)?
+                                .element;
+                            atk_max = atk_max.max(raw_e);
+                        }
+                        top_el = top_el.max(atk_max);
+                        v.push(top_el);
+                    }
+                    v
                 } else {
-                    let pos_lo = mode_min_pos[m_idx].min(mode_max[m_idx]);
+                    // Overflow (> 64 distinct imbues): fail closed on attack monotonicity
+                    // and use directed-interval correction upper bound over [min_pos, max_pos].
+                    ordered = false;
+                    let pos_lo = mode_min_pos[m_idx].min(mode_max[m_idx]).max(1);
                     let mut v = Vec::with_capacity(delta[source] + 1);
                     let mut top_el = 0.0f32;
                     for i in 0..=delta[source] {
@@ -611,20 +838,23 @@ impl Packet {
             }
         };
 
+        let last_p = (((f64::from(rear) - 1.0) + f64::from(skill[0])) * f64::from(style)).max(0.0);
+        let last_e = (((f64::from(rear) - 1.0) + f64::from(skill[1])) * f64::from(style)).max(0.0);
+        let phys_scale =
+            f64::from(impact) * last_p * f64::from(receiver_vuln[0]) * f64::from(phys_down) * WIDEN_F64;
+        let elem_scale = std::array::from_fn(|i| {
+            last_e * f64::from(receiver_vuln[1]) * f64::from(elem_down[i]) * WIDEN_F64
+        });
+
         Ok(Self {
             source,
             phys_raws,
             phys_allow_min: hit.motion.physical > 0,
-            phys_up,
-            phys_down,
-            elem_up,
-            elem_down,
+            phys_up: f64::from(phys_up),
+            phys_scale,
+            elem_up: elem_up.map(f64::from),
+            elem_scale,
             elem_plan,
-            impact,
-            style,
-            rear,
-            skill,
-            receiver_vuln,
             ordered,
         })
     }
@@ -646,25 +876,14 @@ impl Packet {
     }
 
     #[inline]
-    fn widen_terms(up: f32, bonus: f32, down: f32) -> f64 {
-        let sum = f64::from(up) + f64::from(bonus);
-        let widened_up = sum + (1.0 + sum) * (512.0 * f64::from(f32::EPSILON));
-        widened_up * f64::from(down)
-    }
-
-    #[inline]
     fn score(&self, s: &Shape, h: &Hull, delta: [usize; 2], bonus: [f32; 2], status: f32) -> u32 {
         let d_idx = delta[self.source];
-        let last_p = (((f64::from(self.rear) - 1.0) + f64::from(self.skill[0]))
-            * f64::from(self.style))
-        .max(0.0);
+        let st = f64::from(status);
+        let up_p = self.phys_up + f64::from(bonus[0]);
         let ph_val = f64::from(self.phys_raws[d_idx])
-            * f64::from(status)
-            * f64::from(self.impact)
-            * Self::widen_terms(self.phys_up, bonus[0], self.phys_down)
-            * last_p
-            * f64::from(self.receiver_vuln[0])
-            * WIDEN_F64;
+            * st
+            * (up_p + (1.0 + up_p) * UP_WIDEN_F64)
+            * self.phys_scale;
         let phys_hp = Self::channel_upper(ph_val, self.phys_allow_min);
 
         let elem_hp = match &self.elem_plan {
@@ -675,16 +894,12 @@ impl Packet {
                 raws,
                 allow_min,
             } => {
-                let last_e = (((f64::from(self.rear) - 1.0) + f64::from(self.skill[1]))
-                    * f64::from(self.style))
-                .max(0.0);
+                let up_e = self.elem_up[*elem_idx] + f64::from(bonus[1]);
                 let el_val = f64::from(raws[d_idx])
-                    * f64::from(status)
-                    * Self::widen_terms(self.elem_up[*elem_idx], bonus[1], self.elem_down[*elem_idx])
+                    * st
+                    * (up_e + (1.0 + up_e) * UP_WIDEN_F64)
                     * f64::from(*dual)
-                    * last_e
-                    * f64::from(self.receiver_vuln[1])
-                    * WIDEN_F64;
+                    * self.elem_scale[*elem_idx];
                 Self::channel_upper(el_val, *allow_min)
             }
             ElemPlan::Variable {
@@ -697,19 +912,13 @@ impl Packet {
                 let dual_hi = if (hi_mask & 0xf0) == 0 {
                     1.0
                 } else if (lo_mask & 0xf0) != 0 {
-                    *dual_factor
+                    f64::from(*dual_factor)
                 } else {
-                    1.0f32.max(*dual_factor)
+                    f64::from(1.0f32.max(*dual_factor))
                 };
-                let last_e = (((f64::from(self.rear) - 1.0) + f64::from(self.skill[1]))
-                    * f64::from(self.style))
-                .max(0.0);
                 let mut best_el = 0u32;
                 for (m_idx, mode_opt) in modes.iter().enumerate() {
                     let Some(mode) = mode_opt else { continue };
-                    // On an intrinsic-element contact, that mode is always active; otherwise
-                    // mode `m_idx` is active on subtree `h` iff some coating mapping to it
-                    // is reachable in `hi_mask`.
                     let active_on_h =
                         *intrinsic == Some(m_idx) || (hi_mask & mode.coat_bits) != 0;
                     if !active_on_h {
@@ -718,17 +927,12 @@ impl Packet {
                     let hp = if mode.raws.is_empty() {
                         1
                     } else {
+                        let up_e = self.elem_up[m_idx] + f64::from(bonus[1]);
                         let el_val = f64::from(mode.raws[d_idx])
-                            * f64::from(status)
-                            * Self::widen_terms(
-                                self.elem_up[m_idx],
-                                bonus[1],
-                                self.elem_down[m_idx],
-                            )
-                            * f64::from(dual_hi)
-                            * last_e
-                            * f64::from(self.receiver_vuln[1])
-                            * WIDEN_F64;
+                            * st
+                            * (up_e + (1.0 + up_e) * UP_WIDEN_F64)
+                            * dual_hi
+                            * self.elem_scale[m_idx];
                         Self::channel_upper(el_val, true)
                     };
                     if hp > best_el {
@@ -761,12 +965,27 @@ impl Packets {
         let prior = e.trial.prior();
         let scenario = s.scenario;
         let read = |k| Read::new(&s.fixed, &s.axes, k);
+        let coat_reach = if s.variable_coat {
+            let max_col_rate = max_set_level_rates(e);
+            Some(reachable_coat_imbues(e, s, &max_col_rate)?)
+        } else {
+            None
+        };
         let mut hits = Vec::new();
         match &e.trial {
             Trial::Contact {
                 model, action, hit, ..
             } => hits.push(Packet::build(
-                s, model, action, hit, delta, prior, scenario, true, h,
+                s,
+                model,
+                action,
+                hit,
+                delta,
+                prior,
+                scenario,
+                true,
+                h,
+                coat_reach.as_ref(),
             )?),
             Trial::Series(series) if !series.program.route.paid() => {
                 for (idx, (action, hit)) in series.program.contacts().enumerate() {
@@ -780,6 +999,7 @@ impl Packets {
                         scenario,
                         idx == 0 || scenario.compat_keep_target_full,
                         h,
+                        coat_reach.as_ref(),
                     )?);
                 }
             }
