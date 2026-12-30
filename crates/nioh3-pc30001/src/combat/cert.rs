@@ -5,7 +5,7 @@
 use super::{
     dominance::Rules,
     packets::{attack_ordered, Packets},
-    partition::{Hull, Shape, Value, CHANGE, ELEMENTAL, FLAT, LOST, RATE, WEIGHT},
+    partition::{Hull, Shape, Value, CHANGE, ELEMENTAL, LOST, WEIGHT},
     parts::{self, Choice, Graph, WorkBudget},
     search::Engine,
     solver::{Execution, Pick, Report, Winners},
@@ -120,10 +120,60 @@ impl Traverse<'_, '_, '_> {
         Ok(())
     }
     fn seed_greedy(&mut self, root: Id) -> Result<()> {
-        // Deterministically probe a few promising complete paths to establish tight
-        // feasible incumbents for all 5 objectives before full exact traversal.
-        // Never mutates proof counters.
+        // Deterministically probe a width-16 beam guided by exact upper bounds plus
+        // constraint-focused walks to establish tight feasible incumbents for all 5
+        // objectives before full exact traversal. Never mutates proof counters.
         let mut samples = Vec::<Choice>::new();
+        let top_core_hull = self.trees[0].hull;
+        {
+            const BEAM_W: usize = 16;
+            let mut beam: Vec<(Id, Choice)> = vec![(root, Choice::default())];
+            loop {
+                if beam.is_empty() {
+                    break;
+                }
+                if self.graph.get(beam[0].0).edges.is_empty() {
+                    for (_, row) in beam {
+                        samples.push(row);
+                    }
+                    break;
+                }
+                let mut next: Vec<(u32, i64, Id, Choice)> = Vec::new();
+                for (id, row) in beam {
+                    let node = self.graph.get(id);
+                    for edge in node.edges.iter().take(8) {
+                        let opt = &self.graph.options[edge.bucket as usize];
+                        let child_hull = &self.graph.get(edge.child).hull;
+                        for c in opt.choices.choices.iter().take(2) {
+                            let cand = row.append(self.s, c, opt.mask);
+                            let g = self.s.product(&Hull::point(cand.value), child_hull);
+                            let h = self.s.product(&g, &top_core_hull);
+                            if !self.s.feasible_hull(&h) {
+                                continue;
+                            }
+                            let u = self.score.upper(self.s, &h);
+                            let ord = self.s.order(&g);
+                            next.push((u, ord, edge.child, cand));
+                        }
+                    }
+                }
+                next.sort_unstable_by(|a, b| {
+                    b.0.cmp(&a.0)
+                        .then_with(|| b.1.cmp(&a.1))
+                        .then_with(|| a.3.plan.cmp(&b.3.plan))
+                });
+                let mut kept: Vec<(Id, Choice)> = Vec::with_capacity(BEAM_W);
+                for (_, _, cid, cand) in next {
+                    if kept.len() >= BEAM_W {
+                        break;
+                    }
+                    if !kept.iter().any(|(kid, kc)| *kid == cid && kc.value == cand.value) {
+                        kept.push((cid, cand));
+                    }
+                }
+                beam = kept;
+            }
+        }
         let walk = |mode: u8, out: &mut Vec<Choice>| {
             let mut id = root;
             let mut row = Choice::default();
@@ -175,14 +225,14 @@ impl Traverse<'_, '_, '_> {
         for mode in 0..4u8 {
             walk(mode, &mut samples);
         }
-        // Pair each sampled gear plan with up to 3 top Yang choices (including original pair at index 0).
+        // Pair each sampled gear plan with top Yang choices (original at 0, top 8 sorted,
+        // plus for the top 2 gear plans sweep all Yang cores so no niche core is missed).
         let mut core_indices = vec![0usize];
-        for i in 1..self.cores.len().min(4) {
+        for i in 1..self.cores.len().min(12) {
             core_indices.push(i);
         }
-        for gear in samples {
-            for &ci in &core_indices {
-                let yang = &self.cores[ci];
+        for (gi, gear) in samples.into_iter().enumerate() {
+            let mut try_core = |yang: &Choice| {
                 let key = gear.append(self.s, yang, 3 << 11).plan;
                 if let Ok(eval) = self.e.evaluate_at(key, self.s.hand, None) {
                     if self.e.load_cap.satisfies(
@@ -193,6 +243,15 @@ impl Traverse<'_, '_, '_> {
                         let p = Pick::checked(key, self.e.domain.base, self.s.hand, eval.line);
                         self.out.wins.record(p);
                     }
+                }
+            };
+            if gi < 2 && self.cores.len() <= 512 {
+                for yang in self.cores {
+                    try_core(yang);
+                }
+            } else {
+                for &ci in &core_indices {
+                    try_core(&self.cores[ci]);
                 }
             }
         }
@@ -447,7 +506,7 @@ fn diagram(
             execution.max_states,
             cancel,
         );
-        let rules = Rules::new(e.model.r, &s, pre_ordered)?;
+        let rules = Rules::new(e.model.r, &s, &e.trial, pre_ordered)?;
         let factors = parts::compile_factors(e, &s, &rules, &mut budget)?;
         let Some(pre_hull) = parts::cardinality_hull(&factors, &s, s.credit, fixed_reduction)
         else {
@@ -476,7 +535,11 @@ fn diagram(
         let v = &c.value.0;
         (
             v[CHANGE] != 0,
-            Reverse(u64::from(v[RATE]) + u64::from(v[FLAT]) * 60 + u64::from(v[ELEMENTAL]) / 5),
+            Reverse(
+                u64::from(v[super::partition::TOTAL_RATE])
+                    + u64::from(v[super::partition::ATK_ARMED]) * 60
+                    + u64::from(v[ELEMENTAL]) / 5,
+            ),
             c.plan,
         )
     });
@@ -565,13 +628,28 @@ fn diagram(
     let Some(root) = graph.root else {
         return Ok(a);
     };
-    let exact_hull = s.product(&graph.get(root).hull, &core_hull);
+    let root_hull = graph.get(root).hull;
+    let exact_hull = s.product(&root_hull, &core_hull);
     let packets = Packets::build(e, &s, &exact_hull)?;
     let n = graph
         .count()
         .checked_mul(yang_set.total_count)
         .ok_or(Issue::Range)?;
-    let memo = vec![Vec::new(); graph.nodes()];
+    let root_needs_explore = trees.iter().any(|t| {
+        let comb = s.product(&root_hull, &t.hull);
+        s.feasible_hull(&comb)
+            && a.wins.needed(
+                packets.upper(&s, &comb),
+                root_hull.lo.0[CHANGE],
+                t.hull.lo.0[CHANGE],
+                root_hull.lo.0[LOST] != 0,
+            )
+    });
+    let memo = if root_needs_explore {
+        vec![Vec::new(); graph.nodes()]
+    } else {
+        Vec::new()
+    };
     let mut search = Traverse {
         e,
         s: &s,
@@ -587,7 +665,9 @@ fn diagram(
         cancel,
         out: &mut a,
     };
-    search.seed_greedy(root)?;
+    if root_needs_explore {
+        search.seed_greedy(root)?;
+    }
     search.visit(root, Choice::default())?;
     a.proof.verify(n).map_err(|_| Issue::Conflict)?;
     a.nodes = graph.nodes();
@@ -624,21 +704,46 @@ pub(super) fn solve(
         base_eval.vitals.agility,
     );
     let base = Pick::checked(d.base, d.base, e.baseline.hand, base_eval.line);
-    let mut hands = d.hands().collect::<Vec<_>>();
-    hands.sort_by_key(|&(h, id)| {
-        (
-            Reverse(
-                e.bag.entries[usize::from(id)]
-                    .gear
-                    .weapon
-                    .map_or(0, |w| w.intrinsic),
-            ),
-            h != e.baseline.hand,
-            id,
-        )
-    });
+    let mut initial_wins = Winners::new(base, base_feasible);
+    let mut ranked_hands: Vec<(u32, u32, bool, usize, u16)> = d
+        .hands()
+        .map(|(h, id)| {
+            let mut probe = d.base;
+            probe[h] = id;
+            if probe[1 - h] == id {
+                probe[1 - h] = d.slots[1 - h]
+                    .iter()
+                    .copied()
+                    .find(|&x| x != id)
+                    .unwrap_or(super::solver::EMPTY);
+            }
+            let quick = if d.valid(&probe) {
+                if let Ok(eval) = e.evaluate_at(probe, h, None) {
+                    if e.load_cap.satisfies(
+                        eval.assembly.weight,
+                        eval.vitals.capacity,
+                        eval.vitals.agility,
+                    ) {
+                        initial_wins.record(Pick::checked(probe, d.base, h, eval.line));
+                    }
+                    eval.line.six
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            let intrinsic = e.bag.entries[usize::from(id)]
+                .gear
+                .weapon
+                .map_or(0, |w| w.intrinsic);
+            (quick, intrinsic, h != e.baseline.hand, h, id)
+        })
+        .collect();
+    ranked_hands.sort_by_key(|&(q, intr, diff, _, id)| (Reverse(q), Reverse(intr), diff, id));
+    let hands: Vec<(usize, u16)> = ranked_hands.into_iter().map(|(_, _, _, h, id)| (h, id)).collect();
     let (&first, others) = hands.split_first().ok_or(Issue::Eligibility)?;
-    let mut out = held(e, first, Winners::new(base, base_feasible), execution, cancel)?;
+    let mut out = held(e, first, initial_wins, execution, cancel)?;
     // Propagate tightened incumbents deterministically between parallel chunks.
     for chunk in others.chunks(execution.threads.clamp(1, 8)) {
         if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {

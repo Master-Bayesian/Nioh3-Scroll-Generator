@@ -3,10 +3,10 @@
 use super::{
     action::{Action, Contact},
     contact::{Raw, Scenario},
-    curves::Read,
+    curves::{Bonus, Read, LAMBDA_HI, LAMBDA_LO},
     direct::{Direct, Model},
     hit::linear_curve,
-    partition::{Hull, Shape, Value, COAT, FLAT},
+    partition::{Hull, Shape, Value, ATK_ARMED, ATK_UNARMED, COAT, FLAT},
     rank::Trial,
     search::Engine,
     solver::EMPTY,
@@ -42,6 +42,14 @@ impl Power {
         [
             (base + self.armed.iter().map(diff).sum::<u32>()) as usize,
             base as usize,
+        ]
+    }
+    #[inline]
+    fn delta_sealed(&self, v: &Value) -> [usize; 2] {
+        let raw = self.delta(v);
+        [
+            raw[0].min(v.0[ATK_ARMED] as usize),
+            raw[1].min(v.0[ATK_UNARMED] as usize),
         ]
     }
 }
@@ -367,14 +375,48 @@ impl Packets {
                 status += extra;
             }
         }
-        let delta = self.power.delta(&h.hi);
-        let bonus = s.bonus.upper(h);
-        if !bonus[1].is_finite() {
+        let delta = self.power.delta_sealed(&h.hi);
+        let (units, elem, c_hi, c_lo) = s.bonus.upper_units(h);
+        if units == u32::MAX || units.saturating_add(elem) == u32::MAX {
             return self.hits.len() as u32 * 1_999_998;
         }
-        self.hits
-            .iter()
-            .map(|p| p.score(delta, bonus, status))
-            .sum()
+        // Exact coupled (ATK, TOTAL_RATE) upper bound: if LAMBDA*A_max + units exceeds
+        // the additive scalarization hull c_hi/c_lo, partition [0, A_max] into 16 exact
+        // intervals so mutually exclusive high-ATK and high-%-damage builds cannot combine.
+        let a_max = delta[0] as u32;
+        let use_hi = c_hi < u32::MAX && a_max.saturating_mul(LAMBDA_HI).saturating_add(units) > c_hi;
+        let use_lo = c_lo < u32::MAX && a_max.saturating_mul(LAMBDA_LO).saturating_add(units) > c_lo;
+        if a_max == 0 || (!use_hi && !use_lo) {
+            let bonus = Bonus::units_to_bonus(units, elem);
+            return self
+                .hits
+                .iter()
+                .map(|p| p.score(delta, bonus, status))
+                .sum();
+        }
+        const SEGMENTS: u32 = 16;
+        let mut best_sum = 0u32;
+        for k in 0..SEGMENTS {
+            let a_lo = (u64::from(a_max) * u64::from(k) / u64::from(SEGMENTS)) as u32;
+            let a_hi = (u64::from(a_max) * u64::from(k + 1) / u64::from(SEGMENTS)) as u32;
+            let mut r_hi = units;
+            if use_hi {
+                r_hi = r_hi.min(c_hi.saturating_sub(a_lo.saturating_mul(LAMBDA_HI)));
+            }
+            if use_lo {
+                r_hi = r_hi.min(c_lo.saturating_sub(a_lo.saturating_mul(LAMBDA_LO)));
+            }
+            let d_seg = [a_hi as usize, delta[1].min(a_hi as usize)];
+            let bonus = Bonus::units_to_bonus(r_hi, elem);
+            let seg_sum: u32 = self
+                .hits
+                .iter()
+                .map(|p| p.score(d_seg, bonus, status))
+                .sum();
+            if seg_sum > best_sum {
+                best_sum = seg_sum;
+            }
+        }
+        best_sum
     }
 }

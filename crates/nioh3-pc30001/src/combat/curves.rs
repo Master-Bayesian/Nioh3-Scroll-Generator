@@ -6,9 +6,12 @@ use super::{
     contact::BY_ATTRIBUTE,
     equipment::Assembly,
     hit::linear_curve,
-    partition::{Axis, Hull, Value, COAT, ELEMENTAL, LINEAR, RATE, RED, WEIGHT},
+    partition::{
+        Axis, Hull, Value, ATK_ARMED, ATK_UNARMED, COAT, COUPLED_HI, COUPLED_LO, ELEMENTAL, FLAT,
+        LINEAR, RATE, RED, TOTAL_RATE, WEIGHT,
+    },
     search::Engine,
-    vitals::grade,
+    vitals::{agility, grade},
     Issue, Result,
 };
 use crate::{
@@ -17,6 +20,8 @@ use crate::{
 };
 const UNIT: f64 = 100000.0;
 const PER_RAW: u32 = 100;
+pub(super) const LAMBDA_HI: u32 = 40;
+pub(super) const LAMBDA_LO: u32 = 15;
 fn ceiling(v: f32) -> Result<u32> {
     let n = (f64::from(v) * UNIT).ceil();
     if !n.is_finite() || n > f64::from(u32::MAX / 512) {
@@ -113,7 +118,14 @@ impl Stat {
 }
 enum Position {
     Weight(u32),
-    Agility,
+    Agility {
+        base_weight: u32,
+        base_capacity: u32,
+        base_red: u8,
+        b3fe: Read,
+        e63f: Read,
+        unlocked: Read,
+    },
     Field(u32, Read),
     Ranged(Read, Read),
     Fixed(u32),
@@ -123,6 +135,9 @@ struct Grid {
     at: Position,
     cols: usize,
     data: Vec<u32>,
+    initial: u32,
+    upper_rank: [u32; 20],
+    incremental: [u32; 20],
 }
 impl Grid {
     fn new(r: &Resources, rank: Read, t: u16, at: Position, subtract_one: bool) -> Result<Self> {
@@ -133,7 +148,7 @@ impl Grid {
         let end = match &at {
             Position::Fixed(y) => *y,
             Position::Weight(_)
-            | Position::Agility
+            | Position::Agility { .. }
             | Position::Field(..)
             | Position::Ranged(..) => (long(x, 4) as i32).max(0) as u32 + 1,
         };
@@ -159,12 +174,51 @@ impl Grid {
                 data[i] = ceiling(y)?.max(p).max(q);
             }
         }
+        // Build x-independent rank upper envelope so each mutually exclusive
+        // factor contributes only its own rank increment into TOTAL_RATE.
+        let mut upper_rank = [0u32; 20];
+        for v in 0..19 {
+            upper_rank[v + 1] = data[v * cols + (cols - 1)];
+        }
+        let initial = match rank.axis {
+            Some(a) => a
+                .fixed
+                .map_or(0, |(raw, n)| 1u32.saturating_add(raw).saturating_add(u32::from(n)))
+                .min(19),
+            None => rank.base.map_or(0, |b| 1u32.saturating_add(b)).min(19),
+        };
+        let mut incremental = [0u32; 20];
+        for (delta, dst) in incremental.iter_mut().enumerate() {
+            for i in initial as usize..20 {
+                *dst = (*dst).max(upper_rank[(i + delta).min(19)] - upper_rank[i]);
+            }
+        }
         Ok(Self {
             rank,
             at,
             cols,
             data,
+            initial,
+            upper_rank,
+            incremental,
         })
+    }
+    fn increase(&self, v: &Value) -> u32 {
+        let Some(a) = self.rank.axis else {
+            return 0;
+        };
+        let d = if let Some(ci) = a.count {
+            v.0[a.pos].saturating_add(v.0[ci])
+        } else if a.flag {
+            if v.0[a.pos] != 0 { 19 } else { 0 }
+        } else if a.fixed.is_some() {
+            v.0[a.pos]
+        } else if v.0[a.pos] > 0 {
+            v.0[a.pos].saturating_add(1)
+        } else {
+            0
+        };
+        self.incremental[d.min(19) as usize]
     }
     fn value(&self, h: &Hull) -> u32 {
         let Some(r) = self.rank.raw(&h.hi) else {
@@ -172,7 +226,24 @@ impl Grid {
         };
         let x = match self.at {
             Position::Weight(base) => base + h.hi.0[WEIGHT],
-            Position::Agility => 100,
+            Position::Agility {
+                base_weight,
+                base_capacity,
+                base_red,
+                b3fe,
+                e63f,
+                unlocked,
+            } => {
+                let min_w = base_weight.saturating_add(h.lo.0[WEIGHT]);
+                let cap_hi = base_capacity
+                    .saturating_add((base_capacity as f32 * b3fe.get(&h.hi) as f32 * 0.001) as u32);
+                let boost_hi = u32::from(
+                    base_red.saturating_add(h.hi.0[RED].min(5) as u8) >= 5
+                        && e63f.raw(&h.hi).is_some(),
+                );
+                let unlocked_hi = unlocked.raw(&h.hi).is_some();
+                agility(min_w, cap_hi, boost_hi, unlocked_hi)
+            }
             Position::Fixed(x) => x,
             Position::Field(base, bonus) => base + bonus.get(&h.hi),
             Position::Ranged(a, b) => {
@@ -189,9 +260,12 @@ impl Grid {
 pub(super) struct Bonus {
     linear: Vec<Axis>,
     element: Vec<Axis>,
+    atk_common: Vec<Axis>,
+    atk_armed: Vec<Axis>,
     stats: Vec<Stat>,
     tables: Vec<Grid>,
     initial: u32,
+    total_initial: u32,
     flags: Vec<(Read, u32)>,
     crimson: Option<(Read, u8)>,
     pub omit: Vec<u16>,
@@ -200,7 +274,14 @@ fn amount(a: &Axis, v: &Value) -> u32 {
     v.0[a.pos] + a.count.map_or(0, |i| v.0[i])
 }
 impl Bonus {
-    pub fn build(e: &Engine<'_>, axes: &[Axis], fixed: &Assembly, track_red: bool) -> Result<Self> {
+    pub fn build(
+        e: &Engine<'_>,
+        axes: &[Axis],
+        fixed: &Assembly,
+        kin: Option<u16>,
+        base_capacity: u32,
+        track_red: bool,
+    ) -> Result<Self> {
         let r = e.model.r;
         let attr = e.model.actor.attributes;
         let scenario = e.trial.scenario();
@@ -280,7 +361,20 @@ impl Bonus {
             + u32::from(scenario.death_dancer > 0)
             + u32::from(scenario.rock_solid > 0);
         add(0x267e, 0x8e2d, Position::Weight(fixed.weight), true, false)?;
-        add(0xae3d, 0x4354, Position::Agility, true, false)?;
+        add(
+            0xae3d,
+            0x4354,
+            Position::Agility {
+                base_weight: fixed.weight,
+                base_capacity,
+                base_red: fixed.red_count,
+                b3fe: read(0xb3fe),
+                e63f: read(0xe63f),
+                unlocked: read(0x4329),
+            },
+            true,
+            false,
+        )?;
         add(0xc2b4, 0x2019, Position::Fixed(0), false, false)?;
         add(0xdf3f, 0xabd8, Position::Fixed(1), false, false)?;
         add(0xf2ca, 0xb554, Position::Fixed(max_pos), false, false)?;
@@ -360,21 +454,53 @@ impl Bonus {
         } else {
             None
         };
-        let initial = stats.iter().map(|a| a.upper[a.initial as usize]).sum();
+        let initial: u32 = stats
+            .iter()
+            .fold(0u32, |acc, a| acc.saturating_add(a.upper[a.initial as usize]));
+        let mut total_initial = initial;
+        for g in &tables {
+            total_initial = total_initial.saturating_add(g.upper_rank[g.initial as usize]);
+        }
+        for &(test, amt) in &flags {
+            if test.base.is_some() {
+                total_initial = total_initial.saturating_add(amt);
+            }
+        }
+        if let Some((cbee, _)) = crimson {
+            if let Some(raw) = cbee.base {
+                total_initial =
+                    total_initial.saturating_add(raw.saturating_mul(5).saturating_mul(PER_RAW));
+            }
+        }
+        let atk_common = [0x8459u16, 0x6a7c]
+            .into_iter()
+            .filter_map(|k| group(axes, k))
+            .collect();
+        let mut atk_armed_keys = vec![if fixed.style == 0 { 0xf919 } else { 0x052d }, 0x8c47];
+        if let Some(k) = kin {
+            atk_armed_keys.push(k);
+        }
+        let atk_armed = atk_armed_keys
+            .into_iter()
+            .filter_map(|k| group(axes, k))
+            .collect();
         Ok(Self {
             omit,
             stats,
             linear,
             element,
+            atk_common,
+            atk_armed,
             flags,
             crimson,
             initial,
+            total_initial,
             tables,
         })
     }
-    /// RATE is an independent additive support bound. Unlike a rectangular
-    /// hull it cannot combine the best attribute of each of ten different
-    /// Souls in two positions.
+    /// RATE and TOTAL_RATE are independent additive support bounds. Unlike a
+    /// rectangular hull they cannot combine the best bonus of each of thirty
+    /// different Sets/Graces or ten Souls at once.
     pub fn seal(&self, v: &mut Value) {
         let linear = self
             .linear
@@ -383,10 +509,43 @@ impl Bonus {
             .sum::<u32>()
             .saturating_mul(PER_RAW);
         v.0[LINEAR] = linear;
-        v.0[RATE] = self
+        let rate = self
             .stats
             .iter()
             .fold(linear, |n, x| n.saturating_add(x.increase(v)));
+        v.0[RATE] = rate;
+        let mut total = self
+            .tables
+            .iter()
+            .fold(rate, |n, g| n.saturating_add(g.increase(v)));
+        for &(test, amt) in &self.flags {
+            if test.base.is_none() && test.axis.is_some_and(|a| v.0[a.pos] != 0) {
+                total = total.saturating_add(amt);
+            }
+        }
+        if let Some((cbee, _)) = self.crimson {
+            if let Some(a) = cbee.axis {
+                let raw = amount(&a, v);
+                total = total.saturating_add(raw.saturating_mul(5).saturating_mul(PER_RAW));
+            }
+        }
+        v.0[TOTAL_RATE] = total;
+        let atk_common = self
+            .atk_common
+            .iter()
+            .fold(v.0[FLAT], |n, a| n.saturating_add(amount(a, v)));
+        let atk_armed = self
+            .atk_armed
+            .iter()
+            .fold(atk_common, |n, a| n.saturating_add(amount(a, v)));
+        v.0[ATK_UNARMED] = atk_common;
+        v.0[ATK_ARMED] = atk_armed;
+        v.0[COUPLED_HI] = atk_armed
+            .saturating_mul(LAMBDA_HI)
+            .saturating_add(total);
+        v.0[COUPLED_LO] = atk_armed
+            .saturating_mul(LAMBDA_LO)
+            .saturating_add(total);
         v.0[ELEMENTAL] = self
             .element
             .iter()
@@ -395,7 +554,7 @@ impl Bonus {
             .saturating_mul(PER_RAW);
     }
     #[inline]
-    pub fn upper(&self, h: &Hull) -> [f32; 2] {
+    pub fn upper_units(&self, h: &Hull) -> (u32, u32, u32, u32) {
         let hi = &h.hi;
         let stat = self
             .stats
@@ -417,7 +576,14 @@ impl Bonus {
                 units = units.saturating_add(raw.saturating_mul(max_red).saturating_mul(PER_RAW));
             }
         }
-        [rating(units), rating(units.saturating_add(hi.0[ELEMENTAL]))]
+        units = units.min(self.total_initial.saturating_add(hi.0[TOTAL_RATE]));
+        let c_hi = self.total_initial.saturating_add(hi.0[COUPLED_HI]);
+        let c_lo = self.total_initial.saturating_add(hi.0[COUPLED_LO]);
+        (units, hi.0[ELEMENTAL], c_hi, c_lo)
+    }
+    #[inline]
+    pub fn units_to_bonus(units: u32, elem: u32) -> [f32; 2] {
+        [rating(units), rating(units.saturating_add(elem))]
     }
 }
 #[cfg(test)]

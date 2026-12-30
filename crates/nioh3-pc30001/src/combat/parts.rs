@@ -104,7 +104,7 @@ impl<'a> WorkBudget<'a> {
     }
 }
 
-const PARETO_INLINE_CAP: usize = 192;
+const PARETO_INLINE_CAP: usize = 512;
 
 #[derive(Clone, Default)]
 struct LocalBin {
@@ -495,13 +495,29 @@ struct Candidate {
     span: u128,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct PairCandidate {
+    mask: u16,
+    credit: bool,
+    value: Value,
+    id8: u16,
+    id9: u16,
+    mult: u128,
+    span: u128,
+}
+
+enum LocalStep {
+    Single(usize, Vec<Candidate>),
+    Pair(Vec<PairCandidate>),
+}
+
 struct Local<'a, 'b, 'c> {
     e: &'a Engine<'b>,
     s: &'a Shape,
     rules: &'a Rules,
     side: u16,
     required: Vec<Reward>,
-    slots: Vec<(usize, Vec<Candidate>)>,
+    steps: Vec<LocalStep>,
     set: WornSets,
     bins: LocalBins,
     budget: &'a mut WorkBudget<'c>,
@@ -545,28 +561,65 @@ impl Local<'_, '_, '_> {
         total_span: u128,
     ) -> Result<()> {
         self.budget.charge(1)?;
-        if depth == self.slots.len() {
+        if depth == self.steps.len() {
             return self.close(mask, credit, row, total_span);
         }
-        let slot = self.slots[depth].0;
-        if slot != self.s.hand {
-            self.visit(depth + 1, mask, credit, row, total_span)?;
-        }
-        for i in 0..self.slots[depth].1.len() {
-            let c = self.slots[depth].1[i];
-            if slot == 9 && c.id != EMPTY && row.plan[8] == c.id {
-                continue;
+        match &self.steps[depth] {
+            LocalStep::Single(slot, _) => {
+                let slot = *slot;
+                if slot != self.s.hand {
+                    self.visit(depth + 1, mask, credit, row, total_span)?;
+                }
+                let len = match &self.steps[depth] {
+                    LocalStep::Single(_, v) => v.len(),
+                    LocalStep::Pair(_) => 0,
+                };
+                for i in 0..len {
+                    let c = match &self.steps[depth] {
+                        LocalStep::Single(_, v) => v[i],
+                        LocalStep::Pair(_) => unreachable!(),
+                    };
+                    let next_credit = credit || c.credit;
+                    if next_credit && !self.s.credit {
+                        continue;
+                    }
+                    let mut next = row;
+                    next.plan[slot] = c.id;
+                    next.count = next.count.checked_mul(c.mult).ok_or(Issue::Range)?;
+                    next.value = self.s.add(next.value, &c.value);
+                    let next_span = total_span.checked_mul(c.span).ok_or(Issue::Range)?;
+                    self.visit(depth + 1, mask | (1 << slot), next_credit, next, next_span)?;
+                }
             }
-            let next_credit = credit || c.credit;
-            if next_credit && !self.s.credit {
-                continue;
+            LocalStep::Pair(_) => {
+                // Skip both accessory slots
+                self.visit(depth + 1, mask, credit, row, total_span)?;
+                let len = match &self.steps[depth] {
+                    LocalStep::Pair(v) => v.len(),
+                    LocalStep::Single(_, _) => 0,
+                };
+                for i in 0..len {
+                    let c = match &self.steps[depth] {
+                        LocalStep::Pair(v) => v[i],
+                        LocalStep::Single(_, _) => unreachable!(),
+                    };
+                    let next_credit = credit || c.credit;
+                    if next_credit && !self.s.credit {
+                        continue;
+                    }
+                    let mut next = row;
+                    if c.mask & (1 << 8) != 0 {
+                        next.plan[8] = c.id8;
+                    }
+                    if c.mask & (1 << 9) != 0 {
+                        next.plan[9] = c.id9;
+                    }
+                    next.count = next.count.checked_mul(c.mult).ok_or(Issue::Range)?;
+                    next.value = self.s.add(next.value, &c.value);
+                    let next_span = total_span.checked_mul(c.span).ok_or(Issue::Range)?;
+                    self.visit(depth + 1, mask | c.mask, next_credit, next, next_span)?;
+                }
             }
-            let mut next = row;
-            next.plan[slot] = c.id;
-            next.count = next.count.checked_mul(c.mult).ok_or(Issue::Range)?;
-            next.value = self.s.add(next.value, &c.value);
-            let next_span = total_span.checked_mul(c.span).ok_or(Issue::Range)?;
-            self.visit(depth + 1, mask | (1 << slot), next_credit, next, next_span)?;
         }
         Ok(())
     }
@@ -684,80 +737,229 @@ pub(super) fn compile_factors(
         }
 
         // General exact path for Fixed Sets and multi-level level-sensitive Graces,
-        // with per-slot exact Pareto pre-pruning inside every (credit, member, lv, plus) class!
-        let mut slots = Vec::new();
+        // with per-slot and paired-accessory exact Pareto pre-pruning inside every
+        // WornSets equivalence class!
+        type SetKey = (u16, u16, bool);
+        let mut steps = Vec::new();
+        let mut ids8 = Vec::new();
+        let mut ids9 = Vec::new();
         for (i, ids) in parts {
-            let is_pair = i == 8 || i == 9;
-            if !is_pair {
-                // Group by equivalence class to WornSets::add and run Pareto pre-pruning per class!
-                type ClassKey = (bool, u16, u16, bool);
-                let mut classes: BTreeMap<ClassKey, LocalBin> = BTreeMap::new();
-                for id in ids {
+            if i == 8 {
+                ids8 = ids;
+                continue;
+            }
+            if i == 9 {
+                ids9 = ids;
+                continue;
+            }
+            // Group by equivalence class to WornSets::add and run Pareto pre-pruning per class!
+            let mut classes: BTreeMap<(bool, SetKey), LocalBin> = BTreeMap::new();
+            for id in ids {
+                budget.charge(1)?;
+                let mark = e.domain.mark(id);
+                let g = (id != EMPTY).then(|| &e.bag.entries[usize::from(id)].gear);
+                let value = s.item(i, id, g)?;
+                let named = mark.member != 0;
+                let lv = if named || slope {
+                    g.map_or(0, |item| item.level)
+                } else {
+                    0
+                };
+                let key = (
+                    mark.reduced,
+                    (
+                        if named { mark.member } else { 0 },
+                        lv,
+                        named && mark.plus,
+                    ),
+                );
+                let mut plan = [EMPTY; SLOTS];
+                plan[i] = id;
+                let bin = classes.entry(key).or_default();
+                bin.add_total(1)?;
+                bin.offer(
+                    Choice {
+                        value,
+                        plan,
+                        count: 1,
+                    },
+                    rules,
+                    budget,
+                )?;
+            }
+            let mut candidates = Vec::new();
+            for ((credit, _), bin) in classes {
+                let active_sum: u128 = bin.front.iter().map(|c| c.count).sum();
+                let dropped = bin.total_count - active_sum;
+                for (idx, c) in bin.front.into_iter().enumerate() {
+                    let span = if idx == 0 { c.count + dropped } else { c.count };
+                    candidates.push(Candidate {
+                        credit,
+                        value: c.value,
+                        id: c.plan[i],
+                        mult: c.count,
+                        span,
+                    });
+                }
+            }
+            steps.push(LocalStep::Single(i, candidates));
+        }
+        if !ids8.is_empty() || !ids9.is_empty() {
+            struct AccClass {
+                ids: Vec<u16>,
+                value: Value,
+                credit: bool,
+                sk: SetKey,
+            }
+            let collect = |slot: usize, ids: &[u16], budget: &mut WorkBudget<'_>| -> Result<Vec<AccClass>> {
+                let mut map: BTreeMap<(Value, bool, SetKey), AccClass> = BTreeMap::new();
+                for &id in ids {
                     budget.charge(1)?;
                     let mark = e.domain.mark(id);
+                    if !s.credit && mark.reduced {
+                        continue;
+                    }
                     let g = (id != EMPTY).then(|| &e.bag.entries[usize::from(id)].gear);
-                    let value = s.item(i, id, g)?;
+                    let value = s.item(slot, id, g)?;
                     let named = mark.member != 0;
                     let lv = if named || slope {
                         g.map_or(0, |item| item.level)
                     } else {
                         0
                     };
-                    let key = (
-                        mark.reduced,
+                    let sk = (
                         if named { mark.member } else { 0 },
                         lv,
                         named && mark.plus,
                     );
+                    let c = map.entry((value, mark.reduced, sk)).or_insert_with(|| AccClass {
+                        ids: Vec::new(),
+                        value,
+                        credit: mark.reduced,
+                        sk,
+                    });
+                    c.ids.push(id);
+                }
+                for c in map.values_mut() {
+                    c.ids.sort_unstable();
+                }
+                Ok(map.into_values().collect())
+            };
+            let c8 = collect(8, &ids8, budget)?;
+            let c9 = collect(9, &ids9, budget)?;
+            let mut pbins: BTreeMap<(u16, bool, Option<SetKey>, Option<SetKey>), LocalBin> =
+                BTreeMap::new();
+            for cl in &c8 {
+                let entry = pbins
+                    .entry((1 << 8, cl.credit, Some(cl.sk), None))
+                    .or_default();
+                entry.add_total(cl.ids.len() as u128)?;
+                let mut plan = [EMPTY; SLOTS];
+                plan[8] = cl.ids[0];
+                entry.offer(
+                    Choice {
+                        value: cl.value,
+                        plan,
+                        count: cl.ids.len() as u128,
+                    },
+                    rules,
+                    budget,
+                )?;
+            }
+            for cl in &c9 {
+                let entry = pbins
+                    .entry((1 << 9, cl.credit, None, Some(cl.sk)))
+                    .or_default();
+                entry.add_total(cl.ids.len() as u128)?;
+                let mut plan = [EMPTY; SLOTS];
+                plan[9] = cl.ids[0];
+                entry.offer(
+                    Choice {
+                        value: cl.value,
+                        plan,
+                        count: cl.ids.len() as u128,
+                    },
+                    rules,
+                    budget,
+                )?;
+            }
+            let both_mask = (1u16 << 8) | (1u16 << 9);
+            for l in &c8 {
+                for r in &c9 {
+                    budget.charge(1)?;
+                    let credit = l.credit || r.credit;
+                    if credit && !s.credit {
+                        continue;
+                    }
+                    let mut collisions = 0u128;
+                    let (mut a, mut b) = (0, 0);
+                    while a < l.ids.len() && b < r.ids.len() {
+                        match l.ids[a].cmp(&r.ids[b]) {
+                            std::cmp::Ordering::Less => a += 1,
+                            std::cmp::Ordering::Greater => b += 1,
+                            std::cmp::Ordering::Equal => {
+                                if l.ids[a] != EMPTY {
+                                    collisions += 1;
+                                }
+                                a += 1;
+                                b += 1;
+                            }
+                        }
+                    }
+                    let mult = (l.ids.len() as u128) * (r.ids.len() as u128) - collisions;
+                    if mult == 0 {
+                        continue;
+                    }
+                    let mut best_pair = None::<(u16, u16)>;
+                    for &x in l.ids.iter().take(2) {
+                        for &y in r.ids.iter().take(2) {
+                            if x != EMPTY && x == y {
+                                continue;
+                            }
+                            if best_pair.is_none_or(|p| (x, y) < p) {
+                                best_pair = Some((x, y));
+                            }
+                        }
+                    }
+                    let Some((x, y)) = best_pair else {
+                        continue;
+                    };
                     let mut plan = [EMPTY; SLOTS];
-                    plan[i] = id;
-                    let bin = classes.entry(key).or_default();
-                    bin.add_total(1)?;
-                    bin.offer(
+                    plan[8] = x;
+                    plan[9] = y;
+                    let entry = pbins
+                        .entry((both_mask, credit, Some(l.sk), Some(r.sk)))
+                        .or_default();
+                    entry.add_total(mult)?;
+                    entry.offer(
                         Choice {
-                            value,
+                            value: s.add(l.value, &r.value),
                             plan,
-                            count: 1,
+                            count: mult,
                         },
                         rules,
                         budget,
                     )?;
                 }
-                let mut candidates = Vec::new();
-                for ((credit, _, _, _), bin) in classes {
-                    let active_sum: u128 = bin.front.iter().map(|c| c.count).sum();
-                    let dropped = bin.total_count - active_sum;
-                    for (idx, c) in bin.front.into_iter().enumerate() {
-                        let span = if idx == 0 { c.count + dropped } else { c.count };
-                        candidates.push(Candidate {
-                            credit,
-                            value: c.value,
-                            id: c.plan[i],
-                            mult: c.count,
-                            span,
-                        });
-                    }
-                }
-                slots.push((i, candidates));
-            } else {
-                // Paired accessory slot inside a Fixed Set or multi-level Grace:
-                // keep physical identity open until slot 9 closes.
-                let mut candidates = Vec::with_capacity(ids.len());
-                for id in ids {
-                    budget.charge(1)?;
-                    let mark = e.domain.mark(id);
-                    let g = (id != EMPTY).then(|| &e.bag.entries[usize::from(id)].gear);
-                    let value = s.item(i, id, g)?;
-                    candidates.push(Candidate {
-                        credit: mark.reduced,
-                        value,
-                        id,
-                        mult: 1,
-                        span: 1,
+            }
+            let mut pairs = Vec::new();
+            for ((mask, credit, _, _), bin) in pbins {
+                let active_sum: u128 = bin.front.iter().map(|c| c.count).sum();
+                let dropped = bin.total_count - active_sum;
+                for (idx, c) in bin.front.into_iter().enumerate() {
+                    let span = if idx == 0 { c.count + dropped } else { c.count };
+                    pairs.push(PairCandidate {
+                        mask,
+                        credit,
+                        value: c.value,
+                        id8: c.plan[8],
+                        id9: c.plan[9],
+                        mult: c.count,
+                        span,
                     });
                 }
-                slots.push((i, candidates));
             }
+            steps.push(LocalStep::Pair(pairs));
         }
         let set = WornSets {
             reduction: s.credit,
@@ -769,7 +971,7 @@ pub(super) fn compile_factors(
             rules,
             side,
             required,
-            slots,
+            steps,
             set,
             bins: LocalBins::new(),
             budget,

@@ -26,7 +26,12 @@ pub(super) const ELEMENTAL: usize = 6;
 pub(super) const SPIRIT: usize = 7;
 pub(super) const REAR: usize = 8;
 pub(super) const RED: usize = 9;
-pub(super) const FIRST: usize = 10;
+pub(super) const TOTAL_RATE: usize = 10;
+pub(super) const ATK_ARMED: usize = 11;
+pub(super) const ATK_UNARMED: usize = 12;
+pub(super) const COUPLED_HI: usize = 13;
+pub(super) const COUPLED_LO: usize = 14;
+pub(super) const FIRST: usize = 15;
 pub(super) const WIDTH: usize = 64;
 pub(super) const COAT: [u16; 8] = [
     0x3503, 0x684f, 0xbb6d, 0x794d, 0x7808, 0x5344, 0xf791, 0xa024,
@@ -130,14 +135,20 @@ impl Algebra for Shape {
         } else {
             i64::from(v[WEIGHT]) * 3
         };
-        i64::from(v[RATE])
+        i64::from(v[TOTAL_RATE])
             + i64::from(v[ELEMENTAL]) / 5
-            + i64::from(v[FLAT]) * 60
+            + i64::from(v[ATK_ARMED]) * 60
             + weight_term
             - i64::from(h.lo.0[CHANGE])
     }
 }
-fn desired(e: &Engine<'_>, a: &Assembly, available: &BTreeSet<u16>, varies: &BTreeSet<u16>) -> BTreeSet<u16> {
+fn desired(
+    e: &Engine<'_>,
+    a: &Assembly,
+    available: &BTreeSet<u16>,
+    varies: &BTreeSet<u16>,
+    load_cap: LoadCap,
+) -> BTreeSet<u16> {
     let w = a.weapon;
     let scenario = e.trial.scenario();
     let mut keys = BTreeSet::from([
@@ -209,7 +220,7 @@ fn desired(e: &Engine<'_>, a: &Assembly, available: &BTreeSet<u16>, varies: &BTr
     if scenario.arts_proficiency {
         keys.insert(0x62c5);
     }
-    if e.load_cap.active() {
+    if load_cap.active() {
         keys.extend([0x4329, 0xb3fe, 0xe63f]);
     }
     if let Some(k) = e.model.tables.family_keys.get(&w.token) {
@@ -601,7 +612,39 @@ impl Shape {
         if available.len() > 256 && limit + max_tiers > 256 {
             return Err(Issue::Unsupported);
         }
-        let wanted = desired(e, &fixed, &available, &varies);
+        let stamina_row = r
+            .challenge_control
+            .row(e.model.actor.attributes[2].clamp(1, 999) as usize)
+            .map_err(|_| Issue::Growth)?;
+        let base_capacity = u32::from(word(stamina_row, if fixed.style == 0 { 8 } else { 10 }));
+        // Exact vacuous-cap elimination: because agility(weight, cap, boost, unlocked) is
+        // monotonically non-increasing in weight and non-decreasing in (cap, boost, unlocked),
+        // if even the heaviest possible combination in this shape with zero capacity/agility
+        // bonuses satisfies e.load_cap, then every assignment in this shape is guaranteed
+        // feasible and WEIGHT need not constrain dominance or track load-cap helper axes.
+        let mut max_weight = fixed.weight;
+        for (slot, ids) in slots[..11].iter().enumerate() {
+            if slot == hand {
+                continue;
+            }
+            let slot_max = ids
+                .iter()
+                .filter(|&&id| id != EMPTY)
+                .map(|&id| e.bag.entries[usize::from(id)].gear.weight)
+                .max()
+                .unwrap_or(0);
+            max_weight = max_weight.saturating_add(slot_max);
+        }
+        let load_cap = if e.load_cap.satisfies(
+            max_weight,
+            base_capacity,
+            agility(max_weight, base_capacity, 0, false),
+        ) {
+            LoadCap::Unlimited
+        } else {
+            e.load_cap
+        };
+        let wanted = desired(e, &fixed, &available, &varies, load_cap);
         let variable_coat = COAT.iter().any(|k| varies.contains(k) && wanted.contains(k));
         let mut active = BTreeMap::new();
         for (side, key, slope) in tiers {
@@ -679,18 +722,19 @@ impl Shape {
         let kin = t.family_keys.get(&fixed.weapon.token).copied();
         let enhanced_attack = fixed.enhanced_attack_key;
         let paid = paid(&e.trial);
-        let load_cap = e.load_cap;
         let weight =
             paid || load_cap.active() || available.contains(&0x267e) || available.contains(&0xae3d);
         let track_red = available.contains(&0xcbee)
             || (available.contains(&0xe63f)
                 && (load_cap.active() || available.contains(&0xae3d) || paid));
-        let stamina_row = r
-            .challenge_control
-            .row(e.model.actor.attributes[2].clamp(1, 999) as usize)
-            .map_err(|_| Issue::Growth)?;
-        let base_capacity = u32::from(word(stamina_row, if fixed.style == 0 { 8 } else { 10 }));
-        let bonus = super::curves::Bonus::build(e, &axes, &fixed, track_red)?;
+        let bonus = super::curves::Bonus::build(
+            e,
+            &axes,
+            &fixed,
+            kin,
+            base_capacity,
+            track_red,
+        )?;
         let mut shape = Self {
             width: index,
             sums,

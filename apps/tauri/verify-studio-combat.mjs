@@ -99,9 +99,9 @@ try {
   const button=panel.locator(".wo-open");
   check("Active save and installation match",report.revision===report.gameVersion);
   const dialog=panel.locator("dialog.co-dialog[open]");
-  const ready=async()=>{
+  const ready=async(timeout=90000)=>{
     await panel.locator(".co-dialog:is([data-phase=ready],[data-phase=failed],[data-phase=rejected],[data-phase=unavailable])")
-      .waitFor({timeout:90000});
+      .waitFor({timeout});
     assert.equal(await dialog.getAttribute("data-phase"),"ready",await dialog.innerText().then(x=>x.slice(-190)));
     assert.doesNotMatch(await dialog.innerText(),/NaN|Infinity|undefined|\^09~|LOADOUT_OPT_|DUMMY/i);
     return page.evaluate(()=>window.testResult);

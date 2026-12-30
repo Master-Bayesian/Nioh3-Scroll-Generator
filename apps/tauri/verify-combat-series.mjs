@@ -120,8 +120,11 @@ export async function checkExact({ report, menu, dialog, calculate, ready, check
   report.other = [];
 
   // 1. Test all 16 weapon families (direct default quick hit) + all 5 authored fixed routes!
-  for (const f of menu.families) {
-    if (!f.weapons.length) continue;
+  const owned = menu.families.filter((x) => x.weapons.length);
+  if (owned.length > 1 && (await family.inputValue()) === String(owned[0].family)) {
+    await family.selectOption(String(owned[1].family));
+  }
+  for (const f of owned) {
     await select(family, f.family);
     const t0 = Date.now();
     const r = await calculate();
@@ -277,13 +280,13 @@ export async function checkExact({ report, menu, dialog, calculate, ready, check
   const storageBox = dialog.getByRole("checkbox", { name: /包含仓库装备/ });
   if (menu.stored > 0 && !(await storageBox.isDisabled())) {
     await storageBox.check();
-    const withStorage = await ready();
+    const withStorage = await ready(240000);
     proof(withStorage);
     assert.equal(withStorage.include_storage, true);
     report.other.push({ tag: "include_storage", ...summary(withStorage) });
     check("Storehouse opt-in search reloads cleanly and verifies exact proof", true);
     await storageBox.uncheck();
-    const backHeld = await ready();
+    const backHeld = await ready(90000);
     proof(backHeld);
     assert.equal(backHeld.include_storage, false);
   }

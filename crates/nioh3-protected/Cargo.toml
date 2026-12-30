@@ -56,3 +56,6 @@ opt-level = "s"
 
 [profile.release.package.nioh3-water]
 opt-level = 3
+
+[profile.release.package.nioh3-pc30001]
+opt-level = 3
