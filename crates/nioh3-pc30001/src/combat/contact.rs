@@ -227,6 +227,26 @@ impl Correction {
         };
         Ok(Raw { physical, element })
     }
+    /// Provably sound upper bound on the elemental raw correction across ALL `imbue`
+    /// in `[imbue_lo, imbue_hi]` (plus `imbue = 0`, whose raw correction is `0.0`).
+    pub fn element_upper_at(
+        &self,
+        motion_elem: u16,
+        power: u32,
+        imbue_lo: u32,
+        imbue_hi: u32,
+        defense: u32,
+    ) -> Result<f32> {
+        if motion_elem == 0 || imbue_hi == 0 {
+            return Ok(0.0);
+        }
+        let factor = self.coefficient(power);
+        let initial = (f32::from(motion_elem) * 0.01) * 500.0;
+        let lo = imbue_lo.min(imbue_hi);
+        let b_lo = (initial * (lo as f32 * 0.01)) * factor;
+        let b_hi = (initial * (imbue_hi as f32 * 0.01)) * factor;
+        self.correct_upper_interval(b_lo, b_hi, power, defense)
+    }
 }
 #[derive(Default, Clone, Copy, Debug)]
 struct Pair {
@@ -659,7 +679,9 @@ impl Modifiers {
     pub fn dynamic(&self) -> bool {
         self.positive_rank.is_some()
     }
-    pub fn at(&self, r: &Resources, positive_objects: u8) -> Result<Outgoing> {
+    /// Single source of truth for the physical and elemental `Factors` pools
+    /// (preserving separate pre-penalty `up` and penalty `down` components).
+    pub(super) fn at_factors(&self, r: &Resources, positive_objects: u8) -> Result<(Factors, Factors)> {
         let mut pool = self.start;
         pool.both(self.enhanced_bank)?;
         pool.both(self.shinsengumi)?;
@@ -697,10 +719,27 @@ impl Modifiers {
         }
         pool.element.push(1.0 + self.elemental)?;
         pool.element.push(1.0 - self.resistant)?;
+        Ok((pool.physical, pool.element))
+    }
+    /// Evaluate `at_factors` under an explicit final element mode (`None` or `Some(0..4)`),
+    /// retaining all fixed elemental affinities (`0x7000` + element + weapon affinity) even
+    /// when the fixed prefix itself is uncoated (AUDIT.md F3).
+    pub(super) fn at_factors_for_element(
+        &self,
+        r: &Resources,
+        positive_objects: u8,
+        elem_idx: Option<usize>,
+    ) -> Result<(Factors, Factors)> {
+        let mut copy = self.clone();
+        copy.elemental = elem_idx.map_or(0.0, |i| copy.affinities[i]);
+        copy.at_factors(r, positive_objects)
+    }
+    pub fn at(&self, r: &Resources, positive_objects: u8) -> Result<Outgoing> {
+        let (physical, element) = self.at_factors(r, positive_objects)?;
         Ok(Outgoing {
             imbue: self.imbue,
-            physical: pool.physical.value(),
-            element: pool.element.value(),
+            physical: physical.value(),
+            element: element.value(),
         })
     }
 }

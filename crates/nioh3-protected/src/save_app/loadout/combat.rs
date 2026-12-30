@@ -300,70 +300,85 @@ fn read_clan_lines(raw: &[u8], r: &Resources) -> Result<[Vec<(u16, u32)>; 2]> {
     Ok(style_lines)
 }
 
+fn read_u32_actor_field(bytes: &[u8]) -> Result<u32> {
+    let raw: [u8; 4] = bytes
+        .try_into()
+        .map_err(|_| ReadIssue::CombatActor.error())?;
+    Ok(u32::from_le_bytes(raw))
+}
+
+struct RequiredActorTags<'a> {
+    spirits: &'a [u8],
+    clans: &'a [u8],
+    unarmed_level: u32,
+    unarmed_upgrade: u32,
+    mystic_assignments: [[u16; 2]; 16],
+}
+
+fn read_required_actor_tags<'a>(
+    ranges: &std::collections::BTreeMap<u32, std::ops::Range<usize>>,
+    plain: &'a [u8],
+) -> Result<RequiredActorTags<'a>> {
+    let req = |k: u32| {
+        ranges
+            .get(&k)
+            .and_then(|v| plain.get(v.clone()))
+            .ok_or_else(|| ReadIssue::CombatActor.error())
+    };
+    Ok(RequiredActorTags {
+        spirits: req(0x618d6712)?,
+        clans: req(0x32af52f6)?,
+        unarmed_level: read_u32_actor_field(req(0x6df759e5)?)?,
+        unarmed_upgrade: read_u32_actor_field(req(0x2ec1e76c)?)?,
+        mystic_assignments: read_mystic_assignments(req(0xe6de8251)?)?,
+    })
+}
+
 fn active_actor(s: &ReadOnlySnapshot, r: &Resources, plain: &[u8]) -> Result<ActorSummary> {
     let ranges = tag_ranges(plain).map_err(|_| ReadIssue::Stage.error())?;
-    let field = |k| {
+    let stage_field = |k| {
         ranges
             .get(&k)
             .and_then(|v| plain.get(v.clone()))
             .ok_or_else(|| ReadIssue::Stage.error())
     };
-    let stage = match field(0xa6c2d359)? {
+    let stage = match stage_field(0xa6c2d359)? {
         [n] => *n,
         _ => return Err(ReadIssue::Stage.error()),
     };
     let threshold = u16::from_le_bytes(
-        field(0x2441b18a)?
+        stage_field(0x2441b18a)?
             .try_into()
             .map_err(|_| ReadIssue::Stage.error())?,
     );
     let a = &s.active;
-    let roster = read_spirits(a.guardians, field(0x618d6712)?)
-        .map_err(|_| ReadIssue::CombatActor.error())?;
+    // Fail closed on any missing or malformed PC 3.1.1.0 actor record (spirits, Shura Jade,
+    // selected clans, unarmed level/upgrade, Mystic Arts); never silently substitute defaults.
+    let tags = read_required_actor_tags(&ranges, plain)?;
+    let roster =
+        read_spirits(a.guardians, tags.spirits).map_err(|_| ReadIssue::CombatActor.error())?;
+    let jade =
+        nioh3_save::shura_jade::snapshot(plain).map_err(|_| ReadIssue::CombatActor.error())?;
     let mut extra_lines = Vec::new();
-    let mut shura_attack = 0u32;
-    let mut shura_defense = 0u32;
     // Verified PC 3.1.1.0 Shura Blood Jade collector (0x3191F2..0x319261, ord 990):
     // 100 cumulative thresholds against count_b alternating +3 to 0x6A7C (Attack) and 0x4BB6 (Defense).
-    if let Ok(jade) = nioh3_save::shura_jade::snapshot(plain) {
-        let reached = nioh3_domain::shura_jade::THRESHOLDS
-            .iter()
-            .filter(|&&t| t <= jade.count_b)
-            .count() as u32;
-        shura_attack = reached.div_ceil(2) * nioh3_domain::shura_jade::BONUS_PER_TIER;
-        shura_defense = (reached / 2) * nioh3_domain::shura_jade::BONUS_PER_TIER;
-        if shura_attack > 0 {
-            extra_lines.push((0x6a7c, shura_attack));
-        }
-        if shura_defense > 0 {
-            extra_lines.push((0x4bb6, shura_defense));
-        }
+    let reached = nioh3_domain::shura_jade::THRESHOLDS
+        .iter()
+        .filter(|&&t| t <= jade.count_b)
+        .count() as u32;
+    let shura_attack = reached.div_ceil(2) * nioh3_domain::shura_jade::BONUS_PER_TIER;
+    let shura_defense = (reached / 2) * nioh3_domain::shura_jade::BONUS_PER_TIER;
+    if shura_attack > 0 {
+        extra_lines.push((0x6a7c, shura_attack));
     }
-    let style_lines = match field(0x32af52f6) {
-        Ok(raw) => read_clan_lines(raw, r)?,
-        Err(_) => [Vec::new(), Vec::new()],
-    };
+    if shura_defense > 0 {
+        extra_lines.push((0x4bb6, shura_defense));
+    }
+    let style_lines = read_clan_lines(tags.clans, r)?;
     let clan_bonuses = [style_lines[0].len(), style_lines[1].len()];
-    let unarmed_level = match field(0x6df759e5) {
-        Ok(bytes) => u32::from_le_bytes(
-            bytes
-                .try_into()
-                .map_err(|_| ReadIssue::CombatActor.error())?,
-        ),
-        Err(_) => 180,
-    };
-    let unarmed_upgrade = match field(0x2ec1e76c) {
-        Ok(bytes) => u32::from_le_bytes(
-            bytes
-                .try_into()
-                .map_err(|_| ReadIssue::CombatActor.error())?,
-        ),
-        Err(_) => 30,
-    };
-    let mystic_assignments = match field(0xe6de8251) {
-        Ok(raw) => read_mystic_assignments(raw)?,
-        Err(_) => [[0u16; 2]; 16],
-    };
+    let unarmed_level = tags.unarmed_level;
+    let unarmed_upgrade = tags.unarmed_upgrade;
+    let mystic_assignments = tags.mystic_assignments;
     let mystic_arts = mystic_assignments
         .iter()
         .flatten()
@@ -1101,5 +1116,62 @@ mod tests {
         assert!(move_label("\u{6c34}\u{5f62}\u{5251}", Locale::Chinese));
         assert!(move_label("Water Sword", Locale::English));
         assert!(move_label("\u{304b}\u{306a}\u{6280}", Locale::Japanese));
+    }
+
+    #[test]
+    fn required_actor_save_fields_fail_closed_when_missing_or_malformed() {
+        let mut mystic = Vec::with_capacity(4 + 27 * 20);
+        mystic.extend_from_slice(&27u32.to_le_bytes());
+        for i in 0..27u16 {
+            mystic.extend_from_slice(&0x601f_2285u32.to_le_bytes());
+            mystic.extend_from_slice(&12u32.to_le_bytes());
+            mystic.extend_from_slice(&4u32.to_le_bytes());
+            let prim = if i == 0 { 0xd609u16 } else { 0 };
+            mystic.extend_from_slice(&prim.to_le_bytes());
+            mystic.extend_from_slice(&0u16.to_le_bytes());
+            mystic.extend_from_slice(&0u32.to_le_bytes());
+        }
+        let entries: [(u32, Vec<u8>); 5] = [
+            (0x618d_6712, vec![0u8; 8580]),
+            (0x32af_52f6, vec![0u8; 4 + 4 * 46]),
+            (0x6df7_59e5, 200u32.to_le_bytes().to_vec()),
+            (0x2ec1_e76c, 53u32.to_le_bytes().to_vec()),
+            (0xe6de_8251, mystic),
+        ];
+        let mut plain = Vec::new();
+        let mut full_ranges = std::collections::BTreeMap::new();
+        for (tag, bytes) in &entries {
+            let start = plain.len();
+            plain.extend_from_slice(bytes);
+            full_ranges.insert(*tag, start..plain.len());
+        }
+        // Complete save tags succeed with exact decoded values (no fixture substitution).
+        let ok = super::read_required_actor_tags(&full_ranges, &plain);
+        assert!(ok.is_ok());
+        if let Ok(parsed) = ok {
+            assert_eq!(parsed.unarmed_level, 200);
+            assert_eq!(parsed.unarmed_upgrade, 53);
+            assert_eq!(parsed.mystic_assignments[0], [0xd609, 0]);
+        }
+        // Removing ANY required tag fails closed with LOADOUT_OPT_ACTOR.
+        for &(tag, _) in &entries {
+            let mut missing = full_ranges.clone();
+            missing.remove(&tag);
+            let err = super::read_required_actor_tags(&missing, &plain)
+                .err()
+                .map(|e| e.code);
+            assert_eq!(err.flatten(), Some("LOADOUT_OPT_ACTOR"));
+        }
+        // Truncating unarmed_level, unarmed_upgrade, or mystic_assignments fails closed.
+        for tag in [0x6df7_59e5, 0x2ec1_e76c, 0xe6de_8251] {
+            let mut truncated = full_ranges.clone();
+            if let Some(r) = truncated.get_mut(&tag) {
+                r.end = r.start + 2;
+            }
+            let err = super::read_required_actor_tags(&truncated, &plain)
+                .err()
+                .map(|e| e.code);
+            assert_eq!(err.flatten(), Some("LOADOUT_OPT_ACTOR"));
+        }
     }
 }

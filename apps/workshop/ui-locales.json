@@ -15368,9 +15368,9 @@
       "inventory items could not be verified and were excluded.",
       "件の所持品を確実に識別できないため除外しました。"
     ],
-    "角色或守护灵等级记录不完整，无法建立伤害对照。": [
-      "The character or Guardian Spirit level data is incomplete. A damage baseline cannot be built.",
-      "キャラクターまたは守護霊のレベル情報が不完全なため、ダメージの比較基準を作成できません。"
+    "角色、守护灵、武家、空手或奥义记录不完整，无法建立伤害对照。": [
+      "Character, Guardian Spirit, Clan, Bare-Handed, or Mystic Art records are incomplete. A damage baseline cannot be built.",
+      "キャラクター・守護霊・武家・素手・奥義の記録が不完全なため、ダメージの比較基準を作成できません。"
     ],
     "已穿戴的物品在本机游戏目录中没有对应条目。": [
       "An equipped item has no entry in the installed game data.",

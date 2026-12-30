@@ -2,12 +2,22 @@
 non-compat bit-exact formula cross-check oracle.
 
 Every case runs through BOTH:
-  1. Real native PC 3.1.1.0 x64 instructions in Unicorn (stat_builder + group dispatch +
-     attack_packet + contact_chain 0x69A814).
+  1. Real native PC 3.1.1.0 x64 instructions in Unicorn.
   2. Rust `native_formula_oracle` binary (with compat_ninja_stance=false,
      compat_keep_target_full=false).
 
-Any integer or unrounded float discrepancy fails closed and prints exact diagnostics.
+Every receipt row explicitly distinguishes its verification tier:
+  - `native_producer_and_consumer`: both upstream state generation (0x317030 stat builder,
+    0x59A40C Mystic Dyad, 0x18BC18/0x6C3DEC/0x6C5B6C/0x1BD8496 Arts history producer,
+    or 0x931536/0x9312a8 rear-hit geometry & 0x83A4 suppression producer) AND the
+    downstream 0x69A814 damage consumer run real native PC 3.1.1.0 x64 code with zero
+    Python formula calculation for the tested state.
+  - `native_consumer_with_controlled_state`: real native 0x317030 + 0x69A814 consumes
+    one or more upstream runtime conditions explicitly written by this harness (enumerated
+    in `controlled_inputs`), proving consumer semantics without claiming native producer
+    execution for those controlled inputs.
+
+Any integer, producer-observable, or unrounded float discrepancy fails closed.
 """
 import json
 import os
@@ -112,6 +122,30 @@ def make_contact_row(vm, phys=26, elem=0, elem_tag=255, uses_unarmed=False, impa
     return bytes(rec)
 
 
+# Rust Outfit local slot (0..10) -> native equipment slot (0..15)
+RUST_LOCAL_TO_NATIVE = {
+    0: 0, 1: 1, 2: 13, 3: 4, 4: 5, 5: 6, 6: 7, 7: 8, 8: 9, 9: 10, 10: 15,
+}
+NATIVE_TO_RUST_LOCAL = {v: k for k, v in RUST_LOCAL_TO_NATIVE.items()}
+
+
+def classify_case(cfg):
+    """Return (verification_tier, controlled_inputs) for a harness case."""
+    controlled = []
+    if cfg.get('arts_proficiency', False):
+        controlled.append('packet+0x178(arts_proficiency)')
+    if cfg.get('rear_hit', False):
+        controlled.append('packet+0x282(rear_hit)')
+    if any(cfg.get('ailments', [False, False, False, False])):
+        controlled.extend(['target_ailment_nodes', 'target_receiver_vuln(H+0x3c/0x40)'])
+    if cfg.get('death_dancer', 0) > 0 or cfg.get('rock_solid', 0) > 0:
+        controlled.append('actor_early_status_pool(H+0x78/0x7c)')
+    if cfg.get('positive_override') is not None or cfg.get('extra_positive', 0) > 0:
+        controlled.append('positive_status_tree(extra_positive)')
+    tier = 'native_producer_and_consumer' if not controlled else 'native_consumer_with_controlled_state'
+    return tier, controlled
+
+
 def run_unicorn_case(vm, cfg):
     style = cfg['style']
     family = cfg['family']
@@ -120,18 +154,21 @@ def run_unicorn_case(vm, cfg):
     unarmed_lv = cfg.get('unarmed_level', 180)
     unarmed_up = cfg.get('unarmed_upgrade', 30)
     vm.put(BACKPACK + 0x2461b4, p32(unarmed_lv) + p32(unarmed_up))
-    # Map gear slots (equipment.py uses slot 0..1 weapon, 4..8 armor, 15 scroll)
-    # Note: Rust Outfit uses 0..1 weapon, 3..7 armor, 10 scroll!
+    # Map ALL 30 Rust Outfit slots (0..10 Samurai, 11..21 Ninja, 22..29 Soul Cores)
     arr = {}
+    cores = [bytes(0xe8)] * 8
     if cfg.get('weapon_rec') is not None:
         arr[(style, 0)] = cfg['weapon_rec']
     for slot_rust, rec in cfg.get('extra_recs', []):
-        local = slot_rust - style * 11
-        if 3 <= local <= 7:
-            arr[(style, local + 1)] = rec  # armor slots 4..8 in native
-        elif local == 10:
-            arr[(style, 15)] = rec  # scroll slot 15 in native
+        if 0 <= slot_rust < 22:
+            page = slot_rust // 11
+            local = slot_rust % 11
+            arr[(page, RUST_LOCAL_TO_NATIVE[local])] = rec
+        elif 22 <= slot_rust < 30:
+            cores[slot_rust - 22] = rec
     initialize(vm, arr, style, attrs, held=1)
+    # Always write all 8 Soul Core slots at STORE+0x80 so cores never leak across cases
+    vm.put(STORE + 0x80, b''.join(cores))
     # Apply extra groups (including any Mystic Dyad groups such as 0xE16D/0xF0E7/0xAFD5) before build(vm)
     extra_grps = list(cfg.get('extra_groups', []))
     for grp, raw in extra_grps:
@@ -499,17 +536,268 @@ def build_cases():
     for ep in (0, 5, 6, 14):
         add(f'kuroda_extra_pos{ep}', style=0, family=0, extra_groups=[(0xf2ca, 11)], extra_positive=ep)
 
+    # 20. NEW: Native 0x317030 Cross-Style Pacifier of the Realm (5pc 0x725A -> 0xCB4B)
+    # second weapon pass (`repeated`) on Ninja Pure Bare-Handed (0x3C2E):
+    # Proves Scroll flat attack (+82) is wiped on second pass while Yang Soul Core (+265) survives!
+    scroll_rec = fixture(0xe604, level=180, rarity=4, plus=0, fam=0, lines=[(0xf9dd, 11)])
+    yang_core = fixture(0x3da6, level=200, rarity=5, plus=30, fam=0)
+    peace4 = [(3 + i, fixture(PEACE[i], level=200, rarity=5, plus=30, fam=0, lines=[(0x725a, 0)])) for i in range(4)]
+    peace5 = [(3 + i, fixture(PEACE[i], level=200, rarity=5, plus=30, fam=0, lines=[(0x725a, 0)])) for i in range(5)]
+    red_acc = (8, fixture(0x2b98, level=200, rarity=5, plus=30, fam=0, lines=[(0x9a06, 1)]))
+    add('nin_bare_peace4_scroll', style=1, family=17, bare=True,
+        extra_recs=peace4 + [(21, scroll_rec)])
+    add('nin_bare_peace5_scroll', style=1, family=17, bare=True,
+        extra_recs=peace5 + [(21, scroll_rec)])
+    add('nin_bare_peace4_red_scroll', style=1, family=17, bare=True,
+        extra_recs=peace4 + [red_acc, (21, scroll_rec)])
+    add('nin_bare_peace5_scroll_yang', style=1, family=17, bare=True,
+        extra_recs=peace5 + [(21, scroll_rec), (22, yang_core)])
+
     return cases
+
+
+def run_polish_producer_cases():
+    """Execute real native PC 3.1.1.0 upstream producers + 0x9312a8/0x69A814 consumers
+    through the pinned polish.py harness with ZERO Python formula calculation:
+      1. Arts Proficiency history producer (0x18BC18 -> 0x7C58C0 -> 0x6C3DEC / 0x6C5B6C /
+         0x1BD8496) across LONG[:11] + non-skill strong attack sk[42], without vs with 0xFA29.
+      2. Rear-hit coordinate geometry & 0x83A4 suppression producer (0x931536 -> 0x9312a8 ->
+         0x69A814) across front (z=+10), rear (z=-10), and rear + 0x83A4 (z=-10).
+    Returns (rust_cases, native_results_by_id, producer_observables_by_id).
+    """
+    from polish import configure, arm, begin, build_case, step, tick, commit
+    from arts_state import LONG
+    from arts_contacts import contacts
+    from coexistence import projection, assemble, ATAGO
+    from versatility import make as v_make, release as v_release
+    from contact_chain import OFFSETS
+    from packet_filters import DESC
+
+    vm = Lab()
+    configure(vm)
+    arm(vm)
+    contacts(vm)
+    build_case(vm, drop=(7, 8, 15), passive=False)
+
+    # Extract exact 232-byte item records assembled by build_case(drop=(7, 8, 15))
+    data = projection(vm, ATAGO, 'equipment', direct=True)
+    items = assemble(data, drop=(7, 8, 15))
+    weapon_hex = bytes(items[(0, 0)]).hex()
+    extra_items = []
+    for (page, nslot), rec in sorted(items.items()):
+        if (page, nslot) == (0, 0):
+            continue
+        extra_items.append((page * 11 + NATIVE_TO_RUST_LOCAL[nslot], bytes(rec).hex()))
+
+    atk_s0 = vm.val(STATE + 0x24) + vm.val(STATE + 0x2c)
+    agil = vm.val(STATE + 0x79c)
+
+    rust_cases = []
+    native_out = {}
+    observables = {}
+
+    # 1. Native Arts Proficiency History Producer (secret=0 vs secret=1, real Book contacts)
+    for secret in (0, 1):
+        begin(vm, passive=False, secret=secret, meter=100.0)
+        ranks = [[0xfa29, 1, 1]] if secret else []
+        for n, j in enumerate(LONG[:11]):
+            a = step(vm, j, dispatch=False)
+            if a['active']:
+                tick(vm, 1.0)
+            w = int(round(sum(x[2] for x in a['keys'])))
+            cid = f'polish_arts_s{secret}_step{n:02d}_sk{j}'
+            ref = int(a['hit'])
+            val = a['packet']['value']
+            raw = a['packet']['raw']
+            art = float(a['packet']['art'])
+            exp_cap = 1.0 if secret else 0.5
+            exp_art = fl(fl(0.3535) + min(fl(min(10, w) * fl(0.10)), fl(exp_cap)))
+            if abs(art - exp_art) > 1e-4:
+                raise RuntimeError(f'{cid}: native PACKET+0x178={art} != expected {exp_art} (w={w})')
+            native_out[cid] = {
+                'ret': 0,
+                'attack': atk_s0,
+                'agility': agil,
+                'hit_phys': int(val[0]),
+                'hit_elem': int(val[1]),
+                'total': int(val[2]),
+                'unrounded_phys': float(raw[0]),
+                'unrounded_elem': float(raw[1]),
+            }
+            observables[cid] = {
+                'producer': '0x18BC18->0x7C58C0->0x6C3DEC/0x6C5B6C/0x1BD8496->0x9312a8',
+                'secret_0xfa29': bool(secret),
+                'action_index': j,
+                'contact_reference': ref,
+                'native_history_weight': w,
+                'native_packet_art_0x178': round(art, 6),
+                'producer_check_ok': True,
+            }
+            rust_cases.append(dict(
+                id=cid,
+                style=0,
+                family=0,
+                attributes=BASE[:],
+                weapon_hex=weapon_hex,
+                extra_items=extra_items,
+                extra_groups=[],
+                ranks=ranks,
+                action_index=j,
+                contact_reference=ref,
+                defense=2636,
+                stance=0,
+                player_hp=0,
+                target_full_hp=True,
+                arts_proficiency=True,
+                arts_history=min(10, w),
+                verification_tier='native_producer_and_consumer',
+                contact_source='real_game_book',
+                controlled_inputs=[],
+            ))
+        # Non-skill strong attack sk[42] (param+0xDC == -1): native 0x6C5B6C MUST yield 0 history!
+        a42 = step(vm, 42, dispatch=False)
+        w42 = int(round(sum(x[2] for x in a42['keys'])))
+        cid42 = f'polish_arts_s{secret}_strong42_no_hist'
+        art42 = float(a42['packet']['art'])
+        if abs(art42 - 0.3535) > 1e-4:
+            raise RuntimeError(f'{cid42}: native 0x6C5B6C leaked history into strong attack: art={art42} (w={w42})')
+        val42 = a42['packet']['value']
+        raw42 = a42['packet']['raw']
+        native_out[cid42] = {
+            'ret': 0,
+            'attack': atk_s0,
+            'agility': agil,
+            'hit_phys': int(val42[0]),
+            'hit_elem': int(val42[1]),
+            'total': int(val42[2]),
+            'unrounded_phys': float(raw42[0]),
+            'unrounded_elem': float(raw42[1]),
+        }
+        observables[cid42] = {
+            'producer': '0x6C5B6C(param+0xDC<0)->0x6C3DEC->0x9312a8',
+            'secret_0xfa29': bool(secret),
+            'action_index': 42,
+            'contact_reference': int(a42['hit']),
+            'native_history_weight': w42,
+            'native_packet_art_0x178': round(art42, 6),
+            'producer_check_ok': True,
+        }
+        rust_cases.append(dict(
+            id=cid42,
+            style=0,
+            family=0,
+            attributes=BASE[:],
+            weapon_hex=weapon_hex,
+            extra_items=extra_items,
+            extra_groups=[],
+            ranks=ranks,
+            action_index=42,
+            contact_reference=int(a42['hit']),
+            defense=2636,
+            stance=0,
+            player_hp=0,
+            target_full_hp=True,
+            arts_proficiency=True,
+            arts_history=min(10, w42),
+            verification_tier='native_producer_and_consumer',
+            contact_source='real_game_book',
+            controlled_inputs=[],
+        ))
+
+    # 2. Native Rear-Hit Coordinate Geometry & 0x83A4 Suppression Producer (0x931536 -> 0x9312a8 -> 0x69A814)
+    p295, h295, _, _, g295, _, _ = vm.sk[295]
+    ref295 = int(g295[0][0])
+    for label, z_pos, with_83a4, exp_p282 in [
+        ('polish_geom_front', 10.0, False, 0),
+        ('polish_geom_rear', -10.0, False, 1),
+        ('polish_geom_rear_83a4', -10.0, True, 0),
+    ]:
+        build_case(vm, drop=(7, 8, 15), passive=False)
+        extra_grps = [(0x2e35, 200)]
+        vm.run(0x6fdb28, rcx=STATE, rdx=0x2e35, r8=200)
+        if with_83a4:
+            extra_grps.append((0x83a4, 200))
+            vm.run(0x6fdb28, rcx=STATE, rdx=0x83a4, r8=200)
+        begin(vm, passive=False, secret=0, meter=0.0)
+        commit(vm, p295, h295[0])
+        v_make(vm, h295[0])
+        vm.raw_physical = None
+        vm.raw_elemental = None
+        vm.put(ACTOR + 0x37a8, p32(0))
+        vm.put(ACTOR + 0x2df4, f(0))
+        vm.put(ACTOR + 0x110, f(0.) + f(0.) + f(z_pos) + f(0.))
+        vm.put(TARGET + 0x110, bytes(16))
+        vm.put(TARGET + 0x120, b''.join(f(i % 5 == 0) for i in range(16)))
+        vm.put(DESC + 0x324, p16(90) + p16(0))
+        vm.run(0x9312a8, rcx=PACKET, limit=500000)
+        p282 = int(vm.peek(PACKET + 0x282, 1)[0])
+        out = [vm.fp(PACKET + k) for k in OFFSETS]
+        raw_p = float(vm.raw_physical)
+        raw_e = float(vm.raw_elemental)
+        v_release(vm)
+        if p282 != exp_p282:
+            raise RuntimeError(f'{label}: native PACKET+0x282={p282} != expected {exp_p282}')
+        native_out[label] = {
+            'ret': 0,
+            'attack': atk_s0,
+            'agility': agil,
+            'hit_phys': int(out[0]),
+            'hit_elem': int(out[1]),
+            'total': int(out[2]),
+            'unrounded_phys': raw_p,
+            'unrounded_elem': raw_e,
+        }
+        observables[label] = {
+            'producer': '0x931536(geometry+0x83A4)->0x9312a8',
+            'actor_z': z_pos,
+            'with_0x83a4': with_83a4,
+            'native_packet_rear_0x282': p282,
+            'expected_packet_rear_0x282': exp_p282,
+            'producer_check_ok': True,
+        }
+        rust_cases.append(dict(
+            id=label,
+            style=0,
+            family=0,
+            attributes=BASE[:],
+            weapon_hex=weapon_hex,
+            extra_items=extra_items,
+            extra_groups=extra_grps,
+            action_index=295,
+            contact_reference=ref295,
+            defense=2636,
+            stance=0,
+            player_hp=0,
+            target_full_hp=True,
+            arts_proficiency=False,
+            rear_hit=(z_pos < 0.0),
+            verification_tier='native_producer_and_consumer',
+            contact_source='real_game_book',
+            controlled_inputs=[],
+        ))
+
+    return rust_cases, native_out, observables
 
 
 def main():
     cases = build_cases()
-    # Write JSON for Rust binary
+    for c in cases:
+        tier, controlled = classify_case(c)
+        c['verification_tier'] = tier
+        c['contact_source'] = 'synthetic_row'
+        c['controlled_inputs'] = controlled
+
+    # Run full native producer + consumer checks via polish.py first
+    polish_cases, polish_native, polish_obs = run_polish_producer_cases()
+
+    # Write combined JSON for Rust binary
     tmp_dir = Path(r'D:\Nioh3_v080_deliverables\tmp')
     in_path = tmp_dir / 'native_oracle_cases.json'
     out_path = tmp_dir / 'native_oracle_rust_out.json'
+    strip_keys = ('weapon_rec', 'extra_recs', 'verification_tier', 'contact_source', 'controlled_inputs')
+    all_cases = cases + polish_cases
     rust_payload = {
-        'cases': [{k: v for k, v in c.items() if k not in ('weapon_rec', 'extra_recs')} for c in cases]
+        'cases': [{k: v for k, v in c.items() if k not in strip_keys} for c in all_cases]
     }
     in_path.write_text(json.dumps(rust_payload, indent=2), encoding='utf-8')
 
@@ -523,13 +811,13 @@ def main():
         sys.exit(1)
     rust_rows = {r['id']: r for r in json.loads(out_path.read_text(encoding='utf-8'))['results']}
 
-    # Run Unicorn x64 oracle
+    # Run Unicorn x64 oracle for synthetic-contact suite
     vm = setup_vm()
     diffs = []
     receipt_rows = []
     max_float_diff = 0.0
-    for c in cases:
-        u = run_unicorn_case(vm, c)
+    for c in all_cases:
+        u = polish_native[c['id']] if c['id'] in polish_native else run_unicorn_case(vm, c)
         r = rust_rows[c['id']]
         d_phys = abs(u['unrounded_phys'] - r['unrounded_phys'])
         d_elem = abs(u['unrounded_elem'] - r['unrounded_elem'])
@@ -545,24 +833,45 @@ def main():
         )
         row = {
             'id': c['id'],
+            'verification_tier': c['verification_tier'],
+            'contact_source': c['contact_source'],
+            'controlled_inputs': c['controlled_inputs'],
             'ok': ok,
             'unicorn': u,
             'rust': {k: r[k] for k in ('attack', 'agility', 'hit_phys', 'hit_elem', 'total', 'unrounded_phys', 'unrounded_elem')},
             'float_diff': [round(d_phys, 7), round(d_elem, 7)],
         }
+        if c['id'] in polish_obs:
+            row['producer_observables'] = polish_obs[c['id']]
         receipt_rows.append(row)
         if not ok:
             diffs.append(row)
-            print(f"DIFF [{c['id']}]:\n  Unicorn={u}\n  Rust   ={row['rust']}")
+            print(f"DIFF [{c['id']}] ({c['verification_tier']}):\n  Unicorn={u}\n  Rust   ={row['rust']}")
 
-    print(f"Oracle summary: total={len(cases)} passed={len(cases)-len(diffs)} diffs={len(diffs)} max_float_diff={max_float_diff:.7f}")
+    prod_total = sum(1 for r in receipt_rows if r['verification_tier'] == 'native_producer_and_consumer')
+    prod_real = sum(
+        1 for r in receipt_rows
+        if r['verification_tier'] == 'native_producer_and_consumer' and r['contact_source'] == 'real_game_book'
+    )
+    prod_syn = prod_total - prod_real
+    ctrl_total = sum(1 for r in receipt_rows if r['verification_tier'] == 'native_consumer_with_controlled_state')
+
+    print(
+        f"Oracle summary: total={len(all_cases)} passed={len(all_cases)-len(diffs)} diffs={len(diffs)} "
+        f"producer_and_consumer={prod_total} (real_game_book={prod_real}, synthetic_row={prod_syn}) "
+        f"consumer_with_controlled_state={ctrl_total} max_float_diff={max_float_diff:.7f}"
+    )
     if len(sys.argv) > 1:
         receipt_path = Path(sys.argv[1])
         receipt_path.parent.mkdir(parents=True, exist_ok=True)
         receipt_path.write_text(json.dumps({
-            'total_cases': len(cases),
-            'passed': len(cases) - len(diffs),
+            'total_cases': len(all_cases),
+            'passed': len(all_cases) - len(diffs),
             'diffs': len(diffs),
+            'producer_and_consumer_cases': prod_total,
+            'producer_and_consumer_real_game_book': prod_real,
+            'producer_and_consumer_synthetic_row': prod_syn,
+            'consumer_with_controlled_state_cases': ctrl_total,
             'max_float_diff': max_float_diff,
             'rows': receipt_rows,
         }, indent=2), encoding='utf-8')

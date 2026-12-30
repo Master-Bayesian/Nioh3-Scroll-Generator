@@ -185,13 +185,20 @@ impl Rules {
             Trial::Series(_) | Trial::Water(_) => None,
         };
         let single_armed_contact = single_contact.is_some_and(|(_, hit)| !hit.uses_unarmed);
-        let allow_lin_merge = max_pool_up.is_finite() && max_pool_up <= 1_000_000.0;
+        // Require pre-penalty `max_pool_up <= 16_000.0` (so every raw additive sum <= 16_000_000
+        // < 2^24, keeping u32 -> f32 exact) and widen by `(1.0 + max_pool_up)` to cover both
+        // unit base and full pre-penalty pool rounding across <= 96 binary32 operations.
+        let allow_lin_merge = max_pool_up.is_finite() && max_pool_up <= 16_000.0;
         let lin_margin = if allow_lin_merge {
-            (max_pool_up * 256_000.0 * f64::from(f32::EPSILON))
+            ((1.0 + max_pool_up) * 256_000.0 * f64::from(f32::EPSILON))
                 .ceil()
                 .max(2.0) as u64
         } else {
             u64::MAX
+        };
+        let mystic_ge_one = |opt: u32| {
+            r.param(opt)
+                .is_ok_and(|v| v.is_finite() && v >= 1.0)
         };
         let arts_base_nonneg = if s.scenario.arts_proficiency {
             let skill_row = r
@@ -222,6 +229,9 @@ impl Rules {
         }
         if s.mystic_dyad.is_some() {
             same.push(super::partition::MYSTIC_DYAD_FLAG);
+        }
+        if s.variable_coat {
+            same.push(super::partition::COAT_MASK);
         }
         if s.track_red {
             if !has_ae3d || good(0x4354)? {
@@ -287,6 +297,8 @@ impl Rules {
                 lin_sum.push(a.pos);
                 continue;
             }
+            // Closed monotone classification: ONLY keys with an explicit non-decreasing proof
+            // enter `up`; any unclassified or interacting key fails closed to `same`.
             let inc = match a.key {
                 0x83a4 | 0xb556 | 0x4329 | 0xb3fe | 0x8235 | 0xd227 | 0xcd4e | 0x33e4 | 0x52ac
                 | 0xf2ca => false,
@@ -299,9 +311,21 @@ impl Rules {
                 0xe63f => !has_ae3d || good(0x4354)?,
                 0x8048 => ruthless_nonneg,
                 0xe71c => ailment_curve_nonneg,
-                0xcbee | 0x3864 | 0x35e2 | 0xae4b | 0x3d3d | 0x8b9e | 0x89ed | 0x62c5
-                | 0xb489 | 0x134b | 0x4bb4 | 0x33c9 | 0x4702 => true,
-                0xdb3c | 0x5589 => !has_83a4,
+                // Provably non-decreasing additive (+raw * 0.001 >= 0) linear, elemental, and
+                // Versatility-core (`History::multiplier` monotone in core >= 0) keys:
+                0xb762 | 0x53ca | 0x2e35 | 0x72ea | 0x16c8 | 0xd989 | 0xaa25 | 0xeb7a | 0x3000
+                | 0x1a25 | 0xb08a | 0x873f | 0xaf2c | 0x9dfc | 0x09f1 | 0x46f3 | 0x0347 | 0x0a05
+                | 0x5049 | 0x2f6e | 0x87d8 | 0x8039 | 0x3c09 | 0xc342 | 0x43b5 | 0x3864 | 0x35e2
+                | 0xae4b | 0x3d3d | 0x8b9e | 0x89ed | 0x62c5 | 0xb489 | 0xcbee | 0x7000 | 0xb628
+                | 0xbf4a | 0x5c3d | 0x4dcb | 0x5350 | 0xfe30 | 0x5b9d | 0xa69e | 0x0899
+                | 0xe2cd => true,
+                // Mystic Art multipliers require explicit param >= 1.0 (and !has_83a4 for rear ones).
+                0xdb3c => !has_83a4 && mystic_ge_one(0x075d),
+                0x5589 => !has_83a4 && mystic_ge_one(0xe056),
+                0x134b => mystic_ge_one(0x1da9),
+                0x4bb4 => mystic_ge_one(0xdc8a),
+                0x33c9 => mystic_ge_one(0x9305),
+                0x4702 => mystic_ge_one(0xa907),
                 0x5e16 | 0xdd84 => {
                     s.index(0xf2ca).is_none() && s.fixed.groups.lookup(0xf2ca).is_none()
                 }
@@ -318,7 +342,8 @@ impl Rules {
                 0x0526 => good(0xebd0)? && good(0x4a02)? && good(0x8147)?,
                 k => match BY_ATTRIBUTE.iter().find(|x| x.0 == k) {
                     Some(&(_, t, _)) => good(t)?,
-                    None => true,
+                    // Fail closed: unseen or uncertified keys MUST preserve exact equality.
+                    None => false,
                 },
             };
             let positions = if inc { &mut up } else { &mut same };

@@ -52,6 +52,40 @@ pub struct Correction {
     below: [f32; 3],
 }
 
+/// IEEE-754 binary32 next representable float toward `+inf`.
+#[inline]
+pub(super) fn next_up_f32(x: f32) -> f32 {
+    if x.is_nan() || x == f32::INFINITY {
+        return x;
+    }
+    if x == 0.0 {
+        return f32::from_bits(1);
+    }
+    let bits = x.to_bits();
+    if x > 0.0 {
+        f32::from_bits(bits + 1)
+    } else {
+        f32::from_bits(bits - 1)
+    }
+}
+
+/// IEEE-754 binary32 next representable float toward `-inf`.
+#[inline]
+pub(super) fn next_down_f32(x: f32) -> f32 {
+    if x.is_nan() || x == f32::NEG_INFINITY {
+        return x;
+    }
+    if x == 0.0 {
+        return f32::from_bits(0x8000_0001);
+    }
+    let bits = x.to_bits();
+    if x > 0.0 {
+        f32::from_bits(bits - 1)
+    } else {
+        f32::from_bits(bits + 1)
+    }
+}
+
 impl Correction {
     pub fn read(r: &Resources) -> Result<Self> {
         let mut curve: Vec<_> = r
@@ -133,6 +167,64 @@ impl Correction {
         } else {
             base + amount
         })
+    }
+    /// Provably sound upper bound on `self.correct(base, attack, defense)` over ALL
+    /// `base` in `[b_lo, b_hi]` (with `0.0 <= b_lo <= b_hi`).
+    ///
+    /// Because the native recurrence truncates when `remaining < 1.0`, a larger `base`
+    /// can drop `remaining` just below `1.0` one iteration earlier and yield strictly
+    /// lower corrected damage (see AUDIT.md F4: imbue 439 -> 108 vs 440 -> 107).
+    /// This directed-interval recurrence propagates `(r_hi, amount_hi)` using `block_lo`
+    /// for the continuing residual and `min(r_hi, block_hi)` for each step gain, with
+    /// outward IEEE-754 binary32 rounding at every step.
+    pub fn correct_upper_interval(
+        &self,
+        b_lo: f32,
+        b_hi: f32,
+        attack: u32,
+        defense: u32,
+    ) -> Result<f32> {
+        if !b_lo.is_finite() || !b_hi.is_finite() || b_lo < 0.0 || b_lo > b_hi {
+            return Err(Issue::Range);
+        }
+        if b_lo == b_hi {
+            return self.correct(b_hi, attack, defense);
+        }
+        if defense >= attack {
+            // In the `below` branch every iteration adds a nonnegative step to `amount`
+            // and returns `base - amount <= base <= b_hi`.
+            return Ok(b_hi);
+        }
+        let [first, repeat, ratio] = self.above;
+        let mut block_lo = next_down_f32(first * b_lo).max(0.0);
+        let mut block_hi = next_up_f32(first * b_hi);
+        let mut r_hi = ((attack as f32) - (defense as f32)).abs();
+        let mut amount_hi = 0.0f32;
+        for _ in 0..512 {
+            if r_hi < 1.0 {
+                break;
+            }
+            if r_hi <= block_lo {
+                amount_hi = next_up_f32(amount_hi + r_hi);
+                r_hi = 0.0;
+                break;
+            }
+            let step_hi = r_hi.min(block_hi);
+            amount_hi = next_up_f32(amount_hi + step_hi);
+            let diff_hi = if r_hi > block_lo {
+                next_up_f32(r_hi - block_lo)
+            } else {
+                0.0
+            };
+            r_hi = next_up_f32(diff_hi * ratio);
+            block_lo = next_down_f32(repeat * b_lo).max(0.0);
+            block_hi = next_up_f32(repeat * b_hi);
+        }
+        if r_hi >= 1.0 || !amount_hi.is_finite() {
+            // Unconditionally sound fallback: channel cap (999_999) bounds all legal hits.
+            return Ok(f32::INFINITY);
+        }
+        Ok(next_up_f32(b_hi + amount_hi))
     }
     /// Ordinary, non-alternate physical path, before status and equipment pools.
     pub fn physical(&self, motion: u16, attack: u32, defense: u32) -> Result<f32> {
@@ -282,6 +374,37 @@ mod tests {
         }
         assert_eq!(factors.value(), 1.75 * 0.125);
         assert_eq!(factors.push(f32::INFINITY), Err(Issue::Range));
+        Ok(())
+    }
+    /// AUDIT.md F4 regression witnesses: verify that `correct_upper_interval` strictly
+    /// encloses the non-monotonic `remaining < 1.0` cutoff at BOTH published witnesses
+    /// (`imbue 439 -> 108` vs `440 -> 107`, and `imbue 162 -> 109` vs `163 -> 108`).
+    #[test]
+    fn correct_upper_interval_encloses_f4_non_monotone_imbue_witnesses() -> Result<()> {
+        let engine = Correction {
+            curve: vec![(100.0, 1.0), (2632.0, 4.432)],
+            above: [0.10, 0.05, 0.80],
+            below: [0.05, 0.05, 0.70],
+        };
+        // Witness 1: motion=1, attack=2632, defense=2621, coef=4.432, imbue in [439, 440]
+        let base1 = |imbue: u32| ((1.0f32 * 0.01) * 500.0) * (imbue as f32 * 0.01) * 4.432;
+        let r439 = engine.correct(base1(439), 2632, 2621)?;
+        let r440 = engine.correct(base1(440), 2632, 2621)?;
+        assert_eq!(r439 as u32, 108);
+        assert_eq!(r440 as u32, 107);
+        let u1 = engine.correct_upper_interval(base1(439), base1(440), 2632, 2621)?;
+        assert!(u1 >= r439 && u1 >= r440, "u1={u1} must enclose 439 ({r439}) & 440 ({r440})");
+        let u1_wide = engine.correct_upper_interval(base1(1), base1(440), 2632, 2621)?;
+        assert!(u1_wide >= r439 && u1_wide >= r440);
+        // Witness 2: motion=12, attack=100, defense=89, coef=1.0, mult=1.01, imbue in [162, 163]
+        let base2 = |imbue: u32| ((12.0f32 * 0.01) * 500.0) * (imbue as f32 * 0.01) * 1.0;
+        let r162 = engine.correct(base2(162), 100, 89)?;
+        let r163 = engine.correct(base2(163), 100, 89)?;
+        assert_eq!((r162 * 1.01) as u32, 109);
+        assert_eq!((r163 * 1.01) as u32, 108);
+        let u2 = engine.correct_upper_interval(base2(162), base2(163), 100, 89)?;
+        assert!(u2 >= r162 && u2 >= r163, "u2={u2} must enclose 162 ({r162}) & 163 ({r163})");
+        assert!((u2 * 1.01) as u32 >= 109);
         Ok(())
     }
 }

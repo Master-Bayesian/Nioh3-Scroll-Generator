@@ -5,8 +5,8 @@
 
 use nioh3_pc30001::{
     combat::{
-        action::Book,
-        contact::{status_multiplier, Ailments, PlayerHp, Scenario, Stance},
+        action::{Action, ArtLink, Book, Contact, Element},
+        contact::{status_multiplier, Ailments, Motion, PlayerHp, Scenario, Stance},
         direct::Model,
         equipment::{Builder, Outfit},
         groups::REDUCTION,
@@ -2494,4 +2494,713 @@ fn afflicted_0x89ed_and_extra_positive_0xf2ca_exact_brute_force() {
         assert_eq!(rep.leads[0].best.key[4], want, "scorched={scorched}: expected {want}");
         brute_force_verify(&eng, &rep);
     }
+}
+
+/// Astra counterexample regression & native parity test:
+/// Ninja Pure Bare-Handed (`family=17`, `0x3C2E`) when the opposite Samurai page activates
+/// 5pc Pacifier of the Realm (`0x725A` -> `0xCB4B`, either 5 pieces or 4 pieces + `-1` reduction).
+/// Native PC 3.1.1.0 `0x317030` runs a second `0x314F80` weapon pass without repeating `0xA40FA0`,
+/// wiping active-page Scroll `flat[0]` for BOTH armed and empty bare-handed slots while preserving
+/// later Guardian Spirit and Yang Soul Core `flat[0]` additions.
+#[test]
+fn ninja_bare_handed_repeated_cross_style_scroll_parity() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    let nin_bare = Book::load(&exe, &t, 17).unwrap();
+    let (bare_act, bare_hit) = nin_bare
+        .actions
+        .iter()
+        .find_map(|a| {
+            a.contacts
+                .iter()
+                .find(|h| !h.uses_unarmed && h.motion.physical > 0)
+                .map(|h| (a, h))
+        })
+        .expect("ninja bare-handed physical contact");
+
+    let actor = default_actor([100, 25, 50, 200, 130, 25, 82]);
+    let builder = Builder::read(&r, &t, &actor).unwrap();
+    let peace_armor: [u16; 5] = [0xa564, 0x1d85, 0x4937, 0xcefc, 0xf0bf];
+    let sam_acc_id = find_item_id(&r, 8, 3, None, false).unwrap_or(0x2b98);
+    let scroll_id = find_scroll_id(&r, 11 + 10).expect("Ninja scroll id");
+    let melee_alias = find_effect_alias(&r, 0xeb7a).unwrap();
+    let red_alias = find_effect_alias(&r, REDUCTION).unwrap();
+
+    // Test all three cross-style regimes:
+    // (4, false): non-repeated -> Scroll flat[0] MUST count!
+    // (5, false): repeated -> Scroll flat[0] MUST be wiped (0), Yang Core flat[0] MUST survive!
+    // (4, true):  repeated via `-1` reduction -> Scroll flat[0] MUST be wiped (0), Yang Core flat[0] MUST survive!
+    for (peace_count, with_reduction, expect_repeated) in
+        [(4usize, false, false), (5, false, true), (4, true, true)]
+    {
+        let mut bag = Bag {
+            active: [None; 30],
+            entries: Vec::new(),
+        };
+        let mut push = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+            let g = builder.item(&rec).unwrap();
+            let id = bag.entries.len() as u16;
+            if let Some(p) = pos {
+                bag.active[p] = Some(id);
+            }
+            bag.entries.push(Entry { gear: g, slots });
+            id
+        };
+        // Opposite Samurai page (slots 3..=7 + optional slot 8 `-1` accessory)
+        for (k, &aid) in peace_armor.iter().take(peace_count).enumerate() {
+            push(
+                make_record(aid, 200, 30, 5, 0, 0, &[(0x725a, 0)]),
+                1 << (3 + k),
+                Some(3 + k),
+            );
+        }
+        if with_reduction {
+            push(
+                make_record(sam_acc_id, 200, 30, 5, 0, 0, &[(red_alias, 1)]),
+                1 << 8,
+                Some(8),
+            );
+        }
+        // Ninja Scroll candidates (slot 11 + 10 = 21):
+        // sc_low:  lv 100 R4 (lower flat[0]), +10% 0xEB7A
+        // sc_high: lv 200 R5 (higher flat[0]), +10% 0xEB7A
+        // sc_weak: lv 200 R5 (higher flat[0]), +5%  0xEB7A
+        let sc_low = push(
+            make_record(scroll_id, 100, 0, 4, 0, 0, &[(melee_alias, 100)]),
+            1 << (11 + 10),
+            Some(11 + 10),
+        );
+        let sc_high = push(
+            make_record(scroll_id, 200, 0, 5, 0, 0, &[(melee_alias, 100)]),
+            1 << (11 + 10),
+            None,
+        );
+        let _sc_weak = push(
+            make_record(scroll_id, 200, 0, 5, 0, 0, &[(melee_alias, 50)]),
+            1 << (11 + 10),
+            None,
+        );
+        // Yang Soul Core candidates (slots 22, 23): low vs high flat[0] (MUST survive repeated!)
+        let core_low = push(
+            make_record(0x3da6, 100, 0, 3, 0, 0, &[]),
+            (1 << 22) | (1 << 23),
+            Some(22),
+        );
+        let core_high = push(
+            make_record(0x3da6, 200, 30, 5, 0, 0, &[]),
+            (1 << 22) | (1 << 23),
+            None,
+        );
+        drop(push);
+        assert!(
+            bag.entries[usize::from(sc_high)].gear.flat[0]
+                > bag.entries[usize::from(sc_low)].gear.flat[0],
+            "lv200 R5 scroll must have strictly higher flat[0] than lv100 R4 scroll"
+        );
+        assert!(
+            bag.entries[usize::from(core_high)].gear.flat[0]
+                > bag.entries[usize::from(core_low)].gear.flat[0]
+        );
+        bag.check().unwrap();
+
+        let eng = Engine::bind(
+            &builder,
+            &bag,
+            17,
+            Policy {
+                load_cap: LoadCap::NoOverload,
+                different_cores: true,
+                ..Policy::default()
+            },
+            Trial::Contact {
+                model: Model {
+                    r: &r,
+                    actor: &actor,
+                    correction: &correction,
+                },
+                action: bare_act,
+                hit: bare_hit,
+                prior: 0,
+                scenario: Scenario::default(),
+            },
+        )
+        .unwrap();
+
+        let mut p_low = eng.domain.base;
+        p_low[10] = sc_low;
+        p_low[11] = core_low;
+        let mut p_high = eng.domain.base;
+        p_high[10] = sc_high;
+        p_high[11] = core_low;
+        let mut p_core_hi = eng.domain.base;
+        p_core_hi[10] = sc_low;
+        p_core_hi[11] = core_high;
+
+        let ev_low = eng.evaluate(p_low, None).unwrap();
+        let ev_high = eng.evaluate(p_high, None).unwrap();
+        let ev_core_hi = eng.evaluate(p_core_hi, None).unwrap();
+        assert_eq!(ev_low.assembly.repeated, expect_repeated);
+        assert!(
+            ev_core_hi.assembly.attack > ev_low.assembly.attack,
+            "Yang Core flat[0] must survive both repeated=false and repeated=true"
+        );
+        if expect_repeated {
+            assert_eq!(
+                ev_low.assembly.attack, ev_high.assembly.attack,
+                "Under repeated=true (peace={peace_count}, red={with_reduction}), scroll flat[0] MUST be wiped"
+            );
+        } else {
+            assert!(
+                ev_high.assembly.attack > ev_low.assembly.attack,
+                "Under repeated=false, higher scroll flat[0] MUST increase bare-handed attack"
+            );
+        }
+
+        let rep = eng.run(Execution::default()).unwrap();
+        brute_force_verify(&eng, &rep);
+        if expect_repeated {
+            assert_eq!(
+                rep.leads[0].best.key[10], sc_low,
+                "Under repeated=true, equal-damage baseline scroll wins tie on fewer changes"
+            );
+        } else {
+            assert_eq!(
+                rep.leads[0].best.key[10], sc_high,
+                "Under repeated=false, higher flat[0] scroll must win"
+            );
+        }
+    }
+}
+
+/// AUDIT.md F2 end-to-end solver regression:
+/// 1. Present-zero coating (`0x3503` raw `0`) vs absent coating on an inherited non-fixed
+///    untyped elemental hit (`0` vs `1` via elemental minimum) MUST NOT be merged in
+///    projection or dominance; exact solver finds the `+1` optimum.
+/// 2. Reverse F2 on an intrinsic-element hit: absent coating defaults to `imbue = 100`
+///    while present-zero coating overrides to `imbue = 0`; exact solver keeps absent.
+#[test]
+fn astra_audit_f2_present_zero_coating_vs_absent_exact_parity() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    let actor = default_actor([99; 7]);
+    let builder = Builder::read(&r, &t, &actor).unwrap();
+    let sw_id = find_weapon_id(&r, &builder, 0, 0).unwrap();
+    let chest_id = find_item_id(&r, 4, 3, None, false).unwrap();
+    let fire_coat_alias = find_effect_alias(&r, 0x3503).unwrap();
+
+    let mut bag = Bag {
+        active: [None; 30],
+        entries: Vec::new(),
+    };
+    let mut push = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+        let g = builder.item(&rec).unwrap();
+        let id = bag.entries.len() as u16;
+        if let Some(p) = pos {
+            bag.active[p] = Some(id);
+        }
+        bag.entries.push(Entry { gear: g, slots });
+        id
+    };
+    push(make_record(sw_id, 200, 30, 5, 99900, 0, &[]), 3, Some(0));
+    let c_base = push(make_record(chest_id, 200, 0, 5, 0, 0, &[]), 1 << 4, Some(4));
+    // Two non-baseline same-cost chest items so dominance directly compares them:
+    let c_absent = push(make_record(chest_id, 200, 1, 5, 0, 0, &[]), 1 << 4, None);
+    let c_zero = push(
+        make_record(chest_id, 200, 1, 5, 0, 0, &[(fire_coat_alias, 0)]),
+        1 << 4,
+        None,
+    );
+    drop(push);
+    bag.check().unwrap();
+
+    // Case 1: Untyped inherited elemental hit (absent -> 0, present-zero -> 1).
+    let hit_untyped = Contact {
+        ordinal: 0,
+        reference: 0,
+        motion: Motion {
+            physical: 20,
+            element: 12,
+        },
+        first_frame: 0,
+        uses_unarmed: false,
+        impact: 0,
+        ignore_style: false,
+        element: None,
+        fixed_only: false,
+        second: false,
+        pierce: false,
+    };
+    let act_untyped = Action {
+        index: 0,
+        number: 0,
+        cost: 0,
+        duration: 0,
+        trigger: 0,
+        art: ArtLink::default(),
+        airborne: false,
+        assassination: false,
+        shield_rear: false,
+        inherits: true,
+        attack_kind: 1,
+        arts_eligible: false,
+        arts_history_eligible: false,
+        contacts: vec![hit_untyped.clone()],
+    };
+    let eng1 = Engine::bind(
+        &builder,
+        &bag,
+        0,
+        Policy {
+            load_cap: LoadCap::NoOverload,
+            different_cores: true,
+            ..Policy::default()
+        },
+        Trial::Contact {
+            model: Model {
+                r: &r,
+                actor: &actor,
+                correction: &correction,
+            },
+            action: &act_untyped,
+            hit: &hit_untyped,
+            prior: 0,
+            scenario: Scenario::default(),
+        },
+    )
+    .unwrap();
+    let mut p_abs = eng1.domain.base;
+    p_abs[4] = c_absent;
+    let mut p_zero = eng1.domain.base;
+    p_zero[4] = c_zero;
+    let d_abs = eng1.evaluate(p_abs, None).unwrap().line.six;
+    let d_zero = eng1.evaluate(p_zero, None).unwrap().line.six;
+    assert_eq!(
+        d_zero,
+        d_abs + 1,
+        "F2 witness: present-zero coating must settle +1 elemental minimum over absent"
+    );
+    let rep1 = eng1.run(Execution::default()).unwrap();
+    brute_force_verify(&eng1, &rep1);
+    assert_eq!(rep1.leads[0].best.key[4], c_zero);
+
+    // Case 2: Intrinsic Fire inherited hit (absent -> default imbue 100, present-zero -> imbue 0).
+    let hit_intr = Contact {
+        element: Some(Element::Fire),
+        ..hit_untyped
+    };
+    let act_intr = Action {
+        contacts: vec![hit_intr.clone()],
+        ..act_untyped
+    };
+    let eng2 = Engine::bind(
+        &builder,
+        &bag,
+        0,
+        Policy {
+            load_cap: LoadCap::NoOverload,
+            different_cores: true,
+            ..Policy::default()
+        },
+        Trial::Contact {
+            model: Model {
+                r: &r,
+                actor: &actor,
+                correction: &correction,
+            },
+            action: &act_intr,
+            hit: &hit_intr,
+            prior: 0,
+            scenario: Scenario::default(),
+        },
+    )
+    .unwrap();
+    let d2_abs = eng2.evaluate(p_abs, None).unwrap().line.six;
+    let d2_zero = eng2.evaluate(p_zero, None).unwrap().line.six;
+    assert!(
+        d2_abs > d2_zero,
+        "F2 reverse witness: intrinsic element absent (imbue=100, {d2_abs}) must beat present-zero (imbue=0, {d2_zero})"
+    );
+    let rep2 = eng2.run(Execution::default()).unwrap();
+    brute_force_verify(&eng2, &rep2);
+    assert_eq!(rep2.leads[0].best.key[4], c_base);
+}
+
+/// AUDIT.md F3 end-to-end solver regression:
+/// Uncoated held weapon carrying fixed `0x7000` (+20%) and `0xBF4A` (+15%) elemental affinities
+/// plus a variable Fire coating `0x3503` (100) on chest. Variable coating activates the fixed
+/// affinities; Packet upper bound MUST enclose fixed+variable affinities without under-bounding.
+#[test]
+fn astra_audit_f3_variable_coating_activates_fixed_affinity_bound_parity() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    let actor = default_actor([99; 7]);
+    let builder = Builder::read(&r, &t, &actor).unwrap();
+    let sw_id = find_weapon_id(&r, &builder, 0, 0).unwrap();
+    let chest_id = find_item_id(&r, 4, 3, None, false).unwrap();
+    let elem_all_alias = find_effect_alias(&r, 0x7000).unwrap();
+    let fire_dmg_alias = find_effect_alias(&r, 0xbf4a).unwrap();
+    let fire_coat_alias = find_effect_alias(&r, 0x3503).unwrap();
+
+    let mut bag = Bag {
+        active: [None; 30],
+        entries: Vec::new(),
+    };
+    let mut push = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+        let g = builder.item(&rec).unwrap();
+        let id = bag.entries.len() as u16;
+        if let Some(p) = pos {
+            bag.active[p] = Some(id);
+        }
+        bag.entries.push(Entry { gear: g, slots });
+        id
+    };
+    // Uncoated held weapon with fixed +20% Elemental Damage (0x7000) & +15% Fire Damage (0xBF4A)
+    push(
+        make_record(
+            sw_id,
+            200,
+            30,
+            5,
+            99900,
+            0,
+            &[(elem_all_alias, 200), (fire_dmg_alias, 150)],
+        ),
+        3,
+        Some(0),
+    );
+    let _c_uncoated = push(make_record(chest_id, 200, 0, 5, 0, 0, &[]), 1 << 4, Some(4));
+    let c_fire = push(
+        make_record(chest_id, 200, 0, 5, 0, 0, &[(fire_coat_alias, 100)]),
+        1 << 4,
+        None,
+    );
+    drop(push);
+    bag.check().unwrap();
+
+    let hit = Contact {
+        ordinal: 0,
+        reference: 0,
+        motion: Motion {
+            physical: 20,
+            element: 12,
+        },
+        first_frame: 0,
+        uses_unarmed: false,
+        impact: 0,
+        ignore_style: false,
+        element: None,
+        fixed_only: false,
+        second: false,
+        pierce: false,
+    };
+    let act = Action {
+        index: 0,
+        number: 0,
+        cost: 0,
+        duration: 0,
+        trigger: 0,
+        art: ArtLink::default(),
+        airborne: false,
+        assassination: false,
+        shield_rear: false,
+        inherits: true,
+        attack_kind: 1,
+        arts_eligible: false,
+        arts_history_eligible: false,
+        contacts: vec![hit.clone()],
+    };
+    let eng = Engine::bind(
+        &builder,
+        &bag,
+        0,
+        Policy {
+            load_cap: LoadCap::NoOverload,
+            different_cores: true,
+            ..Policy::default()
+        },
+        Trial::Contact {
+            model: Model {
+                r: &r,
+                actor: &actor,
+                correction: &correction,
+            },
+            action: &act,
+            hit: &hit,
+            prior: 0,
+            scenario: Scenario::default(),
+        },
+    )
+    .unwrap();
+    let rep = eng.run(Execution::default()).unwrap();
+    brute_force_verify(&eng, &rep);
+    assert_eq!(rep.leads[0].best.key[4], c_fire);
+}
+
+/// AUDIT.md F4 end-to-end solver regression:
+/// Construct an exact non-monotonic imbue witness (`imbue_lo` settles strictly higher than
+/// `imbue_lo + 1` due to `remaining < 1.0` cutoff in `Correction::correct`, mirroring
+/// `witness.mjs` 439 -> 108 vs 440 -> 107). Set baseline at the higher imbue (`CHANGE=0`)
+/// so a naive `max_imbue` upper bound would prune the subtree and miss the global optimum!
+#[test]
+fn astra_audit_f4_non_monotone_imbue_solver_parity() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    let actor = default_actor([99; 7]);
+    let builder = Builder::read(&r, &t, &actor).unwrap();
+    let sw_id = find_weapon_id(&r, &builder, 0, 0).unwrap();
+    let chest_id = find_item_id(&r, 4, 3, None, false).unwrap();
+    let head_id = find_item_id(&r, 3, 3, None, false).unwrap();
+    let fire_coat_alias = find_effect_alias(&r, 0x3503).unwrap();
+
+    // Probe weapon's exact attack power, set defense = attack - 11, and find an exact
+    // adjacent imbue pair (lo, lo + 1) where settled(lo) > settled(lo + 1) on motion_elem = 1!
+    let w_rec = make_record(sw_id, 200, 30, 5, 99900, 0, &[]);
+    let w_gear = builder.item(&w_rec).unwrap();
+    let fam = builder.select(0, 0).unwrap();
+    let mut probe_outfit: Outfit<'_> = [None; 30];
+    probe_outfit[0] = Some(&w_gear);
+    let base_atk = fam.assemble(&probe_outfit, 0).unwrap().attack;
+    let defense = base_atk.saturating_sub(11);
+    let motion = Motion {
+        physical: 0,
+        element: 1,
+    };
+    let (imbue_lo, imbue_hi) = (10u32..1000)
+        .find_map(|im| {
+            let a = correction.direct_at(motion, base_atk, im, defense).unwrap().element as u32;
+            let b = correction
+                .direct_at(motion, base_atk, im + 1, defense)
+                .unwrap()
+                .element as u32;
+            (a > b).then_some((im, im + 1))
+        })
+        .expect("F4 adjacent non-monotone imbue pair at gap=11");
+
+    let mut bag = Bag {
+        active: [None; 30],
+        entries: Vec::new(),
+    };
+    let mut push = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+        let g = builder.item(&rec).unwrap();
+        let id = bag.entries.len() as u16;
+        if let Some(p) = pos {
+            bag.active[p] = Some(id);
+        }
+        bag.entries.push(Entry { gear: g, slots });
+        id
+    };
+    push(w_rec, 3, Some(0));
+    push(make_record(head_id, 200, 0, 5, 0, 0, &[]), 1 << 3, Some(3));
+    // Baseline chest has the HIGHER imbue (strictly LOWER settled damage!) at CHANGE=0
+    let c_hi = push(
+        make_record(chest_id, 200, 0, 5, 0, 0, &[(fire_coat_alias, imbue_hi)]),
+        1 << 4,
+        Some(4),
+    );
+    // Candidate chest has the LOWER imbue (strictly HIGHER settled damage!) at CHANGE=1
+    let c_lo = push(
+        make_record(chest_id, 200, 0, 5, 0, 0, &[(fire_coat_alias, imbue_lo)]),
+        1 << 4,
+        None,
+    );
+    // Also add an uncoated chest so whole_hull sees absent + lo + hi simultaneously
+    push(make_record(chest_id, 200, 0, 5, 0, 0, &[]), 1 << 4, None);
+    drop(push);
+    bag.check().unwrap();
+
+    let hit = Contact {
+        ordinal: 0,
+        reference: 0,
+        motion,
+        first_frame: 0,
+        uses_unarmed: false,
+        impact: 0,
+        ignore_style: false,
+        element: None,
+        fixed_only: false,
+        second: false,
+        pierce: false,
+    };
+    let act = Action {
+        index: 0,
+        number: 0,
+        cost: 0,
+        duration: 0,
+        trigger: 0,
+        art: ArtLink::default(),
+        airborne: false,
+        assassination: false,
+        shield_rear: false,
+        inherits: true,
+        attack_kind: 1,
+        arts_eligible: false,
+        arts_history_eligible: false,
+        contacts: vec![hit.clone()],
+    };
+    let eng = Engine::bind(
+        &builder,
+        &bag,
+        0,
+        Policy {
+            load_cap: LoadCap::NoOverload,
+            different_cores: true,
+            ..Policy::default()
+        },
+        Trial::Contact {
+            model: Model {
+                r: &r,
+                actor: &actor,
+                correction: &correction,
+            },
+            action: &act,
+            hit: &hit,
+            prior: 0,
+            scenario: Scenario {
+                defense,
+                ..Scenario::default()
+            },
+        },
+    )
+    .unwrap();
+    let mut p_hi = eng.domain.base;
+    p_hi[4] = c_hi;
+    let mut p_lo = eng.domain.base;
+    p_lo[4] = c_lo;
+    let d_hi = eng.evaluate(p_hi, None).unwrap().line.six;
+    let d_lo = eng.evaluate(p_lo, None).unwrap().line.six;
+    assert!(
+        d_lo > d_hi,
+        "F4 witness: imbue {imbue_lo} ({d_lo}) must strictly exceed imbue {imbue_hi} ({d_hi})"
+    );
+    let rep = eng.run(Execution::default()).unwrap();
+    brute_force_verify(&eng, &rep);
+    assert_eq!(
+        rep.leads[0].best.key[4], c_lo,
+        "Exact solver must find non-monotone lower-imbue optimum {imbue_lo} instead of pruning at {imbue_hi}"
+    );
+}
+
+/// AUDIT.md Section 3 & 4 regression:
+/// 1. `fixed_only = true` with an intrinsic element (`hit.element = Some(Fire)`) still inherits
+///    a variable coating's imbue (`contact.rs:634`); Packet bound MUST enclose imbue > 100.
+/// 2. Pre-penalty `U_max` with active `0xB556` (`down < 1.0`) and multiple variable linear axes.
+#[test]
+fn astra_audit_fixed_only_intrinsic_and_pre_penalty_parity() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    let mut actor = default_actor([99; 7]);
+    // Inject fixed 50% elemental resistance penalty (0xB556 -> down = 0.50 < 1.0) so
+    // pre-penalty `U_max` strictly exceeds post-product `up * down`!
+    actor.extra_lines.push((0xb556, 500));
+    let builder = Builder::read(&r, &t, &actor).unwrap();
+    let sw_id = find_weapon_id(&r, &builder, 0, 0).unwrap();
+    let chest_id = find_item_id(&r, 4, 3, None, false).unwrap();
+    let head_id = find_item_id(&r, 3, 3, None, false).unwrap();
+    let fire_coat_alias = find_effect_alias(&r, 0x3503).unwrap();
+    let high_alias = find_effect_alias(&r, 0x16c8).unwrap();
+    let close_alias = find_effect_alias(&r, 0xeb7a).unwrap();
+
+    let mut bag = Bag {
+        active: [None; 30],
+        entries: Vec::new(),
+    };
+    let mut push = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+        let g = builder.item(&rec).unwrap();
+        let id = bag.entries.len() as u16;
+        if let Some(p) = pos {
+            bag.active[p] = Some(id);
+        }
+        bag.entries.push(Entry { gear: g, slots });
+        id
+    };
+    push(make_record(sw_id, 200, 30, 5, 99900, 0, &[]), 3, Some(0));
+    push(
+        make_record(head_id, 200, 0, 5, 0, 0, &[(high_alias, 50)]),
+        1 << 3,
+        Some(3),
+    );
+    push(
+        make_record(head_id, 200, 0, 5, 0, 0, &[(close_alias, 80)]),
+        1 << 3,
+        None,
+    );
+    push(make_record(chest_id, 200, 0, 5, 0, 0, &[]), 1 << 4, Some(4));
+    let c_big_imbue = push(
+        make_record(chest_id, 200, 0, 5, 0, 0, &[(fire_coat_alias, 300)]),
+        1 << 4,
+        None,
+    );
+    drop(push);
+    bag.check().unwrap();
+
+    let hit = Contact {
+        ordinal: 0,
+        reference: 0,
+        motion: Motion {
+            physical: 20,
+            element: 12,
+        },
+        first_frame: 0,
+        uses_unarmed: false,
+        impact: 0,
+        ignore_style: false,
+        element: Some(Element::Fire),
+        fixed_only: true,
+        second: false,
+        pierce: false,
+    };
+    let act = Action {
+        index: 0,
+        number: 0,
+        cost: 0,
+        duration: 0,
+        trigger: 0,
+        art: ArtLink::default(),
+        airborne: false,
+        assassination: false,
+        shield_rear: false,
+        inherits: true,
+        attack_kind: 1,
+        arts_eligible: false,
+        arts_history_eligible: false,
+        contacts: vec![hit.clone()],
+    };
+    let eng = Engine::bind(
+        &builder,
+        &bag,
+        0,
+        Policy {
+            load_cap: LoadCap::NoOverload,
+            different_cores: true,
+            ..Policy::default()
+        },
+        Trial::Contact {
+            model: Model {
+                r: &r,
+                actor: &actor,
+                correction: &correction,
+            },
+            action: &act,
+            hit: &hit,
+            prior: 0,
+            scenario: Scenario::default(),
+        },
+    )
+    .unwrap();
+    let rep = eng.run(Execution::default()).unwrap();
+    brute_force_verify(&eng, &rep);
+    assert_eq!(
+        rep.leads[0].best.key[4], c_big_imbue,
+        "fixed_only intrinsic element inherits variable imbue=300 over default 100"
+    );
 }

@@ -348,10 +348,18 @@ impl Family<'_> {
                 Ok(side != style && matches!((self.style, reward.key), (1, 0xcb4b) | (0, 0xd7bf)))
             })?;
         }
+        // Native PC 3.1.1.0 0x317030 (317614..31769C): when a cross-style 5pc set
+        // (0xCB4B / 0xD7BF) triggers the second 0x314F80 weapon pass, A40FA0 (scroll
+        // flat attack) is NOT re-run, so active-page `flat[0]` is overwritten to 0
+        // for BOTH armed weapons AND empty bare-handed slots (0, 1, 5), while later
+        // Guardian Spirit and Yang Soul Core `flat[0]` additions survive. Only the
+        // weapon scaling-mask remask requires an armed held weapon (`!bare`).
         let mut intrinsic = held.intrinsic;
-        if repeated && !bare {
-            if let Some(peer) = outfit[11 * (1 - style) + hand].and_then(|x| x.weapon) {
-                intrinsic = held.remask(model.items.points(held.token, peer.mask)?)?;
+        if repeated {
+            if !bare {
+                if let Some(peer) = outfit[11 * (1 - style) + hand].and_then(|x| x.weapon) {
+                    intrinsic = held.remask(model.items.points(held.token, peer.mask)?)?;
+                }
             }
             flat[0] = 0;
         }
@@ -431,5 +439,17 @@ impl Family<'_> {
             defense: flat[1],
             weight,
         })
+    }
+}
+
+impl Assembly {
+    /// Single source of truth for native PC 3.1.1.0 `0x317030` flat-attack survival:
+    /// when a cross-style 5pc set (`0xCB4B` / `0xD7BF`) triggers the second `0x314F80`
+    /// weapon pass, active-page `flat[0]` (`slot < 11`, including active Scroll slot `10`
+    /// on both armed and bare-handed builds) is overwritten to `0`, while late Guardian
+    /// Spirit and Yang Soul Core (`slot >= 11`) additions survive.
+    #[inline]
+    pub const fn flat_attack_survives(&self, slot: usize) -> bool {
+        slot >= 11 || !self.repeated
     }
 }

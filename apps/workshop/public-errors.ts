@@ -7,7 +7,7 @@ const backupRequired = "这份备份仍用于核对未完成的操作。请先�
 const activeReference = "无法安全解除当前配装中的引用。请先在游戏中卸下相关物品或魂核，保存后重新读取。";
 
 export const loadoutMessages: Record<string,string> = {
-  LOADOUT_OPT_ACTOR: "角色或守护灵等级记录不完整，无法建立伤害对照。",
+  LOADOUT_OPT_ACTOR: "角色、守护灵、武家、空手或奥义记录不完整，无法建立伤害对照。",
   LOADOUT_OPT_ITEM: "已穿戴的物品在本机游戏目录中没有对应条目。",
   LOADOUT_OPT_GROWTH: "无法按本机游戏的成长表计算等级或强化值。",
   LOADOUT_OPT_EFFECT: "已穿戴物品存在未识别的词条或特殊形态，本次无法可靠计算伤害。",

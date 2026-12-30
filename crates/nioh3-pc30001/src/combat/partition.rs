@@ -32,8 +32,9 @@ pub(super) const ATK_UNARMED: usize = 12;
 pub(super) const COUPLED_HI: usize = 13;
 pub(super) const COUPLED_LO: usize = 14;
 pub(super) const MYSTIC_DYAD_FLAG: usize = 15;
-pub(super) const FIRST: usize = 16;
-pub(super) const WIDTH: usize = 64;
+pub(super) const COAT_MASK: usize = 16;
+pub(super) const FIRST: usize = 17;
+pub(super) const WIDTH: usize = 72;
 pub(super) const COAT: [u16; 8] = [
     0x3503, 0x684f, 0xbb6d, 0x794d, 0x7808, 0x5344, 0xf791, 0xa024,
 ];
@@ -68,6 +69,9 @@ pub(super) struct Axis {
     pub cap: u32,
     pub fixed: Option<(u32, u16)>,
     pub flag: bool,
+    /// Bit index `0..8` in `COAT_MASK` when `key` is one of `COAT[0..8]`, preserving
+    /// exact presence independently of raw magnitude (distinguishing `Some(0)` from `None`).
+    pub coat_bit: Option<u8>,
 }
 impl Axis {
     pub fn get(self, v: &Value) -> Option<u32> {
@@ -83,6 +87,10 @@ impl Axis {
         if self.flag {
             return (self.fixed.is_some() || x != 0).then_some(raw.max(x));
         }
+        if let Some(bit) = self.coat_bit {
+            let present = self.fixed.is_some() || (v.0[COAT_MASK] & (1u32 << bit)) != 0;
+            return present.then_some(raw.saturating_add(x).min(self.cap));
+        }
         (self.fixed.is_some() || x > 0).then_some(raw.saturating_add(x).min(self.cap))
     }
 }
@@ -96,6 +104,8 @@ pub(super) struct Shape {
     pub base_capacity: u32,
     pub scenario: Scenario,
     pub variable_coat: bool,
+    /// Bitmask of `COAT[0..8]` keys present in `fixed.groups` (even with raw value 0).
+    pub fixed_coat_mask: u32,
     pub slots: [Vec<u16>; SLOTS],
     pub hand: usize,
     pub fixed: Assembly,
@@ -126,10 +136,14 @@ impl Algebra for Shape {
     }
     #[inline]
     fn include(&self, a: &mut Hull, b: &Hull) {
+        let coat_and = a.lo.0[COAT_MASK] & b.lo.0[COAT_MASK];
+        let coat_or = a.hi.0[COAT_MASK] | b.hi.0[COAT_MASK];
         for i in 0..self.width {
             a.lo.0[i] = a.lo.0[i].min(b.lo.0[i]);
             a.hi.0[i] = a.hi.0[i].max(b.hi.0[i]);
         }
+        a.lo.0[COAT_MASK] = coat_and;
+        a.hi.0[COAT_MASK] = coat_or;
     }
     fn order(&self, h: &Hull) -> i64 {
         let v = &h.hi.0;
@@ -400,7 +414,7 @@ fn desired(
                     scenario.compat_ninja_stance,
                 )
             },
-            action.inherits && !hit.uses_unarmed,
+            action.inherits,
             hit.element.map(|x| x.index()),
             action.arts_eligible,
             hit.uses_unarmed,
@@ -418,7 +432,7 @@ fn desired(
                             scenario.compat_ninja_stance,
                         )
                     },
-                    action.inherits && !hit.uses_unarmed,
+                    action.inherits,
                     hit.element.map(|x| x.index()),
                     action.arts_eligible,
                     hit.uses_unarmed,
@@ -463,16 +477,18 @@ impl Shape {
     }
     #[inline]
     pub fn add(&self, mut a: Value, b: &Value) -> Value {
+        let coat_or = a.0[COAT_MASK] | b.0[COAT_MASK];
         for i in 0..self.sums {
             a.0[i] = a.0[i].saturating_add(b.0[i]);
         }
         for i in self.sums..self.width {
             a.0[i] = a.0[i].max(b.0[i]);
         }
-        // Pure presence booleans: clamp to {0, 1} so duplicate sources never split Pareto states.
+        // Pure presence booleans & coating presence bitmask.
         a.0[SPIRIT] = a.0[SPIRIT].min(1);
         a.0[REAR] = a.0[REAR].min(1);
         a.0[MYSTIC_DYAD_FLAG] = a.0[MYSTIC_DYAD_FLAG].min(1);
+        a.0[COAT_MASK] = coat_or;
         a
     }
     pub fn emit(&self, v: &mut Value, k: u16, raw: u32) -> Result<()> {
@@ -497,6 +513,9 @@ impl Shape {
         }
         if raw > 1_000_000 {
             return Err(Issue::Range);
+        }
+        if let Some(bit) = x.coat_bit {
+            v.0[COAT_MASK] |= 1u32 << bit;
         }
         if x.flag {
             v.0[x.pos] = 1;
@@ -526,7 +545,7 @@ impl Shape {
         if self.track_red && (3..=7).contains(&slot) && g.red_armor {
             v.0[RED] = 1;
         }
-        if slot >= 11 || !self.fixed.repeated {
+        if self.fixed.flat_attack_survives(slot) {
             v.0[FLAT] = g.flat[0];
         }
         if v.0[WEIGHT].max(v.0[FLAT]) > u32::MAX / 512 {
@@ -689,6 +708,10 @@ impl Shape {
             .row(e.model.actor.attributes[2].clamp(1, 999) as usize)
             .map_err(|_| Issue::Growth)?;
         let base_capacity = u32::from(word(stamina_row, if fixed.style == 0 { 8 } else { 10 }));
+        // Zero capacity has a non-monotone special branch in `vitals::agility` (0/0 -> 100 > 0/1 -> 80).
+        if base_capacity == 0 {
+            return Err(Issue::Growth);
+        }
         // Exact vacuous-cap elimination: because agility(weight, cap, boost, unlocked) is
         // monotonically non-increasing in weight and non-decreasing in (cap, boost, unlocked),
         // if even the heaviest possible combination in this shape with zero capacity/agility
@@ -790,6 +813,7 @@ impl Shape {
                 index += 1;
                 i
             };
+            let coat_bit = COAT.iter().position(|&c| c == k).map(|b| b as u8);
             axes.push(Axis {
                 key: k,
                 pos,
@@ -797,7 +821,14 @@ impl Shape {
                 cap,
                 fixed: base,
                 flag,
+                coat_bit,
             });
+        }
+        let mut fixed_coat_mask = 0u32;
+        for (bit, &k) in COAT.iter().enumerate() {
+            if fixed.groups.lookup(k).is_some() {
+                fixed_coat_mask |= 1u32 << bit;
+            }
         }
         let sums = index;
         for axis in &mut axes {
@@ -834,6 +865,7 @@ impl Shape {
             base_capacity,
             scenario: e.trial.scenario(),
             variable_coat,
+            fixed_coat_mask,
             axes,
             slots,
             hand,

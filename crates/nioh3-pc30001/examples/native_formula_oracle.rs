@@ -75,6 +75,7 @@ struct OracleCase {
     extra_groups: Vec<(u16, u32)>,
     action_index: Option<u16>,
     contact_ordinal: Option<u16>,
+    contact_reference: Option<u16>,
     synthetic: Option<SyntheticContact>,
     #[serde(default)]
     prior: u8,
@@ -345,13 +346,21 @@ fn main() -> AnyResult<()> {
                 .get(usize::from(c.family))
                 .ok_or_else(|| format!("{}: bad family", c.id))?;
             let act_idx = c.action_index.ok_or("missing action_index")?;
-            let con_ord = c.contact_ordinal.ok_or("missing contact_ordinal")?;
             let action = book
                 .action(act_idx)
                 .map_err(|e| format!("{}: action {e:?}", c.id))?;
-            let contact = action
-                .contact(con_ord)
-                .map_err(|e| format!("{}: contact ord {e:?}", c.id))?;
+            let contact = if let Some(con_ref) = c.contact_reference {
+                action
+                    .contacts
+                    .iter()
+                    .find(|x| x.reference == con_ref)
+                    .ok_or_else(|| format!("{}: contact ref {con_ref} not found", c.id))?
+            } else {
+                let con_ord = c.contact_ordinal.ok_or("missing contact_ordinal")?;
+                action
+                    .contact(con_ord)
+                    .map_err(|e| format!("{}: contact ord {e:?}", c.id))?
+            };
             let d = model
                 .contact_with(&assembly, vitals, action, contact, positive, scenario, c.target_full_hp)
                 .map_err(|e| format!("{}: contact {e:?}", c.id))?;

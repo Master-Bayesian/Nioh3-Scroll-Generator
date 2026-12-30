@@ -1,18 +1,43 @@
 //! Upper envelopes for one contact or a fixed, authored contact list.
-//! No monotonicity assumption about attack, defense correction or a grade.
+//! No monotonicity assumption about attack, defense correction, imbue magnitude, or grade.
+//!
+//! Every elemental bound is decomposed over the finite reachable element modes (0..4) using:
+//!   - exact fixed affinities from `contact.rs::Modifiers::at_factors_for_element` (F3),
+//!   - exact `COAT_MASK` presence distinguishing present-zero coatings from absence (F2),
+//!   - directed-interval correction upper bounds `Correction::element_upper_at` across
+//!     reachable imbue ranges (F4), and
+//!   - outward `f64` widening covering all binary32 pool/product roundings.
 use super::{
     action::{Action, Contact},
-    contact::{Raw, Scenario},
+    contact::{Modifiers, Raw, Scenario},
     curves::{Bonus, Read, LAMBDA_HI, LAMBDA_LO},
-    direct::{Direct, Model},
+    direct::Model,
     hit::linear_curve,
-    partition::{Hull, Shape, Value, ATK_ARMED, ATK_UNARMED, COAT, FLAT},
+    partition::{Hull, Shape, Value, ATK_ARMED, ATK_UNARMED, COAT, COAT_MASK, FLAT},
     rank::Trial,
     search::Engine,
     solver::EMPTY,
     water::History,
     Issue, Result,
 };
+use nioh3_water::exact::Algebra;
+
+/// Dual-coating `(first_element, second_element)` mapping mirroring `contact.rs:556-561`.
+const DUAL_PAIRS: [[usize; 2]; 4] = [[2, 0], [1, 2], [0, 1], [0, 2]];
+
+/// Element index produced by coating `c in 0..8` on hit side `second`.
+#[inline]
+const fn coat_element(c: usize, second: bool) -> usize {
+    if c < 4 {
+        c
+    } else {
+        DUAL_PAIRS[c - 4][second as usize]
+    }
+}
+
+/// Outer directed rounding multiplier covering all binary32 operations in
+/// `Direct::unrounded`, `status_multiplier`, and `History::multiplier`.
+const WIDEN_F64: f64 = 1.0 + 1024.0 * (f32::EPSILON as f64);
 
 struct Power {
     common: Vec<Read>,
@@ -56,49 +81,108 @@ impl Power {
         ]
     }
 }
-/// Fast conservative pre-analysis across all 13 slots + active set rewards + secondary spirit:
-/// returns `(attack_monotone, max_pool_up)` so `Rules::new` can verify attack-power monotonicity
-/// and size the exact IEEE-754 binary32 dominance margin over the full loadout space.
+
+/// Build `Modifiers` for `fixed` (with `s.bonus.omit` stripped) on `(action, hit)` so both
+/// `attack_ordered` and `Packet::build` share the exact `contact.rs` pool construction.
+fn fixed_modifiers(
+    s: &Shape,
+    m: &Model<'_>,
+    action: &Action,
+    hit: &Contact,
+    scenario: Scenario,
+    target_full: bool,
+) -> Result<Modifiers> {
+    let mut fixed = s.fixed.clone();
+    for &key in &s.bonus.omit {
+        fixed.groups.omit(key);
+    }
+    let w = fixed.weapon;
+    let mut condition =
+        action.condition_for(fixed.style, scenario.stance, w.crucible, scenario.compat_ninja_stance);
+    condition.pierce = hit.pierce;
+    let modifiers = Modifiers::prepare_with(
+        m.r,
+        m.actor,
+        &fixed,
+        s.vitals,
+        condition,
+        scenario,
+        action.arts_eligible,
+        action.arts_history_eligible,
+        target_full && scenario.target_full_hp,
+    )?;
+    Ok(modifiers.contact(action, hit))
+}
+
+/// Fast conservative pre-analysis across all 13 slots, ALL reachable active set rewards
+/// (including non-axis unlock providers `BOTH_SPIRITS` / `MYSTIC_DYAD` / `0x83A4` and the
+/// true table-wide maximum set-level rate), secondary spirit, and Mystic Dyad.
+///
+/// Returns `(attack_monotone, max_pre_penalty_pool_up)` BEFORE any diagram compilation or
+/// dominance pruning runs:
+/// - `attack_monotone` is `true` ONLY when every contact's raw correction is verified
+///   monotonically non-decreasing across the full reachable attack range (and fails closed
+///   to `false` whenever variable coatings can change a positive elemental channel's imbue).
+/// - `max_pre_penalty_pool_up` bounds the PRE-penalty `Factors::up` pool over all positive
+///   object counts `0..=max_pos` and all 5 element modes (`None`, `0..4`).
+/// - Any emit/range error fails closed to `(false, f64::INFINITY)`.
 pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<(bool, f64)> {
     let power = Power::new(s);
-    let mut hi = Value::default();
+    let mut total_hull = s.identity();
     for (slot, ids) in s.slots.iter().enumerate() {
-        let mut slot_max = Value::default();
-        for &id in ids {
+        let mut iter = ids.iter();
+        let Some(&first_id) = iter.next() else {
+            continue;
+        };
+        let first_gear = (first_id != EMPTY).then(|| &e.bag.entries[usize::from(first_id)].gear);
+        let mut slot_hull = Hull::point(s.item(slot, first_id, first_gear)?);
+        for &id in iter {
             let gear = (id != EMPTY).then(|| &e.bag.entries[usize::from(id)].gear);
             let v = s.item(slot, id, gear)?;
-            for i in 0..s.width {
-                slot_max.0[i] = slot_max.0[i].max(v.0[i]);
+            s.include(&mut slot_hull, &Hull::point(v));
+        }
+        total_hull = s.product(&total_hull, &slot_hull);
+    }
+    // Scan the entire set_levels table for the exact maximum rate per column (never assume
+    // a single row such as row 500 dominates all rows).
+    let t = e.model.tables;
+    let mut max_col_rate = [0i64; 5];
+    for row in t.set_levels.rows() {
+        for (col, slot) in max_col_rate.iter_mut().enumerate() {
+            let rate = i64::from(crate::catalog::word(row.as_slice(), col * 2));
+            if rate > *slot {
+                *slot = rate;
             }
         }
-        hi = s.add(hi, &slot_max);
     }
-    // Also add upper bound of all reachable active set rewards on all shape axes.
-    let t = e.model.tables;
+    // Enclose ALL reachable active set rewards, INCLUDING non-axis unlock providers
+    // (BOTH_SPIRITS, MYSTIC_DYAD, 0x83A4); fail closed on any emit error.
+    let mut hi = total_hull.hi;
     for &side in s.active.keys() {
         if let Some(row) = t.set(side) {
             for off in (52..220).step_by(24) {
                 let key = crate::catalog::word(row, off + 8);
-                if key == 0 || s.index(key).is_none() {
+                if key == 0 {
                     continue;
                 }
                 let base = i64::from(crate::catalog::long(row, off + 16) as i32);
                 let slope = i64::from(crate::catalog::long(row, off + 20) as i32);
                 let col = crate::catalog::long(row, off + 12) as usize;
-                let rate = if col < 5 {
-                    i64::from(crate::catalog::word(
-                        t.set_levels.row(500).map_err(|_| Issue::Layout)?,
-                        col * 2,
-                    ))
-                } else {
-                    0
+                let rate = if col < 5 { max_col_rate[col] } else { 0 };
+                let max_raw = (base + (slope.max(0) * rate) / 1000).max(0);
+                let Ok(raw_u32) = u32::try_from(max_raw) else {
+                    return Ok((false, f64::INFINITY));
                 };
-                let max_raw = (base + (slope.max(0) * rate) / 1000).max(0) as u32;
-                let _ = s.emit(&mut hi, key, max_raw);
+                if s.emit(&mut hi, key, raw_u32).is_err() {
+                    return Ok((false, f64::INFINITY));
+                }
             }
         }
     }
-    let hull = s.conditional(&Hull::point(hi));
+    let hull = s.conditional(&Hull {
+        lo: total_hull.lo,
+        hi,
+    });
     let var_up = s.bonus.max_unsealed_up(&hull);
     let delta = power.delta(&hull.hi);
     if delta[0].max(delta[1]) > 100_000 {
@@ -109,72 +193,116 @@ pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<(bool, f64)> {
         + u8::from(scenario.death_dancer > 0)
         + u8::from(scenario.rock_solid > 0)
         + scenario.extra_positive.min(14);
-    let mut max_fixed_terms = 1.0f64;
+    let mut max_fixed_up = 1.0f64;
+    let mut ordered = true;
     let mut check_hit =
-        |m: &Model<'_>, action: &Action, hit: &Contact, target_full: bool| -> Result<bool> {
-            let mut fixed = s.fixed.clone();
-            for &key in &s.bonus.omit {
-                fixed.groups.omit(key);
+        |m: &Model<'_>, action: &Action, hit: &Contact, target_full: bool| -> Result<()> {
+            let bound = fixed_modifiers(s, m, action, hit, scenario, target_full)?;
+            // Sample ALL positive counts 0..=max_pos and ALL 5 element modes (None, 0..4),
+            // reading pre-penalty `Factors::up` (never post-product `up * down`).
+            for pos in 0..=max_pos {
+                for mode in [None, Some(0), Some(1), Some(2), Some(3)] {
+                    let (ph, el) = bound.at_factors_for_element(m.r, pos, mode)?;
+                    max_fixed_up = max_fixed_up
+                        .max(f64::from(ph.up))
+                        .max(f64::from(el.up));
+                }
             }
-            let d = m.contact_with(&fixed, s.vitals, action, hit, 0, scenario, target_full)?;
-            max_fixed_terms = max_fixed_terms
-                .max(f64::from(d.terms.physical))
-                .max(f64::from(d.terms.element));
-            if max_pos > 0 {
-                let dp =
-                    m.contact_with(&fixed, s.vitals, action, hit, max_pos, scenario, target_full)?;
-                max_fixed_terms = max_fixed_terms
-                    .max(f64::from(dp.terms.physical))
-                    .max(f64::from(dp.terms.element));
+            if !ordered {
+                return Ok(());
+            }
+            // If variable coatings can alter a positive elemental channel's imbue, we do NOT
+            // certify attack monotonicity from a single imbue slice (AUDIT.md Section 3 & F4).
+            if hit.motion.element > 0 && s.variable_coat && action.inherits && !hit.uses_unarmed {
+                ordered = false;
+                return Ok(());
             }
             let src = usize::from(hit.uses_unarmed);
-            let max_imbue = if s.variable_coat {
-                COAT.iter()
-                    .map(|&k| Read::new(&s.fixed, &s.axes, k).get(&hull.hi))
-                    .max()
-                    .unwrap_or(0)
-                    .max(d.terms.imbue)
+            let base_power = if hit.uses_unarmed {
+                s.fixed.unarmed
             } else {
-                d.terms.imbue
+                s.fixed.attack
             };
+            let singleton_imbue = bound.imbue;
             let mut top = Raw::default();
             for i in 0..=delta[src] {
-                let atk = d.power.checked_add(i as u32).ok_or(Issue::Range)?;
+                let atk = base_power.checked_add(i as u32).ok_or(Issue::Range)?;
                 let raw = m
                     .correction
-                    .direct_at(hit.motion, atk, max_imbue, scenario.defense)?;
+                    .direct_at(hit.motion, atk, singleton_imbue, scenario.defense)?;
                 if top.physical > raw.physical.max(0.0) || top.element > raw.element.max(0.0) {
-                    return Ok(false);
+                    ordered = false;
+                    return Ok(());
                 }
                 top.physical = top.physical.max(raw.physical);
                 top.element = top.element.max(raw.element);
             }
-            Ok(true)
+            Ok(())
         };
-    let ordered = match &e.trial {
+    match &e.trial {
         Trial::Contact {
             model, action, hit, ..
         } => check_hit(model, action, hit, true)?,
         Trial::Series(series) if !series.program.route.paid() => {
-            let mut ok = true;
             for (idx, (action, hit)) in series.program.contacts().enumerate() {
-                if !check_hit(&series.model, action, hit, idx == 0)? {
-                    ok = false;
-                    break;
-                }
+                check_hit(
+                    &series.model,
+                    action,
+                    hit,
+                    idx == 0 || scenario.compat_keep_target_full,
+                )?;
             }
-            ok
         }
         Trial::Series(_) | Trial::Water(_) => return Err(Issue::Eligibility),
-    };
-    Ok((ordered, max_fixed_terms + var_up))
+    }
+    Ok((ordered, max_fixed_up + var_up))
 }
+
+struct ModeRaws {
+    /// Prefix-maximum elemental raw upper bound over `attack_delta in 0..=delta[source]`.
+    /// Empty when `max_imbue_hi == 0` (present-zero coating only: raw = 0, allow_min = true).
+    raws: Vec<f32>,
+    /// Bitmask of `COAT[0..8]` coatings that can activate this mode (0 for intrinsic uncoated).
+    coat_bits: u32,
+}
+
+enum ElemPlan {
+    /// Element channel is unconditionally inactive (always settles to 0).
+    None,
+    /// Single fixed element mode with singleton imbue and fixed dual factor.
+    Fixed {
+        elem_idx: usize,
+        dual: f32,
+        raws: Vec<f32>,
+        allow_min: bool,
+    },
+    /// Variable-coating element plan covering every reachable mode `0..4`, including
+    /// present-zero coatings (F2), fixed+variable affinities (F3), `fixed_only` intrinsic
+    /// inheritance, and non-monotonic imbue interval bounds (F4).
+    Variable {
+        intrinsic: Option<usize>,
+        dual_factor: f32,
+        modes: [Option<ModeRaws>; 4],
+    },
+}
+
 struct Packet {
     source: usize,
-    raws: Vec<Raw>,
-    direct: Direct,
+    phys_raws: Vec<f32>,
+    phys_allow_min: bool,
+    phys_up: f32,
+    phys_down: f32,
+    elem_up: [f32; 4],
+    elem_down: [f32; 4],
+    elem_plan: ElemPlan,
+    impact: f32,
+    style: f32,
+    rear: f32,
+    skill: [f32; 2],
+    receiver_vuln: [f32; 2],
     ordered: bool,
 }
+
 impl Packet {
     #[allow(clippy::too_many_arguments)]
     fn build(
@@ -186,106 +314,435 @@ impl Packet {
         prior: u8,
         scenario: Scenario,
         target_full: bool,
-        max_coat_imbue: u32,
-        has_variable_dual_coat: bool,
+        whole_hull: &Hull,
     ) -> Result<Self> {
-        let mut fixed = s.fixed.clone();
-        for &key in &s.bonus.omit {
-            fixed.groups.omit(key);
-        }
-        let mut direct = m.contact_with(&fixed, s.vitals, action, hit, 0, scenario, target_full)?;
+        let bound = fixed_modifiers(s, m, action, hit, scenario, target_full)?;
         let max_pos = u8::from(prior > 0) * 2
             + u8::from(scenario.death_dancer > 0)
             + u8::from(scenario.rock_solid > 0)
             + scenario.extra_positive.min(14);
-        if max_pos > 0 {
-            for pos in 1..=max_pos {
-                let x =
-                    m.contact_with(&fixed, s.vitals, action, hit, pos, scenario, target_full)?;
-                direct.terms.physical = direct.terms.physical.max(x.terms.physical);
-                direct.terms.element = direct.terms.element.max(x.terms.element);
+        let mut phys_up = 0.0f32;
+        let mut phys_down = 0.0f32;
+        let mut elem_up = [0.0f32; 4];
+        let mut elem_down = [0.0f32; 4];
+        for pos in 0..=max_pos {
+            let (ph, _) = bound.at_factors(m.r, pos)?;
+            phys_up = phys_up.max(ph.up);
+            phys_down = phys_down.max(ph.down);
+            for i in 0..4 {
+                let (_, el) = bound.at_factors_for_element(m.r, pos, Some(i))?;
+                elem_up[i] = elem_up[i].max(el.up);
+                elem_down[i] = elem_down[i].max(el.down);
             }
         }
-        let mut imbue = direct.terms.imbue;
-        if s.variable_coat && action.inherits && !hit.uses_unarmed && !hit.fixed_only {
-            imbue = imbue.max(max_coat_imbue);
-            if hit.motion.element > 0 && imbue > 0 {
-                direct.allow_min[1] = true;
+        // Compute exact contact-invariant scalars matching `direct.rs::Model::contact_with`.
+        let w = s.fixed.weapon;
+        let channel = if hit.uses_unarmed { 2 } else { w.impact };
+        let style = if s.fixed.style == 1 && !hit.ignore_style {
+            m.r.param(0xa50e).map_err(|_| Issue::Layout)?
+        } else {
+            1.0
+        };
+        let impact = if hit.impact == 2 || (hit.impact == 1 && channel == 2) {
+            0.8
+        } else {
+            1.0
+        };
+        let enhanced = action.art.enhanced(w.enhanced);
+        let has_fixed_83a4 = s.fixed.groups.lookup(0x83a4).is_some();
+        let param = |k| m.r.param(k).map_err(|_| Issue::Layout);
+        // If 0x83A4 is variable (absent in fixed), `effective_rear` is evaluated without 0x83A4,
+        // yielding `rear >= 1.0` which upper-bounds both with and without 0x83A4.
+        let effective_rear =
+            (scenario.rear_hit || (action.shield_rear && w.family == 15)) && !has_fixed_83a4;
+        let shield_only = !scenario.rear_hit && action.shield_rear && w.family == 15;
+        let rear = if effective_rear {
+            let base_rear = param(if s.fixed.style == 1 && !hit.ignore_style {
+                0x6737
+            } else {
+                0x6afe
+            })?;
+            if shield_only {
+                (base_rear * param(0x7717)?).max(1.0)
+            } else {
+                base_rear
             }
-            if has_variable_dual_coat {
-                let p0 = m.r.param(0x60d7).map_err(|_| Issue::Layout)?;
-                let p1 = m.r.param(0x3a73).map_err(|_| Issue::Layout)?;
-                direct.dual = direct.dual.max(p0).max(p1).max(1.0);
-            }
-        }
-        let d = &direct;
+        } else {
+            1.0
+        };
+        let skill = if action.art.kind == super::contact::Art::Hell {
+            let value = m
+                .r
+                .bonus_value(0x4058, w.familiarity - 1, u16::from(w.rarity))
+                .map_err(|_| Issue::Layout)?;
+            [value, 1.0]
+        } else if enhanced && action.art.hp {
+            [param(0xb6ec)?; 2]
+        } else {
+            [1.0; 2]
+        };
+        let receiver_vuln = scenario.ailments.receiver_multipliers();
+        let dual_factor = if action.inherits {
+            param(if hit.second { 0x3a73 } else { 0x60d7 })?
+        } else {
+            1.0
+        };
         if [
-            d.rear,
-            d.style,
-            d.impact,
-            d.dual,
-            d.skill[0],
-            d.skill[1],
-            d.terms.physical,
-            d.terms.element,
-            d.receiver_vuln[0],
-            d.receiver_vuln[1],
+            rear,
+            style,
+            impact,
+            dual_factor,
+            skill[0],
+            skill[1],
+            phys_up,
+            phys_down,
+            receiver_vuln[0],
+            receiver_vuln[1],
         ]
         .iter()
+        .chain(elem_up.iter())
+        .chain(elem_down.iter())
         .any(|x| !x.is_finite() || *x < 0.0)
-            || d.rear < 1.0
+            || rear < 1.0
         {
             return Err(Issue::Layout);
         }
+
         let source = usize::from(hit.uses_unarmed);
-        if delta[source] > 100000 {
+        if delta[source] > 100_000 {
             return Err(Issue::Range);
         }
-        let mut raws = Vec::with_capacity(delta[source] + 1);
-        let mut top = Raw::default();
+        let base_power = if hit.uses_unarmed {
+            s.fixed.unarmed
+        } else {
+            s.fixed.attack
+        };
+
+        // 1. Physical raw prefix-max table
+        let mut phys_raws = Vec::with_capacity(delta[source] + 1);
+        let mut top_phys = 0.0f32;
         let mut ordered = true;
         for i in 0..=delta[source] {
-            let attack = direct.power.checked_add(i as u32).ok_or(Issue::Range)?;
-            let raw = m
-                .correction
-                .direct_at(hit.motion, attack, imbue, scenario.defense)?;
-            ordered &= top.physical <= raw.physical.max(0.0) && top.element <= raw.element.max(0.0);
-            top.physical = top.physical.max(raw.physical);
-            top.element = top.element.max(raw.element);
-            raws.push(top);
+            let atk = base_power.checked_add(i as u32).ok_or(Issue::Range)?;
+            let raw_p = if hit.motion.physical == 0 {
+                0.0
+            } else {
+                m.correction
+                    .physical(hit.motion.physical, atk, scenario.defense)?
+            };
+            ordered &= top_phys <= raw_p.max(0.0);
+            top_phys = top_phys.max(raw_p);
+            phys_raws.push(top_phys);
         }
+
+        // 2. Exact elemental mode & outward-interval raw table
+        let intrinsic = hit.element.map(|e| e.index());
+        let can_inherit = action.inherits && !hit.uses_unarmed;
+        let read = |k| Read::new(&s.fixed, &s.axes, k);
+        let hi_mask = s.fixed_coat_mask | whole_hull.hi.0[COAT_MASK];
+        let lo_mask = s.fixed_coat_mask | whole_hull.lo.0[COAT_MASK];
+
+        let elem_plan = if hit.motion.element == 0 {
+            ElemPlan::None
+        } else if !s.variable_coat {
+            // Coating state is 100% fixed from `s.fixed`.
+            let active_elem = intrinsic.or_else(|| {
+                (can_inherit && !hit.fixed_only)
+                    .then_some(bound.coating)
+                    .flatten()
+            });
+            match active_elem {
+                None => ElemPlan::None,
+                Some(elem_idx) => {
+                    let dual = if action.inherits {
+                        bound.side_factor(m.r, hit.second)?
+                    } else {
+                        1.0
+                    };
+                    let mut raws = Vec::with_capacity(delta[source] + 1);
+                    let mut top_el = 0.0f32;
+                    for i in 0..=delta[source] {
+                        let atk = base_power.checked_add(i as u32).ok_or(Issue::Range)?;
+                        let raw_e = m
+                            .correction
+                            .direct_at(hit.motion, atk, bound.imbue, scenario.defense)?
+                            .element;
+                        ordered &= top_el <= raw_e.max(0.0);
+                        top_el = top_el.max(raw_e);
+                        raws.push(top_el);
+                    }
+                    ElemPlan::Fixed {
+                        elem_idx,
+                        dual,
+                        raws,
+                        allow_min: true,
+                    }
+                }
+            }
+        } else if !can_inherit {
+            // Contact ignores coatings for imbue/element, but `direct.rs:94` still applies
+            // `dual_factor` if `action.inherits` and a dual coating is present!
+            match intrinsic {
+                None => ElemPlan::None,
+                Some(elem_idx) => {
+                    let dual_hi = if !action.inherits || (hi_mask & 0xf0) == 0 {
+                        1.0
+                    } else if (lo_mask & 0xf0) != 0 {
+                        dual_factor
+                    } else {
+                        1.0f32.max(dual_factor)
+                    };
+                    let mut raws = Vec::with_capacity(delta[source] + 1);
+                    let mut top_el = 0.0f32;
+                    for i in 0..=delta[source] {
+                        let atk = base_power.checked_add(i as u32).ok_or(Issue::Range)?;
+                        let raw_e = m
+                            .correction
+                            .direct_at(hit.motion, atk, 100, scenario.defense)?
+                            .element;
+                        ordered &= top_el <= raw_e.max(0.0);
+                        top_el = top_el.max(raw_e);
+                        raws.push(top_el);
+                    }
+                    ElemPlan::Fixed {
+                        elem_idx,
+                        dual: dual_hi,
+                        raws,
+                        allow_min: true,
+                    }
+                }
+            }
+        } else if intrinsic.is_none() && (hit.fixed_only || hi_mask == 0) {
+            ElemPlan::None
+        } else {
+            // Variable coating can actively affect imbue and/or active element mode!
+            // Never claim single-slice attack monotonicity when imbue varies.
+            ordered = false;
+            let mut modes: [Option<ModeRaws>; 4] = [None, None, None, None];
+            let uncoated_reachable = lo_mask == 0;
+            let mut mode_min_pos = [u32::MAX; 4];
+            let mut mode_max = [0u32; 4];
+            let mut mode_present = [false; 4];
+            let mut mode_bits = [0u32; 4];
+
+            if let Some(intr) = intrinsic {
+                mode_present[intr] = true;
+                if uncoated_reachable {
+                    mode_min_pos[intr] = mode_min_pos[intr].min(100);
+                    mode_max[intr] = mode_max[intr].max(100);
+                }
+                for (c, &k) in COAT.iter().enumerate() {
+                    if (hi_mask & (1u32 << c)) == 0 {
+                        continue;
+                    }
+                    mode_bits[intr] |= 1u32 << c;
+                    let r = read(k);
+                    let hi_v = r.get(&whole_hull.hi);
+                    let lo_v = r.get(&whole_hull.lo);
+                    if hi_v > 0 {
+                        let pos_lo = if lo_v > 0 && (lo_mask & (1u32 << c)) != 0 {
+                            lo_v
+                        } else {
+                            1
+                        };
+                        mode_min_pos[intr] = mode_min_pos[intr].min(pos_lo);
+                        mode_max[intr] = mode_max[intr].max(hi_v);
+                    }
+                }
+            } else {
+                // intrinsic is None && !hit.fixed_only: each reachable coating activates its
+                // element mode (even with raw == 0 -> present-zero F2, allow_min = true!).
+                for (c, &k) in COAT.iter().enumerate() {
+                    if (hi_mask & (1u32 << c)) == 0 {
+                        continue;
+                    }
+                    let m_idx = coat_element(c, hit.second);
+                    mode_present[m_idx] = true;
+                    mode_bits[m_idx] |= 1u32 << c;
+                    let r = read(k);
+                    let hi_v = r.get(&whole_hull.hi);
+                    let lo_v = r.get(&whole_hull.lo);
+                    if hi_v > 0 {
+                        let pos_lo = if lo_v > 0 && (lo_mask & (1u32 << c)) != 0 {
+                            lo_v
+                        } else {
+                            1
+                        };
+                        mode_min_pos[m_idx] = mode_min_pos[m_idx].min(pos_lo);
+                        mode_max[m_idx] = mode_max[m_idx].max(hi_v);
+                    }
+                }
+            }
+
+            for m_idx in 0..4 {
+                if !mode_present[m_idx] {
+                    continue;
+                }
+                let raws = if mode_max[m_idx] == 0 {
+                    Vec::new()
+                } else {
+                    let pos_lo = mode_min_pos[m_idx].min(mode_max[m_idx]);
+                    let mut v = Vec::with_capacity(delta[source] + 1);
+                    let mut top_el = 0.0f32;
+                    for i in 0..=delta[source] {
+                        let atk = base_power.checked_add(i as u32).ok_or(Issue::Range)?;
+                        let raw_e = m.correction.element_upper_at(
+                            hit.motion.element,
+                            atk,
+                            pos_lo,
+                            mode_max[m_idx],
+                            scenario.defense,
+                        )?;
+                        top_el = top_el.max(raw_e);
+                        v.push(top_el);
+                    }
+                    v
+                };
+                modes[m_idx] = Some(ModeRaws {
+                    raws,
+                    coat_bits: mode_bits[m_idx],
+                });
+            }
+
+            ElemPlan::Variable {
+                intrinsic,
+                dual_factor,
+                modes,
+            }
+        };
+
         Ok(Self {
             source,
-            raws,
-            direct,
+            phys_raws,
+            phys_allow_min: hit.motion.physical > 0,
+            phys_up,
+            phys_down,
+            elem_up,
+            elem_down,
+            elem_plan,
+            impact,
+            style,
+            rear,
+            skill,
+            receiver_vuln,
             ordered,
         })
     }
+
     #[inline]
-    fn score(&self, delta: [usize; 2], bonus: [f32; 2], status: f32) -> u32 {
-        let mut d = self.direct;
-        d.raw = self.raws[delta[self.source]];
-        // Each bonus is counted in one pool per contact. The independent
-        // upper includes a full unit for a factor's subtract-one rounding.
-        // 1024 binary32 unit roundoffs cover the <128 elementary operations
-        // per pool, including the fixed and variable evaluations. See contract.
-        let widen = |base: f32, x: f32| {
-            let sum = base + x;
-            sum + (1.0 + sum) * (512.0 * f32::EPSILON)
-        };
-        d.terms.physical = widen(d.terms.physical, bonus[0]);
-        d.terms.element = widen(d.terms.element, bonus[1]);
-        let [a, b] = d.unrounded(status);
-        let channel = |x: f32, allow_min: bool| {
-            if x >= 1.0 {
-                (x as u32).min(999_999)
-            } else {
+    fn channel_upper(val: f64, allow_min: bool) -> u32 {
+        if !val.is_finite() {
+            return if val.is_sign_negative() {
                 u32::from(allow_min)
+            } else {
+                999_999
+            };
+        }
+        if val >= 1.0 {
+            val.min(999_999.0) as u32
+        } else {
+            u32::from(allow_min)
+        }
+    }
+
+    #[inline]
+    fn widen_terms(up: f32, bonus: f32, down: f32) -> f64 {
+        let sum = f64::from(up) + f64::from(bonus);
+        let widened_up = sum + (1.0 + sum) * (512.0 * f64::from(f32::EPSILON));
+        widened_up * f64::from(down)
+    }
+
+    #[inline]
+    fn score(&self, s: &Shape, h: &Hull, delta: [usize; 2], bonus: [f32; 2], status: f32) -> u32 {
+        let d_idx = delta[self.source];
+        let last_p = (((f64::from(self.rear) - 1.0) + f64::from(self.skill[0]))
+            * f64::from(self.style))
+        .max(0.0);
+        let ph_val = f64::from(self.phys_raws[d_idx])
+            * f64::from(status)
+            * f64::from(self.impact)
+            * Self::widen_terms(self.phys_up, bonus[0], self.phys_down)
+            * last_p
+            * f64::from(self.receiver_vuln[0])
+            * WIDEN_F64;
+        let phys_hp = Self::channel_upper(ph_val, self.phys_allow_min);
+
+        let elem_hp = match &self.elem_plan {
+            ElemPlan::None => 0,
+            ElemPlan::Fixed {
+                elem_idx,
+                dual,
+                raws,
+                allow_min,
+            } => {
+                let last_e = (((f64::from(self.rear) - 1.0) + f64::from(self.skill[1]))
+                    * f64::from(self.style))
+                .max(0.0);
+                let el_val = f64::from(raws[d_idx])
+                    * f64::from(status)
+                    * Self::widen_terms(self.elem_up[*elem_idx], bonus[1], self.elem_down[*elem_idx])
+                    * f64::from(*dual)
+                    * last_e
+                    * f64::from(self.receiver_vuln[1])
+                    * WIDEN_F64;
+                Self::channel_upper(el_val, *allow_min)
+            }
+            ElemPlan::Variable {
+                intrinsic,
+                dual_factor,
+                modes,
+            } => {
+                let hi_mask = s.fixed_coat_mask | h.hi.0[COAT_MASK];
+                let lo_mask = s.fixed_coat_mask | h.lo.0[COAT_MASK];
+                let dual_hi = if (hi_mask & 0xf0) == 0 {
+                    1.0
+                } else if (lo_mask & 0xf0) != 0 {
+                    *dual_factor
+                } else {
+                    1.0f32.max(*dual_factor)
+                };
+                let last_e = (((f64::from(self.rear) - 1.0) + f64::from(self.skill[1]))
+                    * f64::from(self.style))
+                .max(0.0);
+                let mut best_el = 0u32;
+                for (m_idx, mode_opt) in modes.iter().enumerate() {
+                    let Some(mode) = mode_opt else { continue };
+                    // On an intrinsic-element contact, that mode is always active; otherwise
+                    // mode `m_idx` is active on subtree `h` iff some coating mapping to it
+                    // is reachable in `hi_mask`.
+                    let active_on_h =
+                        *intrinsic == Some(m_idx) || (hi_mask & mode.coat_bits) != 0;
+                    if !active_on_h {
+                        continue;
+                    }
+                    let hp = if mode.raws.is_empty() {
+                        1
+                    } else {
+                        let el_val = f64::from(mode.raws[d_idx])
+                            * f64::from(status)
+                            * Self::widen_terms(
+                                self.elem_up[m_idx],
+                                bonus[1],
+                                self.elem_down[m_idx],
+                            )
+                            * f64::from(dual_hi)
+                            * last_e
+                            * f64::from(self.receiver_vuln[1])
+                            * WIDEN_F64;
+                        Self::channel_upper(el_val, true)
+                    };
+                    if hp > best_el {
+                        best_el = hp;
+                    }
+                }
+                best_el
             }
         };
-        channel(a, d.allow_min[0]) + channel(b, d.allow_min[1])
+
+        phys_hp + elem_hp
     }
 }
+
 pub(super) struct Packets {
     hits: Vec<Packet>,
     power: Power,
@@ -304,28 +761,12 @@ impl Packets {
         let prior = e.trial.prior();
         let scenario = s.scenario;
         let read = |k| Read::new(&s.fixed, &s.axes, k);
-        let max_coat_imbue = if s.variable_coat {
-            COAT.iter().map(|&k| read(k).get(&h.hi)).max().unwrap_or(0)
-        } else {
-            0
-        };
-        let has_variable_dual_coat =
-            s.variable_coat && COAT[4..].iter().any(|&k| read(k).possible());
         let mut hits = Vec::new();
         match &e.trial {
             Trial::Contact {
                 model, action, hit, ..
             } => hits.push(Packet::build(
-                s,
-                model,
-                action,
-                hit,
-                delta,
-                prior,
-                scenario,
-                true,
-                max_coat_imbue,
-                has_variable_dual_coat,
+                s, model, action, hit, delta, prior, scenario, true, h,
             )?),
             Trial::Series(series) if !series.program.route.paid() => {
                 for (idx, (action, hit)) in series.program.contacts().enumerate() {
@@ -338,8 +779,7 @@ impl Packets {
                         0,
                         scenario,
                         idx == 0 || scenario.compat_keep_target_full,
-                        max_coat_imbue,
-                        has_variable_dual_coat,
+                        h,
                     )?);
                 }
             }
@@ -411,14 +851,16 @@ impl Packets {
         // the additive scalarization hull c_hi/c_lo, partition [0, A_max] into 16 exact
         // intervals so mutually exclusive high-ATK and high-%-damage builds cannot combine.
         let a_max = delta[0] as u32;
-        let use_hi = c_hi < u32::MAX && a_max.saturating_mul(LAMBDA_HI).saturating_add(units) > c_hi;
-        let use_lo = c_lo < u32::MAX && a_max.saturating_mul(LAMBDA_LO).saturating_add(units) > c_lo;
+        let use_hi =
+            c_hi < u32::MAX && a_max.saturating_mul(LAMBDA_HI).saturating_add(units) > c_hi;
+        let use_lo =
+            c_lo < u32::MAX && a_max.saturating_mul(LAMBDA_LO).saturating_add(units) > c_lo;
         if a_max == 0 || (!use_hi && !use_lo) {
             let bonus = Bonus::units_to_bonus(units, elem);
             return self
                 .hits
                 .iter()
-                .map(|p| p.score(delta, bonus, status))
+                .map(|p| p.score(s, h, delta, bonus, status))
                 .sum();
         }
         const SEGMENTS: u32 = 16;
@@ -438,7 +880,7 @@ impl Packets {
             let seg_sum: u32 = self
                 .hits
                 .iter()
-                .map(|p| p.score(d_seg, bonus, status))
+                .map(|p| p.score(s, h, d_seg, bonus, status))
                 .sum();
             if seg_sum > best_sum {
                 best_sum = seg_sum;
