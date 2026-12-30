@@ -3733,3 +3733,7 @@ GitHub 响应太慢，已停止更新，当前版本不受影响。请稍后重�
 GitHub 没有返回可用的更新信息，当前版本不受影响。请稍后重试，或到 GitHub 手动下载新版本。	GitHub did not return usable update information. This version is unchanged. Try again later, or download the new version from GitHub.	GitHub から有効な更新情報を取得できませんでした。現在のバージョンに影響はありません。後で再試行するか、GitHub から新しいバージョンをダウンロードしてください。
 更新文件写不进去，当前版本不受影响。请检查杀毒软件是否拦截了本程序，再重试。	The update files could not be written. This version is unchanged. Check whether antivirus software blocked this program, then try again.	更新ファイルを書き込めませんでした。現在のバージョンに影響はありません。ウイルス対策ソフトが本ツールをブロックしていないか確認して再試行してください。
 磁盘空间不足，更新文件没有保存。请清理磁盘后再重试。	The disk is full, so the update files were not saved. Free some space and try again.	ディスクの空き容量が不足しているため、更新ファイルを保存できませんでした。空き容量を確保して再試行してください。
+{count} 种都算	Any of {count}	{count} 種のどれでも
+{count} 种	{count} types	{count} 種
+只要某一种{name}	Choose one exact {name}	{name}を 1 種だけ選ぶ
+只选其中一种	Choose one exact type	1 種だけ選ぶ

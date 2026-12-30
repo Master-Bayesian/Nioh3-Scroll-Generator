@@ -519,6 +519,36 @@ html .affix-hub .is-conflict {
     contain: size;
   }
 }
+.af-target-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.af-target-choice .af-target-option {
+  flex: 1;
+}
+.af-target-choice[data-open] {
+  grid-column: 1 / -1;
+}
+.af-target-list .af-target-expand,
+.af-target-list .af-target-variant {
+  flex: none;
+  min-height: 31px;
+  padding: 3px 8px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.af-target-list .af-target-expand[aria-expanded="true"] {
+  border-color: var(--k-blue);
+}
+.af-target-variants {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-left: 9px;
+}
 .af-target-empty {
   grid-column: 1 / -1;
   padding: 12px;

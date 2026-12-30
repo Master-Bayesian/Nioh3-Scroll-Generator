@@ -18,6 +18,7 @@ import { localize, localizeFormat, useUiLocale } from "./presentation";
 import { saveSession, saveObserver } from "./save-workspace";
 import { useForecastPicker, ForecastVisibilityProvider, useForecastVisible } from "./forecast-session";
 import { ScrollEffectLabel, scrollEffectName } from "./scroll-effect-labels";
+import { acceptedIds, effectVariants, ForecastChoice, targetDetail, type ForecastTarget } from "./ForecastTargets";
 import {
   finishingResult,
   parseScrollRecordSlots,
@@ -32,11 +33,11 @@ import "./page-chrome.css";
 const slots = Array.from({ length: 7 }, (_, i) => i);
 const names = (id: number) =>
   scrollEffectName({ id, name: installedEffects.get(id)?.name ?? localize("未知词条") });
-function effect(id?: number | null, star = id && installedEffects.get(id)?.star) {
+function effect(id?: number | null, star = id && installedEffects.get(id)?.star, variant?: string) {
   return id ? (
     <>
       {star ? "★ " : null}
-      <ScrollEffectLabel effect={{ id, name: names(id) }} />
+      <ScrollEffectLabel effect={{ id, name: names(id) }} metadata={variant} />
     </>
   ) : (
     "—"
@@ -278,7 +279,9 @@ function Planner({ record, seed }: { record: string; seed?: number }) {
   const visible = useForecastVisible();
   const root = parseScrollRecordSlots(record)!;
   const { rarity, painted } = root;
-  const [targets, setTargets] = useState<number[]>([]);
+  const [goals, setGoals] = useState<ForecastTarget[]>([]);
+  const targets = goals.map((goal) => goal.id);
+  const [expanded, expand] = useState<string>();
   const [targetQuery, setTargetQuery] = useState("");
   const { pickerOpen, openPicker, picker } = useForecastPicker();
   const locale = useUiLocale();
@@ -432,23 +435,27 @@ function Planner({ record, seed }: { record: string; seed?: number }) {
     );
   }, [locale]);
 
-  const candidateByPrimary = React.useMemo(
-    () => new Map(mergedCandidates.map((c) => [c.primaryId, c])),
-    [mergedCandidates],
+  const level = parseInt(record.slice(14, 16) + record.slice(12, 14), 16);
+  const variants = React.useMemo(
+    () => effectVariants(mergedCandidates.flatMap((c) => c.ids), names, level, rarity),
+    [mergedCandidates, level, rarity],
   );
 
   const filteredCandidates = React.useMemo(() => {
     const q = targetQuery.trim().toLowerCase();
     return mergedCandidates.filter(
-      (c) => !targets.includes(c.primaryId) && (!q || c.name.toLowerCase().includes(q)),
+      (c) => !goals.some((goal) => c.ids.includes(goal.id)) && (!q || c.name.toLowerCase().includes(q)),
     );
-  }, [mergedCandidates, targetQuery, targets]);
+  }, [mergedCandidates, targetQuery, goals]);
   const groups = (data.editorIdentities ?? {}) as Record<string, { prefix: number }>;
   const present = root.slots.map((s) => s.effect_id);
   const required = Array.from(
     new Set([...targets, ...root.slots.filter((s) => s.fixed || mask & (1 << s.slot)).map((s) => s.effect_id)]),
   );
-  const alternatives = (id: number) => targets.includes(id) ? candidateByPrimary.get(id)?.ids ?? [id] : [id];
+  const alternatives = (id: number) => {
+    const goal = goals.find((x) => x.id === id);
+    return goal ? acceptedIds(goal) : [id];
+  };
   const clash = (a: number, b: number) => {
     if (a === b || (present.includes(a) && present.includes(b))) return false;
     if (groups[a]?.prefix && groups[a].prefix === groups[b]?.prefix) return true;
@@ -472,11 +479,11 @@ function Planner({ record, seed }: { record: string; seed?: number }) {
     : fixedPaint && !baseline.paint ? "当前条件下无法锁定添画，请允许动态添画或调整次数和步数。" : "");
   const request = useRef<AbortController | null>(null);
   useEffect(() => { if (!visible) { request.current?.abort(); request.current = null; wait(false); } return () => request.current?.abort(); }, [visible]);
-  function changeGoals(next: number[]) {
+  function changeGoals(next: ForecastTarget[]) {
     request.current?.abort();
     request.current = null;
     wait(false);
-    setTargets(next);
+    setGoals(next);
     setPlan(undefined);
     setOffers(undefined);
     report("");
@@ -525,7 +532,7 @@ function Planner({ record, seed }: { record: string; seed?: number }) {
             params: {
               ...base,
               target_effect_ids: targets,
-              target_effect_groups: targets.map((id) => candidateByPrimary.get(id)?.ids ?? [id]),
+              target_effect_groups: goals.map(acceptedIds),
               locked_mask: mask,
               max_depth: depth,
               max_solutions: count,
@@ -617,14 +624,16 @@ function Planner({ record, seed }: { record: string; seed?: number }) {
                 {pickerOpen && targets.length < 7 && (
                   <div className="af-target-list" id="af-candidates" role="group" aria-label="绘卷词条">
                     {filteredCandidates.map((c) => (
-                      <button key={c.primaryId} type="button" className="af-target-option" title={c.name}
-                        onClick={() => {
-                          changeGoals([...targets, c.primaryId]);
+                      <ForecastChoice key={c.primaryId} {...c} variants={variants}
+                        open={expanded === c.name} onOpen={(open) => expand(open ? c.name : undefined)}
+                        onPick={(goal) => {
+                          changeGoals([...goals, goal]);
                           setTargetQuery("");
+                          expand(undefined);
                           openPicker(false);
                         }}>
                         {effect(c.primaryId, c.star)}
-                      </button>
+                      </ForecastChoice>
                     ))}
                     {!filteredCandidates.length && <div className="af-target-empty">没有匹配的绘卷词条</div>}
                   </div>
@@ -633,14 +642,15 @@ function Planner({ record, seed }: { record: string; seed?: number }) {
               <div className="af-config-details">
                 {targets.length > 0 && (
                   <div className="af-target-chips">
-                    {targets.map((id) => (
-                      <button key={id} type="button"
+                    {goals.map((goal) => {
+                      const { id } = goal;
+                      return <button key={id} type="button"
                         className={"af-target-chip" + (conflictIds.has(id) ? " is-conflict" : "")}
                         aria-describedby={conflictIds.has(id) ? "af-plan-reason" : undefined}
-                        onClick={() => changeGoals(targets.filter((x) => x !== id))}>
-                        {effect(id)} <span aria-hidden="true">×</span>
-                      </button>
-                    ))}
+                        onClick={() => changeGoals(goals.filter((x) => x !== goal))}>
+                        {effect(id, undefined, targetDetail(goal, variants))} <span aria-hidden="true">×</span>
+                      </button>;
+                    })}
                   </div>
                 )}
               {!painted && (
@@ -798,7 +808,7 @@ function Planner({ record, seed }: { record: string; seed?: number }) {
             {offers.length
               ? offers.map((o) => (
                   <span key={o.slot}>
-                    #{o.slot + 1} {effect(o.effect_id)}
+                    #{o.slot + 1} {effect(o.effect_id, undefined, variants.get(o.effect_id))}
                   </span>
                 ))
               : localize("本轮没有可替换的词条")}
@@ -807,7 +817,7 @@ function Planner({ record, seed }: { record: string; seed?: number }) {
       </section>
       {plan &&
         (plan.solutions.some((s) => s.steps.length) ? (
-          <Results plan={plan} rootSlots={root.slots} rarity={rarity} attempts={root.attempts} />
+          <Results plan={plan} variants={variants} rootSlots={root.slots} rarity={rarity} attempts={root.attempts} />
         ) : (
           <Notice
             text={[scrollRouteStatusText(plan.status), scrollRouteReasonText(plan.reason_code)]
@@ -831,11 +841,13 @@ function firstRefill(steps: ScrollRouteStep[], attempts: number) {
 
 function Results({
   plan,
+  variants,
   rootSlots,
   rarity,
   attempts,
 }: {
   plan: ScrollRoutePlan;
+  variants: ReadonlyMap<number, string>;
   rootSlots: readonly { slot: number; effect_id: number; fixed: boolean }[];
   rarity: number;
   attempts: number;
@@ -1010,7 +1022,7 @@ function Results({
                       );
                     })}
                     <td className="af-cell-end" title={last ? names(last.effect_id) : ""}>
-                      {last ? effect(last.effect_id, last.star) : <span className="af-muted">(空槽)</span>}
+                      {last ? effect(last.effect_id, last.star, variants.get(last.effect_id)) : <span className="af-muted">(空槽)</span>}
                     </td>
                   </tr>
                 );
@@ -1064,7 +1076,7 @@ function Results({
                         <span className="af-muted">换 #{s.target_slot + 1}</span>
                         {effect(s.replaced_effect_id)}
                         <span className="af-arrow">→</span>
-                        <span className="af-gained">{effect(s.gained_effect_id)}</span>
+                        <span className="af-gained">{effect(s.gained_effect_id, undefined, variants.get(s.gained_effect_id ?? 0))}</span>
                       </span>
                     )}
                     <span className="af-step-badges">{badges(s)}</span>
@@ -1083,7 +1095,7 @@ function Results({
                 <div key={i} className={"effect-line" + (hl ? " is-changed" : "")} data-hl={hl || undefined}>
                   <span className="slot-mark">{i + 1}</span>
                   <div>
-                    {row ? effect(row.effect_id, row.star) : <span className="af-muted">(空槽)</span>}
+                    {row ? effect(row.effect_id, row.star, variants.get(row.effect_id)) : <span className="af-muted">(空槽)</span>}
                   </div>
                   <div className="af-slot-right">
                     {swap && <span className="af-delta af-delta-swap">替换</span>}

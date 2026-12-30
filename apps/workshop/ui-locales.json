@@ -14939,6 +14939,22 @@
     "磁盘空间不足，更新文件没有保存。请清理磁盘后再重试。": [
       "The disk is full, so the update files were not saved. Free some space and try again.",
       "ディスクの空き容量が不足しているため、更新ファイルを保存できませんでした。空き容量を確保して再試行してください。"
+    ],
+    "{count} 种都算": [
+      "Any of {count}",
+      "{count} 種のどれでも"
+    ],
+    "{count} 种": [
+      "{count} types",
+      "{count} 種"
+    ],
+    "只要某一种{name}": [
+      "Choose one exact {name}",
+      "{name}を 1 種だけ選ぶ"
+    ],
+    "只选其中一种": [
+      "Choose one exact type",
+      "1 種だけ選ぶ"
     ]
   },
   "game": {

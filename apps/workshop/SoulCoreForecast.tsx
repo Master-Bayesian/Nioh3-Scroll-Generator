@@ -22,6 +22,7 @@ import { errorText } from "./public-errors";
 import { readForecastEquipment, useForecastPicker, useForecastVisible } from "./forecast-session";
 import { data } from "./model";
 import { ItemCard, RarityMark } from "./ItemCard";
+import { acceptedIds, effectVariants, ForecastChoice, targetDetail, type ForecastTarget } from "./ForecastTargets";
 import "./soul-core-forecast.css";
 
 const label = (id: number) =>
@@ -183,7 +184,8 @@ function Planner({
   const [depth, limit] = useState("10");
   const [cancelling, setCancelling] = useState(false);
   const [locked, lock] = useState(0);
-  const [goals, pick] = useState<number[]>([]);
+  const [goals, pick] = useState<ForecastTarget[]>([]);
+  const [expanded, expand] = useState<string>();
   const starLimit = maxStarMarkers(true, true, row.rarity);
   const full = starLimit > 0 && goals.length >= starLimit;
   const fullHint = starLimit === 1
@@ -226,13 +228,14 @@ function Planner({
         a.name.localeCompare(b.name, locale),
     );
   }, [result?.soul_core_pool, locale]);
-  const chosen = useMemo(
-    () =>
-      goals.map(
-        (id) => options.find((o) => o.ids.includes(id))?.name ?? label(id),
-      ),
-    [goals, options],
+  const variants = useMemo(
+    () => effectVariants([...(result?.soul_core_pool ?? []), ...effects(row).filter(heldStar).map((e) => e.effect_id)],
+      label, row.level, row.rarity),
+    [result?.soul_core_pool, row, locale],
   );
+  // A held star is one exact effect; name it the same way the picker does.
+  const exactLabel = (id: number, star: boolean) =>
+    [label(id), star && variants.get(id)].filter(Boolean).join(" · ");
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return options.filter((o) => o.name.toLowerCase().includes(q));
@@ -265,12 +268,10 @@ function Planner({
             save_id: inv.save_id,
             source_sha256: inv.source_sha256,
             slot_index: row.slot_index,
-            target_effect_ids: preview ? [] : goals,
+            target_effect_ids: preview ? [] : goals.map((goal) => goal.id),
             target_effect_groups: preview
               ? []
-              : goals.map(
-                  (id) => options.find((o) => o.ids.includes(id))?.ids ?? [id],
-                ),
+              : goals.map(acceptedIds),
             replace_mask: preview ? 0 : (result?.editable_mask ?? 0) & ~locked,
             max_depth: Number(depth),
           },
@@ -341,7 +342,7 @@ function Planner({
   const held = effects(row).filter((e) => !(available & (1 << e.index)));
   const usable = effects(row).length - held.length;
   const needed = goals
-    .map((id) => options.find((o) => o.ids.includes(id))?.ids ?? [id])
+    .map(acceptedIds)
     .filter((ids) => !held.some((e) => heldStar(e) && ids.includes(e.effect_id)));
   const conflicts = (a: number, b: number) => {
     const x = installedEffects.get(a),
@@ -364,7 +365,7 @@ function Planner({
   });
   const pairConflict = candidates.length === 2 && candidates.every(ids => ids.length) &&
     candidates[0].every(a => candidates[1].every(b => conflicts(a, b)));
-  if (pairConflict) goals.forEach(id => badIds.add(id));
+  if (pairConflict) goals.forEach(goal => badIds.add(goal.id));
   const blocked =
     !result || !goals.length
       ? ""
@@ -418,26 +419,26 @@ function Planner({
               <div className="af-target-list sc-picker" id="sc-candidates" role="group" aria-label="魂核星号词条">
                 {full && <div className="sc-picker-note">{fullHint}</div>}
                 {filtered.map((o, i) => {
-                  const selected = goals.some((g) => o.ids.includes(g));
+                  const selected = goals.some((goal) => o.ids.includes(goal.id));
                   return (
                     <React.Fragment key={o.name}>
                       {i === unavailableAt && (
                         <div className="sc-picker-note">以下词条现在洗不出来，可能受魂核种类、品级、解锁进度或固定词条限制。</div>
                       )}
-                      <button
-                        type="button"
-                        className="af-target-option"
+                      <ForecastChoice {...o} primaryId={o.ids[0]} variants={variants}
                         disabled={selected || full || !o.ids.length}
-                        onClick={() => {
+                        open={expanded === o.name} onOpen={(open) => expand(open ? o.name : undefined)}
+                        onPick={(goal) => {
                           reset();
-                          pick([...goals, o.ids[0]]);
+                          pick([...goals, goal]);
                           search("");
+                          expand(undefined);
                           openPicker(false);
                         }}
                       >
                         <span className={o.ids.length ? "sc-star" : undefined}>★ {o.name}</span>
                         {selected ? <small>已选</small> : !o.ids.length && <small>不可选</small>}
-                      </button>
+                      </ForecastChoice>
                     </React.Fragment>
                   );
                 })}
@@ -446,18 +447,18 @@ function Planner({
             )}
           </div>
           <div className="af-target-chips sc-chosen">
-            {goals.map((id, i) => (
+            {goals.map((goal, i) => (
               <button
                 type="button"
-                key={id}
-                className={"af-target-chip" + (badIds.has(id) ? " is-conflict" : "")}
+                key={goal.id}
+                className={"af-target-chip" + (badIds.has(goal.id) ? " is-conflict" : "")}
                 disabled={disabled}
                 onClick={() => {
                   reset();
                   pick(goals.filter((_, n) => n !== i));
                 }}
               >
-                <span className="sc-star">★ {chosen[i] ?? label(id)}</span> ×
+                <span className="sc-star">★ {[label(goal.id), targetDetail(goal, variants)].filter(Boolean).join(" · ")}</span> ×
               </button>
             ))}
           </div>
@@ -557,7 +558,7 @@ function Planner({
                 <span className="sc-text">
                   {m.choice === 0
                     ? "只刷新，不替换词条"
-                    : <>{label(m.replaced_effect_id)} → <span className={m.star ? "sc-star" : undefined}>{m.star ? "★ " : ""}{label(m.effect_id)}</span></>}
+                    : <>{label(m.replaced_effect_id)} → <span className={m.star ? "sc-star" : undefined}>{m.star ? "★ " : ""}{exactLabel(m.effect_id, m.star)}</span></>}
                 </span>
                 {i === moves.length - 1 && (
                   <span className="af-pill af-pill-green">✦ 达成</span>
@@ -605,7 +606,7 @@ function Planner({
               <span className="slot-mark">{e.index + 1}</span>
               <div><span className={marked ? "sc-star" : ""}>
                 {marked ? "★ " : ""}
-                {label(current)}
+                {exactLabel(current, marked)}
               </span></div>
               <small>
                 {fixed ? "受保护" : locked & bit ? "已锁定" : "可洗"}

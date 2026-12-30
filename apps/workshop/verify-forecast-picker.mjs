@@ -61,7 +61,7 @@ if(window.rounds){
 return {completion_prediction:{painting:{eligible:true},branches:[{choice:null,record_hex:entries[0].record_hex,painting_effect:{slot:5,effect_id:12}}]}}}};
 `,
   "pc30001-data": `export const installedEffects=new Map(),pc30001=true,installedRollWindows=[],installedLevelCurve=[];
-["通往畜生道的指引","通往无色界的指引","心之深奥","精髓并存（共通）","对人战术","对妖战术","负面效果持续时间缩短","道具掉落率","武之深奥","体之深奥","固定词条"].forEach((name,i)=>installedEffects.set(i+10,{name,names:{"zh-CN":name},scope:32,scroll_special:i<2,star:i===2,raw_rarity_tier:i<2?5:4,conflict_lo:[4,5,10].includes(i)?8:0}));
+["通往畜生道的指引","通往无色界的指引","心之深奥","精髓并存（共通）","对人战术","对妖战术","负面效果持续时间缩短","道具掉落率","武之深奥","体之深奥","固定词条","灵力增加量","灵力增加量"].forEach((name,i)=>installedEffects.set(i+10,{name,names:{"zh-CN":name},scope:32,scroll_special:i<2,star:i===2,raw_rarity_tier:i<2?5:i===12?1:4,journey_start:i===12?1:4,conflict_lo:[4,5,10].includes(i)?8:0}));
 for(const [id,name] of [[100,'中段武技精力伤害'],[101,'残心精力恢复量'],[102,'对伤害的反映（智）'],[103,'风属性伤害'],[104,'雷属性伤害'],[105,'风属性伤害'],[106,'风属性伤害'],[201,'不动明王的恩宠'],[202,'思兼神的恩宠']]){
   installedEffects.set(id,{name,names:{'zh-CN':name},scope:id<200?16:1,star:id>=102&&id<200,grace:id>200});
 }`,
@@ -169,6 +169,29 @@ try {
   await p.locator(".af-matrix-row input").first().check();
   assert.equal(await p.locator(".is-conflict").count(), 2);
   await p.locator(".af-matrix-row input").first().uncheck();
+  // One name covers both effects by default; the expander targets exactly one.
+  await p.locator(".af-target-chip").first().click();
+  await pick("灵力增加量");
+  assert.match(await p.locator(".af-target-chip").innerText(), /2 种都算/);
+  await btn.click();
+  assert.deepEqual(await p.evaluate(() => window.plans.at(-1).target_effect_groups), [[21, 22]]);
+  await p.getByText("展开修改条件", { exact: false }).click();
+  await p.locator(".af-target-chip").first().click();
+  await q.click();
+  await p.locator(".af-target-expand").click();
+  const exact = p.locator(".af-target-variant");
+  assert.equal(await exact.count(), 2);
+  await exact.filter({ hasText: "一周目起" }).click();
+  assert.match(await p.locator(".af-target-chip").innerText(), /一周目起/);
+  await q.click();
+  assert.equal(await opts.filter({ hasText: "灵力增加量" }).count(), 0);
+  await q.press("Escape");
+  await btn.click();
+  assert.deepEqual(await p.evaluate(() => [window.plans.at(-1).target_effect_ids, window.plans.at(-1).target_effect_groups]), [[22], [[22]]]);
+  await p.getByText("展开修改条件", { exact: false }).click();
+  await p.locator(".af-target-chip").first().click();
+  await pick("对人战术");
+  await p.evaluate(() => { window.plans.length = 0; });
   const scrollRows = p.locator(".af-body .inventory-list button");
   const expand = p.getByText("展开修改条件", { exact: false });
   const step = p.locator(".af-step input").first();
@@ -273,7 +296,7 @@ try {
   const save = p.locator(".af-save .save-picker");
   await tab(2);
   const field = p.locator("#sc-target-query");
-  const choices = p.locator(".sc-picker button");
+  const choices = p.locator(".sc-picker .af-target-option");
   await field.click();
   assert.equal(await choices.count(), 3);
   assert.ok(await choices.filter({ hasText: "雷属性伤害" }).isDisabled());
@@ -293,6 +316,12 @@ try {
   assert.equal(soul.max_depth, 6);
   assert.deepEqual(soul.target_effect_groups, [[103, 105], [102]]);
   assert.equal(soul.replace_mask, 12);
+  await p.locator(".sc-chosen .af-target-chip").first().click();
+  await field.click();
+  await p.locator(".sc-picker .af-target-expand").click();
+  await p.locator(".sc-picker .af-target-variant").filter({ hasText: "#2" }).click();
+  await p.locator(".sc-actions .primary").click();
+  assert.deepEqual(await p.evaluate(() => window.soul.target_effect_groups), [[102], [105]]);
   const cores = p.locator(".sc-layout .ef-list button");
   await cores.nth(1).click();
   await field.click();
