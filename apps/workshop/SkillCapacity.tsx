@@ -7,10 +7,12 @@ import {saveSession} from "./save-workspace";
 import {localizeFormat, useUiLocale} from "./presentation";
 import {CapacityMap} from "./SkillCapacityMap";
 import {CapacityMarkers, useCapacityMarkers} from "./SkillCapacityMarkers";
+import {CollectionList} from "./SkillCapacityCollections";
 import {MissionRewards, SudamaRewards} from "./SkillCapacityRewards";
 import {categories, shopPlaythroughLabel, targetLabel} from "./skill-capacity-labels";
 import {capacityIndex, firstMissingEra, shopItems, sudamaScope, sourceLabels} from "./skill-capacity-model";
 import type {Era, EraIndex, RegionKey, Report} from "./skill-capacity-model";
+import {collectionItems, unfinished, type CollectionKind} from "./skill-capacity-collections";
 import "./skill-capacity.css";
 
 type ReadState = "reading" | "ready" | "failed" | "stale";
@@ -108,7 +110,11 @@ const modules = [
   {id: "map", name: "地图与探索"},
   {id: "mission", name: "任务奖励"},
   {id: "sudama", name: "魑魅交换"},
+  {id: "wraith", name: "地狱附身"},
+  {id: "book", name: "技能书"},
+  {id: "text", name: "装备制作书"},
 ] as const;
+const collectionModules: readonly CollectionKind[] = ["wraith", "book", "text"];
 type Module = (typeof modules)[number]["id"];
 
 function tabKeys(event: React.KeyboardEvent<HTMLDivElement>) {
@@ -166,6 +172,9 @@ function CapacityReport({report}: {report: SkillCapacityResult}) {
   const [playthrough, setPlaythrough] = useState("");
   const [search, setSearch] = useState("");
   const [shopPlaythrough, setShopPlaythrough] = useState("");
+  const [collectionSearch, setCollectionSearch] = useState("");
+  const collections = useMemo(() => report.collections && collectionItems(report.collections), [report.collections]);
+  const collection = collectionModules.find(kind => kind === module);
   const [selection, setSelection] = useState<Partial<Record<Era["folder"], string>>>({});
   const [regionView, setRegionView] = useState<{era: Era; region: RegionKey}>();
   const markerController = useCapacityMarkers();
@@ -211,7 +220,11 @@ function CapacityReport({report}: {report: SkillCapacityResult}) {
       <div className="capacity-module-tabs" role="tablist" aria-label="技能容量分类" onKeyDown={tabKeys}>
         {modules.map(item => <button key={item.id} role="tab" id={`capacity-module-${item.id}`}
           aria-selected={module === item.id} aria-controls={`capacity-panel-${item.id}`}
-          tabIndex={module === item.id ? 0 : -1} onClick={() => setModule(item.id)}>{item.name}</button>)}
+          tabIndex={module === item.id ? 0 : -1} onClick={() => setModule(item.id)}>
+          <span>{item.name}</span>
+          {collections && item.id in collections && unfinished(collections[item.id as CollectionKind]) > 0 &&
+            <span className="capacity-tab-count">{unfinished(collections[item.id as CollectionKind])}</span>}
+        </button>)}
       </div>
       <section className="capacity-module-panel" id="capacity-panel-map"
         role="tabpanel" aria-labelledby="capacity-module-map" hidden={module !== "map"}>
@@ -275,8 +288,22 @@ function CapacityReport({report}: {report: SkillCapacityResult}) {
         </div>
         {module === "sudama" && <SudamaRewards scope={sudamaScope(shops, shopPlaythrough, missingOnly)} empty={empty} />}
       </section>
+      {collectionModules.map(kind => <section key={kind} className="capacity-module-panel" id={`capacity-panel-${kind}`}
+        role="tabpanel" aria-labelledby={`capacity-module-${kind}`} hidden={module !== kind}>
+        {module === kind && (collections ? <>
+          <div className="capacity-filters">
+            <label className="capacity-missing-toggle">
+              <input type="checkbox" checked={missingOnly} onChange={event => setMissingOnly(event.target.checked)} />
+              仅显示未完成
+            </label>
+            <label>名称或来源<input type="search" value={collectionSearch} onChange={event => setCollectionSearch(event.target.value)} /></label>
+          </div>
+          <CollectionList kind={kind} items={collections[kind]} search={collectionSearch} missingOnly={missingOnly}
+            olderSave={report.collections!.older_save} showAll={() => setMissingOnly(false)} />
+        </> : <p className="capacity-empty">这个存档的收集记录读不出来。请先在游戏里存一次档，再点刷新。</p>)}
+      </section>)}
     </div>
-    <CapacityMarkers controller={markerController} index={index} entry={entry} report={progress}
-      visibleSelection={visibleSelection} />
+    {!collection && <CapacityMarkers controller={markerController} index={index} entry={entry} report={progress}
+      visibleSelection={visibleSelection} />}
   </>;
 }

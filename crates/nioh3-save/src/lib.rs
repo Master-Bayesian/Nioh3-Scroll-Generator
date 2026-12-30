@@ -8,6 +8,7 @@
 pub mod backup;
 pub mod character;
 pub mod codec;
+pub mod collections;
 pub mod crypto;
 pub mod error;
 pub mod inventory;

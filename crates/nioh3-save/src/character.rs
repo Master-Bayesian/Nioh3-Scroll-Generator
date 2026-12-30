@@ -840,13 +840,17 @@ impl EquipmentStatistics {
 /// The native soul core group record is independent of replacement permissions.
 #[derive(Clone, Copy, Debug)]
 pub struct SoulGroupHistory {
+    /// PC 3.1.1.0 sets this only when a Crucible Wraith of the kind is defeated.
+    pub wraith_defeated: bool,
     pub rarity: u8,
     pub counts: [u8; 4],
     pub level: u16,
     pub plus: u16,
 }
 
-fn soul_group_history(plain: &[u8]) -> Option<std::collections::BTreeMap<u16, SoulGroupHistory>> {
+pub fn soul_group_history(
+    plain: &[u8],
+) -> Option<std::collections::BTreeMap<u16, SoulGroupHistory>> {
     const COUNT: usize = 256;
     const STRIDE: usize = 84;
     const FIELDS: [(u32, usize); 9] = [
@@ -886,6 +890,7 @@ fn soul_group_history(plain: &[u8]) -> Option<std::collections::BTreeMap<u16, So
             continue;
         }
         let group = SoulGroupHistory {
+            wraith_defeated: values[1] != 0,
             rarity: u8::try_from(values[6]).ok()?,
             counts: [
                 values[2] as u8,
@@ -903,6 +908,41 @@ fn soul_group_history(plain: &[u8]) -> Option<std::collections::BTreeMap<u16, So
     Some(groups)
 }
 
+/// Forge recipes the character has unlocked. Any malformed row voids the table.
+pub fn learned_recipes(plain: &[u8]) -> Option<std::collections::BTreeSet<u32>> {
+    let header = [0x82D5_47D1u32, 96004, 2000].map(u32::to_le_bytes).concat();
+    let start = find_unique(plain, &header)?;
+    let end = start.checked_add(96000)?;
+    if plain.get(end..end + 4)? != 0x122C_2F69u32.to_le_bytes() {
+        return None;
+    }
+    let mut recipes = std::collections::BTreeSet::new();
+    let mut keys = std::collections::BTreeSet::new();
+    for row in plain.get(start..end)?.as_chunks::<48>().0 {
+        for (offset, tag, width) in [
+            (0, 0xBCD7_2D03u32, 4u32),
+            (12, 0x4CE8_906D, 1),
+            (21, 0x0B2F_24AB, 1),
+            (30, 0x0F33_9BDA, 1),
+            (39, 0x86FA_E6EA, 1),
+        ] {
+            if row[offset..offset + 4] != tag.to_le_bytes()
+                || row[offset + 4..offset + 8] != width.to_le_bytes()
+            {
+                return None;
+            }
+        }
+        let id = u32::from_le_bytes(row[8..12].try_into().ok()?);
+        if row[20] > 1 || (id != 0 && !keys.insert(id)) {
+            return None;
+        }
+        if id != 0 && row[20] == 1 {
+            recipes.insert(id);
+        }
+    }
+    Some(recipes)
+}
+
 /// Inputs read by the original forge admission and price functions.
 #[derive(Debug, Clone)]
 pub struct ForgeInventory {
@@ -917,36 +957,7 @@ impl ForgeInventory {
     fn from_plain(plain: &[u8]) -> Option<Self> {
         let maximum_challenge = saved_maximum_challenge(plain)?;
         let gold = read_currency(plain, Currency::Gold).ok()?;
-        let header = [0x82D5_47D1u32, 96004, 2000].map(u32::to_le_bytes).concat();
-        let start = find_unique(plain, &header)?;
-        let end = start.checked_add(96000)?;
-        if plain.get(end..end + 4)? != 0x122C_2F69u32.to_le_bytes() {
-            return None;
-        }
-        let mut recipes = std::collections::BTreeSet::new();
-        let mut keys = std::collections::BTreeSet::new();
-        for row in plain.get(start..end)?.as_chunks::<48>().0 {
-            for (offset, tag, width) in [
-                (0, 0xBCD7_2D03u32, 4u32),
-                (12, 0x4CE8_906D, 1),
-                (21, 0x0B2F_24AB, 1),
-                (30, 0x0F33_9BDA, 1),
-                (39, 0x86FA_E6EA, 1),
-            ] {
-                if row[offset..offset + 4] != tag.to_le_bytes()
-                    || row[offset + 4..offset + 8] != width.to_le_bytes()
-                {
-                    return None;
-                }
-            }
-            let id = u32::from_le_bytes(row[8..12].try_into().ok()?);
-            if row[20] > 1 || (id != 0 && !keys.insert(id)) {
-                return None;
-            }
-            if id != 0 && row[20] == 1 {
-                recipes.insert(id);
-            }
-        }
+        let recipes = learned_recipes(plain)?;
         let mut materials = std::collections::BTreeMap::<u16, u32>::new();
         for container in ItemContainer::ALL {
             for record in item_region(plain, container)

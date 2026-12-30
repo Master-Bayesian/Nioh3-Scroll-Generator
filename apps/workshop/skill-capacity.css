@@ -330,6 +330,33 @@ html .skill-capacity-toolbar .save-picker-compact .save-select { flex: 0 1 auto;
   border-radius: 10px;
 }
 
+.capacity-tab-count {
+  margin-inline-start: 5px;
+  color: var(--a-warn);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+}
+.capacity-collection-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.capacity-collection-grid li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 5px 8px;
+  border-block-end: 1px solid var(--a-line);
+  overflow-wrap: anywhere;
+}
+.capacity-collection-grid .capacity-reward-label { min-width: 0; }
+.capacity-collection-grid .capacity-reward-status { flex: none; }
+
 .capacity-markers { background: var(--a-card); border: 1px solid var(--a-line); border-radius: 10px; padding: 4px 8px; }
 .capacity-markers h3 { font-size: 0.75rem; }
 .capacity-markers p { color: var(--a-mute); font-size: 0.75rem; }
@@ -342,6 +369,7 @@ html .skill-capacity-toolbar .save-picker-compact .save-select { flex: 0 1 auto;
 
 @container skill-capacity (max-width: 810px) {
   .capacity-pane-switch { display: flex; }
+  .capacity-collection-grid { grid-template-columns: minmax(0, 1fr); }
   .capacity-map-layout { grid-template-columns: minmax(0, 1fr); }
   .capacity-map-workspace[data-pane="map"] .capacity-list-card,
   .capacity-map-workspace[data-pane="list"] .capacity-map-card { display: none; }

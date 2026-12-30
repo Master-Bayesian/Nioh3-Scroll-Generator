@@ -157,6 +157,8 @@ fn skill_capacity_reads_a_registered_save_through_the_real_rust_worker() {
             .map(Vec::len),
         Some(34)
     );
+    // The synthetic save has no collection tables, so nothing may be claimed.
+    assert_eq!(result["result"]["collections"], Value::Null);
     let shops = result["result"]["skill_capacity"]["shops"]
         .as_array()
         .unwrap();

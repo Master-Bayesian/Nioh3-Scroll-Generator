@@ -15,6 +15,14 @@
 [下载最新版本](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [查看当前发布说明](packaging/release-notes.md)
 
+## 0.8.35 更新内容
+
+[查看版本说明](docs/product/releases/v0.8.35.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.35/Nioh3Studio-0.8.35-win-x64.exe)
+
+- **查漏补缺多了三类。** “技能容量”页新增地狱附身、技能书和装备制作书，告诉你还差哪些，能确认的会写明去哪拿。拿到手却没学的技能书也会提醒。
+- **预测能指定具体词条。** 绘卷和魂核预测里，同名词条可以展开，只要其中某个数值的那一种。直接点名字则和以前一样，同名都算。结果会写明洗出来的是哪一种。
+- **更新失败会说明原因。** 某个更新文件读不到时会重试或跳过，失败时告诉你该怎么办，并提供手动下载入口。
+
 ## 0.8.34 更新内容
 
 [查看版本说明](docs/product/releases/v0.8.34.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.34/Nioh3Studio-0.8.34-win-x64.exe)

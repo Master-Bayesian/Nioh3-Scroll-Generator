@@ -1,5 +1,11 @@
 # Product feature catalog
 
+## [v0.8.35](releases/v0.8.35.md) (candidate)
+
+- **[Collections](../knowledge/versions/pc-v3.01.01/collection-progress.md).** The Skill Capacity tab lists defeated Crucible Wraiths, skill books and smithing texts, with counts of what is left and the confirmed sources. An unreadable save table is reported instead of counted as missing.
+- **[Affix forecasts](../../spec/scroll_forecast/README.md).** A scroll or Soul Core target is either a name, which accepts every effect with that name, or one exact effect. Results name the variant.
+- **[Updates](../../spec/update_ownership/README.md) (`APP-UPDATE`).** Retry and skip manifests that cannot be read. Never report "current" when a newer release went unread. Explain each failure, log its code and offer the download page.
+
 ## [v0.8.34](releases/v0.8.34.md) (published stable)
 
 - **[Loadout import](../engineering/LOADOUT_AND_PRESETS.md) (`LOADOUT-PRESETS`).** List missing gear, Soul Cores and scrolls together with one "select all" control. Write them in reviewed batches of 16 and keep the rest selected. A Yin slot uses an owned purified core that gives the same talisman. Direct equip keeps the worn scroll while the requested one is not revealed.
@@ -155,6 +161,8 @@ The map and exploration workspace groups targets by era, region, and source. Its
 Skill Capacity opens the bundled WebP map for each era. The map header switches between the real map and a high-contrast schematic. Both views use the same calibrated coordinates, zoom and pins. The five maps are resized from RUAAVICTOR/Nioh3-Scroll-Generator PR #66 (1f5be61142d40fa9e0a6fb437c738c205ea8be2b).
 
 Live markers require the verified PC 3.0.2.0 executable and an existing marker group for the selected era. The runtime clears only slots written and read back in its current game session. Marker placement targets only the selected point in the current map scope and filters. The owned marker list keeps the clear action available across region scopes, filters, and tabs, including after collecting the item and refreshing the save report. The desktop browser scenario in [skill-capacity.test.ts](../../apps/desktop/tests/skill-capacity.test.ts) covers both region controls and the narrow-pane focus transition with a mock bridge. If a write becomes uncertain, the runtime refuses further marker writes for that process instance. The TLA+ model in [spec/skill_capacity_markers](../../spec/skill_capacity_markers) covers the marker session's inspect, write, and readback transitions. The model refuses clearing a slot the session does not own and writing again after an uncertain readback. Synthetic worker and mock slot tests provide offline evidence; live marker inspect, place, and clear on PC 3.0.2.0 (DLC2 Shimabara era `234`, object `9095650`) passed live readback, and the packaged outer-EXE WebView2 walkthrough verified the Skill Capacity tab display (`0` overflow, `0` console/page errors), while packaged live marker writes and cross-era gameplay acceptance remain open.
+
+Three more tabs list what the game records without a total: Crucible Wraiths by yokai kind, skill books and smithing texts. The worker reads four save tables and returns `null` for the whole group if any of them is malformed, so a partial reading never looks like missing progress. A skill book is learned, held but unread, or missing. Books that no reward in the game data hands out are left out. Names and sources come from `crates/nioh3-protected/data/collections_catalog_v311.json`, and an unconfirmed source says so. See the [evidence and open questions](../knowledge/versions/pc-v3.01.01/collection-progress.md).
 
 ## Historical catalog
 

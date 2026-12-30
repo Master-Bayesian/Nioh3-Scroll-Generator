@@ -13,6 +13,8 @@ import {chromium, type Browser, type Page} from "playwright";
 import type {SkillCapacityResult} from "../src/skill-capacity-api";
 import {capacityIndex, eras, firstMissingEra, isUnpurchasableBug, shopItems, shopPlaythrough, sudamaScope} from "../../workshop/skill-capacity-model";
 import {shopRegionLabel, shopSharedHeading} from "../../workshop/skill-capacity-labels";
+import collectionCatalog from "../../../crates/nioh3-protected/data/collections_catalog_v311.json";
+import {collectionItems, unfinished} from "../../workshop/skill-capacity-collections";
 import catalog from "../../../crates/nioh3-protected/data/skill_capacity_catalog_v302.json";
 import calibration from "../../../crates/nioh3-protected/data/skill_capacity_map_calibration.json";
 import localeData from "../../workshop/ui-locales.json";
@@ -51,6 +53,12 @@ function fixture(dlc2: boolean): SkillCapacityResult {
   const shape = {era: eras[0].name, cx: 230, cz: 260, min_x: 60, max_x: 440, min_z: 100, max_z: 420};
   return {
     source_sha256: "A".repeat(64),
+    collections: {
+      older_save: false,
+      wraiths: collectionCatalog.wraiths.slice(0, 3).map(({key}, index) => ({key, defeated: index > 0, counts: [index, 0, 0, 0]})),
+      books: collectionCatalog.books.slice(0, 3).map(({key}, index) => ({key, state: (["learned", "unread", "missing"] as const)[index]})),
+      texts: collectionCatalog.texts.slice(0, 2).map(({key}) => ({key, unlocked: true})),
+    },
     skill_capacity: {
       dlc2, summary: [
         {category: "common", total: 12, notes_held: 5, scrolls_held: 2, gap_notes: 1},
@@ -90,6 +98,29 @@ function fixture(dlc2: boolean): SkillCapacityResult {
     },
   };
 }
+
+test("collections join every catalog entry and never invent a source", () => {
+  const all = collectionItems({
+    older_save: false,
+    wraiths: collectionCatalog.wraiths.map(({key}) => ({key, defeated: false, counts: [0, 0, 0, 0]})),
+    books: collectionCatalog.books.map(({key}) => ({key, state: "unread" as const})),
+    texts: collectionCatalog.texts.map(({key}) => ({key, unlocked: true})),
+  });
+  assert.deepEqual([all.wraith.length, all.book.length, all.text.length], [96, 317, 232]);
+  assert.deepEqual([unfinished(all.wraith), unfinished(all.book), unfinished(all.text)], [96, 317, 0]);
+  for (const items of Object.values(all)) {
+    assert.equal(new Set(items.map(item => item.key)).size, items.length);
+    for (const item of items) for (const name of Object.values(item.name)) {
+      assert.ok(name && !/[\^{}~]|DUMMY|UNUSED/.test(name), name);
+    }
+  }
+  const regions = new Set(calibration.regions.map(region => region.era + "/" + region.name));
+  for (const source of [...all.book, ...all.text].flatMap(item => item.sources)) {
+    if (source.kind === "area") assert.ok(regions.has(source.era + "/" + source.region));
+  }
+  assert.throws(() => collectionItems({older_save: false, wraiths: [{key: 1, defeated: true, counts: []}], books: [], texts: []}),
+    /COLLECTION_KEY_UNKNOWN/);
+});
 
 test("era progress counts entries once and gates Shimabara independently of map availability", () => {
   const base = fixture(false);
@@ -606,6 +637,36 @@ test("Workshop capacity flow exercises the desktop bridge, embedded maps and loc
         if (await missing.isChecked()) await missing.uncheck();
         assert.equal(await missionPanel.locator(".capacity-empty").count(), 0);
       }
+      const rows = (kind: string) => page.locator(`#capacity-panel-${kind} [data-collection-key]`);
+      const only = (kind: string) => page.locator(`#capacity-panel-${kind} input[type=checkbox]`);
+      const tab = (kind: string) => page.locator("#capacity-module-" + kind);
+      await tab("wraith").click();
+      assert.equal(await page.locator(".capacity-markers").count(), 0);
+      assert.equal(await tab("wraith").locator(".capacity-tab-count").innerText(), "1");
+      if (!await only("wraith").isChecked()) await only("wraith").check();
+      assert.equal(await rows("wraith").count(), 1);
+      await only("wraith").uncheck();
+      assert.equal(await rows("wraith").count(), 3);
+      await only("wraith").check();
+      await tab("book").click();
+      assert.equal(await rows("book").count(), 2);
+      await textVisible(page, t("有书没学"));
+      await page.getByLabel(t("名称或来源"), {exact: true}).fill("zzz");
+      await textVisible(page, t("无匹配项目"));
+      await page.getByLabel(t("名称或来源"), {exact: true}).fill("");
+      assert.ok(await pageRoot.evaluate(root => root.scrollWidth <= root.clientWidth + 1));
+      await page.screenshot({path: join(output, `${locale}-collections.png`)});
+      await tab("text").click();
+      assert.equal(await tab("text").locator(".capacity-tab-count").count(), 0);
+      await textVisible(page, t("全部收集完成。"));
+      await button("显示全部").click();
+      assert.equal(await rows("text").count(), 2);
+      // An unreadable table is reported, never shown as an empty collection.
+      await page.evaluate("window.getCapacityFixture().report.collections = null");
+      await button("刷新技能容量").click();
+      await textVisible(page, t("这个存档的收集记录读不出来。请先在游戏里存一次档，再点刷新。"));
+      assert.equal(await rows("text").count(), 0);
+      await tab("map").click();
       // A stable but different file must not replace or populate this inventory's cache.
       await page.evaluate("window.getCapacityFixture().report.source_sha256 = 'B'.repeat(64)");
       await button("刷新技能容量").click();

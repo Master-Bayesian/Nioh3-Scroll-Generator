@@ -1235,12 +1235,20 @@ impl SaveApplication {
             include_str!("../data/skill_capacity_catalog_v302.json"),
         )
         .map_err(HostError::from_save)?;
+        let collections = nioh3_save::collections::analyze(
+            save.as_bytes(),
+            include_str!("../data/collections_catalog_v311.json"),
+        )
+        .map_err(HostError::from_save)?;
         let calibration: Value =
             serde_json::from_str(include_str!("../data/skill_capacity_map_calibration.json"))
                 .map_err(|error| {
                     HostError::rejected(format!("Invalid skill capacity map calibration: {error}"))
                 })?;
-        Ok(json!({"skill_capacity":report,"map_calibration":calibration,"source_sha256":source}))
+        Ok(
+            json!({"skill_capacity":report,"map_calibration":calibration,
+            "collections":collections,"source_sha256":source}),
+        )
     }
 
     fn audit_scrolls(&mut self, save_id: &str, snapshot_id: &str) -> Result<Value, HostError> {

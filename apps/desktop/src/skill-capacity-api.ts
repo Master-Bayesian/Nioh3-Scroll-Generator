@@ -13,8 +13,17 @@ export type SkillMarkerStatus = {
 export type SkillMarkerOutcome = 'placed' | 'already_present' | 'cleared' | 'not_owned';
 export type SkillMarkerCommand = {action: 'inspect'} | {action: 'place' | 'clear'; object_id: number};
 
+export type SaveCollections = {
+  older_save: boolean;
+  wraiths: {key: number; defeated: boolean; counts: number[]}[];
+  books: {key: number; state: 'learned' | 'unread' | 'missing'}[];
+  texts: {key: number; unlocked: boolean}[];
+};
+
 export interface SkillCapacityResult {
   source_sha256: string;
+  /** Null when the save does not hold every collection table in a known form. */
+  collections: SaveCollections | null;
   skill_capacity: {
     dlc2: boolean;
     summary: {category: SkillCategory; base: number; added: number; total: number;

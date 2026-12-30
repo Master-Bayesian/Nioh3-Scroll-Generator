@@ -14955,6 +14955,94 @@
     "只选其中一种": [
       "Choose one exact type",
       "1 種だけ選ぶ"
+    ],
+    "技能书": [
+      "Skill books",
+      "技能書"
+    ],
+    "装备制作书": [
+      "Smithing texts",
+      "製法書"
+    ],
+    "按妖怪种类统计：打败这种妖怪的地狱附身一次就算完成，之后就能强化它的魂核。": [
+      "Counted per yokai kind. Defeat a Crucible Wraith of that kind once to complete it and unlock strengthening for its Soul Core.",
+      "妖怪の種類ごとに集計します。その種類の地獄憑きを一度倒すと完了となり、魂代を強化できるようになります。"
+    ],
+    "拿到了但还没学的书也会列出来，去神社或地狱佛参拜就能学。游戏里没有放出来的书不计入。": [
+      "Books you hold but have not learned are listed too. Learn them by praying at a shrine or Bodhisattva Statue. Books the game never hands out are not counted.",
+      "入手済みで未習得の書も表示します。社か地獄仏を拝むと習得できます。ゲーム内で配布されていない書は数えません。"
+    ],
+    "拿到制作书后，铁匠铺就能打造对应的装备。": [
+      "Each text lets the blacksmith forge the matching equipment.",
+      "製法書を入手すると、鍛冶屋で対応する装備を作成できます。"
+    ],
+    "已击破": [
+      "Defeated",
+      "撃破済み"
+    ],
+    "未击破": [
+      "Not defeated",
+      "未撃破"
+    ],
+    "已学会": [
+      "Learned",
+      "習得済み"
+    ],
+    "有书没学": [
+      "Not learned yet",
+      "未習得（所持）"
+    ],
+    "未获得": [
+      "Not obtained",
+      "未入手"
+    ],
+    "已获得": [
+      "Obtained",
+      "入手済み"
+    ],
+    "任务「{name}」中": [
+      "In the mission “{name}”",
+      "任務「{name}」内"
+    ],
+    "大地图 · {era} · {region}附近": [
+      "Open field · {era} · near {region}",
+      "オープンフィールド・{era}・{region}付近"
+    ],
+    "首次通关「{name}」": [
+      "First clear of “{name}”",
+      "「{name}」の初回クリア"
+    ],
+    "击败 {name} 掉落": [
+      "Dropped by {name}",
+      "{name} を倒すとドロップ"
+    ],
+    "击败特定敌人（位置未确认）": [
+      "Dropped by a specific enemy (location unconfirmed)",
+      "特定の敵を撃破（場所未確認）"
+    ],
+    "一至四周目击破次数：{counts}": [
+      "Defeats in playthroughs 1–4: {counts}",
+      "1～4周目の撃破数：{counts}"
+    ],
+    "来源未确认": [
+      "Source unconfirmed",
+      "入手先未確認"
+    ],
+    "这是旧版游戏的存档，这里按 3.1.1 版本的全部内容统计。": [
+      "This save is from an older game version. Totals follow everything in version 3.1.1.",
+      "旧バージョンのセーブです。ここでは 3.1.1 の全内容を基準に集計します。"
+    ],
+    "全部收集完成。": [
+      "Everything is collected.",
+      "すべて収集済みです。"
+    ],
+    "名称或来源": [
+      "Name or source",
+      "名称または入手先"
+    ],
+    "这个存档的收集记录读不出来。请先在游戏里存一次档，再点刷新。": [
+      "The collection records in this save could not be read. Save once in the game, then refresh.",
+      "このセーブの収集記録を読み込めません。ゲーム内で一度セーブしてから更新してください。"
     ]
   },
   "game": {

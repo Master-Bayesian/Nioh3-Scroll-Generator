@@ -19,6 +19,14 @@ WebView2 Runtime, normally already present on Windows.
 [Download the latest release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [Read the current release notes](packaging/release-notes.md)
 
+## 0.8.35 highlights
+
+[Release details](docs/product/releases/v0.8.35.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.35/Nioh3Studio-0.8.35-win-x64.exe)
+
+- **Three more collections to check.** The Skill Capacity page now lists Crucible Wraiths, skill books and smithing texts you are missing, with the source where it is confirmed. It also points out books you hold but have not learned.
+- **Forecast one exact effect.** In scroll and Soul Core forecasts, expand a name to ask for a single value range. Picking the name still accepts every effect with that name. Results show which one you get.
+- **Clearer update failures.** An unreadable update file is retried or skipped. If an update fails, Studio says what to do and offers the manual download.
+
 ## 0.8.34 highlights
 
 [Release details](docs/product/releases/v0.8.34.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.34/Nioh3Studio-0.8.34-win-x64.exe)

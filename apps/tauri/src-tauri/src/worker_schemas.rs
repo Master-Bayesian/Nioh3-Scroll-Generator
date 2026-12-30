@@ -590,8 +590,16 @@ fn extend_skill_capacity(request: &mut Value, response: &mut Value) -> Result<()
         "regions":rows(region,42),"shops":rows(shop,64),"map_points":rows(point,128),
         "missions":rows(mission,64),"enemies":rows(enemy,16),"markers":rows(marker,600)}),
     );
+    let collections = object(json!({
+        "older_save":flag,
+        "wraiths":rows(object(json!({"key":uint,"defeated":flag,
+            "counts":{"type":"array","items":uint,"minItems":4,"maxItems":4}})),128),
+        "books":rows(object(json!({"key":uint,"state":{"enum":["learned","unread","missing"]}})),400),
+        "texts":rows(object(json!({"key":uint,"unlocked":flag})),300)
+    }));
     let result = object(
-        json!({"skill_capacity":report,"map_calibration":calibration,"source_sha256":{"type":"string","pattern":"^[A-F0-9]{64}$"}}),
+        json!({"skill_capacity":report,"map_calibration":calibration,
+        "collections":{"oneOf":[collections,{"type":"null"}]},"source_sha256":{"type":"string","pattern":"^[A-F0-9]{64}$"}}),
     );
     let marker_status = object(json!({"skill_markers":object(json!({
         "eras":rows(uint.clone(),16),
