@@ -3,7 +3,7 @@
 //! Uses exact slot-by-slot DP with per-slot/per-step Pareto dominance and
 //! exact pre-dominance multiplicity accounting (`dropped = total - active`).
 use super::{
-    dominance::Rules,
+    dominance::{CompiledRules, MemoKey, Rules},
     groups::{Reward, WornSets},
     partition::{Hull, Shape, Value, LOST},
     search::Engine,
@@ -1101,6 +1101,7 @@ pub(super) fn yang(
     e: &Engine<'_>,
     s: &Shape,
     rules: &Rules,
+    yang_rules: &CompiledRules,
     budget: &mut WorkBudget<'_>,
 ) -> Result<YangSet> {
     // Class-compress Yang slots by (Value, core_kind_if_diff_cores, is_base_row) keeping top-2
@@ -1135,7 +1136,12 @@ pub(super) fn yang(
     let left_classes = build_slot(11, budget)?;
     let right_classes = build_slot(12, budget)?;
 
-    let mut bin = LocalBin::default();
+    const YANG_PARETO_CAP: usize = 2048;
+    let mut front: Vec<Choice> = Vec::new();
+    let mut front_keys: Vec<MemoKey> = Vec::new();
+    let mut exact_idx: HashMap<Value, usize> = HashMap::new();
+    let mut total_count = 0u128;
+
     for l in left_classes.values() {
         for r in right_classes.values() {
             budget.charge(1)?;
@@ -1188,33 +1194,71 @@ pub(super) fn yang(
             let mut plan = [EMPTY; SLOTS];
             plan[11] = x;
             plan[12] = y;
-            bin.add_total(mult)?;
-            bin.offer(
-                Choice {
-                    value: s.add(l.value, &r.value),
-                    plan,
-                    count: mult,
-                },
-                rules,
-                budget,
-            )?;
+            total_count = total_count.checked_add(mult).ok_or(Issue::Range)?;
+            let val = s.add(l.value, &r.value);
+            let cand = Choice {
+                value: val,
+                plan,
+                count: mult,
+            };
+            budget.charge(1)?;
+            if let Some(&idx) = exact_idx.get(&val) {
+                let slot = &mut front[idx];
+                slot.plan = slot.plan.min(cand.plan);
+                slot.count = slot.count.checked_add(cand.count).ok_or(Issue::Range)?;
+                continue;
+            }
+            let key = yang_rules.make_key(e.model.r, rules, val)?;
+            if front_keys.len() <= YANG_PARETO_CAP {
+                budget.charge(front_keys.len() as u64)?;
+                if front_keys
+                    .iter()
+                    .any(|xk| yang_rules.dominates_key(rules, xk, &key))
+                {
+                    continue;
+                }
+                let mut removed = false;
+                let mut i = 0;
+                while i < front_keys.len() {
+                    if yang_rules.dominates_key(rules, &key, &front_keys[i]) {
+                        front.swap_remove(i);
+                        front_keys.swap_remove(i);
+                        removed = true;
+                    } else {
+                        i += 1;
+                    }
+                }
+                if removed {
+                    exact_idx.clear();
+                    for (j, c) in front.iter().enumerate() {
+                        exact_idx.insert(c.value, j);
+                    }
+                }
+            }
+            if front.len() >= budget.max_states {
+                return Err(Issue::Budget);
+            }
+            let idx = front.len();
+            exact_idx.insert(val, idx);
+            front.push(cand);
+            front_keys.push(key);
         }
     }
-    if bin.total_count != e.domain.pair_count(11, 12) {
+    if total_count != e.domain.pair_count(11, 12) {
         return Err(Issue::Conflict);
     }
     let mut active_count = 0u128;
-    for c in &mut bin.front {
+    for c in &mut front {
         s.bonus.seal(&mut c.value);
         active_count = active_count.checked_add(c.count).ok_or(Issue::Range)?;
     }
-    if active_count > bin.total_count {
+    if active_count > total_count {
         return Err(Issue::Conflict);
     }
-    let dropped = bin.total_count - active_count;
+    let dropped = total_count - active_count;
     Ok(YangSet {
-        choices: bin.front,
-        total_count: bin.total_count,
+        choices: front,
+        total_count,
         dropped,
     })
 }

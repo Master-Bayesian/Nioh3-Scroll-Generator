@@ -1,7 +1,7 @@
 //! Pareto dominance rules at a common diagram node (identical remaining
 //! factors, held weapon, and set-reduction hypothesis).
 //!
-//! # Mathematical Justification of Merged Dominance Axes
+//! # Mathematical Justification of Merged & Suffix-Projected Dominance Axes
 //!
 //! 1. **Exact integer attack sum (`atk_sum`)**:
 //!    On a single armed contact (`Trial::Contact { hit, .. }` with `!hit.uses_unarmed`)
@@ -13,7 +13,7 @@
 //!    and non-flag, replacing any subset of them by their exact `u64` sum is an exact
 //!    homomorphism of `attack(prefix + suffix)` with zero rounding error.
 //!
-//! 2. **Sound IEEE-754 binary32 linear pool sum (`lin_sum`)**:
+//! 2. **Sound IEEE-754 binary32 linear pool sum (`lin_sum`) & suffix-closed curve folding**:
 //!    On a single contact (`Trial::Contact { action, hit, .. }`), every key admitted by
 //!    `active_single_contact_linear` is verified directly against the exact branch predicate
 //!    in `contact.rs::Modifiers::prepare_with` (including `s.fixed.style == 0 && action.arts_eligible`
@@ -23,25 +23,49 @@
 //!    Every admitted key enters `Factors::up` on both physical and elemental channels with
 //!    exact non-negative weight `+raw * 0.001` and no side effects.
 //!
-//!    Let `U_max >= pool.up(p)` be a global upper bound over all complete loadouts in this
-//!    `Shape` (prefix + any valid suffix + fixed + secondary spirit + Yang cores), and let
-//!    `u = 2^-24 = 0.5 * f32::EPSILON` be binary32 unit roundoff. Across at most 31 linear
-//!    keys and at most 64 `Factors::push` additions in `Modifiers::at`, the total deviation
-//!    of `fl(pool.up)` from the exact real sum is strictly bounded by `128 * u * U_max`.
-//!    Comparing two opposite-sign worst-case roundings (`a + s` vs `b + s`) yields:
-//!    `fl(up(a+s)) - fl(up(b+s)) >= 1e-3 * (L_a - L_b) - 256 * u * U_max`.
-//!    Setting `lin_margin = max(2, ceil(U_max * 256_000 * f32::EPSILON))` (= `512_000 * u * U_max`,
-//!    providing >= 2x safety margin over the worst-case analytical bound) guarantees:
-//!    `L_a >= L_b + lin_margin  ==>  fl(up(a+s)) >= fl(up(b+s))` for every completion `s`.
-//!    When `L_a < L_b + lin_margin`, dominance falls back to exact componentwise `a[i] >= b[i]`.
-//!    Because `(L_a >= L_b + m) || (forall i: a[i] >= b[i])` is reflexive, antisymmetric, and
-//!    transitive for every fixed integer `m >= 1`, the resulting Pareto order is a valid
-//!    strict partial order that can never prune a globally optimal loadout.
+//!    Similarly, every `FoldCurve` enters `pool.both` (or `start.physical` for `0xDF3F` solely
+//!    when the elemental channel is unconditionally inactive) with a verified non-negative,
+//!    monotonically non-decreasing `f32` contribution `g_c(v)`. Whenever NO remaining suffix
+//!    factor/edge, Yang core, or conditional unlock can modify `c`'s rank or `x`-inputs
+//!    (`(rem_mask & c.rem_mask) == 0`), `g_c(v + t) == g_c(v)` is invariant across ALL valid
+//!    completions `t`. Defining the deterministic micro-unit scalar (`1 raw unit = 1_000`
+//!    micro-units = `10^-3`):
+//!    `M(v) = 1_000 * sum_{i in lin_sum} v[i] + sum_{c in closed_folds} floor(f64(g_c(v)) * 1e6)`,
+//!    the truncation error across `<= 32` closed curves is `< 32e-6`, and the worst-case
+//!    opposite-sign binary32 rounding across `<= 96` additions in `Modifiers::at_factors` on
+//!    both `a + t` and `b + t` is `< 256 * (0.5 * f32::EPSILON) * (1 + U_max)`.
+//!    Setting `margin_micro = max(500, ceil(64 + (1 + U_max) * 512e6 * f32::EPSILON))`
+//!    (> 4x analytical worst-case error) guarantees:
+//!    `M(a) >= M(b) + margin_micro  ==>  fl(pool.up(a + t)) >= fl(pool.up(b + t))`
+//!    for EVERY completion `t` on both physical and elemental channels.
+//!    When `M(a) < M(b) + margin_micro`, dominance falls back to exact componentwise
+//!    `a[i] >= b[i]` on `lin_sum` and `(rank, x)` product order on every closed curve.
+//!    Because `(M(a) >= M(b) + m) || (M(a) >= M(b) && comp_ge(a, b))` is reflexive,
+//!    antisymmetric, and transitive for every fixed `m >= 1`, the resulting Pareto order
+//!    is a valid strict partial order that can never prune a globally optimal loadout.
+//!
+//! 3. **Exact fixed-element channel sum (`elem_sum`) & dead elemental axes**:
+//!    On a single contact with `!s.variable_coat`, if `hit.motion.element == 0` or no element
+//!    is active (`fixed_contact_elem == Some(None)`), `direct.rs` settles elemental HP to 0
+//!    unconditionally, so `{0x7000, 0xB628, 0xB556, ELEMENT[*]}` are dead. If a single element
+//!    `ei in 0..4` is active (`Some(Some(ei))`), `ELEMENT[j != ei]` are dead and uncapped
+//!    `{0x7000, 0xB628, ELEMENT[ei].0, ELEMENT[ei].1}` enter `pool.element.up` additively
+//!    as `+raw * 0.001 >= 0`, admitting the same binary32-guarded scalar merge.
+//!
+//! 4. **Exact dead child-field projection (`ChildDep`)**:
+//!    For each child field read exclusively inside an active-parent branch in `contact.rs`
+//!    (`0x9BEC <- 0xD764`, `0x3AF1 <- 0xB6A5`, `0x3B0E <- 0xA61B`, `0x0F5D <- 0xD903`,
+//!    `0x90D7 <- 0x5609`, `0xA15D <- 0x037D`, `0x0526 <- {0xD903, 0x5609, 0x037D}`,
+//!    `0xE2CD <- 0x8235`), whenever NO parent is in `fixed` and NO remaining suffix edge,
+//!    Yang core, or conditional unlock can supply a parent (`(rem_mask & parent_rem_mask) == 0`),
+//!    defining `eff_child(v) = if any_parent_present(v) { v[child] } else { 0 }` is a bit-for-bit
+//!    semantic identity on `score(v + t)` for every completion `t`.
 use super::{
     action::{Action, Contact},
     contact::{Art, Condition, PlayerHp, Stance, BY_ATTRIBUTE},
+    curves::Read,
     hit::linear_curve,
-    partition::{Shape, Value, CHANGE, COAT, FLAT, LOST, RED, WEIGHT},
+    partition::{Axis, Shape, Value, CHANGE, COAT, FLAT, LOST, RED, WEIGHT},
     rank::Trial,
     vitals::grade,
     Issue, Result,
@@ -51,6 +75,15 @@ use crate::{
     Resources,
 };
 use std::collections::BTreeMap;
+
+const ELEM_KEYS: [(u16, u16); 4] = [
+    (0xbf4a, 0x5c3d),
+    (0x4dcb, 0x5350),
+    (0xfe30, 0x5b9d),
+    (0xa69e, 0x0899),
+];
+const MICRO_PER_RAW: u64 = 1_000;
+const NODE_MEMO_CAP: usize = 1024;
 
 /// Check every input on the table, not just endpoints. Binary32
 /// interpolation can round a segment differently from its neighbours.
@@ -147,6 +180,284 @@ fn active_single_contact_linear(
     }
 }
 
+#[derive(Clone, Copy)]
+enum VarX {
+    Weight(u32),
+    Field(u32, Read),
+    Ranged(Read, Read),
+}
+impl VarX {
+    /// Exact `x` input mirroring `contact.rs::Modifiers::prepare_with`.
+    /// Returns `None` for `Ranged` when `1.0 + (a + b) <= 1.0` (exact bonus = 0.0).
+    #[inline]
+    fn eval(self, v: &Value) -> Option<u32> {
+        match self {
+            VarX::Weight(base) => Some(base.saturating_add(v.0[WEIGHT])),
+            VarX::Field(base, bonus) => Some(base.saturating_add(bonus.get(v))),
+            VarX::Ranged(a, b) => {
+                let scalar = 1.0f32 + (a.get(v) as f32 * 0.001 + b.get(v) as f32 * 0.001);
+                if scalar > 1.0 {
+                    Some(((scalar - 1.0) * 1000.0) as u32)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+enum FoldKind {
+    /// Fixed-x graded curve: `table_micro[0] = 0` (absent), `table_micro[r + 1]` for `rank r in 0..=18`.
+    FixedGrade { axis: Axis, table_micro: [u32; 20] },
+    /// Fixed boolean flag bonus in micro-units when `axis.get(v).is_some()`.
+    FixedFlag { axis: Axis, bonus_micro: u32 },
+    /// Variable-x graded curve, folded only when BOTH `axis` and its `x`-inputs are closed in `rem_mask`.
+    VarGrade {
+        axis: Axis,
+        table: u16,
+        scale: f32,
+        x_src: VarX,
+    },
+}
+
+#[derive(Clone)]
+struct FoldCurve {
+    kind: FoldKind,
+    /// Coordinate bits `(pos, count)` of the curve itself (replaced when folded).
+    axis_mask: u128,
+    /// Coordinate bits (`axis_mask` plus any `x`-dependency bits) that must ALL be 0 in `rem_mask`.
+    rem_mask: u128,
+    /// Optional extra axis (e.g. `WEIGHT` for `0x267e` when weight has no other consumer)
+    /// that is completely consumed once this curve folds.
+    consumed_extra_mask: u128,
+}
+impl FoldCurve {
+    #[inline]
+    fn eval_micro(&self, r: &Resources, v: &Value) -> Result<u64> {
+        match &self.kind {
+            FoldKind::FixedGrade { axis, table_micro } => {
+                let idx = axis.get(v).map_or(0, |rank| (rank.min(18) + 1) as usize);
+                Ok(u64::from(table_micro[idx]))
+            }
+            FoldKind::FixedFlag { axis, bonus_micro } => {
+                Ok(if axis.get(v).is_some() {
+                    u64::from(*bonus_micro)
+                } else {
+                    0
+                })
+            }
+            FoldKind::VarGrade {
+                axis,
+                table,
+                scale,
+                x_src,
+            } => {
+                let Some(rank) = axis.get(v) else {
+                    return Ok(0);
+                };
+                let Some(x) = x_src.eval(v) else {
+                    return Ok(0);
+                };
+                let y = grade(r, *table, x, rank.min(18))? * *scale;
+                if !y.is_finite() || y < 0.0 {
+                    return Err(Issue::Range);
+                }
+                Ok((f64::from(y) * 1_000_000.0).floor().max(0.0) as u64)
+            }
+        }
+    }
+    /// Exact product-order fallback key `(rank_plus_1, x)` ensuring transitivity & antisymmetry
+    /// when `M(a) - M(b) < margin_micro`.
+    #[inline]
+    fn component_ge(&self, a: &Value, b: &Value) -> bool {
+        match &self.kind {
+            FoldKind::FixedGrade { axis, .. } => {
+                let ra = axis.get(a).map_or(0, |r| r.min(18) + 1);
+                let rb = axis.get(b).map_or(0, |r| r.min(18) + 1);
+                ra >= rb
+            }
+            FoldKind::FixedFlag { axis, .. } => {
+                u8::from(axis.get(a).is_some()) >= u8::from(axis.get(b).is_some())
+            }
+            FoldKind::VarGrade { axis, x_src, .. } => {
+                let ka = match axis.get(a) {
+                    None => (0u32, 0u32),
+                    Some(r) => match x_src.eval(a) {
+                        None => (0, 0),
+                        Some(x) => (r.min(18) + 1, x),
+                    },
+                };
+                let kb = match axis.get(b) {
+                    None => (0u32, 0u32),
+                    Some(r) => match x_src.eval(b) {
+                        None => (0, 0),
+                        Some(x) => (r.min(18) + 1, x),
+                    },
+                };
+                ka.0 >= kb.0 && ka.1 >= kb.1
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ChildDep {
+    child_pos: usize,
+    parent_pres: [usize; 3],
+    parent_len: u8,
+    parent_rem_mask: u128,
+    parent_in_fixed: bool,
+    /// Indices into `Rules::folds` for every variable parent axis of this child.
+    /// `all_parents_foldable` is true iff every variable parent is in `Rules::folds` and none is fixed.
+    parent_fold_mask: u64,
+    all_parents_foldable: bool,
+}
+impl ChildDep {
+    #[inline]
+    fn parent_present(&self, v: &Value) -> bool {
+        if self.parent_in_fixed {
+            return true;
+        }
+        for i in 0..usize::from(self.parent_len) {
+            if v.0[self.parent_pres[i]] > 0 {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct MemoKey {
+    change: u8,
+    lost: u8,
+    atk_sum: u32,
+    elem_sum: u32,
+    eff_lin_micro: u64,
+    same_hash: u64,
+    pub raw: Value,
+}
+
+#[derive(Clone)]
+pub(super) struct CompiledRules {
+    same: Vec<usize>,
+    live_up: Vec<usize>,
+    cond_up: Vec<(usize, ChildDep)>,
+    down: Vec<usize>,
+    atk_sum: Vec<usize>,
+    lin_sum: Vec<usize>,
+    elem_sum: Vec<usize>,
+    closed_folds: Vec<usize>,
+    margin_micro: u64,
+    elem_margin_raw: u64,
+}
+impl CompiledRules {
+    #[inline]
+    pub fn make_key(&self, r: &Resources, rules: &Rules, raw: Value) -> Result<MemoKey> {
+        let atk_sum: u32 = self.atk_sum.iter().map(|&i| raw.0[i]).sum();
+        let elem_sum: u32 = self.elem_sum.iter().map(|&i| raw.0[i]).sum();
+        let mut eff_lin_micro: u64 = self
+            .lin_sum
+            .iter()
+            .map(|&i| u64::from(raw.0[i]))
+            .sum::<u64>()
+            .saturating_mul(MICRO_PER_RAW);
+        for &fi in &self.closed_folds {
+            eff_lin_micro = eff_lin_micro.saturating_add(rules.folds[fi].eval_micro(r, &raw)?);
+        }
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for &i in &self.same {
+            h ^= u64::from(raw.0[i]);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        Ok(MemoKey {
+            change: raw.0[CHANGE].min(255) as u8,
+            lost: u8::from(raw.0[LOST] != 0),
+            atk_sum,
+            elem_sum,
+            eff_lin_micro,
+            same_hash: h,
+            raw,
+        })
+    }
+    #[inline]
+    pub fn dominates_key(&self, rules: &Rules, a: &MemoKey, b: &MemoKey) -> bool {
+        if a.change > b.change
+            || a.lost > b.lost
+            || a.same_hash != b.same_hash
+            || a.atk_sum < b.atk_sum
+            || a.eff_lin_micro < b.eff_lin_micro
+            || a.elem_sum < b.elem_sum
+        {
+            return false;
+        }
+        if !self.same.iter().all(|&i| a.raw.0[i] == b.raw.0[i])
+            || !self.down.iter().all(|&i| a.raw.0[i] <= b.raw.0[i])
+            || !self.live_up.iter().all(|&i| a.raw.0[i] >= b.raw.0[i])
+        {
+            return false;
+        }
+        for &(pos, dep) in &self.cond_up {
+            let vb = if dep.parent_present(&b.raw) {
+                b.raw.0[pos]
+            } else {
+                0
+            };
+            if vb == 0 {
+                continue;
+            }
+            let va = if dep.parent_present(&a.raw) {
+                a.raw.0[pos]
+            } else {
+                0
+            };
+            if va < vb {
+                return false;
+            }
+        }
+        if !self.elem_sum.is_empty()
+            && u64::from(a.elem_sum) < u64::from(b.elem_sum).saturating_add(self.elem_margin_raw)
+            && !self.elem_sum.iter().all(|&i| a.raw.0[i] >= b.raw.0[i])
+        {
+            return false;
+        }
+        if (!self.lin_sum.is_empty() || !self.closed_folds.is_empty())
+            && a.eff_lin_micro < b.eff_lin_micro.saturating_add(self.margin_micro)
+        {
+            if !self.lin_sum.iter().all(|&i| a.raw.0[i] >= b.raw.0[i]) {
+                return false;
+            }
+            for &fi in &self.closed_folds {
+                if !rules.folds[fi].component_ge(&a.raw, &b.raw) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+    #[inline]
+    pub fn seen(
+        &self,
+        r: &Resources,
+        rules: &Rules,
+        front: &mut Vec<MemoKey>,
+        v: Value,
+    ) -> Result<bool> {
+        let key = self.make_key(r, rules, v)?;
+        if front.iter().any(|x| self.dominates_key(rules, x, &key)) {
+            return Ok(true);
+        }
+        // Evict entries strictly dominated by `key` even when `front` is at cap,
+        // preventing weak early states from clogging the frontier.
+        front.retain(|x| !self.dominates_key(rules, &key, x));
+        if front.len() < NODE_MEMO_CAP {
+            front.push(key);
+        }
+        Ok(false)
+    }
+}
+
 pub(super) struct Rules {
     up: Vec<usize>,
     down: Vec<usize>,
@@ -155,8 +466,16 @@ pub(super) struct Rules {
     atk_sum: Vec<usize>,
     /// Uncapped active linear `pool.both` damage axes (`0.001` raw units on single contact).
     lin_sum: Vec<usize>,
+    /// Uncapped active fixed-element `pool.element.up` axes (`0.001` raw units on single contact).
+    elem_sum: Vec<usize>,
     /// Global IEEE-754 binary32 safety margin in raw `0.001` units derived from `max_pool_up`.
     lin_margin: u64,
+    /// Global IEEE-754 binary32 + micro-unit truncation safety margin (`10^-6` units).
+    margin_micro: u64,
+    /// Verified single-contact curves eligible to fold into `eff_lin_micro` when suffix-closed.
+    folds: Vec<FoldCurve>,
+    /// Verified parent-gated child fields whose values become dead when all parents are absent.
+    child_deps: Vec<ChildDep>,
 }
 impl Rules {
     pub fn new(
@@ -165,12 +484,15 @@ impl Rules {
         trial: &Trial<'_>,
         attack: bool,
         max_pool_up: f64,
+        fixed_contact_elem: Option<Option<usize>>,
     ) -> Result<Self> {
         let mut same = Vec::new();
         let mut up = Vec::new();
         let mut down = Vec::new();
         let mut atk_sum = Vec::new();
         let mut lin_sum = Vec::new();
+        let mut elem_sum = Vec::new();
+        let mut folds = Vec::new();
         let mut valid = BTreeMap::new();
         let mut good = |curve| -> Result<bool> {
             if let Some(&yes) = valid.get(&curve) {
@@ -185,6 +507,8 @@ impl Rules {
             Trial::Series(_) | Trial::Water(_) => None,
         };
         let single_armed_contact = single_contact.is_some_and(|(_, hit)| !hit.uses_unarmed);
+        let elem_dead = fixed_contact_elem == Some(None);
+        let fixed_elem_idx = fixed_contact_elem.flatten();
         // Require pre-penalty `max_pool_up <= 16_000.0` (so every raw additive sum <= 16_000_000
         // < 2^24, keeping u32 -> f32 exact) and widen by `(1.0 + max_pool_up)` to cover both
         // unit base and full pre-penalty pool rounding across <= 96 binary32 operations.
@@ -193,6 +517,13 @@ impl Rules {
             ((1.0 + max_pool_up) * 256_000.0 * f64::from(f32::EPSILON))
                 .ceil()
                 .max(2.0) as u64
+        } else {
+            u64::MAX
+        };
+        let margin_micro = if allow_lin_merge {
+            (64.0 + (1.0 + max_pool_up) * 512_000_000.0 * f64::from(f32::EPSILON))
+                .ceil()
+                .max(500.0) as u64
         } else {
             u64::MAX
         };
@@ -221,6 +552,7 @@ impl Rules {
         let has_267e = s.index(0x267e).is_some() || s.fixed.groups.lookup(0x267e).is_some();
         let has_83a4 = s.index(0x83a4).is_some() || s.fixed.groups.lookup(0x83a4).is_some();
         let style_atk_key = if s.fixed.style == 0 { 0xf919 } else { 0x052d };
+        let weight_only_for_267e = s.weight && !s.load_cap.active() && !has_ae3d;
         if s.index(0x83a4).is_some() {
             same.push(super::partition::REAR);
         }
@@ -264,7 +596,68 @@ impl Rules {
         } else {
             same.push(FLAT);
         }
-        for a in &s.axes {
+        let mut fold_index_by_key = BTreeMap::<u16, usize>::new();
+        let build_fixed_grade = |axis: Axis, curve: u16, x: u32, scale: f32| -> Result<FoldCurve> {
+            let mut table_micro = [0u32; 20];
+            for rank in 0..19 {
+                let y = grade(r, curve, x, rank as u32)? * scale;
+                if !y.is_finite() || y < 0.0 {
+                    return Err(Issue::Range);
+                }
+                let m = (f64::from(y) * 1_000_000.0).floor().max(0.0);
+                if m > f64::from(u32::MAX / 64) {
+                    return Err(Issue::Range);
+                }
+                table_micro[rank + 1] = m as u32;
+            }
+            let axis_mask = (1u128 << axis.pos) | axis.count.map_or(0, |ci| 1u128 << ci);
+            Ok(FoldCurve {
+                kind: FoldKind::FixedGrade { axis, table_micro },
+                axis_mask,
+                rem_mask: axis_mask,
+                consumed_extra_mask: 0,
+            })
+        };
+        let single_art_active = single_contact.is_some_and(|(action, hit)| {
+            let c = Condition {
+                pierce: hit.pierce,
+                ..action.condition_for(
+                    s.fixed.style,
+                    s.scenario.stance,
+                    s.fixed.weapon.crucible,
+                    s.scenario.compat_ninja_stance,
+                )
+            };
+            c.art != Art::None
+        });
+        for &a in &s.axes {
+            let is_elem_key = matches!(a.key, 0x7000 | 0xb628 | 0xb556)
+                || ELEM_KEYS.iter().any(|&(x, y)| a.key == x || a.key == y);
+            if is_elem_key {
+                if elem_dead {
+                    continue;
+                }
+                if let Some(ei) = fixed_elem_idx {
+                    if ELEM_KEYS
+                        .iter()
+                        .enumerate()
+                        .any(|(j, &(x, y))| j != ei && (a.key == x || a.key == y))
+                    {
+                        continue;
+                    }
+                    if allow_lin_merge
+                        && a.cap == u32::MAX
+                        && a.count.is_none()
+                        && !a.flag
+                        && (matches!(a.key, 0x7000 | 0xb628)
+                            || a.key == ELEM_KEYS[ei].0
+                            || a.key == ELEM_KEYS[ei].1)
+                    {
+                        elem_sum.push(a.pos);
+                        continue;
+                    }
+                }
+            }
             let is_atk_key = matches!(a.key, 0x8459 | 0x6a7c)
                 || a.key == style_atk_key
                 || (s.fixed.weapon.token != 0x3c2e && a.key == 0x8c47)
@@ -351,6 +744,206 @@ impl Rules {
             if let Some(i) = a.count {
                 positions.push(i);
             }
+            // Register suffix-foldable single-contact `pool.both` curves (capped at 32 so
+            // micro-unit truncation error stays strictly < 32e-6 << margin_micro).
+            if inc && single_contact.is_some() && allow_lin_merge && folds.len() < 32 {
+                let mut reg = |fc: FoldCurve| {
+                    let idx = folds.len();
+                    folds.push(fc);
+                    fold_index_by_key.insert(a.key, idx);
+                };
+                let read = |k| Read::new(&s.fixed, &s.axes, k);
+                let ax_bit = |k| s.index(k).map_or(0u128, |ax| 1u128 << ax.pos);
+                if a.count.is_some() {
+                    if let Some(&(_, curve, attr_i)) = BY_ATTRIBUTE.iter().find(|x| x.0 == a.key) {
+                        reg(build_fixed_grade(a, curve, s.attributes[attr_i], 0.01)?);
+                    } else if a.key == 0x8a17 && !s.fixed.weapon.suppress_familiarity {
+                        reg(build_fixed_grade(
+                            a,
+                            0xdd41,
+                            s.fixed.weapon.raw_familiarity / 100,
+                            0.01,
+                        )?);
+                    } else if Some(a.key) == s.enhanced_attack {
+                        reg(build_fixed_grade(a, 0x1df9, 0, 0.01)?);
+                    } else if a.key == 0xe890 {
+                        reg(build_fixed_grade(a, 0x00ef, 0, 0.001)?);
+                    } else if a.key == 0xc2b4 && single_art_active {
+                        reg(build_fixed_grade(a, 0x2019, 0, 0.01)?);
+                    } else if a.key == 0xdf3f && elem_dead {
+                        reg(build_fixed_grade(a, 0xabd8, 1, 0.01)?);
+                    } else if a.key == 0x267e {
+                        let axis_mask =
+                            (1u128 << a.pos) | a.count.map_or(0, |ci| 1u128 << ci);
+                        reg(FoldCurve {
+                            kind: FoldKind::VarGrade {
+                                axis: a,
+                                table: 0x8e2d,
+                                scale: 0.01,
+                                x_src: VarX::Weight(s.fixed.weight),
+                            },
+                            axis_mask,
+                            rem_mask: axis_mask | (1u128 << WEIGHT),
+                            consumed_extra_mask: if weight_only_for_267e {
+                                1u128 << WEIGHT
+                            } else {
+                                0
+                            },
+                        });
+                    } else if a.key == 0xd764 {
+                        let row = r
+                            .challenge_control
+                            .row(s.attributes[6].clamp(1, 999) as usize)
+                            .map_err(|_| Issue::Growth)?;
+                        let base = u32::from(word(row, 24));
+                        let axis_mask =
+                            (1u128 << a.pos) | a.count.map_or(0, |ci| 1u128 << ci);
+                        reg(FoldCurve {
+                            kind: FoldKind::VarGrade {
+                                axis: a,
+                                table: 0x5731,
+                                scale: 0.01,
+                                x_src: VarX::Field(base, read(0x9bec)),
+                            },
+                            axis_mask,
+                            rem_mask: axis_mask | ax_bit(0x9bec),
+                            consumed_extra_mask: 0,
+                        });
+                    } else if a.key == 0xb6a5 {
+                        let row = r
+                            .challenge_control
+                            .row(s.attributes[4].clamp(1, 999) as usize)
+                            .map_err(|_| Issue::Growth)?;
+                        let base = u32::from(word(row, 18));
+                        let axis_mask =
+                            (1u128 << a.pos) | a.count.map_or(0, |ci| 1u128 << ci);
+                        reg(FoldCurve {
+                            kind: FoldKind::VarGrade {
+                                axis: a,
+                                table: 0x4f75,
+                                scale: 0.01,
+                                x_src: VarX::Field(base, read(0x3af1)),
+                            },
+                            axis_mask,
+                            rem_mask: axis_mask | ax_bit(0x3af1),
+                            consumed_extra_mask: 0,
+                        });
+                    } else if a.key == 0xa61b {
+                        let axis_mask =
+                            (1u128 << a.pos) | a.count.map_or(0, |ci| 1u128 << ci);
+                        reg(FoldCurve {
+                            kind: FoldKind::VarGrade {
+                                axis: a,
+                                table: 0x6741,
+                                scale: 0.01,
+                                x_src: VarX::Field(0, read(0x3b0e)),
+                            },
+                            axis_mask,
+                            rem_mask: axis_mask | ax_bit(0x3b0e),
+                            consumed_extra_mask: 0,
+                        });
+                    } else if let Some((table, primary)) = match a.key {
+                        0xd903 => Some((0xebd0, 0x0f5d)),
+                        0x5609 => Some((0x4a02, 0x90d7)),
+                        0x037d => Some((0x8147, 0xa15d)),
+                        _ => None,
+                    } {
+                        let axis_mask =
+                            (1u128 << a.pos) | a.count.map_or(0, |ci| 1u128 << ci);
+                        reg(FoldCurve {
+                            kind: FoldKind::VarGrade {
+                                axis: a,
+                                table,
+                                scale: 0.001,
+                                x_src: VarX::Ranged(read(0x0526), read(primary)),
+                            },
+                            axis_mask,
+                            rem_mask: axis_mask | ax_bit(0x0526) | ax_bit(primary),
+                            consumed_extra_mask: 0,
+                        });
+                    }
+                } else if a.flag {
+                    let flag_bonus = match a.key {
+                        0x8048 if ruthless_nonneg => {
+                            Some(r.param(0x3ce1).map_err(|_| Issue::Layout)? * 0.01)
+                        }
+                        0xe71c if s.scenario.ailments.any() && ailment_curve_nonneg => {
+                            Some(linear_curve(
+                                r,
+                                0x0329,
+                                s.scenario.ailments.primary_count() as f32,
+                            )?)
+                        }
+                        _ => None,
+                    };
+                    if let Some(y) = flag_bonus {
+                        if y.is_finite() && y >= 0.0 {
+                            let m = (f64::from(y) * 1_000_000.0).floor().max(0.0);
+                            if m <= f64::from(u32::MAX / 64) {
+                                let axis_mask = 1u128 << a.pos;
+                                reg(FoldCurve {
+                                    kind: FoldKind::FixedFlag {
+                                        axis: a,
+                                        bonus_micro: m as u32,
+                                    },
+                                    axis_mask,
+                                    rem_mask: axis_mask,
+                                    consumed_extra_mask: 0,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Build parent-gated child-field dependency table for `up` axes (Theorem 2).
+        let mut child_deps = Vec::new();
+        for &(child_key, parents) in &[
+            (0x9becu16, &[0xd764u16][..]),
+            (0x3af1, &[0xb6a5][..]),
+            (0x3b0e, &[0xa61b][..]),
+            (0x0f5d, &[0xd903][..]),
+            (0x90d7, &[0x5609][..]),
+            (0xa15d, &[0x037d][..]),
+            (0x0526, &[0xd903, 0x5609, 0x037d][..]),
+            (0xe2cd, &[0x8235][..]),
+        ] {
+            let Some(ca) = s.index(child_key) else {
+                continue;
+            };
+            if !up.contains(&ca.pos) {
+                continue;
+            }
+            let parent_in_fixed = parents
+                .iter()
+                .any(|&pk| s.fixed.groups.lookup(pk).is_some());
+            let mut parent_pres = [0usize; 3];
+            let mut parent_len = 0u8;
+            let mut parent_rem_mask = 0u128;
+            let mut parent_fold_mask = 0u64;
+            let mut all_parents_foldable = !parent_in_fixed;
+            for &pk in parents {
+                if let Some(pa) = s.index(pk) {
+                    let pres = pa.count.unwrap_or(pa.pos);
+                    parent_pres[usize::from(parent_len)] = pres;
+                    parent_len += 1;
+                    parent_rem_mask |= (1u128 << pa.pos) | (1u128 << pres);
+                    if let Some(&fi) = fold_index_by_key.get(&pk) {
+                        parent_fold_mask |= 1u64 << fi;
+                    } else {
+                        all_parents_foldable = false;
+                    }
+                }
+            }
+            child_deps.push(ChildDep {
+                child_pos: ca.pos,
+                parent_pres,
+                parent_len,
+                parent_rem_mask,
+                parent_in_fixed,
+                parent_fold_mask,
+                all_parents_foldable,
+            });
         }
         Ok(Self {
             up,
@@ -358,8 +951,62 @@ impl Rules {
             same,
             atk_sum,
             lin_sum,
+            elem_sum,
             lin_margin,
+            margin_micro,
+            folds,
+            child_deps,
         })
+    }
+    /// Compile a specialized dominance rule set for a suffix bitmask `rem_mask` where bit `i`
+    /// is 1 iff coordinate `i` can receive a nonzero contribution from any remaining edge,
+    /// Yang core, or conditional unlock.
+    pub fn compile(&self, rem_mask: u128) -> CompiledRules {
+        let mut closed_folds = Vec::new();
+        let mut closed_fold_bits = 0u64;
+        let mut dropped_up_mask = 0u128;
+        for (fi, fc) in self.folds.iter().enumerate() {
+            if (rem_mask & fc.rem_mask) == 0 {
+                closed_folds.push(fi);
+                closed_fold_bits |= 1u64 << fi;
+                dropped_up_mask |= fc.axis_mask | fc.consumed_extra_mask;
+            }
+        }
+        let mut cond_up = Vec::new();
+        for &dep in &self.child_deps {
+            if dep.parent_in_fixed || (rem_mask & dep.parent_rem_mask) != 0 {
+                continue;
+            }
+            // If every variable parent of this child is already folded (and the child itself
+            // is closed in `rem_mask`), its final effect is already captured in `closed_folds`.
+            if dep.all_parents_foldable
+                && (rem_mask & (1u128 << dep.child_pos)) == 0
+                && (dep.parent_fold_mask & !closed_fold_bits) == 0
+            {
+                dropped_up_mask |= 1u128 << dep.child_pos;
+            } else {
+                dropped_up_mask |= 1u128 << dep.child_pos;
+                cond_up.push((dep.child_pos, dep));
+            }
+        }
+        let live_up: Vec<usize> = self
+            .up
+            .iter()
+            .copied()
+            .filter(|&pos| (dropped_up_mask & (1u128 << pos)) == 0)
+            .collect();
+        CompiledRules {
+            same: self.same.clone(),
+            live_up,
+            cond_up,
+            down: self.down.clone(),
+            atk_sum: self.atk_sum.clone(),
+            lin_sum: self.lin_sum.clone(),
+            elem_sum: self.elem_sum.clone(),
+            closed_folds,
+            margin_micro: self.margin_micro,
+            elem_margin_raw: self.lin_margin,
+        }
     }
     #[inline]
     pub fn dominates(&self, a: &Value, b: &Value) -> bool {
@@ -378,6 +1025,18 @@ impl Rules {
                 return false;
             }
         }
+        if !self.elem_sum.is_empty() {
+            let ea: u64 = self.elem_sum.iter().map(|&i| u64::from(a.0[i])).sum();
+            let eb: u64 = self.elem_sum.iter().map(|&i| u64::from(b.0[i])).sum();
+            if ea < eb {
+                return false;
+            }
+            if ea < eb.saturating_add(self.lin_margin)
+                && !self.elem_sum.iter().all(|&i| a.0[i] >= b.0[i])
+            {
+                return false;
+            }
+        }
         if !self.lin_sum.is_empty() {
             let la: u64 = self.lin_sum.iter().map(|&i| u64::from(a.0[i])).sum();
             let lb: u64 = self.lin_sum.iter().map(|&i| u64::from(b.0[i])).sum();
@@ -391,19 +1050,6 @@ impl Rules {
             }
         }
         true
-    }
-    #[inline]
-    pub fn seen(&self, front: &mut Vec<Value>, v: Value) -> bool {
-        if front.iter().any(|x| self.dominates(x, &v)) {
-            return true;
-        }
-        // A cache miss always continues the proof. This cap affects reuse
-        // only, never which states remain eligible.
-        if front.len() < 256 {
-            front.retain(|x| !self.dominates(&v, x));
-            front.push(v);
-        }
-        false
     }
 }
 

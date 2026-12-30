@@ -34,7 +34,7 @@ pub(super) const COUPLED_LO: usize = 14;
 pub(super) const MYSTIC_DYAD_FLAG: usize = 15;
 pub(super) const COAT_MASK: usize = 16;
 pub(super) const FIRST: usize = 17;
-pub(super) const WIDTH: usize = 64;
+pub(super) const WIDTH: usize = 96;
 pub(super) const COAT: [u16; 8] = [
     0x3503, 0x684f, 0xbb6d, 0x794d, 0x7808, 0x5344, 0xf791, 0xa024,
 ];
@@ -152,9 +152,10 @@ impl Algebra for Shape {
         } else {
             i64::from(v[WEIGHT]) * 3
         };
+        let atk_w = i64::from(self.bonus.lambdas().0.clamp(40, 250));
         i64::from(v[TOTAL_RATE])
             + i64::from(v[ELEMENTAL]) / 5
-            + i64::from(v[ATK_ARMED]) * 60
+            + i64::from(v[ATK_ARMED]) * atk_w
             + weight_term
             - i64::from(h.lo.0[CHANGE])
     }
@@ -469,6 +470,17 @@ pub(super) fn paid(t: &Trial<'_>) -> bool {
     }
 }
 impl Shape {
+    /// Tighten all variable-x table envelopes against the complete reachable enclosure `whole`
+    /// and calibrate coupled `(ATK_ARMED, TOTAL_RATE)` slopes, re-sealing conditional unlocks.
+    pub fn tighten_bounds(&mut self, whole: &Hull, lambda_lo: u32, lambda_hi: u32) {
+        self.bonus.tighten(whole, lambda_lo, lambda_hi);
+        if let Some(ref mut v) = self.mystic_dyad {
+            self.bonus.seal(v);
+        }
+        if let Some(ref mut v) = self.secondary {
+            self.bonus.seal(v);
+        }
+    }
     pub fn index(&self, k: u16) -> Option<Axis> {
         self.axes
             .binary_search_by_key(&k, |x| x.key)

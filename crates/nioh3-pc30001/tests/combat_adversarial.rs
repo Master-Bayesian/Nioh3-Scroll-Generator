@@ -3204,3 +3204,632 @@ fn astra_audit_fixed_only_intrinsic_and_pre_penalty_parity() {
         "fixed_only intrinsic element inherits variable imbue=300 over default 100"
     );
 }
+
+/// Find distinct Yang Soul Core item IDs from `Resources::item` (`kind == 4` or fitting slot 22).
+fn find_core_ids(r: &Resources, builder: &Builder<'_>, need: usize) -> Vec<u16> {
+    let mut out = Vec::new();
+    for row in r.item.rows() {
+        let id = word(row, 338);
+        if !r.item_fits_slot_and_style(id, 22) {
+            continue;
+        }
+        let rec = make_record(id, 200, 30, 5, 0, 0, &[]);
+        if builder.item(&rec).is_ok() {
+            out.push(id);
+            if out.len() >= need {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Adversarial brute-force differential verification for suffix-closed curve folding
+/// (`dominance.rs::FoldCurve` & `CompiledRules::seen` / `yang()`):
+/// 1. Disjoint Yang-only `BY_ATTRIBUTE` curves (`0x0A12`, `0x20A1`, `0x48CA`) folded into
+///    `eff_lin_micro` with linear `0xEB7A` and sub-margin binary32 tie-break pairs.
+/// 2. Overlapping gear+Yang `BY_ATTRIBUTE` curve (`0x6F80`) where rank stacking (`max+count-1`)
+///    is non-linear and MUST stay unfolded inside `yang()` so gear+Yang synergy wins.
+#[test]
+fn adversarial_suffix_closed_curve_folding_disjoint_vs_overlapping() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    // Asymmetric attributes so each BY_ATTRIBUTE curve has a distinct exact f32 value!
+    let actor = default_actor([40, 120, 80, 50, 99, 60, 70]);
+    let builder = Builder::read(&r, &t, &actor).unwrap();
+    let book = Book::load(&exe, &t, 0).unwrap();
+    let (act, hit) = book
+        .actions
+        .iter()
+        .find_map(|a| {
+            a.contacts
+                .iter()
+                .find(|h| !h.uses_unarmed && h.motion.physical > 0 && h.element.is_none())
+                .map(|h| (a, h))
+        })
+        .unwrap();
+
+    let sw_id = find_weapon_id(&r, &builder, 0, 0).unwrap();
+    let head_id = find_item_id(&r, 3, 3, None, false).unwrap();
+    let chest_id = find_item_id(&r, 4, 3, None, false).unwrap();
+    let cores = find_core_ids(&r, &builder, 8);
+    assert!(cores.len() >= 6, "need at least 6 distinct Soul Core IDs");
+
+    let k_0a12 = find_effect_alias(&r, 0x0a12).unwrap();
+    let k_20a1 = find_effect_alias(&r, 0x20a1).unwrap();
+    let k_48ca = find_effect_alias(&r, 0x48ca).unwrap();
+    let k_6f80 = find_effect_alias(&r, 0x6f80).unwrap();
+    let k_eb7a = find_effect_alias(&r, 0xeb7a).unwrap();
+    let k_87d8 = find_effect_alias(&r, 0x87d8).unwrap();
+
+    let mut bag = Bag {
+        active: [None; 30],
+        entries: Vec::new(),
+    };
+    let mut push = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+        let g = builder.item(&rec).unwrap();
+        let id = bag.entries.len() as u16;
+        if let Some(p) = pos {
+            bag.active[p] = Some(id);
+        }
+        bag.entries.push(Entry { gear: g, slots });
+        id
+    };
+    push(make_record(sw_id, 200, 30, 5, 99900, 0, &[]), 3, Some(0));
+    // Gear slot 3: carries overlapping 0x6F80 vs pure linear 0xEB7A
+    push(make_record(head_id, 200, 0, 5, 0, 0, &[]), 1 << 3, Some(3));
+    push(
+        make_record(head_id, 200, 0, 5, 0, 0, &[(k_6f80, 6)]),
+        1 << 3,
+        None,
+    );
+    push(
+        make_record(head_id, 200, 0, 5, 0, 0, &[(k_eb7a, 95)]),
+        1 << 3,
+        None,
+    );
+    // Gear slot 4: carries gear-only 0x87D8 + 0xEB7A near sub-margin tie
+    push(make_record(chest_id, 200, 0, 5, 0, 0, &[]), 1 << 4, Some(4));
+    push(
+        make_record(chest_id, 200, 0, 5, 0, 0, &[(k_87d8, 100)]),
+        1 << 4,
+        None,
+    );
+    push(
+        make_record(chest_id, 200, 0, 5, 0, 0, &[(k_eb7a, 100)]),
+        1 << 4,
+        None,
+    );
+    // 6 distinct Yang cores covering disjoint Yang-only curves (0x0A12, 0x20A1, 0x48CA),
+    // shared gear+Yang curve (0x6F80), linear 0xEB7A, and varying flat attack levels.
+    push(
+        make_record(cores[0], 120, 0, 3, 0, 0, &[]),
+        (1 << 22) | (1 << 23),
+        Some(22),
+    );
+    push(
+        make_record(cores[1], 120, 0, 3, 0, 0, &[]),
+        (1 << 22) | (1 << 23),
+        Some(23),
+    );
+    push(
+        make_record(cores[2], 200, 20, 5, 0, 0, &[(k_0a12, 6), (k_eb7a, 30)]),
+        (1 << 22) | (1 << 23),
+        None,
+    );
+    push(
+        make_record(cores[3], 200, 20, 5, 0, 0, &[(k_20a1, 6), (k_eb7a, 31)]),
+        (1 << 22) | (1 << 23),
+        None,
+    );
+    push(
+        make_record(cores[4], 200, 20, 5, 0, 0, &[(k_48ca, 6), (k_eb7a, 45)]),
+        (1 << 22) | (1 << 23),
+        None,
+    );
+    push(
+        make_record(cores[5], 200, 25, 5, 0, 0, &[(k_6f80, 6)]),
+        (1 << 22) | (1 << 23),
+        None,
+    );
+    drop(push);
+    bag.check().unwrap();
+
+    let eng = Engine::bind(
+        &builder,
+        &bag,
+        0,
+        Policy {
+            load_cap: LoadCap::NoOverload,
+            different_cores: true,
+            ..Policy::default()
+        },
+        Trial::Contact {
+            model: Model {
+                r: &r,
+                actor: &actor,
+                correction: &correction,
+            },
+            action: act,
+            hit,
+            prior: 0,
+            scenario: Scenario::default(),
+        },
+    )
+    .unwrap();
+    let rep = eng.run(Execution::default()).unwrap();
+    brute_force_verify(&eng, &rep);
+}
+
+/// Adversarial brute-force differential verification for dead child-field projection
+/// (`dominance.rs::ChildDep`):
+/// Tests both cases where `0xD903` (parent of `0x0526` & `0x0F5D`) and `0xA61B` (parent of
+/// `0x3B0E`) appear on an early slot OR on a late slot (scroll/accessory), ensuring:
+/// - Child fields stay live whenever any parent is present OR reachable in the suffix;
+/// - Child fields safely project to 0 only when all parents are absent in fixed, prefix, and suffix.
+#[test]
+fn adversarial_dead_child_field_projection_active_vs_inactive_parent() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    let actor = default_actor([99; 7]);
+    let builder = Builder::read(&r, &t, &actor).unwrap();
+    let book = Book::load(&exe, &t, 0).unwrap();
+    let (act, hit) = book
+        .actions
+        .iter()
+        .find_map(|a| {
+            a.contacts
+                .iter()
+                .find(|h| !h.uses_unarmed && h.motion.physical > 0 && h.element.is_none())
+                .map(|h| (a, h))
+        })
+        .unwrap();
+
+    let sw_id = find_weapon_id(&r, &builder, 0, 0).unwrap();
+    let head_id = find_item_id(&r, 3, 3, None, false).unwrap();
+    let chest_id = find_item_id(&r, 4, 3, None, false).unwrap();
+    let hands_id = find_item_id(&r, 5, 3, None, false).unwrap();
+    let scroll_id = r
+        .item
+        .rows()
+        .iter()
+        .find_map(|row| {
+            let id = word(row, 338);
+            r.item_fits_slot_and_style(id, 10).then_some(id)
+        })
+        .unwrap();
+
+    let k_d903 = find_effect_alias(&r, 0xd903).unwrap();
+    let k_0526 = find_effect_alias(&r, 0x0526).unwrap();
+    let k_0f5d = find_effect_alias(&r, 0x0f5d).unwrap();
+    let k_a61b = find_effect_alias(&r, 0xa61b).unwrap();
+    let k_3b0e = find_effect_alias(&r, 0x3b0e).unwrap();
+    let k_eb7a = find_effect_alias(&r, 0xeb7a).unwrap();
+
+    // Test both parent-on-early-slot (head) and parent-on-late-slot (scroll)!
+    for parent_on_scroll in [false, true] {
+        let mut bag = Bag {
+            active: [None; 30],
+            entries: Vec::new(),
+        };
+        let mut push = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+            let g = builder.item(&rec).unwrap();
+            let id = bag.entries.len() as u16;
+            if let Some(p) = pos {
+                bag.active[p] = Some(id);
+            }
+            bag.entries.push(Entry { gear: g, slots });
+            id
+        };
+        push(make_record(sw_id, 200, 30, 5, 99900, 0, &[]), 3, Some(0));
+        push(make_record(head_id, 200, 0, 5, 0, 0, &[]), 1 << 3, Some(3));
+        if !parent_on_scroll {
+            push(
+                make_record(head_id, 200, 0, 5, 0, 0, &[(k_d903, 12)]),
+                1 << 3,
+                None,
+            );
+            push(
+                make_record(head_id, 200, 0, 5, 0, 0, &[(k_eb7a, 40)]),
+                1 << 3,
+                None,
+            );
+        } else {
+            push(
+                make_record(head_id, 200, 0, 5, 0, 0, &[(k_0526, 400), (k_0f5d, 400)]),
+                1 << 3,
+                None,
+            );
+            push(
+                make_record(head_id, 200, 0, 5, 0, 0, &[(k_eb7a, 10)]),
+                1 << 3,
+                None,
+            );
+        }
+        // Chest & hands carry competing child fields (0x0526/0x0F5D/0x3B0E) vs pure melee 0xEB7A
+        push(make_record(chest_id, 200, 0, 5, 0, 0, &[]), 1 << 4, Some(4));
+        push(
+            make_record(chest_id, 200, 0, 5, 0, 0, &[(k_0526, 500), (k_0f5d, 500)]),
+            1 << 4,
+            None,
+        );
+        push(
+            make_record(chest_id, 200, 0, 5, 0, 0, &[(k_eb7a, 35)]),
+            1 << 4,
+            None,
+        );
+        push(make_record(hands_id, 200, 0, 5, 0, 0, &[]), 1 << 5, Some(5));
+        push(
+            make_record(hands_id, 200, 0, 5, 0, 0, &[(k_3b0e, 500)]),
+            1 << 5,
+            None,
+        );
+        push(
+            make_record(hands_id, 200, 0, 5, 0, 0, &[(k_eb7a, 20)]),
+            1 << 5,
+            None,
+        );
+        // Scroll slot 10
+        push(make_record(scroll_id, 200, 0, 5, 0, 0, &[]), 1 << 10, Some(10));
+        if parent_on_scroll {
+            push(
+                make_record(scroll_id, 200, 0, 5, 0, 0, &[(k_d903, 18), (k_a61b, 14)]),
+                1 << 10,
+                None,
+            );
+        } else {
+            push(
+                make_record(scroll_id, 200, 0, 5, 0, 0, &[(k_a61b, 12)]),
+                1 << 10,
+                None,
+            );
+        }
+        drop(push);
+        bag.check().unwrap();
+
+        let eng = Engine::bind(
+            &builder,
+            &bag,
+            0,
+            Policy {
+                load_cap: LoadCap::NoOverload,
+                different_cores: true,
+                ..Policy::default()
+            },
+            Trial::Contact {
+                model: Model {
+                    r: &r,
+                    actor: &actor,
+                    correction: &correction,
+                },
+                action: act,
+                hit,
+                prior: 0,
+                scenario: Scenario::default(),
+            },
+        )
+        .unwrap();
+        let rep = eng.run(Execution::default()).unwrap();
+        brute_force_verify(&eng, &rep);
+    }
+}
+
+/// Adversarial brute-force differential verification for `elem_sum` merging, dead elemental
+/// axis elimination, and `0xDF3F` physical-only channel isolation:
+/// 1. Uncoated weapon (`fixed_contact_elem == Some(None)`): dead elemental keys `{0x7000,
+///    0xFE30, 0xBF4A, 0xB628}` never distort dominance and `0xDF3F` safely folds into `both`.
+/// 2. Fixed Lightning-coated weapon (`fixed_contact_elem == Some(Some(2))`): `{0x7000, 0xFE30,
+///    0x5B9D, 0xB628}` merge into `elem_sum`, wrong element `0xBF4A` (Fire) is dead, and
+///    `0xDF3F` (physical-only) is NOT falsely folded into `both`!
+#[test]
+fn adversarial_elem_sum_dead_element_and_0xdf3f_channel_isolation() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    let actor = default_actor([99; 7]);
+    let builder = Builder::read(&r, &t, &actor).unwrap();
+    let sw_id = find_weapon_id(&r, &builder, 0, 0).unwrap();
+    let head_id = find_item_id(&r, 3, 3, None, false).unwrap();
+    let chest_id = find_item_id(&r, 4, 3, None, false).unwrap();
+
+    let k_coat_lit = find_effect_alias(&r, 0xbb6d).unwrap();
+    let k_7000 = find_effect_alias(&r, 0x7000).unwrap();
+    let k_fe30 = find_effect_alias(&r, 0xfe30).unwrap();
+    let k_bf4a = find_effect_alias(&r, 0xbf4a).unwrap();
+    let k_5b9d = find_effect_alias(&r, 0x5b9d);
+    let k_df3f = find_effect_alias(&r, 0xdf3f).unwrap();
+    let k_eb7a = find_effect_alias(&r, 0xeb7a).unwrap();
+
+    let hit = Contact {
+        ordinal: 0,
+        reference: 0,
+        motion: Motion {
+            physical: 20,
+            element: 15,
+        },
+        first_frame: 0,
+        uses_unarmed: false,
+        impact: 0,
+        ignore_style: false,
+        element: None,
+        fixed_only: false,
+        second: false,
+        pierce: false,
+    };
+    let act = Action {
+        index: 0,
+        number: 0,
+        cost: 0,
+        duration: 0,
+        trigger: 0,
+        art: ArtLink::default(),
+        airborne: false,
+        assassination: false,
+        shield_rear: false,
+        inherits: true,
+        attack_kind: 1,
+        arts_eligible: false,
+        arts_history_eligible: false,
+        contacts: vec![hit.clone()],
+    };
+
+    for coated in [false, true] {
+        let mut bag = Bag {
+            active: [None; 30],
+            entries: Vec::new(),
+        };
+        let mut push = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+            let g = builder.item(&rec).unwrap();
+            let id = bag.entries.len() as u16;
+            if let Some(p) = pos {
+                bag.active[p] = Some(id);
+            }
+            bag.entries.push(Entry { gear: g, slots });
+            id
+        };
+        let wpn_fx: Vec<(u16, u32)> = if coated {
+            vec![(k_coat_lit, 25)]
+        } else {
+            vec![]
+        };
+        push(
+            make_record(sw_id, 200, 30, 5, 99900, 0, &wpn_fx),
+            3,
+            Some(0),
+        );
+        push(make_record(head_id, 200, 0, 5, 0, 0, &[]), 1 << 3, Some(3));
+        push(
+            make_record(head_id, 200, 0, 5, 0, 0, &[(k_7000, 120), (k_bf4a, 400)]),
+            1 << 3,
+            None,
+        );
+        push(
+            make_record(head_id, 200, 0, 5, 0, 0, &[(k_fe30, 130)]),
+            1 << 3,
+            None,
+        );
+        let head3_fx: Vec<(u16, u32)> = if let Some(k_w) = k_5b9d {
+            vec![(k_7000, 60), (k_w, 65)]
+        } else {
+            vec![(k_7000, 60), (k_fe30, 65)]
+        };
+        push(
+            make_record(head_id, 200, 0, 5, 0, 0, &head3_fx),
+            1 << 3,
+            None,
+        );
+        push(make_record(chest_id, 200, 0, 5, 0, 0, &[]), 1 << 4, Some(4));
+        // Physical-only 0xDF3F vs both-channel 0xEB7A + elemental 0xFE30
+        push(
+            make_record(chest_id, 200, 0, 5, 0, 0, &[(k_df3f, 10)]),
+            1 << 4,
+            None,
+        );
+        push(
+            make_record(chest_id, 200, 0, 5, 0, 0, &[(k_eb7a, 60), (k_fe30, 200)]),
+            1 << 4,
+            None,
+        );
+        drop(push);
+        bag.check().unwrap();
+
+        let eng = Engine::bind(
+            &builder,
+            &bag,
+            0,
+            Policy {
+                load_cap: LoadCap::NoOverload,
+                different_cores: true,
+                ..Policy::default()
+            },
+            Trial::Contact {
+                model: Model {
+                    r: &r,
+                    actor: &actor,
+                    correction: &correction,
+                },
+                action: &act,
+                hit: &hit,
+                prior: 0,
+                scenario: Scenario::default(),
+            },
+        )
+        .unwrap();
+        let rep = eng.run(Execution::default()).unwrap();
+        brute_force_verify(&eng, &rep);
+    }
+}
+
+/// Adversarial brute-force differential verification for `Grid::tighten_to`, calibrated
+/// `(lambda_lo, lambda_hi)` coupled tangent slopes, 3D k-d Yang `Tree` with depth-3
+/// sub-hull pruning, and edge-level hull pre-pruning under both `NoOverload` and `AgilityA`.
+#[test]
+fn adversarial_grid_tightening_calibrated_lambdas_and_kdtree_yang() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    let actor = default_actor([99; 7]);
+    let builder = Builder::read(&r, &t, &actor).unwrap();
+    let sw_id = find_weapon_id(&r, &builder, 0, 0).unwrap();
+    let head_light = find_light_armor(&r, &builder, 3).unwrap();
+    let head_heavy = find_heavy_armor(&r, &builder, 3).unwrap();
+    let chest_light = find_light_armor(&r, &builder, 4).unwrap();
+    let chest_heavy = find_heavy_armor(&r, &builder, 4).unwrap();
+    let cores = find_core_ids(&r, &builder, 10);
+    assert!(cores.len() >= 10, "need 10 distinct Soul Core IDs for multi-level k-d tree");
+
+    let k_coat_lit = find_effect_alias(&r, 0xbb6d).unwrap();
+    let k_267e = find_effect_alias(&r, 0x267e).unwrap();
+    let k_ae3d = find_effect_alias(&r, 0xae3d).unwrap();
+    let k_d903 = find_effect_alias(&r, 0xd903).unwrap();
+    let k_0526 = find_effect_alias(&r, 0x0526).unwrap();
+    let k_0f5d = find_effect_alias(&r, 0x0f5d).unwrap();
+    let k_eb7a = find_effect_alias(&r, 0xeb7a).unwrap();
+    let k_fe30 = find_effect_alias(&r, 0xfe30).unwrap();
+    let k_0a12 = find_effect_alias(&r, 0x0a12).unwrap();
+
+    let hit = Contact {
+        ordinal: 0,
+        reference: 0,
+        motion: Motion {
+            physical: 25,
+            element: 12,
+        },
+        first_frame: 0,
+        uses_unarmed: false,
+        impact: 0,
+        ignore_style: false,
+        element: None,
+        fixed_only: false,
+        second: false,
+        pierce: false,
+    };
+    let act = Action {
+        index: 0,
+        number: 0,
+        cost: 0,
+        duration: 0,
+        trigger: 0,
+        art: ArtLink::default(),
+        airborne: false,
+        assassination: false,
+        shield_rear: false,
+        inherits: true,
+        attack_kind: 1,
+        arts_eligible: false,
+        arts_history_eligible: false,
+        contacts: vec![hit.clone()],
+    };
+
+    let mut bag = Bag {
+        active: [None; 30],
+        entries: Vec::new(),
+    };
+    let mut push = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+        let g = builder.item(&rec).unwrap();
+        let id = bag.entries.len() as u16;
+        if let Some(p) = pos {
+            bag.active[p] = Some(id);
+        }
+        bag.entries.push(Entry { gear: g, slots });
+        id
+    };
+    push(
+        make_record(sw_id, 200, 30, 5, 99900, 0, &[(k_coat_lit, 20)]),
+        3,
+        Some(0),
+    );
+    // Mix heavy/light armor with weight curve (0x267E), agility curve (0xAE3D), ranged curve (0xD903).
+    push(
+        make_record(head_light, 200, 0, 5, 0, 0, &[(k_ae3d, 6)]),
+        1 << 3,
+        Some(3),
+    );
+    push(
+        make_record(head_heavy, 200, 0, 5, 0, 0, &[(k_267e, 10), (k_0526, 200)]),
+        1 << 3,
+        None,
+    );
+    push(
+        make_record(head_light, 200, 0, 5, 0, 0, &[(k_d903, 12), (k_0f5d, 150)]),
+        1 << 3,
+        None,
+    );
+    push(
+        make_record(chest_light, 200, 0, 5, 0, 0, &[]),
+        1 << 4,
+        Some(4),
+    );
+    push(
+        make_record(chest_heavy, 200, 0, 5, 0, 0, &[(k_eb7a, 90)]),
+        1 << 4,
+        None,
+    );
+    push(
+        make_record(chest_light, 200, 0, 5, 0, 0, &[(k_eb7a, 50), (k_fe30, 180)]),
+        1 << 4,
+        None,
+    );
+    // 10 distinct Soul Cores spanning pure-ATK, pure-%-rate, pure-elemental, and balanced trade-offs
+    // (45+ ordered pairs -> forces multi-level k-d Tree splits & depth-3 sub-hull probes!).
+    type CoreSpec = (u16, u16, u8, Vec<(u16, u32)>);
+    let core_specs: [CoreSpec; 10] = [
+        (100, 0, 3, vec![]),
+        (100, 0, 3, vec![]),
+        (200, 30, 5, vec![]),
+        (200, 30, 5, vec![(k_eb7a, 20)]),
+        (180, 20, 5, vec![(k_eb7a, 80)]),
+        (150, 10, 5, vec![(k_eb7a, 140)]),
+        (120, 0, 5, vec![(k_0a12, 8), (k_eb7a, 60)]),
+        (170, 15, 5, vec![(k_fe30, 240)]),
+        (190, 25, 5, vec![(k_fe30, 160), (k_eb7a, 30)]),
+        (140, 5, 5, vec![(k_267e, 4), (k_eb7a, 70)]),
+    ];
+    for (idx, (lv, plus, rar, fx)) in core_specs.into_iter().enumerate() {
+        let pos = match idx {
+            0 => Some(22),
+            1 => Some(23),
+            _ => None,
+        };
+        push(
+            make_record(cores[idx], lv, plus, rar, 0, 0, &fx),
+            (1 << 22) | (1 << 23),
+            pos,
+        );
+    }
+    drop(push);
+    bag.check().unwrap();
+
+    for load_cap in [LoadCap::NoOverload, LoadCap::AgilityA] {
+        let eng = Engine::bind(
+            &builder,
+            &bag,
+            0,
+            Policy {
+                load_cap,
+                different_cores: true,
+                ..Policy::default()
+            },
+            Trial::Contact {
+                model: Model {
+                    r: &r,
+                    actor: &actor,
+                    correction: &correction,
+                },
+                action: &act,
+                hit: &hit,
+                prior: 0,
+                scenario: Scenario::default(),
+            },
+        )
+        .unwrap();
+        let rep = eng.run(Execution::default()).unwrap();
+        brute_force_verify(&eng, &rep);
+    }
+}

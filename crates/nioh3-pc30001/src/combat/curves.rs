@@ -140,6 +140,57 @@ struct Grid {
     incremental: [u32; 20],
 }
 impl Grid {
+    fn eval_x(&self, h: &Hull) -> u32 {
+        match self.at {
+            Position::Weight(base) => base.saturating_add(h.hi.0[WEIGHT]),
+            Position::Agility {
+                base_weight,
+                base_capacity,
+                base_red,
+                b3fe,
+                e63f,
+                unlocked,
+            } => {
+                let min_w = base_weight.saturating_add(h.lo.0[WEIGHT]);
+                let cap_hi = base_capacity.saturating_add(
+                    (base_capacity as f32 * b3fe.get(&h.hi) as f32 * 0.001) as u32,
+                );
+                let boost_hi = u32::from(
+                    base_red.saturating_add(h.hi.0[RED].min(5) as u8) >= 5
+                        && e63f.raw(&h.hi).is_some(),
+                );
+                let unlocked_hi = unlocked.raw(&h.hi).is_some();
+                agility(min_w, cap_hi, boost_hi, unlocked_hi)
+            }
+            Position::Fixed(x) => x,
+            Position::Field(base, bonus) => base.saturating_add(bonus.get(&h.hi)),
+            Position::Ranged(a, b) => {
+                // Provably >= ((1.0 + (a*0.001 + b*0.001)) - 1.0) * 1000.0 for all binary32 sums.
+                let sum = a.get(&h.hi).saturating_add(b.get(&h.hi));
+                if sum == 0 {
+                    0
+                } else {
+                    sum.saturating_add(2)
+                }
+            }
+        }
+    }
+    /// Tighten the x-independent rank upper envelope to the maximum `x` reachable
+    /// anywhere in the shape's complete loadout enclosure `whole`.
+    /// Sound because `self.data[v * cols + x]` is monotonically non-decreasing in both `v` and `x`.
+    fn tighten_to(&mut self, whole: &Hull) {
+        let x_cap = (self.eval_x(whole) as usize).min(self.cols - 1);
+        self.upper_rank[0] = 0;
+        for v in 0..19 {
+            self.upper_rank[v + 1] = self.data[v * self.cols + x_cap];
+        }
+        self.incremental = [0u32; 20];
+        for (delta, dst) in self.incremental.iter_mut().enumerate() {
+            for i in self.initial as usize..20 {
+                *dst = (*dst).max(self.upper_rank[(i + delta).min(19)] - self.upper_rank[i]);
+            }
+        }
+    }
     fn new(r: &Resources, rank: Read, t: u16, at: Position, subtract_one: bool) -> Result<Self> {
         let rows = r.bonus_rows(t);
         let x = rows.last().ok_or(Issue::Growth)?;
@@ -224,36 +275,7 @@ impl Grid {
         let Some(r) = self.rank.raw(&h.hi) else {
             return 0;
         };
-        let x = match self.at {
-            Position::Weight(base) => base + h.hi.0[WEIGHT],
-            Position::Agility {
-                base_weight,
-                base_capacity,
-                base_red,
-                b3fe,
-                e63f,
-                unlocked,
-            } => {
-                let min_w = base_weight.saturating_add(h.lo.0[WEIGHT]);
-                let cap_hi = base_capacity
-                    .saturating_add((base_capacity as f32 * b3fe.get(&h.hi) as f32 * 0.001) as u32);
-                let boost_hi = u32::from(
-                    base_red.saturating_add(h.hi.0[RED].min(5) as u8) >= 5
-                        && e63f.raw(&h.hi).is_some(),
-                );
-                let unlocked_hi = unlocked.raw(&h.hi).is_some();
-                agility(min_w, cap_hi, boost_hi, unlocked_hi)
-            }
-            Position::Fixed(x) => x,
-            Position::Field(base, bonus) => base + bonus.get(&h.hi),
-            Position::Ranged(a, b) => {
-                let combined = 1.0 + (a.get(&h.hi) as f32 * 0.001 + b.get(&h.hi) as f32 * 0.001);
-                if combined <= 1.0 {
-                    return 0;
-                }
-                ((combined - 1.0) * 1000.0) as u32
-            }
-        };
+        let x = self.eval_x(h);
         self.data[r.min(18) as usize * self.cols + (x as usize).min(self.cols - 1)]
     }
 }
@@ -266,6 +288,8 @@ pub(super) struct Bonus {
     tables: Vec<Grid>,
     initial: u32,
     total_initial: u32,
+    lambda_lo: u32,
+    lambda_hi: u32,
     flags: Vec<(Read, u32)>,
     crimson: Option<(Read, u8)>,
     pub omit: Vec<u16>,
@@ -517,8 +541,40 @@ impl Bonus {
             crimson,
             initial,
             total_initial,
+            lambda_lo: LAMBDA_LO,
+            lambda_hi: LAMBDA_HI,
             tables,
         })
+    }
+    #[inline]
+    pub fn lambdas(&self) -> (u32, u32) {
+        (self.lambda_lo, self.lambda_hi)
+    }
+    /// Tighten all variable-x table envelopes against the shape's complete reachable
+    /// enclosure `whole` and calibrate the `(ATK_ARMED, TOTAL_RATE)` coupled tangent slopes.
+    /// Must be called BEFORE sealing factor buckets, Yang choices, and conditional unlocks.
+    pub fn tighten(&mut self, whole: &Hull, lambda_lo: u32, lambda_hi: u32) {
+        for g in &mut self.tables {
+            g.tighten_to(whole);
+        }
+        let mut total_initial = self.initial;
+        for g in &self.tables {
+            total_initial = total_initial.saturating_add(g.upper_rank[g.initial as usize]);
+        }
+        for &(test, amt) in &self.flags {
+            if test.base.is_some() {
+                total_initial = total_initial.saturating_add(amt);
+            }
+        }
+        if let Some((cbee, _)) = self.crimson {
+            if let Some(raw) = cbee.base {
+                total_initial =
+                    total_initial.saturating_add(raw.saturating_mul(5).saturating_mul(PER_RAW));
+            }
+        }
+        self.total_initial = total_initial;
+        self.lambda_lo = lambda_lo.clamp(1, 4096);
+        self.lambda_hi = lambda_hi.clamp(self.lambda_lo, 4096);
     }
     /// RATE and TOTAL_RATE are independent additive support bounds. Unlike a
     /// rectangular hull they cannot combine the best bonus of each of thirty
@@ -563,10 +619,10 @@ impl Bonus {
         v.0[ATK_UNARMED] = atk_common;
         v.0[ATK_ARMED] = atk_armed;
         v.0[COUPLED_HI] = atk_armed
-            .saturating_mul(LAMBDA_HI)
+            .saturating_mul(self.lambda_hi)
             .saturating_add(total);
         v.0[COUPLED_LO] = atk_armed
-            .saturating_mul(LAMBDA_LO)
+            .saturating_mul(self.lambda_lo)
             .saturating_add(total);
         v.0[ELEMENTAL] = self
             .element
@@ -583,8 +639,22 @@ impl Bonus {
             .iter()
             .fold(hi.0[LINEAR], |n, x| n.saturating_add(x.value(hi)));
         let mut units = stat.min(self.initial.saturating_add(hi.0[RATE]));
+        let mut total_init = self.total_initial;
         for x in &self.tables {
-            units = units.saturating_add(x.value(h));
+            let loc = x.value(h);
+            units = units.saturating_add(loc);
+            // If no choice in `h` adds rank to `x`, `x.increase` contributed 0 to TOTAL_RATE
+            // and COUPLED_*, so we may replace `x.upper_rank[x.initial]` with `loc` exactly.
+            if x.initial > 0 {
+                let no_added_rank = match x.rank.axis {
+                    None => true,
+                    Some(a) => hi.0[a.pos] == 0 && a.count.is_none_or(|c| hi.0[c] == 0),
+                };
+                if no_added_rank {
+                    let hi_init = x.upper_rank[x.initial as usize];
+                    total_init = total_init.saturating_sub(hi_init.saturating_sub(loc));
+                }
+            }
         }
         for &(test, amount) in &self.flags {
             if test.raw(hi).is_some() {
@@ -598,9 +668,9 @@ impl Bonus {
                 units = units.saturating_add(raw.saturating_mul(max_red).saturating_mul(PER_RAW));
             }
         }
-        units = units.min(self.total_initial.saturating_add(hi.0[TOTAL_RATE]));
-        let c_hi = self.total_initial.saturating_add(hi.0[COUPLED_HI]);
-        let c_lo = self.total_initial.saturating_add(hi.0[COUPLED_LO]);
+        units = units.min(total_init.saturating_add(hi.0[TOTAL_RATE]));
+        let c_hi = total_init.saturating_add(hi.0[COUPLED_HI]);
+        let c_lo = total_init.saturating_add(hi.0[COUPLED_LO]);
         (units, hi.0[ELEMENTAL], c_hi, c_lo)
     }
     /// Conservative upper bound on all variable additive `Factors::up` contributions

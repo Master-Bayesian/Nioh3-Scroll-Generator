@@ -259,19 +259,43 @@ fn fixed_modifiers(
     Ok(modifiers.contact(action, hit))
 }
 
+pub(super) struct PreAnalysis {
+    pub attack_ordered: bool,
+    pub max_pool_up: f64,
+    /// Complete reachable loadout enclosure across all 13 slots, all active set rewards,
+    /// and conditional unlocks (`None` if any emit/range check failed closed).
+    pub whole_hull: Option<Hull>,
+    pub lambda_lo: u32,
+    pub lambda_hi: u32,
+    /// For single-contact without variable coating:
+    /// - `Some(None)`: elemental channel is unconditionally inactive (`elem_hp == 0`).
+    /// - `Some(Some(idx))`: single fixed active element index `0..4`.
+    /// - `None`: multi-hit series or variable coating.
+    pub fixed_contact_elem: Option<Option<usize>>,
+}
+
 /// Fast conservative pre-analysis across all 13 slots, ALL reachable active set rewards
 /// (including non-axis unlock providers `BOTH_SPIRITS` / `MYSTIC_DYAD` / `0x83A4` and the
 /// true table-wide maximum set-level rate), secondary spirit, and Mystic Dyad.
 ///
-/// Returns `(attack_monotone, max_pre_penalty_pool_up)` BEFORE any diagram compilation or
-/// dominance pruning runs:
-/// - `attack_monotone` is `true` ONLY when every contact's raw correction is verified
+/// Returns `PreAnalysis` BEFORE any diagram compilation or dominance pruning runs:
+/// - `attack_ordered` is `true` ONLY when every contact's raw correction is verified
 ///   monotonically non-decreasing across the full reachable attack range for EVERY
 ///   reachable imbue value (failing closed to `false` if distinct imbues exceed 64).
-/// - `max_pre_penalty_pool_up` bounds the PRE-penalty `Factors::up` pool over all positive
+/// - `max_pool_up` bounds the PRE-penalty `Factors::up` pool over all positive
 ///   object counts `0..=max_pos` and all 5 element modes (`None`, `0..4`).
-/// - Any emit/range error fails closed to `(false, f64::INFINITY)`.
-pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<(bool, f64)> {
+/// - `whole_hull` encloses every reachable loadout's variable axes for sound `Grid` tightening.
+/// - `(lambda_lo, lambda_hi)` are calibrated coupled `(ATK_ARMED, TOTAL_RATE)` slopes.
+/// - Any emit/range error fails closed.
+pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<PreAnalysis> {
+    let fail_closed = PreAnalysis {
+        attack_ordered: false,
+        max_pool_up: f64::INFINITY,
+        whole_hull: None,
+        lambda_lo: LAMBDA_LO,
+        lambda_hi: LAMBDA_HI,
+        fixed_contact_elem: None,
+    };
     let power = Power::new(s);
     let mut total_hull = s.identity();
     for (slot, ids) in s.slots.iter().enumerate() {
@@ -306,10 +330,10 @@ pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<(bool, f64)> {
                 let rate = if col < 5 { max_col_rate[col] } else { 0 };
                 let max_raw = (base + (slope.max(0) * rate) / 1000).max(0);
                 let Ok(raw_u32) = u32::try_from(max_raw) else {
-                    return Ok((false, f64::INFINITY));
+                    return Ok(fail_closed);
                 };
                 if s.emit(&mut hi, key, raw_u32).is_err() {
-                    return Ok((false, f64::INFINITY));
+                    return Ok(fail_closed);
                 }
             }
         }
@@ -321,7 +345,7 @@ pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<(bool, f64)> {
     let var_up = s.bonus.max_unsealed_up(&hull);
     let delta = power.delta(&hull.hi);
     if delta[0].max(delta[1]) > 100_000 {
-        return Ok((false, f64::INFINITY));
+        return Ok(fail_closed);
     }
     let coat_reach = if s.variable_coat {
         Some(reachable_coat_imbues(e, s, &max_col_rate)?)
@@ -335,9 +359,24 @@ pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<(bool, f64)> {
         + scenario.extra_positive.min(14);
     let mut max_fixed_up = 1.0f64;
     let mut ordered = true;
+    let mut armed_raw_lo = 0.0f64;
+    let mut armed_raw_hi = 0.0f64;
+    let mut fixed_contact_elem: Option<Option<usize>> = None;
+    let is_single_contact = matches!(e.trial, Trial::Contact { .. });
     let mut check_hit =
         |m: &Model<'_>, action: &Action, hit: &Contact, target_full: bool| -> Result<()> {
             let bound = fixed_modifiers(s, m, action, hit, scenario, target_full)?;
+            if is_single_contact && !s.variable_coat {
+                fixed_contact_elem = Some(if hit.motion.element == 0 {
+                    None
+                } else {
+                    hit.element.map(|el| el.index()).or_else(|| {
+                        (action.inherits && !hit.uses_unarmed && !hit.fixed_only)
+                            .then_some(bound.coating)
+                            .flatten()
+                    })
+                });
+            }
             // Sample ALL positive counts 0..=max_pos and ALL 5 element modes (None, 0..4),
             // reading pre-penalty `Factors::up` (never post-product `up * down`).
             for pos in 0..=max_pos {
@@ -347,6 +386,21 @@ pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<(bool, f64)> {
                         .max(f64::from(ph.up))
                         .max(f64::from(el.up));
                 }
+            }
+            if !hit.uses_unarmed && hit.motion.physical > 0 {
+                let p_lo = m
+                    .correction
+                    .physical(hit.motion.physical, s.fixed.attack, scenario.defense)?;
+                let atk_hi = s
+                    .fixed
+                    .attack
+                    .checked_add(delta[0] as u32)
+                    .ok_or(Issue::Range)?;
+                let p_hi = m
+                    .correction
+                    .physical(hit.motion.physical, atk_hi, scenario.defense)?;
+                armed_raw_lo += f64::from(p_lo.max(0.0));
+                armed_raw_hi += f64::from(p_hi.max(0.0));
             }
             if !ordered {
                 return Ok(());
@@ -443,7 +497,26 @@ pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<(bool, f64)> {
         }
         Trial::Series(_) | Trial::Water(_) => return Err(Issue::Eligibility),
     }
-    Ok((ordered, max_fixed_up + var_up))
+    let (lambda_lo, lambda_hi) = if delta[0] > 0 && armed_raw_lo > 0.0 && armed_raw_hi > armed_raw_lo {
+        let rel_slope = (armed_raw_hi / armed_raw_lo).ln() / (delta[0] as f64);
+        let u_lo = (max_fixed_up.max(1.0) + 0.45) * 100_000.0;
+        let u_hi = (max_fixed_up.max(1.0) + 1.35) * 100_000.0;
+        let lo = (rel_slope * u_lo).round().clamp(15.0, 2000.0) as u32;
+        let hi = (rel_slope * u_hi * 1.6)
+            .round()
+            .clamp((lo + 20) as f64, 4000.0) as u32;
+        (lo, hi)
+    } else {
+        (LAMBDA_LO, LAMBDA_HI)
+    };
+    Ok(PreAnalysis {
+        attack_ordered: ordered,
+        max_pool_up: max_fixed_up + var_up,
+        whole_hull: Some(hull),
+        lambda_lo,
+        lambda_hi,
+        fixed_contact_elem,
+    })
 }
 
 struct ModeRaws {
@@ -1067,14 +1140,15 @@ impl Packets {
         if units == u32::MAX || units.saturating_add(elem) == u32::MAX {
             return self.hits.len() as u32 * 1_999_998;
         }
-        // Exact coupled (ATK, TOTAL_RATE) upper bound: if LAMBDA*A_max + units exceeds
-        // the additive scalarization hull c_hi/c_lo, partition [0, A_max] into 16 exact
+        // Exact coupled (ATK, TOTAL_RATE) upper bound: if lambda*A_max + units exceeds
+        // the additive scalarization hull c_hi/c_lo, partition [0, A_max] into 24 exact
         // intervals so mutually exclusive high-ATK and high-%-damage builds cannot combine.
+        let (lambda_lo, lambda_hi) = s.bonus.lambdas();
         let a_max = delta[0] as u32;
         let use_hi =
-            c_hi < u32::MAX && a_max.saturating_mul(LAMBDA_HI).saturating_add(units) > c_hi;
+            c_hi < u32::MAX && a_max.saturating_mul(lambda_hi).saturating_add(units) > c_hi;
         let use_lo =
-            c_lo < u32::MAX && a_max.saturating_mul(LAMBDA_LO).saturating_add(units) > c_lo;
+            c_lo < u32::MAX && a_max.saturating_mul(lambda_lo).saturating_add(units) > c_lo;
         if a_max == 0 || (!use_hi && !use_lo) {
             let bonus = Bonus::units_to_bonus(units, elem);
             return self
@@ -1083,17 +1157,17 @@ impl Packets {
                 .map(|p| p.score(s, h, delta, bonus, status))
                 .sum();
         }
-        const SEGMENTS: u32 = 16;
+        const SEGMENTS: u32 = 24;
         let mut best_sum = 0u32;
         for k in 0..SEGMENTS {
             let a_lo = (u64::from(a_max) * u64::from(k) / u64::from(SEGMENTS)) as u32;
             let a_hi = (u64::from(a_max) * u64::from(k + 1) / u64::from(SEGMENTS)) as u32;
             let mut r_hi = units;
             if use_hi {
-                r_hi = r_hi.min(c_hi.saturating_sub(a_lo.saturating_mul(LAMBDA_HI)));
+                r_hi = r_hi.min(c_hi.saturating_sub(a_lo.saturating_mul(lambda_hi)));
             }
             if use_lo {
-                r_hi = r_hi.min(c_lo.saturating_sub(a_lo.saturating_mul(LAMBDA_LO)));
+                r_hi = r_hi.min(c_lo.saturating_sub(a_lo.saturating_mul(lambda_lo)));
             }
             let d_seg = [a_hi as usize, delta[1].min(a_hi as usize)];
             let bonus = Bonus::units_to_bonus(r_hi, elem);

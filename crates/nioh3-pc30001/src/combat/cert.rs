@@ -3,21 +3,32 @@
 //! greedy incumbent seeding, cooperative cancellation, work/memory budgets,
 //! actual-plan scoring, and witness replay.
 use super::{
-    dominance::Rules,
+    dominance::{CompiledRules, MemoKey, Rules},
     packets::{attack_ordered, Packets},
-    partition::{Hull, Shape, Value, CHANGE, ELEMENTAL, LOST, WEIGHT},
+    partition::{Hull, Shape, Value, ATK_ARMED, CHANGE, ELEMENTAL, LOST, TOTAL_RATE, WEIGHT},
     parts::{self, Choice, Graph, WorkBudget},
     search::Engine,
-    solver::{Execution, Pick, Report, Winners},
+    solver::{Execution, Pick, Report, Winners, PAIRS},
     Issue, Result,
 };
 use nioh3_water::exact::{Algebra, Id, Proof};
 use std::{
     cmp::Reverse,
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     sync::atomic::{AtomicBool, Ordering},
     thread,
 };
+
+#[inline]
+fn value_nz_mask(v: &Value, width: usize) -> u128 {
+    let mut mask = 0u128;
+    for i in 0..width {
+        if v.0[i] != 0 {
+            mask |= 1u128 << i;
+        }
+    }
+    mask
+}
 
 #[derive(Clone)]
 struct Aggregate {
@@ -54,6 +65,8 @@ impl Aggregate {
 }
 /// Yang has no set edge. Separate the original pair from replacements so
 /// that a better core can never eliminate the fixed-core optimum.
+/// Partition replacements with an axis-aligned 3D k-d tree over `(ATK_ARMED, TOTAL_RATE, ELEMENTAL)`
+/// so high-ATK and high-%-damage cores occupy disjoint tight bounding hulls.
 struct Tree {
     hull: Hull,
     count: u128,
@@ -62,17 +75,45 @@ struct Tree {
     end: usize,
 }
 impl Tree {
-    fn build(s: &Shape, rows: &[Choice], start: usize, end: usize) -> Self {
+    fn build(s: &Shape, rows: &mut [Choice], start: usize, end: usize) -> Self {
         let mut hull = Hull::point(rows[start].value);
         let mut count = 0;
         let split = if end - start > 4 {
-            let mid = (start + end) / 2;
+            let slice = &mut rows[start..end];
+            let atk_w = u64::from(s.bonus.lambdas().0.clamp(40, 250));
+            let spread = |axis: usize, weight: u64| -> u64 {
+                let mut lo = u32::MAX;
+                let mut hi = 0u32;
+                for c in slice.iter() {
+                    let v = c.value.0[axis];
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+                u64::from(hi.saturating_sub(lo)).saturating_mul(weight)
+            };
+            let s_atk = spread(ATK_ARMED, atk_w);
+            let s_rate = spread(TOTAL_RATE, 1);
+            let s_elem = spread(ELEMENTAL, 1);
+            let split_axis = if s_atk >= s_rate && s_atk >= s_elem {
+                ATK_ARMED
+            } else if s_rate >= s_elem {
+                TOTAL_RATE
+            } else {
+                ELEMENTAL
+            };
+            let mid_rel = slice.len() / 2;
+            slice.select_nth_unstable_by_key(mid_rel, |c| (Reverse(c.value.0[split_axis]), c.plan));
+            let mid = start + mid_rel;
             let a = Self::build(s, rows, start, mid);
             let b = Self::build(s, rows, mid, end);
             hull = a.hull;
             s.include(&mut hull, &b.hull);
             count = a.count + b.count;
-            Some(Box::new([a, b]))
+            if s.order(&b.hull) > s.order(&a.hull) {
+                Some(Box::new([b, a]))
+            } else {
+                Some(Box::new([a, b]))
+            }
         } else {
             for c in &rows[start..end] {
                 s.include(&mut hull, &Hull::point(c.value));
@@ -93,13 +134,16 @@ struct Traverse<'a, 'b, 'c> {
     e: &'a Engine<'b>,
     s: &'a Shape,
     graph: &'a Graph,
+    skip_jump: &'a [Id],
+    node_rule_idx: &'a [u32],
+    compiled_rules: &'a [CompiledRules],
     cores: &'a [Choice],
     trees: &'a [Tree],
     total_yang: u128,
     yang_dropped: u128,
     score: &'a Packets,
     rules: &'a Rules,
-    memo: Vec<Vec<Value>>,
+    memo: Vec<Vec<MemoKey>>,
     max_branches: u64,
     cancel: Option<&'c AtomicBool>,
     out: &'a mut Aggregate,
@@ -255,6 +299,61 @@ impl Traverse<'_, '_, '_> {
                 }
             }
         }
+        // Greedy iterative revert from the best found feasible plan toward `base` to seed
+        // tight `at_most[0..=12]` incumbents for the 99% `minimal` objective (< 80 evals).
+        if let Some(best_pick) = self.out.wins.best() {
+            if best_pick.hand == self.s.hand {
+                let base = self.e.domain.base;
+                let mut cur = best_pick.key;
+                for _ in 0..12 {
+                    let mut best_next: Option<(u32, [u16; super::solver::SLOTS])> = None;
+                    for slot in 0..super::solver::SLOTS {
+                        if slot == self.s.hand || cur[slot] == base[slot] {
+                            continue;
+                        }
+                        let mut cand = cur;
+                        cand[slot] = base[slot];
+                        // Resolve pair collision by reverting the paired slot too when needed.
+                        for (a, b) in PAIRS {
+                            if slot == a && cand[a] != super::solver::EMPTY && cand[a] == cand[b] {
+                                cand[b] = base[b];
+                            } else if slot == b
+                                && cand[b] != super::solver::EMPTY
+                                && cand[b] == cand[a]
+                            {
+                                cand[a] = base[a];
+                            }
+                        }
+                        if !self.e.domain.valid(&cand) {
+                            continue;
+                        }
+                        if let Ok(eval) = self.e.evaluate_at(cand, self.s.hand, None) {
+                            if self.e.load_cap.satisfies(
+                                eval.assembly.weight,
+                                eval.vitals.capacity,
+                                eval.vitals.agility,
+                            ) {
+                                let p = Pick::checked(
+                                    cand,
+                                    self.e.domain.base,
+                                    self.s.hand,
+                                    eval.line,
+                                );
+                                let sc = p.score();
+                                self.out.wins.record(p);
+                                if best_next.is_none_or(|bn| sc > bn.0) {
+                                    best_next = Some((sc, cand));
+                                }
+                            }
+                        }
+                    }
+                    let Some((_, next_plan)) = best_next else {
+                        break;
+                    };
+                    cur = next_plan;
+                }
+            }
+        }
         Ok(())
     }
     fn score_leaf(&mut self, gear: &Choice, yang: &Choice, upper: u32) -> Result<()> {
@@ -351,33 +450,89 @@ impl Traverse<'_, '_, '_> {
         }
         Ok(())
     }
+    #[inline]
+    fn probe_tree(&self, g: &Hull, t: &Tree, depth_left: u8) -> TreePrune {
+        match self.test(g, &t.hull) {
+            TestOutcome::Infeasible => TreePrune {
+                explore: false,
+                infeasible_cores: t.count,
+                bounded_cores: 0,
+            },
+            TestOutcome::Bounded => TreePrune {
+                explore: false,
+                infeasible_cores: 0,
+                bounded_cores: t.count,
+            },
+            TestOutcome::Explore(_) => {
+                if depth_left == 0 {
+                    return TreePrune {
+                        explore: true,
+                        infeasible_cores: 0,
+                        bounded_cores: 0,
+                    };
+                }
+                if let Some(children) = &t.split {
+                    let a = self.probe_tree(g, &children[0], depth_left - 1);
+                    if a.explore {
+                        return a;
+                    }
+                    let b = self.probe_tree(g, &children[1], depth_left - 1);
+                    if b.explore {
+                        return b;
+                    }
+                    TreePrune {
+                        explore: false,
+                        infeasible_cores: a.infeasible_cores + b.infeasible_cores,
+                        bounded_cores: a.bounded_cores + b.bounded_cores,
+                    }
+                } else {
+                    let mut inf = 0u128;
+                    let mut bnd = 0u128;
+                    for i in t.start..t.end {
+                        let item = &self.cores[i];
+                        match self.test(g, &Hull::point(item.value)) {
+                            TestOutcome::Infeasible => inf += item.count,
+                            TestOutcome::Bounded => bnd += item.count,
+                            TestOutcome::Explore(_) => {
+                                return TreePrune {
+                                    explore: true,
+                                    infeasible_cores: 0,
+                                    bounded_cores: 0,
+                                };
+                            }
+                        }
+                    }
+                    TreePrune {
+                        explore: false,
+                        infeasible_cores: inf,
+                        bounded_cores: bnd,
+                    }
+                }
+            }
+        }
+    }
     fn visit(&mut self, id: Id, row: Choice) -> Result<()> {
+        let id = self.skip_jump[id.get() as usize - 1];
         self.out.branches += 1;
         self.check_limits()?;
         let node = self.graph.get(id);
         let paths = row.count.checked_mul(node.count).ok_or(Issue::Range)?;
         let total_paths = paths.checked_mul(self.total_yang).ok_or(Issue::Range)?;
         let g = self.s.product(&Hull::point(row.value), &node.hull);
-        let mut outcomes = [TestOutcome::Infeasible; 2];
         let mut any_explore = false;
-        let mut all_infeasible = true;
-        for (idx, t) in self.trees.iter().enumerate() {
-            let outcome = self.test(&g, &t.hull);
-            outcomes[idx] = outcome;
-            match outcome {
-                TestOutcome::Explore(_) => {
-                    any_explore = true;
-                    all_infeasible = false;
-                    break;
-                }
-                TestOutcome::Bounded => {
-                    all_infeasible = false;
-                }
-                TestOutcome::Infeasible => {}
+        let mut pruned_inf = 0u128;
+        let mut pruned_bnd = 0u128;
+        for t in self.trees {
+            let pr = self.probe_tree(&g, t, 3);
+            if pr.explore {
+                any_explore = true;
+                break;
             }
+            pruned_inf += pr.infeasible_cores;
+            pruned_bnd += pr.bounded_cores;
         }
         if !any_explore {
-            if all_infeasible {
+            if pruned_bnd == 0 {
                 self.out.proof.infeasible = self
                     .out
                     .proof
@@ -385,26 +540,23 @@ impl Traverse<'_, '_, '_> {
                     .checked_add(total_paths)
                     .ok_or(Issue::Range)?;
             } else {
-                for (idx, t) in self.trees.iter().enumerate() {
-                    let n = paths.checked_mul(t.count).ok_or(Issue::Range)?;
-                    match outcomes[idx] {
-                        TestOutcome::Infeasible => {
-                            self.out.proof.infeasible = self
-                                .out
-                                .proof
-                                .infeasible
-                                .checked_add(n)
-                                .ok_or(Issue::Range)?;
-                        }
-                        TestOutcome::Bounded | TestOutcome::Explore(_) => {
-                            self.out.proof.bounded = self
-                                .out
-                                .proof
-                                .bounded
-                                .checked_add(n)
-                                .ok_or(Issue::Range)?;
-                        }
-                    }
+                if pruned_inf > 0 {
+                    let n = paths.checked_mul(pruned_inf).ok_or(Issue::Range)?;
+                    self.out.proof.infeasible = self
+                        .out
+                        .proof
+                        .infeasible
+                        .checked_add(n)
+                        .ok_or(Issue::Range)?;
+                }
+                if pruned_bnd > 0 {
+                    let n = paths.checked_mul(pruned_bnd).ok_or(Issue::Range)?;
+                    self.out.proof.bounded = self
+                        .out
+                        .proof
+                        .bounded
+                        .checked_add(n)
+                        .ok_or(Issue::Range)?;
                 }
                 if self.yang_dropped > 0 {
                     let dom = paths
@@ -420,10 +572,14 @@ impl Traverse<'_, '_, '_> {
             }
             return Ok(());
         }
-        if self
-            .rules
-            .seen(&mut self.memo[id.get() as usize - 1], row.value)
-        {
+        let node_idx = id.get() as usize - 1;
+        let node_rules = &self.compiled_rules[self.node_rule_idx[node_idx] as usize];
+        if node_rules.seen(
+            self.e.model.r,
+            self.rules,
+            &mut self.memo[node_idx],
+            row.value,
+        )? {
             self.out.proof.dominated = self
                 .out
                 .proof
@@ -451,12 +607,12 @@ impl Traverse<'_, '_, '_> {
         } else {
             for edge in &node.edges {
                 let opt = &self.graph.options[edge.bucket as usize];
+                let child = self.graph.get(edge.child);
                 if opt.choices.dropped > 0 {
-                    let child_paths = self.graph.get(edge.child).count;
                     let dom = row
                         .count
                         .checked_mul(opt.choices.dropped)
-                        .and_then(|v| v.checked_mul(child_paths))
+                        .and_then(|v| v.checked_mul(child.count))
                         .and_then(|v| v.checked_mul(self.total_yang))
                         .ok_or(Issue::Range)?;
                     self.out.proof.dominated = self
@@ -465,6 +621,81 @@ impl Traverse<'_, '_, '_> {
                         .dominated
                         .checked_add(dom)
                         .ok_or(Issue::Range)?;
+                }
+                // Edge-level hull pre-prune: when a bucket has multiple choices, test the
+                // bucket's combined hull once before expanding each individual choice.
+                if opt.choices.choices.len() > 1 {
+                    let edge_part = self.s.product(&opt.hull, &child.hull);
+                    let edge_g = self.s.product(&Hull::point(row.value), &edge_part);
+                    let mut edge_explore = false;
+                    let mut edge_inf = 0u128;
+                    let mut edge_bnd = 0u128;
+                    for t in self.trees {
+                        let pr = self.probe_tree(&edge_g, t, 2);
+                        if pr.explore {
+                            edge_explore = true;
+                            break;
+                        }
+                        edge_inf += pr.infeasible_cores;
+                        edge_bnd += pr.bounded_cores;
+                    }
+                    if !edge_explore {
+                        let active_opt = opt
+                            .count
+                            .checked_sub(opt.choices.dropped)
+                            .ok_or(Issue::Conflict)?;
+                        let active_paths = row
+                            .count
+                            .checked_mul(active_opt)
+                            .and_then(|v| v.checked_mul(child.count))
+                            .ok_or(Issue::Range)?;
+                        if edge_bnd == 0 {
+                            let n = active_paths
+                                .checked_mul(self.total_yang)
+                                .ok_or(Issue::Range)?;
+                            self.out.proof.infeasible = self
+                                .out
+                                .proof
+                                .infeasible
+                                .checked_add(n)
+                                .ok_or(Issue::Range)?;
+                        } else {
+                            if edge_inf > 0 {
+                                let n = active_paths
+                                    .checked_mul(edge_inf)
+                                    .ok_or(Issue::Range)?;
+                                self.out.proof.infeasible = self
+                                    .out
+                                    .proof
+                                    .infeasible
+                                    .checked_add(n)
+                                    .ok_or(Issue::Range)?;
+                            }
+                            if edge_bnd > 0 {
+                                let n = active_paths
+                                    .checked_mul(edge_bnd)
+                                    .ok_or(Issue::Range)?;
+                                self.out.proof.bounded = self
+                                    .out
+                                    .proof
+                                    .bounded
+                                    .checked_add(n)
+                                    .ok_or(Issue::Range)?;
+                            }
+                            if self.yang_dropped > 0 {
+                                let dom = active_paths
+                                    .checked_mul(self.yang_dropped)
+                                    .ok_or(Issue::Range)?;
+                                self.out.proof.dominated = self
+                                    .out
+                                    .proof
+                                    .dominated
+                                    .checked_add(dom)
+                                    .ok_or(Issue::Range)?;
+                            }
+                        }
+                        continue;
+                    }
                 }
                 for c in &opt.choices.choices {
                     self.visit(edge.child, row.append(self.s, c, opt.mask))?;
@@ -482,6 +713,96 @@ enum TestOutcome {
     Infeasible,
 }
 
+#[derive(Clone, Copy)]
+struct TreePrune {
+    explore: bool,
+    infeasible_cores: u128,
+    bounded_cores: u128,
+}
+
+fn probe_tree_static(
+    s: &Shape,
+    score: &Packets,
+    wins: &Winners,
+    cores: &[Choice],
+    g: &Hull,
+    t: &Tree,
+    depth_left: u8,
+) -> TreePrune {
+    let comb = s.product(g, &t.hull);
+    let outcome = if !s.feasible_hull(&comb) {
+        TestOutcome::Infeasible
+    } else {
+        let u = score.upper(s, &comb);
+        if wins.needed(u, g.lo.0[CHANGE], t.hull.lo.0[CHANGE], g.lo.0[LOST] != 0) {
+            TestOutcome::Explore(u)
+        } else {
+            TestOutcome::Bounded
+        }
+    };
+    match outcome {
+        TestOutcome::Infeasible => TreePrune {
+            explore: false,
+            infeasible_cores: t.count,
+            bounded_cores: 0,
+        },
+        TestOutcome::Bounded => TreePrune {
+            explore: false,
+            infeasible_cores: 0,
+            bounded_cores: t.count,
+        },
+        TestOutcome::Explore(_) => {
+            if depth_left == 0 {
+                return TreePrune {
+                    explore: true,
+                    infeasible_cores: 0,
+                    bounded_cores: 0,
+                };
+            }
+            if let Some(children) = &t.split {
+                let a = probe_tree_static(s, score, wins, cores, g, &children[0], depth_left - 1);
+                if a.explore {
+                    return a;
+                }
+                let b = probe_tree_static(s, score, wins, cores, g, &children[1], depth_left - 1);
+                if b.explore {
+                    return b;
+                }
+                TreePrune {
+                    explore: false,
+                    infeasible_cores: a.infeasible_cores + b.infeasible_cores,
+                    bounded_cores: a.bounded_cores + b.bounded_cores,
+                }
+            } else {
+                let mut inf = 0u128;
+                let mut bnd = 0u128;
+                for item in &cores[t.start..t.end] {
+                    let c_hull = Hull::point(item.value);
+                    let comb = s.product(g, &c_hull);
+                    if !s.feasible_hull(&comb) {
+                        inf += item.count;
+                    } else {
+                        let u = score.upper(s, &comb);
+                        if wins.needed(u, g.lo.0[CHANGE], c_hull.lo.0[CHANGE], g.lo.0[LOST] != 0) {
+                            return TreePrune {
+                                explore: true,
+                                infeasible_cores: 0,
+                                bounded_cores: 0,
+                            };
+                        }
+                        bnd += item.count;
+                    }
+                }
+                TreePrune {
+                    explore: false,
+                    infeasible_cores: inf,
+                    bounded_cores: bnd,
+                }
+            }
+        }
+    }
+}
+
 fn diagram(
     e: &Engine<'_>,
     (hand, held): (usize, u16),
@@ -494,11 +815,15 @@ fn diagram(
         return Err(Issue::Cancelled);
     }
     let mut a = Aggregate::new(winners);
-    let Some(s) = Shape::build(e, hand, held, credit)? else {
+    let Some(mut s) = Shape::build(e, hand, held, credit)? else {
         return Ok(a);
     };
     let fixed_reduction = s.fixed.sets[usize::from(e.baseline.style)].reduction;
-    let (mut pre_ordered, max_pool_up) = attack_ordered(e, &s)?;
+    let pre = attack_ordered(e, &s)?;
+    if let Some(whole) = pre.whole_hull {
+        s.tighten_bounds(&whole, pre.lambda_lo, pre.lambda_hi);
+    }
+    let mut pre_ordered = pre.attack_ordered;
     let (factors, mut yang_set, rules, pre_packets, pre_hull, core_hull) = loop {
         let mut budget = WorkBudget::new(
             execution.max_work,
@@ -506,13 +831,22 @@ fn diagram(
             execution.max_states,
             cancel,
         );
-        let rules = Rules::new(e.model.r, &s, &e.trial, pre_ordered, max_pool_up)?;
+        let rules = Rules::new(
+            e.model.r,
+            &s,
+            &e.trial,
+            pre_ordered,
+            pre.max_pool_up,
+            pre.fixed_contact_elem,
+        )?;
         let factors = parts::compile_factors(e, &s, &rules, &mut budget)?;
         let Some(pre_hull) = parts::cardinality_hull(&factors, &s, s.credit, fixed_reduction)
         else {
             return Ok(a);
         };
-        let yang_set = parts::yang(e, &s, &rules, &mut budget)?;
+        let gear_hi = s.conditional(&pre_hull).hi;
+        let yang_rules = rules.compile(value_nz_mask(&gear_hi, s.width));
+        let yang_set = parts::yang(e, &s, &rules, &yang_rules, &mut budget)?;
         if yang_set.choices.is_empty() {
             return Err(Issue::Conflict);
         }
@@ -531,58 +865,38 @@ fn diagram(
         break (factors, yang_set, rules, packets, pre_hull, core_hull);
     };
     let rows = &mut yang_set.choices;
+    let atk_w = u64::from(s.bonus.lambdas().0.clamp(40, 250));
     rows.sort_by_cached_key(|c| {
         let v = &c.value.0;
         (
             v[CHANGE] != 0,
             Reverse(
-                u64::from(v[super::partition::TOTAL_RATE])
-                    + u64::from(v[super::partition::ATK_ARMED]) * 60
+                u64::from(v[TOTAL_RATE])
+                    + u64::from(v[ATK_ARMED]) * atk_w
                     + u64::from(v[ELEMENTAL]) / 5,
             ),
             c.plan,
         )
     });
     let mut trees = Vec::new();
-    if rows.len() > 1 {
-        trees.push(Tree::build(&s, rows, 1, rows.len()));
+    let rows_len = rows.len();
+    if rows_len > 1 {
+        trees.push(Tree::build(&s, rows, 1, rows_len));
     }
     trees.push(Tree::build(&s, rows, 0, 1));
     // Exact pre-ZDD root prune: test each core tree (replacement vs original)
-    // separately against the 24-state homomorphic cardinality hull so original
-    // core CHANGE=0 never mixes with replacement core damage.
-    let mut pre_outcomes = [TestOutcome::Infeasible; 2];
+    // with depth-3 k-d sub-hulls against the 24-state homomorphic cardinality hull.
     let mut pre_explore = false;
-    let mut pre_all_infeasible = true;
-    for (idx, t) in trees.iter().enumerate() {
-        let comb = s.product(&pre_hull, &t.hull);
-        let outcome = if !s.feasible_hull(&comb) {
-            TestOutcome::Infeasible
-        } else {
-            let u = pre_packets.upper(&s, &comb);
-            if a.wins.needed(
-                u,
-                pre_hull.lo.0[CHANGE],
-                t.hull.lo.0[CHANGE],
-                pre_hull.lo.0[LOST] != 0,
-            ) {
-                TestOutcome::Explore(u)
-            } else {
-                TestOutcome::Bounded
-            }
-        };
-        pre_outcomes[idx] = outcome;
-        match outcome {
-            TestOutcome::Explore(_) => {
-                pre_explore = true;
-                pre_all_infeasible = false;
-                break;
-            }
-            TestOutcome::Bounded => {
-                pre_all_infeasible = false;
-            }
-            TestOutcome::Infeasible => {}
+    let mut pre_inf = 0u128;
+    let mut pre_bnd = 0u128;
+    for t in &trees {
+        let pr = probe_tree_static(&s, &pre_packets, &a.wins, rows, &pre_hull, t, 3);
+        if pr.explore {
+            pre_explore = true;
+            break;
         }
+        pre_inf += pr.infeasible_cores;
+        pre_bnd += pr.bounded_cores;
     }
     if !pre_explore {
         let n_gear = parts::exact_count_dp(&factors, s.credit, fixed_reduction)?;
@@ -592,20 +906,16 @@ fn diagram(
         let n = n_gear
             .checked_mul(yang_set.total_count)
             .ok_or(Issue::Range)?;
-        if pre_all_infeasible {
+        if pre_bnd == 0 {
             a.proof.infeasible = a.proof.infeasible.checked_add(n).ok_or(Issue::Range)?;
         } else {
-            for (idx, t) in trees.iter().enumerate() {
-                let tn = n_gear.checked_mul(t.count).ok_or(Issue::Range)?;
-                match pre_outcomes[idx] {
-                    TestOutcome::Infeasible => {
-                        a.proof.infeasible =
-                            a.proof.infeasible.checked_add(tn).ok_or(Issue::Range)?;
-                    }
-                    TestOutcome::Bounded | TestOutcome::Explore(_) => {
-                        a.proof.bounded = a.proof.bounded.checked_add(tn).ok_or(Issue::Range)?;
-                    }
-                }
+            if pre_inf > 0 {
+                let tn = n_gear.checked_mul(pre_inf).ok_or(Issue::Range)?;
+                a.proof.infeasible = a.proof.infeasible.checked_add(tn).ok_or(Issue::Range)?;
+            }
+            if pre_bnd > 0 {
+                let tn = n_gear.checked_mul(pre_bnd).ok_or(Issue::Range)?;
+                a.proof.bounded = a.proof.bounded.checked_add(tn).ok_or(Issue::Range)?;
             }
             if yang_set.dropped > 0 {
                 let dom = n_gear.checked_mul(yang_set.dropped).ok_or(Issue::Range)?;
@@ -650,10 +960,61 @@ fn diagram(
     } else {
         Vec::new()
     };
+    // Exact bottom-up identity skip-chain compression (`child.get() < parent.get()` in Diagram).
+    let mut skip_jump: Vec<Id> = Vec::with_capacity(graph.nodes());
+    for raw_id in 1..=graph.nodes() as u32 {
+        let id = Id::new(raw_id).ok_or(Issue::Layout)?;
+        let node = graph.get(id);
+        let target = if node.edges.len() == 1 {
+            let edge = node.edges[0];
+            let opt = &graph.options[edge.bucket as usize];
+            if opt.mask == 0
+                && !opt.credit
+                && opt.choices.dropped == 0
+                && opt.choices.choices.len() == 1
+                && opt.choices.choices[0].count == 1
+                && opt.choices.choices[0].value == Value::default()
+            {
+                skip_jump[edge.child.get() as usize - 1]
+            } else {
+                id
+            }
+        } else {
+            id
+        };
+        skip_jump.push(target);
+    }
+    // Compile specialized suffix-projected dominance rules per unique remaining-axis bitmask.
+    let mut base_rem = value_nz_mask(&core_hull.hi, s.width);
+    if let Some(sec) = &s.secondary {
+        base_rem |= value_nz_mask(sec, s.width);
+    }
+    if let Some(dyad) = &s.mystic_dyad {
+        base_rem |= value_nz_mask(dyad, s.width);
+    }
+    let mut rule_map: HashMap<u128, u32> = HashMap::new();
+    let mut compiled_rules: Vec<CompiledRules> = Vec::new();
+    let mut node_rule_idx: Vec<u32> = Vec::with_capacity(graph.nodes());
+    for raw_id in 1..=graph.nodes() as u32 {
+        let id = Id::new(raw_id).ok_or(Issue::Layout)?;
+        let rem_mask = base_rem | value_nz_mask(&graph.get(id).hull.hi, s.width);
+        let idx = if let Some(&i) = rule_map.get(&rem_mask) {
+            i
+        } else {
+            let i = u32::try_from(compiled_rules.len()).map_err(|_| Issue::Range)?;
+            compiled_rules.push(rules.compile(rem_mask));
+            rule_map.insert(rem_mask, i);
+            i
+        };
+        node_rule_idx.push(idx);
+    }
     let mut search = Traverse {
         e,
         s: &s,
         graph: &graph,
+        skip_jump: &skip_jump,
+        node_rule_idx: &node_rule_idx,
+        compiled_rules: &compiled_rules,
         cores: rows,
         trees: &trees,
         total_yang: yang_set.total_count,
