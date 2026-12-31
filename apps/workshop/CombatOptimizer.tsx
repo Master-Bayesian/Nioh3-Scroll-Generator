@@ -457,7 +457,7 @@ function Filters({
             ))}
           </select>
         </label>
-        <details className="co-scenario co-lock-sets">
+        <details className="co-lock-sets">
           <summary>
             {localize("锁定套装与恩宠")}
             {q.locked_sets.length > 0 ? ` (${q.locked_sets.length}/4)` : ""}

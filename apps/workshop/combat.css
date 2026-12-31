@@ -155,11 +155,11 @@ html .lo-panel .co-modes button:disabled {opacity:.62;cursor:default;}
 .co-dialog .co-proof p {font-size:.9em;line-height:1.5;}
 .co-dialog .co-proof summary {overflow-wrap:anywhere;}
 
-.co-dialog .co-scenario {
+.co-dialog :is(.co-scenario, .co-lock-sets) {
   margin:.65rem 0 .85rem;padding:.55rem .65rem;border:1px solid var(--a-line);
   border-radius:.48rem;background:var(--a-card);
 }
-.co-dialog .co-scenario summary {font-weight:620;font-size:.83rem;color:var(--a-text);}
+.co-dialog :is(.co-scenario, .co-lock-sets) summary {font-weight:620;font-size:.83rem;color:var(--a-text);}
 .co-dialog .co-scenario-body {margin-top:.45rem;}
 .co-dialog .co-ailments {
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.2rem .45rem;margin-top:.35rem;
