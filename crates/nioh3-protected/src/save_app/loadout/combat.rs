@@ -310,6 +310,7 @@ fn read_u32_actor_field(bytes: &[u8]) -> Result<u32> {
 struct RequiredActorTags<'a> {
     spirits: &'a [u8],
     clans: &'a [u8],
+    shura_count_b: u32,
     unarmed_level: u32,
     unarmed_upgrade: u32,
     mystic_assignments: [[u16; 2]; 16],
@@ -328,6 +329,7 @@ fn read_required_actor_tags<'a>(
     Ok(RequiredActorTags {
         spirits: req(0x618d6712)?,
         clans: req(0x32af52f6)?,
+        shura_count_b: read_u32_actor_field(req(0x62918096)?)?,
         unarmed_level: read_u32_actor_field(req(0x6df759e5)?)?,
         unarmed_upgrade: read_u32_actor_field(req(0x2ec1e76c)?)?,
         mystic_assignments: read_mystic_assignments(req(0xe6de8251)?)?,
@@ -352,19 +354,20 @@ fn active_actor(s: &ReadOnlySnapshot, r: &Resources, plain: &[u8]) -> Result<Act
             .map_err(|_| ReadIssue::Stage.error())?,
     );
     let a = &s.active;
-    // Fail closed on any missing or malformed PC 3.1.1.0 actor record (spirits, Shura Jade,
-    // selected clans, unarmed level/upgrade, Mystic Arts); never silently substitute defaults.
+    // Fail closed on any missing or malformed PC 3.1.1.0 actor record (spirits, Shura Jade
+    // cumulative count_b, selected clans, unarmed level/upgrade, Mystic Arts); never silently
+    // substitute defaults. Do not couple read-only combat projection to the Shura Jade write
+    // editor's held-stack cap (0x6a7f <= 9999), which native 0x3191F2..0x319261 never reads.
     let tags = read_required_actor_tags(&ranges, plain)?;
     let roster =
         read_spirits(a.guardians, tags.spirits).map_err(|_| ReadIssue::CombatActor.error())?;
-    let jade =
-        nioh3_save::shura_jade::snapshot(plain).map_err(|_| ReadIssue::CombatActor.error())?;
     let mut extra_lines = Vec::new();
     // Verified PC 3.1.1.0 Shura Blood Jade collector (0x3191F2..0x319261, ord 990):
-    // 100 cumulative thresholds against count_b alternating +3 to 0x6A7C (Attack) and 0x4BB6 (Defense).
+    // 100 cumulative thresholds against O+5E78 (tag 0x62918096, count_b) alternating
+    // +3 to 0x6A7C (Attack) and 0x4BB6 (Defense).
     let reached = nioh3_domain::shura_jade::THRESHOLDS
         .iter()
-        .filter(|&&t| t <= jade.count_b)
+        .filter(|&&t| t <= tags.shura_count_b)
         .count() as u32;
     let shura_attack = reached.div_ceil(2) * nioh3_domain::shura_jade::BONUS_PER_TIER;
     let shura_defense = (reached / 2) * nioh3_domain::shura_jade::BONUS_PER_TIER;
@@ -1131,9 +1134,10 @@ mod tests {
             mystic.extend_from_slice(&0u16.to_le_bytes());
             mystic.extend_from_slice(&0u32.to_le_bytes());
         }
-        let entries: [(u32, Vec<u8>); 5] = [
+        let entries: [(u32, Vec<u8>); 6] = [
             (0x618d_6712, vec![0u8; 8580]),
             (0x32af_52f6, vec![0u8; 4 + 4 * 46]),
+            (0x6291_8096, 870u32.to_le_bytes().to_vec()),
             (0x6df7_59e5, 200u32.to_le_bytes().to_vec()),
             (0x2ec1_e76c, 53u32.to_le_bytes().to_vec()),
             (0xe6de_8251, mystic),
@@ -1149,6 +1153,7 @@ mod tests {
         let ok = super::read_required_actor_tags(&full_ranges, &plain);
         assert!(ok.is_ok());
         if let Ok(parsed) = ok {
+            assert_eq!(parsed.shura_count_b, 870);
             assert_eq!(parsed.unarmed_level, 200);
             assert_eq!(parsed.unarmed_upgrade, 53);
             assert_eq!(parsed.mystic_assignments[0], [0xd609, 0]);
@@ -1162,8 +1167,8 @@ mod tests {
                 .map(|e| e.code);
             assert_eq!(err.flatten(), Some("LOADOUT_OPT_ACTOR"));
         }
-        // Truncating unarmed_level, unarmed_upgrade, or mystic_assignments fails closed.
-        for tag in [0x6df7_59e5, 0x2ec1_e76c, 0xe6de_8251] {
+        // Truncating shura_count_b, unarmed_level, unarmed_upgrade, or mystic_assignments fails closed.
+        for tag in [0x6291_8096, 0x6df7_59e5, 0x2ec1_e76c, 0xe6de_8251] {
             let mut truncated = full_ranges.clone();
             if let Some(r) = truncated.get_mut(&tag) {
                 r.end = r.start + 2;
