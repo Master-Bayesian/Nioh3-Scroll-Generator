@@ -1,6 +1,6 @@
-# Studio 0.8.33 · combat comparisons on an owned inventory
+# Equipment optimizer (Beta) · combat comparisons on an owned inventory
 
-Local, unpublished read-only extension of the independently repaired optimizer at ae43834c.
+Read-only extension, marked Beta in the interface, of the independently repaired optimizer at ae43834c.
 Empowered Summoning uses a one-based Yin source slot. Off requires no slot.
 On requires an available slot in the immutable snapshot. A missing, duplicate-loser,
 empty or locked source rejects the request. Menu, replay and bounds use the same
@@ -49,7 +49,7 @@ There is no new write operation, live session, update feed or mutable setting.
 | --- | --- | --- | --- | --- | --- | --- |
 | Save and physical pool | PC 3.1.1.0 revision 03010001, unique eligible identities | No change to edit modes | 16,384 rows and 30 slots (held, scrolls, optional storehouse) | Existing snapshot and PC3 resources | LOADOUT_UNSUPPORTED | Projection and comparison |
 | Weapon | Family 0..17 (16 armed + 2 bare-handed `0x3C2E`) and matching style, slot and token | No inferred conversions | Two melee hands per page | equipment_rules and PC3 item table | Unavailable | Baseline, eligibility and ranking |
-| Core | Only Yang 22 and 23 may vary, no aliases; distinct incoming core types on by default | None | Six ordered Yin positions 24..29 immutable | Original identity and role | Invalid selection | Both styles |
+| Core | Only Yang 22 and 23 may vary, no aliases; an incoming core never repeats a Yin core type | None | Six ordered Yin positions 24..29 immutable | Original identity and role | Invalid selection | Both styles |
 | Character | Seven allocated attributes, verified stage, skills (including Versatility `0x8781` and Secret of Samurai `0xFA29`), spirits, title ranks, Shura Blood Jade (`0x6A7C`/`0x4BB6`, `count_b` tag `0x62918096` without write-editor held-stack cap), selected Clan benefits (`0x32AF52F6`), bare-handed level/upgrade, Mystic Arts | No editing | Read-only active snapshot | Existing save projection and PC 3.1.1.0 RE | Unsupported input | Offline reference |
 | Damage | Nonnegative integer HP, sum of settled physical and elemental channels, explicit scenario & defense (`2636`/`2733`/`2773`/`4771`) | None | Checked arithmetic, 1 to 6 contacts | PC3 contact research | Incomplete trace | Each witness |
 | Search | Never score a missing result as zero; cooperative cancel & work/node budget; default `LoadCap::NoOverload` (`<=100%`), optional `ToughnessCap` (`unlimited`/`grade_b`/`grade_a`/`grade_aa`), and up to 4 hard `locked_sets` | None | Checked u128 volume and five disjoint counts (`scored + equivalent + dominated + pruned + infeasible == volume`) | Slot cardinalities and native proof | LOADOUT_OPT_BUDGET / CANCELLED / INFEASIBLE | Comparison and ties |
@@ -122,7 +122,7 @@ A mixed set can win. Do not assign a score to an item merely for completing a ti
   A missing active row is an error. A row that cannot be assigned safely restricts
   coverage. The read count is the number recognized, before request filters.
 - Default legality enforces `load_cap = "no_overload"` (`weight <= capacity`,
-  `agility >= 20`) and `different_cores = true`. Users may also choose
+  `agility >= 20`). Users may also choose
   `agility_b` (`<=70%`), `agility_a` (`<=30%`), or `unlimited`, an exact
   minimum toughness grade `toughness_cap` (`unlimited`, `grade_b >= 130`,
   `grade_a >= 260`, `grade_aa >= 320` requiring `0x4329` Ultimate Stamina per
@@ -156,13 +156,14 @@ A mixed set can win. Do not assign a score to an item merely for completing a ti
   one page or across core seats. Permit removal in unlocked positions. Keep-worn
   locks occupied positions of the reference page. Freeze-cores locks both Yang
   even when empty. A cap on incoming reinforcement never removes a reference item
-  from its current position. The optional type filter excludes each incoming core
-  matching any occupied core type. The unchanged original pair remains admissible.
+  from its current position. Both Yang seats may hold
+  separate cores of one type. An incoming Yang core never repeats a Yin core type.
 - Each valid (13 physical positions, attacking hand) is one assignment. Changing
   the active hand with unchanged rows costs zero replacements. Adding, removing
   or substituting one physical row costs one. The other 17 references are fixed.
-  Affix legality on natural drops and simultaneous engine acceptance of repeated
-  core types remain unverified. The request explicitly controls the latter.
+  Affix legality on natural drops remains unverified. The core rule comes from an
+  experienced player's report and matches game-written saves: Shrine presets in three
+  of them repeat a type in Yang. No read loadout repeats one in Yin or across.
 - Rank by settled integer damage, breaking ties by fewer changes. Any remaining
   tie is an equivalent winner. The five outputs are the unconstrained maximum,
   the fewest changes attaining at least 99 percent (then greatest damage),
@@ -258,7 +259,7 @@ A mixed set can win. Do not assign a score to an item merely for completing a ti
 
 ## Lifecycle checks
 
-`tools/water-desktop/CombatCompare.tla` abstracts one mounted owner.
+`spec/equipment_optimizer/CombatCompare.tla` abstracts one mounted owner.
 Read maps to validation of the menu and selection of the initial query.
 Edit and Run correspond to the reducer and the disabled form. Finish
 requires the validator in combat-model.ts. Close is the unmount of the
@@ -269,8 +270,8 @@ and FrozenSlots protects immutable references. SameObjective requires the select
 fixed attack, DistinctIncoming applies to replacement cores, AttackingHand
 rejects empty, wrong-family and locked-out weapons, and NoMissingProof
 requires complete accounting even for restricted coverage. The model
-checks state transitions only. Run `tools/water-desktop/check-combat.ps1`
-with Java, TLC and a private receipt directory. The good model must pass,
+checks state transitions only. Run
+`tools/check_models.ps1 -Model CombatCompare`; CI runs it with the other models. The good model must pass,
 and each deliberate late, skip, overclaim, yin, route, repeat, proof or
 weapon fault must fail its named invariant.
 
@@ -297,5 +298,4 @@ Keep raw references and arithmetic vectors outside the deliverable.
    `node apps/tauri/verify-studio-combat.mjs OUTER_EXE COPY DIRECTORY LEVEL CONTROLS --all`
    for each copy. Compare all physical positions, attacking hand, split channels,
    alternative scores, tier omissions and proof counts. Verify original hashes.
-   The isolated local trial neither changes the published 0.8.33 release nor
-   establishes in-game parity for any specific enemy.
+   This does not establish in-game parity for any specific enemy.

@@ -205,7 +205,7 @@ fn make_record(
 }
 
 /// Independent Cartesian brute-force oracle for any small `Engine` domain
-/// (respecting `LoadCap`, `different_cores`, `same_sets`, `same_gear`, `same_cores`, `minimal`).
+/// (respecting `LoadCap`, `same_sets`, `same_gear`, `same_cores`, `minimal`).
 fn brute_force_verify(e: &Engine<'_>, report: &Report) {
     let d = &e.domain;
     let mut feasible_count = 0u128;
@@ -229,16 +229,7 @@ fn brute_force_verify(e: &Engine<'_>, report: &Report) {
         let distinct_phys = [(0, 1), (8, 9), (11, 12)]
             .into_iter()
             .all(|(i, j)| p[i] == EMPTY || p[i] != p[j]);
-        let kind = |k| {
-            if k == EMPTY {
-                None
-            } else {
-                d.marks[usize::from(k)].core_kind
-            }
-        };
-        let type_ok =
-            p[11..] == d.base[11..] || kind(p[11]).is_none() || kind(p[11]) != kind(p[12]);
-        if distinct_phys && type_ok {
+        if distinct_phys {
             for hand in 0..2 {
                 let can_attack = if d.bare_handed {
                     p[hand] == EMPTY
@@ -430,7 +421,6 @@ fn dense_grace_scaling_k10_and_budget_cancel() {
     bag.check().unwrap();
 
     let policy = Policy {
-        different_cores: true,
         load_cap: LoadCap::NoOverload,
         ..Policy::default()
     };
@@ -712,7 +702,6 @@ fn ninja_high_stance_and_load_cap_and_unpermitted_and_coat_parity() {
     ] {
         let policy = Policy {
             load_cap: cap,
-            different_cores: true,
             ..Policy::default()
         };
         let trial = Trial::Contact {
@@ -750,7 +739,6 @@ fn ninja_high_stance_and_load_cap_and_unpermitted_and_coat_parity() {
         Policy {
             load_cap: LoadCap::NoOverload,
             keep_worn: true,
-            different_cores: true,
             ..Policy::default()
         },
         Trial::Contact {
@@ -1146,7 +1134,6 @@ fn pc3110_verified_multipliers_and_scenarios_exact_parity() {
         0,
         Policy {
             load_cap: LoadCap::NoOverload,
-            different_cores: true,
             ..Policy::default()
         },
         Trial::Contact {
@@ -1295,7 +1282,6 @@ fn dominance_soundness_counterexamples_and_non_compat_verification() {
         sam_fam,
         Policy {
             load_cap: LoadCap::NoOverload,
-            different_cores: true,
             ..Policy::default()
         },
         Trial::Contact {
@@ -1534,7 +1520,6 @@ fn dominance_soundness_counterexamples_and_non_compat_verification() {
             15,
             Policy {
                 load_cap: LoadCap::NoOverload,
-                different_cores: true,
                 ..Policy::default()
             },
             Trial::Contact {
@@ -1673,7 +1658,6 @@ fn dominance_soundness_counterexamples_and_non_compat_verification() {
         0,
         Policy {
             load_cap: LoadCap::NoOverload,
-            different_cores: true,
             ..Policy::default()
         },
         Trial::Contact {
@@ -2207,7 +2191,6 @@ fn bare_handed_0x3c2e_exact_solver_and_brute_force_parity() {
                 fam,
                 Policy {
                     load_cap: LoadCap::NoOverload,
-                    different_cores: true,
                     keep_worn,
                     ..Policy::default()
                 },
@@ -2441,7 +2424,6 @@ fn arts_proficiency_history_and_0xfa29_secret_gate_parity() {
         0,
         Policy {
             load_cap: LoadCap::NoOverload,
-            different_cores: true,
             ..Policy::default()
         },
         Trial::Contact {
@@ -2587,7 +2569,6 @@ fn general_rear_hit_and_0x83a4_suppression_dominance_and_brute_force() {
             0,
             Policy {
                 load_cap: LoadCap::NoOverload,
-                different_cores: true,
                 ..Policy::default()
             },
             Trial::Contact {
@@ -2821,7 +2802,6 @@ fn mystic_arts_and_dynamic_mystic_dyad_solver_brute_force() {
             0,
             Policy {
                 load_cap: LoadCap::NoOverload,
-                different_cores: true,
                 ..Policy::default()
             },
             Trial::Contact {
@@ -2986,7 +2966,6 @@ fn afflicted_0x89ed_and_extra_positive_0xf2ca_exact_brute_force() {
             0,
             Policy {
                 load_cap: LoadCap::NoOverload,
-                different_cores: true,
                 ..Policy::default()
             },
             Trial::Contact {
@@ -3127,7 +3106,6 @@ fn ninja_bare_handed_repeated_cross_style_scroll_parity() {
             17,
             Policy {
                 load_cap: LoadCap::NoOverload,
-                different_cores: true,
                 ..Policy::default()
             },
             Trial::Contact {
@@ -3272,7 +3250,6 @@ fn astra_audit_f2_present_zero_coating_vs_absent_exact_parity() {
         0,
         Policy {
             load_cap: LoadCap::NoOverload,
-            different_cores: true,
             ..Policy::default()
         },
         Trial::Contact {
@@ -3318,7 +3295,6 @@ fn astra_audit_f2_present_zero_coating_vs_absent_exact_parity() {
         0,
         Policy {
             load_cap: LoadCap::NoOverload,
-            different_cores: true,
             ..Policy::default()
         },
         Trial::Contact {
@@ -3437,7 +3413,6 @@ fn astra_audit_f3_variable_coating_activates_fixed_affinity_bound_parity() {
         0,
         Policy {
             load_cap: LoadCap::NoOverload,
-            different_cores: true,
             ..Policy::default()
         },
         Trial::Contact {
@@ -3570,7 +3545,6 @@ fn astra_audit_f4_non_monotone_imbue_solver_parity() {
         0,
         Policy {
             load_cap: LoadCap::NoOverload,
-            different_cores: true,
             ..Policy::default()
         },
         Trial::Contact {
@@ -3700,7 +3674,6 @@ fn astra_audit_fixed_only_intrinsic_and_pre_penalty_parity() {
         0,
         Policy {
             load_cap: LoadCap::NoOverload,
-            different_cores: true,
             ..Policy::default()
         },
         Trial::Contact {
@@ -3862,7 +3835,6 @@ fn adversarial_suffix_closed_curve_folding_disjoint_vs_overlapping() {
         0,
         Policy {
             load_cap: LoadCap::NoOverload,
-            different_cores: true,
             ..Policy::default()
         },
         Trial::Contact {
@@ -4020,7 +3992,6 @@ fn adversarial_dead_child_field_projection_active_vs_inactive_parent() {
             0,
             Policy {
                 load_cap: LoadCap::NoOverload,
-                different_cores: true,
                 ..Policy::default()
             },
             Trial::Contact {
@@ -4167,7 +4138,6 @@ fn adversarial_elem_sum_dead_element_and_0xdf3f_channel_isolation() {
             0,
             Policy {
                 load_cap: LoadCap::NoOverload,
-                different_cores: true,
                 ..Policy::default()
             },
             Trial::Contact {
@@ -4339,7 +4309,6 @@ fn adversarial_grid_tightening_calibrated_lambdas_and_kdtree_yang() {
             0,
             Policy {
                 load_cap,
-                different_cores: true,
                 ..Policy::default()
             },
             Trial::Contact {
@@ -4452,7 +4421,6 @@ fn toughness_cap_and_0xecc1_and_0x4329_brute_force_exact() {
                 Policy {
                     load_cap,
                     toughness_cap: tough_cap,
-                    different_cores: true,
                     ..Policy::default()
                 },
                 Trial::Contact {
@@ -4505,7 +4473,6 @@ fn toughness_cap_and_0xecc1_and_0x4329_brute_force_exact() {
         Policy {
             load_cap: LoadCap::Unlimited,
             toughness_cap: ToughnessCap::GradeAA,
-            different_cores: true,
             ..Policy::default()
         },
         Trial::Contact {
@@ -4696,7 +4663,6 @@ fn empowered_onmyo_summoning_gozu_5pc_and_9bec_dominance_brute_force() {
                 0,
                 Policy {
                     load_cap: LoadCap::NoOverload,
-                    different_cores: true,
                     ..Policy::default()
                 },
                 Trial::Contact {
@@ -4814,7 +4780,6 @@ fn empowered_onmyo_summoning_gozu_5pc_and_9bec_dominance_brute_force() {
                 0,
                 Policy {
                     load_cap: LoadCap::NoOverload,
-                    different_cores: true,
                     ..Policy::default()
                 },
                 Trial::Contact {
@@ -5019,7 +4984,6 @@ fn locked_sets_grace_and_fixed_plus_and_zero_damage_utility_brute_force() {
             0,
             Policy {
                 load_cap: LoadCap::NoOverload,
-                different_cores: true,
                 locked_sets: locks.clone(),
                 ..Policy::default()
             },
@@ -5051,7 +5015,6 @@ fn locked_sets_grace_and_fixed_plus_and_zero_damage_utility_brute_force() {
         0,
         Policy {
             load_cap: LoadCap::NoOverload,
-            different_cores: true,
             locked_sets: vec![LockedSet {
                 side: 0x16e3, // Tsukuyomi: 0 pieces in bag!
                 threshold: 7,

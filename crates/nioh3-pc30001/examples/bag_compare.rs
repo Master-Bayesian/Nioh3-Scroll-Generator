@@ -49,8 +49,6 @@ struct Control {
     action: Option<[u16; 2]>,
     weapon: Option<u16>,
     cap: Option<u16>,
-    #[serde(default)]
-    different_cores: bool,
     route: Option<u16>,
     #[serde(default)]
     prior: u8,
@@ -127,7 +125,6 @@ fn main() -> Result<()> {
         let book = books.get(usize::from(c.family)).ok_or("family")?;
         let policy = Policy {
             weapon: c.weapon,
-            different_cores: c.different_cores,
             cap: c.cap,
             keep_worn: c.keep,
             freeze_cores: c.freeze,

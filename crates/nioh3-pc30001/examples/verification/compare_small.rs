@@ -91,22 +91,13 @@ pub(super) fn verify(e: &Engine<'_>, report: &Report) -> Result<u64> {
         let positions = [(0, 1), (8, 9), (11, 12)]
             .into_iter()
             .all(|(i, j)| p[i] == EMPTY || p[i] != p[j]);
-        let kind = |k| {
-            if k == EMPTY {
-                None
-            } else {
-                d.marks[usize::from(k)].core_kind
-            }
-        };
-        let type_ok =
-            p[11..] == d.base[11..] || kind(p[11]).is_none() || kind(p[11]) != kind(p[12]);
         for hand in 0..2 {
             let can_attack = if d.bare_handed {
                 p[hand] == EMPTY
             } else {
                 p[hand] != EMPTY && d.marks[usize::from(p[hand])].attacks
             };
-            if positions && type_ok && can_attack {
+            if positions && can_attack {
                 count += 1;
                 let row = e
                     .evaluate_at(p, hand, None)

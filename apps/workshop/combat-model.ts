@@ -224,7 +224,6 @@ export function initial(menu: CombatMenu, preferredFamily?: number): ComparisonR
         attack: firstAttack(f),
         prior: 0,
         freeze_cores: false,
-        different_cores: true,
         keep_worn: false,
         cap: null,
         weapon: null,
@@ -496,12 +495,11 @@ export function checkReport(menu: CombatMenu, request: ComparisonRequest, r: Com
       const rows = a.flatMap((q) => (q ? [q.row] : []));
       requireValue(new Set(rows).size === rows.length);
     }
-    if (request.different_cores) {
-      for (const i of [22, 23]) {
-        const core = p.gear[i];
-        if (core && !same(core, base.gear[i])) {
-          requireValue(!p.gear.some((x, j) => j >= 22 && i !== j && x?.item === core.item));
-        }
+    // Two Yang cores may share a name. An incoming Yang core may not repeat a Yin core.
+    for (const i of [22, 23]) {
+      const core = p.gear[i];
+      if (core && !same(core, base.gear[i])) {
+        requireValue(!p.gear.slice(24).some((x) => x?.item === core.item));
       }
     }
     requireValue(p.reduction || p.without_reduction === null);

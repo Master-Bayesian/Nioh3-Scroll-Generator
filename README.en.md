@@ -19,6 +19,15 @@ WebView2 Runtime, normally already present on Windows.
 [Download the latest release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [Read the current release notes](packaging/release-notes.md)
 
+## 0.8.36 highlights
+
+[Release details](docs/product/releases/v0.8.36.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.36/Nioh3Studio-0.8.36-win-x64.exe)
+
+- **New: equipment optimizer (Beta).** Choose a weapon and a move. Studio finds the highest-damage build from the gear you own and lists what to change. It only advises and never edits your save. Open it from Loadouts under Equipment & Items. It needs game version 3.1.1.0.
+- **Names for new gear.** Equipment and Soul Cores from the latest DLC now show their game names instead of "Unlisted item".
+
+The optimizer is still being tested. Damage follows the game's formula and is meant for comparing builds. Moves that continue until Ki runs out are not supported yet.
+
 ## 0.8.35 highlights
 
 [Release details](docs/product/releases/v0.8.35.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.35/Nioh3Studio-0.8.35-win-x64.exe)

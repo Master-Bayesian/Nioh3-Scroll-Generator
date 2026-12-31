@@ -32,7 +32,7 @@ export type CombatScenario = {
 };
 export type ComparisonRequest = {
   mode:"search"; family:number; attack:Attack; prior:number;
-  freeze_cores:boolean; different_cores:boolean; keep_worn:boolean;
+  freeze_cores:boolean; keep_worn:boolean;
   cap:number|null; weapon:number|null;
   include_storage:boolean; load_cap:LoadCapMode; toughness_cap:ToughnessCapMode;
   locked_sets:LockedSetSpec[]; scenario:CombatScenario;

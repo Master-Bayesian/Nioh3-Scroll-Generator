@@ -15,6 +15,15 @@
 [下载最新版本](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [查看当前发布说明](packaging/release-notes.md)
 
+## 0.8.36 更新内容
+
+[查看版本说明](docs/product/releases/v0.8.36.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.36/Nioh3Studio-0.8.36-win-x64.exe)
+
+- **新功能：装备优化器（Beta）。** 选好武器和招式，它会从你已有的装备里挑出伤害最高的搭配，并列出该换哪几件。它只给建议，不会改存档。入口在“装备与道具”的配装页，支持游戏版本 3.1.1.0。
+- **新装备有名字了。** 新 DLC 的装备和魂核以前显示“未收录物品”，现在显示游戏里的名字。
+
+装备优化器还在测试。伤害是照游戏公式算的，主要用来比较哪套更好。按住能一直打、打到精力用完的招式暂时不能算。
+
 ## 0.8.35 更新内容
 
 [查看版本说明](docs/product/releases/v0.8.35.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.35/Nioh3Studio-0.8.35-win-x64.exe)

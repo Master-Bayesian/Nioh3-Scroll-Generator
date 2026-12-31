@@ -2555,7 +2555,7 @@ dependencies = [
 
 [[package]]
 name = "nioh3-studio"
-version = "0.8.35"
+version = "0.8.36"
 dependencies = [
  "base64 0.22.1",
  "chrono",

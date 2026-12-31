@@ -1,6 +1,6 @@
-# Studio 0.8.33 local trial · owned Water Sword
+# Legacy modifier comparison · owned Water Sword
 
-Read only. The Studio save observer owns save selection and the hash-bound index. No second file picker, local script, path in settings, new command, write or change to the portable share package. No public release.
+Read only. The Studio save observer owns save selection and the hash-bound index. No second file picker, local script, path in settings, new command, write or change to the portable share package.
 
 | Current | Event | Guard | Next | Outcome |
 | --- | --- | --- | --- | --- |

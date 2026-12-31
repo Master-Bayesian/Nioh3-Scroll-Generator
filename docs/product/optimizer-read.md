@@ -1,4 +1,4 @@
-# Read-only optimizer compatibility in Studio 0.8.33
+# Read-only optimizer compatibility
 
 Local trial only. This refines the [Studio trial](loadout-studio-trial.md) Read and Error actions. It never grants a preset binding, export field, equip capability, or write permission. The ordinary inspector, writer and recovery paths retain their identity requirements.
 

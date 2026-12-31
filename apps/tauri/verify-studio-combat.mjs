@@ -125,7 +125,9 @@ try {
   await screenshot("result");
   check("All weapon families (16 armed + 2 bare-handed) and direct contact options",menu.families.length===18 && contacts===8486 && menu.water);
   check("Complete eligible inventory",held===(tester?571:1458) && scrolls===(tester?6:93) && admitted===(tester?573:1465));
-  check("Default legality enforces no_overload and distinct cores",data.load_cap==="no_overload" && data.include_storage===false);
+  check("The optimizer is marked Beta",await button.locator(".co-beta").innerText()==="Beta"&&await dialog.locator("h2 .co-beta").innerText()==="Beta");
+  check("No incoming Yang core repeats a Yin core",data.recipes.every(p=>[22,23].every(i=>!p.gear[i]||p.gear[i].row===data.recipes[data.base].gear[i]?.row||!p.gear.slice(24).some(y=>y?.item===p.gear[i].item))));
+  check("Default legality enforces no_overload",data.load_cap==="no_overload" && data.include_storage===false);
   check("No English placeholders in the Chinese action catalog",menu.families.every(f=>f.actions.every(a=>!a.name||(/[\u3400-\u9fff]/u.test(a.name)&&!/dummy/i.test(a.name)))));
   proof(data);
   report.result=summary(data);

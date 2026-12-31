@@ -1,11 +1,14 @@
 # Product feature catalog
 
-## Equipment optimizer (unreleased)
+## [v0.8.36](releases/v0.8.36.md) (candidate)
+
+### Equipment optimizer (Beta)
 
 The [optimizer read contract](optimizer-read.md) covers physically verified worn items, anonymous diagnostics, source restrictions and the read-only boundary.
 
-- **[Equipment comparison](combat-optimizer.md) (`LOADOUT-COMBAT`).** From the active Studio save, optimize integer damage for a selected contact in any of 16 weapon classes or one of five fixed sequences. Both attacking positions, gear removal, a chosen weapon, reinforcement, core locks and replacement-type filters affect the proof. Compare five choices, tier omissions, named sets, Graces and the single requirement credit. The opposite style and six Yin positions stay fixed. Empowered Summoning selects an available Yin spell source. Set locks require an actual reward tier. The local Chinese preview requires complete accounting for the declared domain and identifies restricted reads. Duration and Ki-paid objectives are deferred by owner request. See the local trial receipts for packaged coverage. Live parity remains unverified.
+- **[Equipment comparison](combat-optimizer.md) (`LOADOUT-COMBAT`).** From the active Studio save, optimize integer damage for a selected contact in any of 16 weapon classes or one of five fixed sequences. Both attacking positions, gear removal, a chosen weapon, reinforcement, and core locks affect the proof. Compare five choices, tier omissions, named sets, Graces and the single requirement credit. The opposite style and six Yin positions stay fixed. Empowered Summoning selects an available Yin spell source. Set locks require an actual reward tier. The page is in three languages, marks the feature Beta and requires complete accounting for the declared domain and identifies restricted reads. Duration and Ki-paid objectives are deferred by owner request. Live parity remains unverified.
 - **[Legacy modifier comparison](water-native.md).** Open separately from the calculation for the current save. Compare three modifier goals or lock a reference dual sword only when the native solver certifies the entire modifier domain. Missing or incomplete evidence returns no recommendation. This objective is independent of the damage ranking.
+- **Item names.** Items added in PC 3.x show the names from the installed game. They are for display and do not become available to add.
 
 ## [v0.8.35](releases/v0.8.35.md) (published stable)
 

@@ -129,7 +129,6 @@ impl ToughnessCap {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Policy {
     pub weapon: Option<u16>,
-    pub different_cores: bool,
     pub freeze_cores: bool,
     pub keep_worn: bool,
     pub cap: Option<u16>,
@@ -265,15 +264,12 @@ impl Bag {
             mark.attacks = !bare
                 && row.gear.weapon.is_some_and(|w| w.family == family)
                 && policy.weapon.is_none_or(|x| x == id);
-            let conflicts_yin = if policy.different_cores && (row.fits(22) || row.fits(23)) {
-                mark.core_kind = Some(row.gear.id);
-                self.active[24..]
+            // The game takes two cores of one kind in Yang, but never one in Yang and one in Yin.
+            let conflicts_yin = (row.fits(22) || row.fits(23))
+                && self.active[24..]
                     .iter()
                     .flatten()
-                    .any(|&idx| self.entries[usize::from(idx)].gear.id == row.gear.id)
-            } else {
-                false
-            };
+                    .any(|&idx| self.entries[usize::from(idx)].gear.id == row.gear.id);
             marks.push(mark);
             for (slot, items) in slots.iter_mut().enumerate() {
                 let locked = slot >= 11 && policy.freeze_cores

@@ -1,0 +1,8 @@
+[
+  {"name":"drop","overrides":{"FaultDrop":true},"expected":"Invariant AllWornRetained is violated"},
+  {"name":"bypass","overrides":{"FaultBypass":true},"expected":"Invariant RejectBadLinks is violated"},
+  {"name":"offer","overrides":{"FaultOffer":true},"expected":"Invariant NoReservedCandidates is violated"},
+  {"name":"silent-stale","overrides":{"FaultSilentStale":true},"expected":"Invariant StaleDisclosed is violated"},
+  {"name":"false-stale","overrides":{"FaultFalseStale":true},"expected":"Invariant OnlyAdmitted is violated"},
+  {"name":"grant","overrides":{"FaultGrant":true},"expected":"Invariant NoWriteGrant is violated"}
+]

@@ -1,4 +1,4 @@
-# Studio 0.8.33 Water Sword · native search and kernel experiment
+# Water Sword · native search and kernel experiment
 
 Target the read-only modifier contract introduced by 33f37b89. The optimizer ranks a limited set of equipment modifiers. A second experiment tests whether an inexpensive kernel can order expensive held-route evaluations. Its labels, learned coefficients and anonymized cases never enter the application.
 

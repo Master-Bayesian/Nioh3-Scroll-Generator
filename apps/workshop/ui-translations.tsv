@@ -4083,7 +4083,7 @@ AA（320，需要“刚之深奥”）	AA (320, needs Ultimate Stamina)	AA（320
 选你最常用的一招，按它的伤害来挑装备。	Choose the move you use most. Gear is picked for its damage.	よく使う技を選んでください。その技のダメージで装備を選びます。
 这种武器的连招还没学会或没启用。	You have not learned or enabled a combo for this weapon.	この武器の連続技は未習得か未設定です。
 连招	Combo	連続技の種類
-从头打到尾，每一下都算进去。不算“多才多艺”叠层。	Counts every hit from start to finish. Versatility stacks are not included.	最初から最後まで全ヒットを計算します。「多芸多才」の段階は含みません。
+从头打到尾，每一下都算进去，不算“多才多艺”叠层。能一直打到精力用完的招式（如水形剑）还不能算。	Counts every hit from start to finish, without Versatility stacks. Moves you can keep going until Ki runs out, such as Water Sword, are not supported yet.	最初から最後まで全ヒットを計算します（「多芸多才」の段階は含みません）。水形剣など、気力が尽きるまで続けられる技にはまだ対応していません。
 招式	Move	技
 找到 {n} 个	{n} found	{n}件
 这招你还没学会或没装上。可以先看伤害，但要启用后才能打出来。	You have not learned or set this move. You can compare its damage now, but must enable it to use it.	この技は未習得か未設定です。ダメージは比較できますが、使うには設定が必要です。
@@ -4106,7 +4106,6 @@ AA（320，需要“刚之深奥”）	AA (320, needs Ultimate Stamina)	AA（320
 仓库里的也一起挑	Include the storehouse	蔵の装備も候補に入れる
 另一形态的装备和阴座魂核不会动。	The other style's gear and your Yin cores stay as they are.	別スタイルの装備と陰の座の魂代は変わりません。
 更多要求	More limits	その他の条件
-不装两枚同种魂核	No two cores of the same kind	同種の魂代を2つ付けない
 换上的装备最高＋几	Highest + value for new gear	付け替える装備の＋値の上限
 必须保留的套装	Sets I must keep	必ず残す揃え効果
 不再保留	Stop keeping	残すのをやめる
@@ -4167,9 +4166,6 @@ AA（320，需要“刚之深奥”）	AA (320, needs Ultimate Stamina)	AA（320
 要换的装备	What to change	交換する装備
 也显示不用换的	Show unchanged slots too	変えない枠も表示
 出招时要切到{slot}的{weapon}。	Switch to {weapon} in {slot} for this move.	この技は{slot}の{weapon}に切り替えて使います。
-这里用了同名的魂核，阴座也有一枚。我们还没在游戏里确认能不能同时装。装不上的话，请勾选“不装两枚同种魂核”再算一次。	This uses cores with the same name, and one is also in a Yin slot. We have not confirmed in game that they fit together. If they do not, tick "No two cores of the same kind" and calculate again.	同名の魂代を使い、陰の座にも1個あります。同時に装着できるかはゲーム内で未確認です。装着できない場合は「同種の魂代を2つ付けない」を選んで再計算してください。
-这里用了两枚同名的魂核。我们还没在游戏里确认能不能同时装。装不上的话，请勾选“不装两枚同种魂核”再算一次。	This uses two cores with the same name. We have not confirmed in game that they fit together. If they do not, tick "No two cores of the same kind" and calculate again.	同名の魂代を2個使います。同時に装着できるかはゲーム内で未確認です。装着できない場合は「同種の魂代を2つ付けない」を選んで再計算してください。
-阳座和阴座有同种魂核。装不上的话，请勾选“不装两枚同种魂核”再算一次。	Yang and Yin hold the same kind of core. If they do not fit, tick "No two cores of the same kind" and calculate again.	陽の座と陰の座に同種の魂代があります。装着できない場合は「同種の魂代を2つ付けない」を選んで再計算してください。
 不用换，你现在穿的就是这个条件下的最佳搭配。	Nothing to change. What you wear is already the best for these limits.	交換は不要です。この条件では今の装備が最適です。
 现在	Now	今
 换成	Change to	交換後
@@ -4204,7 +4200,7 @@ AA（320，需要“刚之深奥”）	AA (320, needs Ultimate Stamina)	AA（320
 为什么推荐这套？看套装和恩宠的变化	Why this build? See how sets and Graces change	この組み合わせの理由（揃え効果と恩寵の変化）
 点开套装名，能看到去掉这个效果后伤害差多少。显示“不变”，说明它不影响这一招的伤害，或者现在没触发。	Open a set to see how much damage you lose without it. "Unchanged" means it does not affect this move or is not active now.	揃え効果を開くと、それがない場合のダメージ差がわかります。「変わりません」は、この技に影響しないか、今は発動していないという意味です。
 攻击、防御等属性的变化	Changes to attack, defense and other stats	攻撃力・防御力などの変化
-伤害是照游戏公式算出来的，用来比较哪套更好。实战还会受敌人、走位和临时增益影响，数字会有出入。	Damage follows the game's formula and is meant for comparing builds. Real numbers vary with the enemy, position and temporary buffs.	ダメージはゲームの計算式に基づく比較用の値です。実戦では敵・位置・一時的な効果によって変わります。
+这是测试中的功能。伤害是照游戏公式算出来的，用来比较哪套更好。实战还会受敌人、走位和临时增益影响，数字会有出入。	This feature is in beta. Damage follows the game's formula and is meant for comparing builds. Real numbers vary with the enemy, position and temporary buffs.	この機能はベータ版です。ダメージはゲームの計算式に基づく比較用の値です。実戦では敵・位置・一時的な効果によって変わります。
 正在读取你的装备和招式…	Reading your gear and moves…	装備と技を読み取っています…
 正在帮你配装…	Finding your best gear…	装備を選んでいます…
 用的是你现在打开的存档	Uses the save you have open	現在開いているセーブを使います

@@ -210,6 +210,7 @@ html .lo-panel .co-dialog .co-lock-add button {
   flex-shrink:0;padding:.32rem .62rem;font-size:.8rem;white-space:nowrap;
 }
 
+.co-beta {display:inline-block;margin-left:.3rem;padding:.05rem .45rem;border:1px solid currentColor;border-radius:999px;font-size:.7rem;font-weight:600;line-height:1.35;vertical-align:middle;opacity:.8;}
 .co-dialog .co-more {margin-top:.6rem;}
 .co-dialog .co-more>summary {font-weight:600;font-size:.82rem;color:var(--a-text2);}
 .co-dialog .co-howto {

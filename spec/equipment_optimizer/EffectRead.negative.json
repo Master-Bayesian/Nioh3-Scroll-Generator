@@ -1,0 +1,6 @@
+[
+  {"name":"abort","overrides":{"FaultAbort":true},"expected":"Invariant NeverRejectWholeOutfit is violated"},
+  {"name":"drop","overrides":{"FaultDrop":true},"expected":"Invariant RetainEveryRecord is violated"},
+  {"name":"alias","overrides":{"FaultAlias":true},"expected":"Invariant UseExactKeys is violated"},
+  {"name":"silent","overrides":{"FaultSilent":true},"expected":"Invariant DiscloseOmissions is violated"}
+]

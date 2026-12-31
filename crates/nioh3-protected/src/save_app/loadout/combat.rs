@@ -27,8 +27,6 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-const DEFAULT_TRUE: fn() -> bool = || true;
-
 #[derive(Clone, Copy, Debug, Default, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum LoadCapWire {
@@ -271,8 +269,6 @@ enum Request {
         family: u8,
         attack: Attack,
         prior: u8,
-        #[serde(default = "DEFAULT_TRUE")]
-        different_cores: bool,
         freeze_cores: bool,
         keep_worn: bool,
         cap: Option<u16>,
@@ -1163,7 +1159,6 @@ pub(super) fn project(
             family,
             attack,
             prior,
-            different_cores,
             freeze_cores,
             keep_worn,
             cap,
@@ -1279,7 +1274,6 @@ pub(super) fn project(
                 cap,
                 keep_worn,
                 freeze_cores,
-                different_cores,
                 load_cap: load_cap.into_cap(),
                 toughness_cap: toughness_cap.into_cap(),
                 locked_sets: resolved_locked,
@@ -1343,15 +1337,13 @@ mod tests {
     }
 
     #[test]
-    fn defaults_enforce_no_overload_and_distinct_cores(
-    ) -> std::result::Result<(), serde_json::Error> {
+    fn defaults_enforce_no_overload() -> std::result::Result<(), serde_json::Error> {
         let req: Request = serde_json::from_str(
             r#"{"mode":"search","family":2,"attack":{"kind":"direct","action":0,"contact":0},"prior":0,"freeze_cores":false,"keep_worn":false,"cap":null,"weapon":null}"#,
         )?;
         assert!(matches!(
             req,
             Request::Search {
-                different_cores: true,
                 load_cap: super::LoadCapWire::NoOverload,
                 toughness_cap: super::ToughnessCapWire::Unlimited,
                 include_storage: false,

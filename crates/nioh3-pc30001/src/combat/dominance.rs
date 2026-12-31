@@ -1245,7 +1245,6 @@ mod tests {
             sam_fam,
             Policy {
                 load_cap: LoadCap::NoOverload,
-                different_cores: true,
                 ..Policy::default()
             },
             Trial::Contact {
@@ -1283,7 +1282,6 @@ mod tests {
             sam_fam,
             Policy {
                 load_cap: LoadCap::NoOverload,
-                different_cores: true,
                 ..Policy::default()
             },
             Trial::Contact {
@@ -1318,7 +1316,6 @@ mod tests {
             nin_fam,
             Policy {
                 load_cap: LoadCap::NoOverload,
-                different_cores: true,
                 ..Policy::default()
             },
             Trial::Contact {
@@ -1467,7 +1464,6 @@ mod tests {
                 0,
                 Policy {
                     load_cap: LoadCap::NoOverload,
-                    different_cores: true,
                     ..Policy::default()
                 },
                 Trial::Contact {
@@ -1541,7 +1537,6 @@ mod tests {
                 0,
                 Policy {
                     load_cap: LoadCap::NoOverload,
-                    different_cores: true,
                     ..Policy::default()
                 },
                 Trial::Contact {
@@ -1599,7 +1594,6 @@ mod tests {
             16,
             Policy {
                 load_cap: LoadCap::NoOverload,
-                different_cores: true,
                 ..Policy::default()
             },
             Trial::Contact {

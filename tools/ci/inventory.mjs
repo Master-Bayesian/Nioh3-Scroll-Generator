@@ -8,6 +8,7 @@ const rust = [
   ['worker', 'crates/nioh3-worker/Cargo.toml', []],
   ['save', 'crates/nioh3-save/Cargo.toml', []],
   ['pc30001', 'crates/nioh3-pc30001/Cargo.toml', []],
+  ['water', 'crates/nioh3-water/Cargo.toml', []],
   ['runtime', 'crates/nioh3-runtime/Cargo.toml', ['--features', 'test-helper']],
   ['protected', 'crates/nioh3-protected/Cargo.toml', []],
   ['tauri', 'apps/tauri/src-tauri/Cargo.toml', []],
@@ -45,6 +46,8 @@ const nonNormalScripts = {
   'apps/workshop/verify-hover.mjs':'Retained manual UI audit outside the baseline normal profile.',
   'apps/workshop/verify-section-help.mjs':'Retained manual UI audit outside the baseline normal profile.',
   'apps/workshop/verify-sidebar-alignment.mjs':'Retained manual UI audit outside the baseline normal profile.',
+  'apps/tauri/verify-combat-series.mjs':'Imported by verify-studio-combat.mjs; not a standalone CI entry point.',
+  ...Object.fromEntries(['combat','read','record','water-switch','water'].map(name=>[`apps/tauri/verify-studio-${name}.mjs`,'Packaged optimizer acceptance requires a local PC 3.1.1.0 installation and private save copies.'])),
   ...Object.fromEntries(['worker-identity','v083-missing-features','v081-native','update','search-continuation','rust-backend','running-game-discovery','packaged-frontend','onefile','onefile-update','onefile-standalone','onefile-rollback','host-package','game-install-selection','equipment-browser','enemy-states','enemy-preview','compatibility-choice','character-plan-footer','add-layout'].map(name=>[`apps/tauri/verify-${name}.mjs`,'Packaged release or explicitly scoped native/manual acceptance; not removed from its existing profile.'])),
 };
 

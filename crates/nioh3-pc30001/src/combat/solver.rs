@@ -5,7 +5,7 @@ use super::{
     Issue, Result,
 };
 use nioh3_water::exact::Proof;
-use std::{collections::HashMap, thread};
+use std::thread;
 
 pub const EMPTY: u16 = u16::MAX;
 pub const SLOTS: usize = 13;
@@ -18,8 +18,6 @@ pub struct Mark {
     pub attacks: bool,
     /// Zero for a Grace. A named set counts the same table member just once.
     pub member: u16,
-    /// Active only when new Yang cores must have distinct item types.
-    pub core_kind: Option<u16>,
     pub plus: bool,
     pub reduced: bool,
 }
@@ -40,13 +38,6 @@ impl Domain {
             self.marks[usize::from(id)]
         }
     }
-    pub(super) fn compatible_cores(&self, p: &Plan) -> bool {
-        p[11..] == self.base[11..]
-            || self
-                .mark(p[11])
-                .core_kind
-                .is_none_or(|k| Some(k) != self.mark(p[12]).core_kind)
-    }
     pub fn valid(&self, p: &Plan) -> bool {
         self.slots
             .iter()
@@ -55,7 +46,6 @@ impl Domain {
             && PAIRS
                 .into_iter()
                 .all(|(i, j)| p[i] == EMPTY || p[i] != p[j])
-            && self.compatible_cores(p)
     }
     pub(super) fn check(&self) -> Result<()> {
         if self.marks.len() >= usize::from(EMPTY)
@@ -80,27 +70,6 @@ impl Domain {
     pub(super) fn pair_count(&self, i: usize, j: usize) -> u128 {
         let a = &self.slots[i];
         let b = &self.slots[j];
-        if i == 11 && self.marks.iter().any(|v| v.core_kind.is_some()) {
-            // Count ordered pairs by type without allocating the Cartesian product.
-            let key = |id| {
-                self.mark(id)
-                    .core_kind
-                    .map_or(u32::from(id), |k| 65536 + u32::from(k))
-            };
-            let mut right = HashMap::new();
-            for &id in b.iter().filter(|&&id| id != EMPTY) {
-                *right.entry(key(id)).or_insert(0u128) += 1;
-            }
-            let blocked: u128 = a
-                .iter()
-                .filter(|&&id| id != EMPTY)
-                .map(|&id| right.get(&key(id)).copied().unwrap_or(0))
-                .sum();
-            let [x, y] = [self.base[i], self.base[j]];
-            // Always allow the unchanged original pair. Never allow a repeated physical row.
-            let original = x != EMPTY && y != EMPTY && x != y && key(x) == key(y);
-            return a.len() as u128 * b.len() as u128 - blocked + u128::from(original);
-        }
         let duplicate = a
             .iter()
             .filter(|&&x| x != EMPTY && b.binary_search(&x).is_ok())
@@ -337,24 +306,17 @@ mod tests {
         }
     }
     #[test]
-    fn typed_pair_count_includes_the_original_exception() {
+    fn yang_pairs_only_exclude_one_physical_core_in_both_seats() {
         let mut d = blank(5);
         d.slots[0] = vec![4];
         d.base[0] = 4;
         d.marks[4].attacks = true;
-        for (i, k) in [12, 12, 12, 25].into_iter().enumerate() {
-            d.marks[i].core_kind = Some(k);
-        }
         d.slots[11] = vec![0, 1, 2, 3];
         d.slots[12] = vec![0, 1, 2, 3];
-        d.base[11] = 0;
-        d.base[12] = 1;
-        assert_eq!(d.volume(), Some(7));
-        d.base[12] = 3;
-        assert_eq!(d.volume(), Some(6));
+        assert_eq!(d.volume(), Some(12));
         d.slots[11].push(EMPTY);
         d.slots[12].push(EMPTY);
-        assert_eq!(d.volume(), Some(15));
+        assert_eq!(d.volume(), Some(21));
     }
     #[test]
     fn the_same_rows_can_attack_from_either_position() {

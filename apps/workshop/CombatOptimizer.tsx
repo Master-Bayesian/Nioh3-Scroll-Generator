@@ -364,7 +364,7 @@ function Filters({
                 ))}
               </select>
             </label>
-            <small>{localize("从头打到尾，每一下都算进去。不算“多才多艺”叠层。")}</small>
+            <small>{localize("从头打到尾，每一下都算进去，不算“多才多艺”叠层。能一直打到精力用完的招式（如水形剑）还不能算。")}</small>
           </>
         )}
         {a && q.attack.kind === "direct" && (
@@ -535,15 +535,6 @@ function Filters({
               </option>
             ))}
           </select>
-        </label>
-        <label className="co-check">
-          <input
-            type="checkbox"
-            checked={q.different_cores}
-            disabled={q.freeze_cores}
-            onChange={(e) => set({ different_cores: e.target.checked })}
-          />
-          {localize("不装两枚同种魂核")}
         </label>
         <label>
           {localize("换上的装备最高＋几")}
@@ -1163,10 +1154,6 @@ function Differences({ base, p, r }: { base: CombatRecipe; p: CombatRecipe; r: C
   useUiLocale();
   const [showAll, toggle] = useState(false);
   const changed = rowSlots(r.style).filter((i) => !same(base.gear[i], p.gear[i]));
-  const paired = p.gear[22] && p.gear[23] && p.gear[22].item === p.gear[23].item;
-  const shared = p.gear
-    .slice(22, 24)
-    .some((y) => y && p.gear.slice(24).some((q) => q?.item === y.item));
   return (
     <section>
       <div className="co-row">
@@ -1186,20 +1173,6 @@ function Differences({ base, p, r }: { base: CombatRecipe; p: CombatRecipe; r: C
               ? localize("空手")
               : itemTitle(p.gear[r.style * 11 + p.hand]),
           })}
-        </p>
-      )}
-      {paired && (
-        <p className="co-caution">
-          {localize(
-            shared
-              ? "这里用了同名的魂核，阴座也有一枚。我们还没在游戏里确认能不能同时装。装不上的话，请勾选“不装两枚同种魂核”再算一次。"
-              : "这里用了两枚同名的魂核。我们还没在游戏里确认能不能同时装。装不上的话，请勾选“不装两枚同种魂核”再算一次。",
-          )}
-        </p>
-      )}
-      {shared && !paired && (
-        <p className="co-caution">
-          {localize("阳座和阴座有同种魂核。装不上的话，请勾选“不装两枚同种魂核”再算一次。")}
         </p>
       )}
       {!changed.length && !showAll ? (
@@ -1559,7 +1532,7 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
       <Coverage r={r} />
       <div className="co-foot" role="note">
         {localize(
-          "伤害是照游戏公式算出来的，用来比较哪套更好。实战还会受敌人、走位和临时增益影响，数字会有出入。",
+          "这是测试中的功能。伤害是照游戏公式算出来的，用来比较哪套更好。实战还会受敌人、走位和临时增益影响，数字会有出入。",
         )}
       </div>
     </div>
@@ -1689,7 +1662,9 @@ function Native({ saveId, snapshot, level, close, legacy }: Props & { legacy: ()
     >
       <header className="co-header">
         <div>
-          <h2>{localize("装备优化器")}</h2>
+          <h2>
+            {localize("装备优化器")} <span className="co-beta">Beta</span>
+          </h2>
           <div className="co-sub">
             {localize("从你已有的装备里，挑出让这一招伤害最高的搭配。只给建议，不会动存档。")}{" "}
             {localizeFormat("当前存档 · {level} 级", { level })}

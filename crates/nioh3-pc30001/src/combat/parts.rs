@@ -1163,14 +1163,13 @@ pub(super) fn yang(
     yang_rules: &CompiledRules,
     budget: &mut WorkBudget<'_>,
 ) -> Result<YangSet> {
-    // Class-compress Yang slots by (Value, core_kind_if_diff_cores, is_base_row) keeping top-2
+    // Class-compress Yang slots by (Value, is_base_row) keeping top-2
     // physical IDs per class, so large Soul Core bags never expand quadratically.
-    // Keep original baseline rows in singleton classes so the unchanged-pair exception stays exact.
-    type CoreKey = (Value, Option<u16>, Option<u16>);
+    // Keep original baseline rows in singleton classes.
+    type CoreKey = (Value, Option<u16>);
     struct CoreClass {
         ids: Vec<u16>,
         value: Value,
-        core_kind: Option<u16>,
     }
     let build_slot =
         |slot: usize, budget: &mut WorkBudget<'_>| -> Result<BTreeMap<CoreKey, CoreClass>> {
@@ -1179,15 +1178,11 @@ pub(super) fn yang(
                 budget.charge(1)?;
                 let gear = (id != EMPTY).then(|| &e.bag.entries[usize::from(id)].gear);
                 let value = s.item(slot, id, gear)?;
-                let kind = e.domain.mark(id).core_kind;
                 let pinned = (id == e.domain.base[11] || id == e.domain.base[12]).then_some(id);
-                let c = map
-                    .entry((value, kind, pinned))
-                    .or_insert_with(|| CoreClass {
-                        ids: Vec::new(),
-                        value,
-                        core_kind: kind,
-                    });
+                let c = map.entry((value, pinned)).or_insert_with(|| CoreClass {
+                    ids: Vec::new(),
+                    value,
+                });
                 c.ids.push(id);
             }
             for c in map.values_mut() {
@@ -1207,18 +1202,6 @@ pub(super) fn yang(
     for l in left_classes.values() {
         for r in right_classes.values() {
             budget.charge(1)?;
-            let same_kind_blocked = l.core_kind.is_some() && l.core_kind == r.core_kind;
-            if same_kind_blocked {
-                // Only the exact unchanged original pair is exempt from same-kind blocking.
-                let is_orig = l.ids.len() == 1
-                    && r.ids.len() == 1
-                    && l.ids[0] == e.domain.base[11]
-                    && r.ids[0] == e.domain.base[12]
-                    && (l.ids[0] == EMPTY || l.ids[0] != r.ids[0]);
-                if !is_orig {
-                    continue;
-                }
-            }
             let mut collisions = 0u128;
             let (mut a, mut b) = (0, 0);
             while a < l.ids.len() && b < r.ids.len() {

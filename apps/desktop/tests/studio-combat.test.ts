@@ -161,12 +161,11 @@ function sample() {
   return { menu, report, base };
 }
 
-test("Defaults enforce no_overload, different_cores, and non-storage scope", () => {
+test("Defaults enforce no_overload and non-storage scope", () => {
   const { menu, report, base } = sample();
   checkMenu(menu);
   const q = initial(menu);
   assert.ok(q);
-  assert.equal(q.different_cores, true);
   assert.equal(q.load_cap, "no_overload");
   assert.equal(q.toughness_cap, "unlimited");
   assert.deepEqual(q.locked_sets, []);
@@ -592,28 +591,19 @@ test("Fixed templates use every contact with no fabricated debit", () => {
   assert.throws(() => checkMenu(menu));
 });
 
-test("Incoming core types are constrained by default and independently of physical identity", () => {
-  for (const target of [22, 25]) {
+test("Two Yang cores may share a name, but an incoming one never repeats a Yin core", () => {
+  for (const [target, allowed] of [[22, true], [25, false]] as const) {
     const { menu, report, base } = sample();
     const q = initial(menu);
     assert.ok(q);
-    assert.equal(q.different_cores, true);
     const r = structuredClone(base);
     r.gear[23] = { ...item(34), item: target + 1 };
     r.changes = 1;
     report.recipes.push(r);
-    assert.throws(() => checkReport(menu, q, report));
-    q.different_cores = false;
-    checkReport(menu, q, report);
-    q.different_cores = true;
+    if (allowed) checkReport(menu, q, report);
+    else assert.throws(() => checkReport(menu, q, report));
     r.gear[23].item = 339;
     checkReport(menu, q, report);
-    const slot = base.gear[23];
-    assert.ok(slot);
-    slot.item = target + 1;
-    r.gear[23].item = target + 1;
-    // Replacing slot 23 with a different physical core of the same type still fails when different_cores=true
-    assert.throws(() => checkReport(menu, q, report));
   }
 });
 

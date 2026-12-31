@@ -40,17 +40,8 @@ pub(super) fn run<'a>(
                     prior,
                     scenario: nioh3_pc30001::combat::contact::Scenario::default(),
                 };
-                let mut e = Engine::bind(
-                    builder,
-                    bag,
-                    f,
-                    Policy {
-                        different_cores: sample % 2 == 1,
-                        ..Policy::default()
-                    },
-                    trial,
-                )
-                .map_err(|x| format!("bind {f} {} {} {x:?}", a.index, hit.ordinal))?;
+                let mut e = Engine::bind(builder, bag, f, Policy::default(), trial)
+                    .map_err(|x| format!("bind {f} {} {} {x:?}", a.index, hit.ordinal))?;
                 compare_small::restrict(&mut e, sample);
                 // Vary a rotating six-slot slice of the physical rows.
                 // At most 64 assignments, each with one or two attacking hands.

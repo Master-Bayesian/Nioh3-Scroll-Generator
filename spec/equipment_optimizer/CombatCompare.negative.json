@@ -1,0 +1,12 @@
+[
+  {"name":"late","overrides":{"FaultLate":true},"expected":"Invariant NoStale is violated"},
+  {"name":"skip","overrides":{"FaultSkip":true},"expected":"Invariant NoUnverified is violated"},
+  {"name":"overclaim","overrides":{"FaultOverclaim":true},"expected":"Invariant NoOverclaim is violated"},
+  {"name":"yin","overrides":{"FaultYin":true},"expected":"Invariant FrozenSlots is violated"},
+  {"name":"route","overrides":{"FaultRoute":true},"expected":"Invariant SameObjective is violated"},
+  {"name":"repeat","overrides":{"FaultRepeat":true},"expected":"Invariant DistinctIncoming is violated"},
+  {"name":"proof","overrides":{"FaultProof":true},"expected":"Invariant NoMissingProof is violated"},
+  {"name":"weapon","overrides":{"FaultWeapon":true},"expected":"Invariant AttackingHand is violated"},
+  {"name":"overload","overrides":{"FaultOverload":true},"expected":"Invariant LoadCapLegal is violated"},
+  {"name":"cancel-show","overrides":{"FaultCancelShow":true},"expected":"Invariant NoCancelShow is violated"}
+]

@@ -16340,9 +16340,9 @@
       "Combo",
       "連続技の種類"
     ],
-    "从头打到尾，每一下都算进去。不算“多才多艺”叠层。": [
-      "Counts every hit from start to finish. Versatility stacks are not included.",
-      "最初から最後まで全ヒットを計算します。「多芸多才」の段階は含みません。"
+    "从头打到尾，每一下都算进去，不算“多才多艺”叠层。能一直打到精力用完的招式（如水形剑）还不能算。": [
+      "Counts every hit from start to finish, without Versatility stacks. Moves you can keep going until Ki runs out, such as Water Sword, are not supported yet.",
+      "最初から最後まで全ヒットを計算します（「多芸多才」の段階は含みません）。水形剣など、気力が尽きるまで続けられる技にはまだ対応していません。"
     ],
     "招式": [
       "Move",
@@ -16431,10 +16431,6 @@
     "更多要求": [
       "More limits",
       "その他の条件"
-    ],
-    "不装两枚同种魂核": [
-      "No two cores of the same kind",
-      "同種の魂代を2つ付けない"
     ],
     "换上的装备最高＋几": [
       "Highest + value for new gear",
@@ -16676,18 +16672,6 @@
       "Switch to {weapon} in {slot} for this move.",
       "この技は{slot}の{weapon}に切り替えて使います。"
     ],
-    "这里用了同名的魂核，阴座也有一枚。我们还没在游戏里确认能不能同时装。装不上的话，请勾选“不装两枚同种魂核”再算一次。": [
-      "This uses cores with the same name, and one is also in a Yin slot. We have not confirmed in game that they fit together. If they do not, tick \"No two cores of the same kind\" and calculate again.",
-      "同名の魂代を使い、陰の座にも1個あります。同時に装着できるかはゲーム内で未確認です。装着できない場合は「同種の魂代を2つ付けない」を選んで再計算してください。"
-    ],
-    "这里用了两枚同名的魂核。我们还没在游戏里确认能不能同时装。装不上的话，请勾选“不装两枚同种魂核”再算一次。": [
-      "This uses two cores with the same name. We have not confirmed in game that they fit together. If they do not, tick \"No two cores of the same kind\" and calculate again.",
-      "同名の魂代を2個使います。同時に装着できるかはゲーム内で未確認です。装着できない場合は「同種の魂代を2つ付けない」を選んで再計算してください。"
-    ],
-    "阳座和阴座有同种魂核。装不上的话，请勾选“不装两枚同种魂核”再算一次。": [
-      "Yang and Yin hold the same kind of core. If they do not fit, tick \"No two cores of the same kind\" and calculate again.",
-      "陽の座と陰の座に同種の魂代があります。装着できない場合は「同種の魂代を2つ付けない」を選んで再計算してください。"
-    ],
     "不用换，你现在穿的就是这个条件下的最佳搭配。": [
       "Nothing to change. What you wear is already the best for these limits.",
       "交換は不要です。この条件では今の装備が最適です。"
@@ -16824,9 +16808,9 @@
       "Changes to attack, defense and other stats",
       "攻撃力・防御力などの変化"
     ],
-    "伤害是照游戏公式算出来的，用来比较哪套更好。实战还会受敌人、走位和临时增益影响，数字会有出入。": [
-      "Damage follows the game's formula and is meant for comparing builds. Real numbers vary with the enemy, position and temporary buffs.",
-      "ダメージはゲームの計算式に基づく比較用の値です。実戦では敵・位置・一時的な効果によって変わります。"
+    "这是测试中的功能。伤害是照游戏公式算出来的，用来比较哪套更好。实战还会受敌人、走位和临时增益影响，数字会有出入。": [
+      "This feature is in beta. Damage follows the game's formula and is meant for comparing builds. Real numbers vary with the enemy, position and temporary buffs.",
+      "この機能はベータ版です。ダメージはゲームの計算式に基づく比較用の値です。実戦では敵・位置・一時的な効果によって変わります。"
     ],
     "正在读取你的装备和招式…": [
       "Reading your gear and moves…",

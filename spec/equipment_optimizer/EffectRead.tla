@@ -1,6 +1,6 @@
 ------------------------- MODULE EffectRead ---------------------------
 EXTENDS Naturals, Sequences
-CONSTANT Fault
+CONSTANTS FaultAbort, FaultDrop, FaultAlias, FaultSilent
 VARIABLES phase, source, record, lines, notices, emitted
 vars == <<phase,source,record,lines,notices,emitted>>
 Cases == {"empty","disabled","zeroTail","wide","unmapped","invalidScore","known"}
@@ -10,15 +10,15 @@ Init ==
   /\ lines = <<1>> /\ notices = 0 /\ emitted = FALSE
 Classify ==
   /\ phase = "read"
-  /\ phase' = IF Fault = "abort" /\ source \in Ignored THEN "failed" ELSE "publish"
-  /\ notices' = IF Fault # "silent" /\ source \in Ignored THEN 1 ELSE 0
-  /\ lines' = IF source = "known" \/ (Fault = "alias" /\ source \in Ignored)
+  /\ phase' = IF FaultAbort /\ source \in Ignored THEN "failed" ELSE "publish"
+  /\ notices' = IF ~FaultSilent /\ source \in Ignored THEN 1 ELSE 0
+  /\ lines' = IF source = "known" \/ (FaultAlias /\ source \in Ignored)
                  THEN Append(lines,2) ELSE lines
   /\ UNCHANGED <<record,source,emitted>>
 Publish ==
   /\ phase = "publish"
   /\ phase' = "ready"
-  /\ emitted' = ~(source \in Ignored /\ Fault = "drop")
+  /\ emitted' = ~(source \in Ignored /\ FaultDrop)
   /\ lines' = Append(lines,3)
   /\ UNCHANGED <<record,source,notices>>
 Next == Classify \/ Publish \/ UNCHANGED vars

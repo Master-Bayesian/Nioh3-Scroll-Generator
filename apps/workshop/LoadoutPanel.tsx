@@ -855,7 +855,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
           {!live && saveObserver && <button type="button" className="wo-open"
             disabled={!synced || blocked || reading || !target || source?.index.build !== "3.1.1.0"}
             title="从你已有的装备里，挑出伤害最高的搭配（支持游戏版本 3.1.1.0）"
-            onClick={() => openOptimizer(source?.index.snapshot_ref ?? null)}>装备优化器</button>}
+            onClick={() => openOptimizer(source?.index.snapshot_ref ?? null)}>装备优化器 <span className="co-beta">Beta</span></button>}
           {!live && saveObserver && synced && source && source.index.build !== "3.1.1.0" && <LegacyFormatNotice />}
           {optimizer && source && synced && !live && !blocked && target && source.index.snapshot_ref === optimizer &&
             <CombatOptimizer key={optimizer} saveId={target.save_id} snapshot={optimizer} level={source.active.summary.character.level}
