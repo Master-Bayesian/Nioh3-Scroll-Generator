@@ -4236,3 +4236,6 @@ AA（320，需要“刚之深奥”）	AA (320, needs Ultimate Stamina)	AA（320
 读不出你打到了几周目。进游戏存一次档，再点重新读取。还不行就把下面的诊断信息发给我们。	Your playthrough progress could not be read. Save once in the game, then read it again. If it still fails, send us the diagnostic below.	周回の進行状況を読み取れません。ゲーム内で一度セーブしてから読み直してください。直らない場合は下の診断情報を送ってください。
 游戏里的装备数据读不全。先在 Steam 里验证游戏文件完整性，再重启编辑器。	The game's equipment data could not be read in full. Verify the game files in Steam, then restart the editor.	ゲームの装備データを完全に読み取れません。Steamでゲームファイルの整合性を確認し、エディターを再起動してください。
 从你已有的装备里，挑出伤害最高的搭配（支持游戏版本 3.1.1.0）	Find the highest-damage build from the gear you own (game version 3.1.1.0)	手持ちの装備からダメージが最大になる組み合わせを探します（ゲームバージョン3.1.1.0）
+最近用过	Recently used	最近使った効果
+清空记录	Clear history	履歴を消去
+其他词条	Other affixes	その他の効果

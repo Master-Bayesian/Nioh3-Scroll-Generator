@@ -214,7 +214,7 @@ async function pickerIds(page) {
   const input = panel(page).locator(".effect-picker input");
   await panel(page).locator(".seed-want-label").click();
   await input.focus();
-  const labels = await panel(page).locator(".effect-picker-list button").allTextContents();
+  const labels = await panel(page).locator(".effect-picker-list button[role=option]").allTextContents();
   await input.press("Escape");
   return labels;
 }
@@ -223,7 +223,7 @@ async function pickWanted(page, id) {
   await panel(page).locator(".seed-want-label").click();
   await input.focus();
   await input.fill("0x" + id.toString(16).padStart(4, "0"));
-  await panel(page).locator(".effect-picker-list li:not(:first-child) button").first().click();
+  await panel(page).locator(".effect-picker-list button[role=option]").nth(1).click();
 }
 async function capture(page, locale, name) {
   await page.waitForTimeout(100);
@@ -458,7 +458,7 @@ async function runLocale(page, locale) {
   await manual.waitFor();
   const manualPicker = editor(page).locator('.character-effects .effect-picker input').first();
   await manualPicker.fill('0x000F');
-  await editor(page).locator('.character-effects .effect-picker-list button').nth(1).click();
+  await editor(page).locator('.character-effects .effect-picker-list button[role="option"]').nth(1).click();
   const manualValue = editor(page).locator('.character-value input').first();
   await manualValue.fill('123');
   await savePicker.selectOption("arc-synthetic-save");

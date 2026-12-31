@@ -610,7 +610,7 @@ try {
           && await page.locator('.character-detail .character-actions button.primary').count() === 1);
       await page.locator('.character-edit-modes button').nth(1).click();
       await page.locator('.character-effects .effect-picker input').nth(1).focus();
-      await page.locator('.character-effects .effect-picker-list button').nth(1).click();
+      await page.locator('.character-effects .effect-picker-list button[role="option"]').nth(1).click();
       await page.locator('.character-edit-modes button').nth(0).click();
       const rowConflictNotes = page.locator('.character-row-conflict-note');
       const bottomFindings = page.locator('.character-findings li');
@@ -677,8 +677,8 @@ try {
       requireCheck(locale + ': reproduced affixes alone retain the pending acquisition reason',
         (await originBadge.getAttribute('title')).includes(originReason));
       const accessoryPicker = page.locator('.character-effects .effect-picker input').nth(1);
-      const effectOptions = page.locator('.character-effects .effect-picker-list button');
-      const enabledEffectOptions = page.locator('.character-effects .effect-picker-list button:not([aria-disabled="true"])');
+      const effectOptions = page.locator('.character-effects .effect-picker-list button[role="option"]');
+      const enabledEffectOptions = page.locator('.character-effects .effect-picker-list button[role="option"]:not([aria-disabled="true"])');
       const categoryWords = {
         'zh-CN': ['同类词条超过自然生成上限', '效果持续力', '水属性伤害'],
         'en-US': ['Too many effects in this category for a natural drop', 'Effect Duration', 'Water Damage'],
@@ -706,6 +706,35 @@ try {
       const inlineCapTexts = await page.locator('.character-row-conflict-note').allInnerTexts();
       const bottomCapTexts = await page.locator('.character-findings li').allInnerTexts();
       const capacityExplanation = [...inlineCapTexts, ...bottomCapTexts].join('\n');
+      // #88: the choice above is offered first where the slot allows it, never where it does not.
+      const recentRows = page.locator('.character-effects .effect-picker-list [data-recent] button[role="option"]');
+      const recentIds = () => recentRows.evaluateAll(rows => rows.map(row => Number(row.dataset.effectId)));
+      const chosen = 0xE6FD;
+      await accessoryPicker.click();
+      const offered = await recentIds();
+      record(locale + ': the last chosen affix leads the recent list', offered[0] === chosen && offered.length <= 8, JSON.stringify(offered));
+      record(locale + ': a recent affix is listed once', await page.locator(`.character-effects .effect-picker-list [data-effect-id="${chosen}"]`).count() === 1);
+      const recentHead = page.locator('.character-effects .effect-picker-recent-head').first();
+      record(locale + ': the recent list is titled in this language', (await recentHead.innerText()).includes(
+        {'zh-CN': '最近用过', 'en-US': 'Recently used', 'ja-JP': '最近使った効果'}[locale]));
+      await page.screenshot({ path: join(output, 'recent-affixes-' + locale + '.png') });
+      await accessoryPicker.fill('0x5B82');
+      record(locale + ': typing searches the full list instead', await recentRows.count() === 0);
+      await accessoryPicker.press('Escape');
+      await page.locator('.character-edit-modes button').nth(0).click();
+      await accessoryPicker.click();
+      const usable = await page.locator('.character-effects .effect-picker-list button[role="option"]:not([aria-disabled="true"])')
+        .evaluateAll(rows => rows.map(row => Number(row.dataset.effectId)));
+      const legalRecent = await recentIds();
+      record(locale + ': recent affixes never bypass the legal scope of a slot', !legalRecent.includes(chosen) && legalRecent.every(id => usable.includes(id)), JSON.stringify(legalRecent));
+      await accessoryPicker.press('Escape');
+      await page.locator('.character-edit-modes button').nth(1).click();
+      await accessoryPicker.click();
+      await page.locator('[data-action="clear-recent-effects"]').click();
+      record(locale + ': clearing removes the recent list and keeps the picker open',
+        await recentRows.count() === 0 && await accessoryPicker.getAttribute('aria-expanded') === 'true'
+          && await page.evaluate(() => localStorage.getItem('nioh3-recent-effects-equipment')) === '[]');
+      await accessoryPicker.press('Escape');
       record(locale + ': accessory capacity warning names both effects without duplicating bottom findings',
         showsInlinePair(capacityExplanation) && bottomCapTexts.length === 0, capacityExplanation);
       const draftVerdict = page.locator('.character-detail .character-verdict');
@@ -1102,7 +1131,7 @@ try {
     await modded.click();
     await setPlus.check();
     await detail.locator('.effect-picker input').first().focus();
-    await detail.locator('.effect-picker-list button').first().click();
+    await detail.locator('.effect-picker-list button[role="option"]').first().click();
     await detail.locator('.character-set-plus-fallback').getByText('套装+ 待确认').waitFor();
     await checkSetPlus('Empty Set row preserves a disabled fallback', true, false);
     assert(await apply.isDisabled());

@@ -16951,6 +16951,18 @@
     "从你已有的装备里，挑出伤害最高的搭配（支持游戏版本 3.1.1.0）": [
       "Find the highest-damage build from the gear you own (game version 3.1.1.0)",
       "手持ちの装備からダメージが最大になる組み合わせを探します（ゲームバージョン3.1.1.0）"
+    ],
+    "最近用过": [
+      "Recently used",
+      "最近使った効果"
+    ],
+    "清空记录": [
+      "Clear history",
+      "履歴を消去"
+    ],
+    "其他词条": [
+      "Other affixes",
+      "その他の効果"
     ]
   },
   "game": {

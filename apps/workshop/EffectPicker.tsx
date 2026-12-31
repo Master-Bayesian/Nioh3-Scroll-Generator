@@ -2,6 +2,7 @@ import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } f
 import { resourceEpoch, installedEffects, installedLevelCurve, installedRollWindows } from "../tauri/pc30001-data";
 import { collisionIndex, formatEffectLabel, foldPayloadDuplicates } from "./effect-disambiguation";
 import { localize, localizeFormat, useUiLocale } from "./presentation";
+import { clearRecentEffects, recentIn, rememberEffect, useRecentEffects } from "./recent-effects";
 import { ScrollEffectLabel, scrollEffectJourney, scrollEffectName, scrollEffectRarity } from "./scroll-effect-labels";
 
 /** The effect id that marks an empty slot. */
@@ -171,6 +172,8 @@ export function pickerLabel<C extends PickerCandidate>(candidate:C, label:(candi
 /**
  * Effect picker: opening it always lists every candidate; only text typed after
  * opening filters the list, so the current effect never hides the others.
+ * Until text is typed, recently used affixes that fit this slot come first and
+ * are not repeated below.
  */
 export function EffectPicker<C extends PickerCandidate>({
   value,
@@ -223,6 +226,8 @@ export function EffectPicker<C extends PickerCandidate>({
   const box = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const current = parseEffectId(value);
+  const recentKind = scrollEffects ? "scroll" : "equipment";
+  const recentIds = useRecentEffects(recentKind);
   const scope = useMemo(() => indexedScope ?? (open ? pickerScope(scopeRows,label,locale,scrollEffects) : undefined),
     [indexedScope,open,scopeRows,label,locale,scrollEffects]);
   const candidates = useMemo(() => open && provideCandidates ? provideCandidates() : scopeRows, [open,scopeRows,provideCandidates]);
@@ -253,11 +258,14 @@ export function EffectPicker<C extends PickerCandidate>({
     return visiblePickerOptions(candidates, list, heldId);
   }, [open, candidates, heldId, filter, label, locale, scrollEffects]);
 
+  const recent = useMemo(() => open && !filter.trim() ? recentIn(recentIds, candidates) : [], [open, filter, recentIds, candidates]);
+
   const foldedGroups = useMemo(() => {
     if (!open) return [];
+    const above = new Set(recent.map(candidate => candidate.id));
     const preferred = current !== null && current !== EMPTY_EFFECT ? current : heldId;
     return foldPayloadDuplicates(
-      shown,
+      above.size ? shown.filter(candidate => !above.has(candidate.id)) : shown,
       (candidate) => {
         const installed = installedEffects.get(candidate.id);
         return installed?.names[locale] ?? (scrollEffects ? scrollEffectName({ id: candidate.id, name: label(candidate) }) : localize(label(candidate)));
@@ -265,12 +273,12 @@ export function EffectPicker<C extends PickerCandidate>({
       (id) => installedEffects.get(id)?.payload_group ?? null,
       preferred,
     );
-  }, [open, shown, current, heldId, locale, scrollEffects, label]);
+  }, [open, shown, recent, current, heldId, locale, scrollEffects, label]);
 
   const displayedName = useMemo(() => current === null ? currentLabel : localize(currentLabel), [current,currentLabel,locale]);
   const flatVisibleCandidates = useMemo(() => {
     if (!open) return [];
-    const out: (C | PickerCandidate)[] = [{ id: EMPTY_EFFECT }];
+    const out: (C | PickerCandidate)[] = [{ id: EMPTY_EFFECT }, ...recent];
     for (const group of foldedGroups) {
       out.push(group.primary);
       if (group.variants.length > 0 && group.payloadGroup !== null) {
@@ -281,7 +289,7 @@ export function EffectPicker<C extends PickerCandidate>({
       }
     }
     return out;
-  }, [open, foldedGroups, expandedGroups]);
+  }, [open, recent, foldedGroups, expandedGroups]);
 
   const options = flatVisibleCandidates;
   useLayoutEffect(() => {
@@ -343,6 +351,7 @@ export function EffectPicker<C extends PickerCandidate>({
   function pick(candidate: C | PickerCandidate) {
     if (disabled || candidate.disabledReason) return;
     onPick(candidate);
+    rememberEffect(recentKind, candidate.id);
     close();
   }
 
@@ -493,7 +502,7 @@ export function EffectPicker<C extends PickerCandidate>({
             event.stopPropagation();
             close();
           }
-          const candidate = activeId === null ? foldedGroups[0]?.primary : activeOption;
+          const candidate = activeId === null ? recent[0] ?? foldedGroups[0]?.primary : activeOption;
           if (event.key === "Enter" && open && candidate) {
             event.preventDefault();
             pick(candidate);
@@ -517,6 +526,21 @@ export function EffectPicker<C extends PickerCandidate>({
               </li>
             );
           })()}
+          {recent.length > 0 && (
+            <li className="effect-picker-recent-head" role="presentation">
+              <span>最近用过</span>
+              <button type="button" className="effect-variant-toggle" data-action="clear-recent-effects"
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => { setActiveId(null); clearRecentEffects(recentKind); }}>清空记录</button>
+            </li>
+          )}
+          {recent.map(candidate => {
+            const index = cursorIndex++;
+            return <li key={"recent-" + candidate.id} role="presentation" data-recent>{renderOptionButton(candidate, index)}</li>;
+          })}
+          {recent.length > 0 && foldedGroups.length > 0 && (
+            <li className="effect-picker-recent-head" role="presentation"><span>其他词条</span></li>
+          )}
           {foldedGroups.map(group => {
             const primary = group.primary;
             const primaryIdx = cursorIndex++;

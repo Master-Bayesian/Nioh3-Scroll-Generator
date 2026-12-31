@@ -1,5 +1,10 @@
 # Product feature catalog
 
+## Unreleased
+
+- **Recently used affixes (#88).** Opening an affix picker in the equipment or scroll editor, or in an equipment search, shows up to eight affixes you chose before, newest first. Only entries the slot already allows appear, and each is listed once. Typing searches the full list. The last 20 choices are stored on this computer, separately for equipment and scrolls, and can be cleared from the list.
+- **Optimizer weight labels (#97).** The agility limits are named by grade. The old labels promised fixed 30% and 70% loads, which grade bonuses can exceed.
+
 ## [v0.8.36](releases/v0.8.36.md) (published stable)
 
 ### Equipment optimizer (Beta)

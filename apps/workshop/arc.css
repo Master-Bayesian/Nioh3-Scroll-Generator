@@ -1449,3 +1449,4 @@ html .shell .live-equipment-add .live-equipment-items li>button{min-height:30px;
 html .shell .live-equipment-add .live-equipment-items li>button:hover:not(:disabled){background:var(--a-fill)}
 html .shell .live-equipment-add .live-equipment-items li>button.active{background:var(--a-accent-soft);color:var(--a-text)}
 html .live-equipment-add .live-equipment-items small{color:var(--a-text2);font-weight:400}
+.effect-picker-recent-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px 2px;font-size:0.6875rem;font-weight:650;color:var(--a-mute)}
