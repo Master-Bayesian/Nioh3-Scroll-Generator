@@ -209,3 +209,14 @@ html .lo-panel .co-dialog button.co-lock-rm:hover {
 html .lo-panel .co-dialog .co-lock-add button {
   flex-shrink:0;padding:.32rem .62rem;font-size:.8rem;white-space:nowrap;
 }
+
+.co-dialog .co-more {margin-top:.6rem;}
+.co-dialog .co-more>summary {font-weight:600;font-size:.82rem;color:var(--a-text2);}
+.co-dialog .co-howto {
+  margin:.55rem 0 .75rem;padding:.55rem .7rem;border-radius:.4rem;background:var(--a-fill);font-size:.83rem;
+}
+.co-options .co-go {position:sticky;bottom:-1rem;z-index:1;padding:.6rem 0 1rem;background:var(--a-fill);border-top:1px solid var(--a-line);}
+.co-dialog .co-choices {margin-bottom:.4rem;}
+.co-dialog .co-gear {margin-top:.35rem;}
+.co-dialog section:has(>.co-gear) {margin-top:1rem;}
+.co-dialog .co-why>.co-explain {margin-top:.45rem;}

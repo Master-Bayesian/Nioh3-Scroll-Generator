@@ -100,19 +100,26 @@ export function summary(r) {
 
 export async function checkExact({ report, menu, dialog, calculate, ready, check, screenshot, tester }) {
   const family = dialog.locator('select[aria-label="武器种类"]');
-  const action = dialog.locator('select[aria-label="动作"]');
-  const contact = dialog.locator('select[aria-label="命中点"]');
-  const prior = dialog.locator('select[aria-label="起手前不同武技数"]');
-  const loadCap = dialog.locator('select[aria-label="负重上限"]');
-  const series = dialog.getByRole("button", { name: "多段招式", exact: true });
-  const directBtn = dialog.getByRole("button", { name: "单次命中", exact: true });
-  const route = dialog.locator('select[aria-label="选择多段招式"]');
+  const action = dialog.locator('select[aria-label="招式"]');
+  const contact = dialog.locator('select[aria-label="算第几下"]');
+  const prior = dialog.locator('select[aria-label="之前已用过几种武技"]');
+  const loadCap = dialog.locator('select[aria-label="负重"]');
+  const series = dialog.getByRole("button", { name: "整套连招", exact: true });
+  const directBtn = dialog.getByRole("button", { name: "单独一下", exact: true });
+  const route = dialog.locator('select[aria-label="连招"]');
   const select = async (el, val) => {
+    if (!(await el.isVisible())) await reveal(el);
     if ((await el.inputValue()) !== String(val)) await el.selectOption(String(val));
   };
   const top = async () =>
     dialog.locator(".co-main").evaluate((el) => {
       el.scrollTop = 0;
+    });
+
+  // Rarely used controls sit in collapsed groups; open them before driving them.
+  const reveal = (el) =>
+    el.evaluate((node) => {
+      for (let d = node.closest("details"); d; d = d.parentElement?.closest("details")) d.open = true;
     });
 
   report.direct = [];
@@ -158,6 +165,7 @@ export async function checkExact({ report, menu, dialog, calculate, ready, check
       await choices.first().click();
       const firstSet = dialog.locator(".co-sets").nth(1).locator(".co-tier summary").first();
       if ((await firstSet.count()) > 0) {
+        await reveal(firstSet.locator("xpath=.."));
         await firstSet.click();
       }
       await screenshot("sets");
@@ -240,15 +248,15 @@ export async function checkExact({ report, menu, dialog, calculate, ready, check
   // 3. Test Combat Scenario panel (Endgame Defense 4771 + Saturated + Critical + Low Ki + Rear Hit + Arts Prof/History + Extra Positive)
   const scenDetails = dialog.locator("details.co-scenario");
   await scenDetails.locator("summary").click();
-  await select(dialog.locator('select[aria-label="目标防御"]'), 4771);
-  await select(dialog.locator('select[aria-label="武士架势"]'), "mid");
-  await select(dialog.locator('select[aria-label="自身体力状态"]'), "critical");
-  await dialog.getByRole("checkbox", { name: "低精力状态（精力耗竭增伤）" }).check();
-  await dialog.getByRole("checkbox", { name: "背后攻击（背击倍率与奥义）" }).check();
+  await select(dialog.locator('select[aria-label="敌人防御"]'), 4771);
+  await select(dialog.locator('select[aria-label="架势"]'), "mid");
+  await select(dialog.locator('select[aria-label="你的血量"]'), "critical");
+  await dialog.getByRole("checkbox", { name: "你的精力很低" }).check();
+  await dialog.getByRole("checkbox", { name: "从背后打" }).check();
   await dialog.getByRole("checkbox", { name: "饱和" }).check();
-  await dialog.getByRole("checkbox", { name: "启用武技熟练度加成" }).check();
-  await select(dialog.locator('select[aria-label="琢技累计权重"]'), 5);
-  await select(dialog.locator('select[aria-label="额外正面效果数（黑田等）"]'), 6);
+  await dialog.getByRole("checkbox", { name: "算上武技熟练度加成" }).check();
+  await select(dialog.locator('select[aria-label="武技熟练度层数"]'), 5);
+  await select(dialog.locator('select[aria-label="身上还有几个增益（黑田套装等用）"]'), 6);
   const scenRes = await calculate();
   proof(scenRes);
   assert.equal(scenRes.defense, 4771);
@@ -266,15 +274,15 @@ export async function checkExact({ report, menu, dialog, calculate, ready, check
   check("Scenario controls (4771 defense, stance, critical, low Ki, rear hit, ailments, arts history, extra positive) verified", true);
 
   // Reset scenario back to defaults
-  await select(dialog.locator('select[aria-label="目标防御"]'), 2636);
-  await select(dialog.locator('select[aria-label="武士架势"]'), "high");
-  await select(dialog.locator('select[aria-label="自身体力状态"]'), "full");
-  await dialog.getByRole("checkbox", { name: "低精力状态（精力耗竭增伤）" }).uncheck();
-  await dialog.getByRole("checkbox", { name: "背后攻击（背击倍率与奥义）" }).uncheck();
+  await select(dialog.locator('select[aria-label="敌人防御"]'), 2636);
+  await select(dialog.locator('select[aria-label="架势"]'), "high");
+  await select(dialog.locator('select[aria-label="你的血量"]'), "full");
+  await dialog.getByRole("checkbox", { name: "你的精力很低" }).uncheck();
+  await dialog.getByRole("checkbox", { name: "从背后打" }).uncheck();
   await dialog.getByRole("checkbox", { name: "饱和" }).uncheck();
-  await select(dialog.locator('select[aria-label="琢技累计权重"]'), 0);
-  await dialog.getByRole("checkbox", { name: "启用武技熟练度加成" }).uncheck();
-  await select(dialog.locator('select[aria-label="额外正面效果数（黑田等）"]'), 0);
+  await select(dialog.locator('select[aria-label="武技熟练度层数"]'), 0);
+  await dialog.getByRole("checkbox", { name: "算上武技熟练度加成" }).uncheck();
+  await select(dialog.locator('select[aria-label="身上还有几个增益（黑田套装等用）"]'), 0);
   await scenDetails.locator("summary").click();
 
   // 4. Test prior=9, +value cap, keep_worn, freeze_cores, weapon pin, named search
@@ -284,9 +292,10 @@ export async function checkExact({ report, menu, dialog, calculate, ready, check
   report.other.push({ tag: "prior9", ...summary(stacked) });
   await select(prior, 0);
 
-  const cap = dialog.locator('[aria-label="换入强化上限"]');
-  const lock = dialog.getByRole("checkbox", { name: "保留对照装备，只补空位" });
-  const freeze = dialog.getByRole("checkbox", { name: "保留两枚阳座魂核" });
+  await reveal(dialog.locator('[aria-label="换上的装备最高＋几"]'));
+  const cap = dialog.locator('[aria-label="换上的装备最高＋几"]');
+  const lock = dialog.getByRole("checkbox", { name: "不换现在穿的，只补空位" });
+  const freeze = dialog.getByRole("checkbox", { name: "不换魂核" });
   await cap.fill("51");
   const capped = await calculate();
   proof(capped);
@@ -299,7 +308,7 @@ export async function checkExact({ report, menu, dialog, calculate, ready, check
   await lock.uncheck();
   await freeze.uncheck();
 
-  const weapon = dialog.locator('[aria-label="主用武器"]');
+  const weapon = dialog.locator('[aria-label="用哪一把"]');
   if ((await weapon.locator("option").count()) > 2) {
     await weapon.selectOption({ index: 2 });
     const pinned = await calculate();
@@ -312,7 +321,7 @@ export async function checkExact({ report, menu, dialog, calculate, ready, check
   }
 
   // 5. Test Storehouse opt-in toggle (when stored > 0)
-  const storageBox = dialog.getByRole("checkbox", { name: /包含仓库装备/ });
+  const storageBox = dialog.getByRole("checkbox", { name: /仓库里的也一起挑/ });
   if (menu.stored > 0 && !(await storageBox.isDisabled())) {
     await storageBox.check();
     const withStorage = await ready(240000);
@@ -330,6 +339,7 @@ export async function checkExact({ report, menu, dialog, calculate, ready, check
   await select(family, 3);
   const named = menu.families[3].actions.find((a) => a.enabled && a.name && a.hits.length > 1);
   if (named) {
+    await reveal(dialog.locator('input[type="search"]'));
     await dialog.locator('input[type="search"]').fill(named.name.slice(0, 2));
     await select(action, named.index);
     await select(contact, named.hits.at(-1).ordinal);

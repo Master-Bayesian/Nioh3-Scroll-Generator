@@ -1,5 +1,6 @@
 import React from "react";
 import itemNames from "./item-names.json";
+import newItemNames from "./item-names-v311.json";
 import itemSets from "./item-sets.json";
 import { data } from "./model";
 import { plainGameText } from "./game-text";
@@ -18,7 +19,15 @@ export function nameLabel(name: string) {
 }
 
 /** Equipment grouping shared by the inventory, the save-file add list and the live add list. */
-export const itemCatalog = (itemNames as { items: Record<string, string[]> }).items;
+const classified = (itemNames as { items: Record<string, string[]> }).items;
+/**
+ * Every item with a known name. Items first seen in PC 3.x only have a name:
+ * they show correctly where a save already has them, but stay out of ADD_CATALOG.
+ */
+export const itemCatalog: Record<string, string[]> = { ...classified };
+for (const [id, [name]] of Object.entries((newItemNames as { items: Record<string, string[]> }).items)) {
+  if (!classified[id]?.[0]) itemCatalog[id] = [name, ...(classified[id]?.slice(1) ?? ["", "", ""])];
+}
 /** Catalog kinds a new item may be picked from; the rules decide the rest. */
 const ADDABLE_KINDS = new Set(["武器", "防具", "防具或饰品", "饰品", "魂核"]);
 
@@ -88,7 +97,7 @@ export function byOrder(order: string[]) {
  */
 const PLACEHOLDER_ITEMS = new Set([32935, 48324, 28098, 45919, 55092, 51892]);
 /** Named equipment a new item may be picked from, by class, type and name. */
-export const ADD_CATALOG = Object.entries(itemCatalog)
+export const ADD_CATALOG = Object.entries(classified)
   .filter(([id, entry]) => entry[0] && ADDABLE_KINDS.has(entry[1] ?? "") && !PLACEHOLDER_ITEMS.has(Number(id)))
   .map(([id, entry]) => ({ id: Number(id), name: entry[0], ...facetsOf(Number(id), null) }))
   .sort((left, right) =>

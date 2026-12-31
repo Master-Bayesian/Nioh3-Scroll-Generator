@@ -25,7 +25,7 @@ await mkdir(alt);
 await copyFile(source,join(alt,"SAVEDATA.BIN"));
 const before = digest(await readFile(source));
 const {sha256,payloadSha256} = await inspectOnefile(exe);
-const isolated = join(out,"独立测试 0833.exe");
+const isolated = join(out,"独立测试 optimizer.exe");
 await copyFile(exe,isolated);
 const report = {sha256,payloadSha256,checks:[],errors:[],pass:false};
 const check = (title,value) => {assert.ok(value,title); report.checks.push(title);};
@@ -44,7 +44,8 @@ try {
     report.checks.push("Deferred the optional stable update in the isolated profile");
   });
   page.on("pageerror", error => report.errors.push(error.message.slice(0,180)));
-  check("Packaged 0.8.33 verified",diagnostics.version==="0.8.33" && diagnostics.packageVerification.ok);
+  const version=JSON.parse(await readFile("package.json","utf8")).version;
+  check("Packaged "+version+" verified",diagnostics.version===version && diagnostics.packageVerification.ok);
   const install = await page.evaluate(() => window.review.gameInstallation("inspect"));
   report.gameVersion=install.file_version;
   check("Automatic game discovery",install.file_version==="3.1.1.0");
@@ -130,7 +131,7 @@ try {
   report.result=summary(data);
   assert.ok(menu.families.every(f=>f.routes.every(route=>!route.paid)));
   check("Sustained objectives are unavailable in the exact trial",menu.families.flatMap(f=>f.routes).length===5&&
-    data.route===null&&data.action!==null&&(await dialog.locator(".co-count").innerText()).includes("全局最优"));
+    data.route===null&&data.action!==null&&(await dialog.locator(".co-count").innerText()).includes("所有搭配都比过了"));
   check("No heuristic result or exhaustive label",!(await dialog.innerText()).match(/有限搜索|已穷举|水形剑全程/));
   if(tester)check("Empty tail modifiers do not discard equipped rows",tails===29);
   const choices=dialog.locator(".co-choices button");
@@ -184,6 +185,7 @@ try {
     return data.length>=2&&data[0][0]!==data.at(-1)[0]&&data[0][1]!==data.at(-1)[1];
   }));
   check("Independent second slot compares consistently",JSON.stringify(again)===JSON.stringify(data));
+  await dialog.locator(".co-options details:last-of-type>summary").last().click();
   await dialog.getByRole("button",{name:"旧版词条对照"}).click();
   const old=panel.locator(".wo-dialog:not(.co-dialog)[data-phase=ready]");
   await old.waitFor({timeout:65000});

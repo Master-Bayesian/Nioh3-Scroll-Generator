@@ -3759,21 +3759,6 @@ GitHub 没有返回可用的更新信息，当前版本不受影响。请稍后�
 全部收集完成。	Everything is collected.	すべて収集済みです。
 名称或来源	Name or source	名称または入手先
 这个存档的收集记录读不出来。请先在游戏里存一次档，再点刷新。	The collection records in this save could not be read. Save once in the game, then refresh.	このセーブの収集記録を読み込めません。ゲーム内で一度セーブしてから更新してください。
-当前穿戴信息不完整，无法建立对照。	The active loadout is incomplete. A baseline cannot be built.	現在装備の情報が不完全で比較できません。
-多个穿戴栏位重复引用同一件物品，无法安全区分。	More than one equipped slot points to the same item.	複数の装備枠が同じ品を参照しており、区別できません。
-背包、绘卷或仓库未完整读取，无法核对物品归属。	One or more inventory banks could not be read completely.	所持品、絵巻、蔵の一部が読み込めず、所持状況を確認できません。
-套装与恩宠效果表校验失败，无法比较。	Set and Grace effects failed validation.	揃え効果と恩寵のデータを確認できません。
-装备优化器需要游戏版本 3.1.1.0，请核对编辑器识别的安装目录。	The optimizer needs game version 3.1.1.0. Check the detected installation.	装備最適化にはゲーム 3.1.1.0 が必要です。検出した場所を確認してください。
-当前形态或额外装备栏位无法识别，已停止计算。	The current style or an extra gear slot is unrecognized.	現在のスタイルまたは追加装備枠を認識できないため、計算を中止しました。
-当前穿戴与背包位置不一致，无法确认对照装备。	A worn item does not match its inventory position.	装備中の品と所持位置が一致しません。
-候选装备与可用栏位不一致，未生成推荐。	Candidate gear could not be mapped to the allowed slots.	候補の装備を使用可能な枠に割り当てられません。
-当前装备或绘卷的词条格式无法读取。	An equipped item or scroll has an unreadable effect record.	装備または絵巻の効果データを読み込めません。
-此存档使用旧格式。请用 3.1.1.0 版游戏载入并正常保存后，再重新读取。	This save uses an older format. Load and save in game version 3.1.1.0, then refresh.	旧形式のセーブです。ゲーム 3.1.1.0 で読み込み、保存後に再読み込みしてください。
-有穿戴物品与所在栏位、形态或解锁条件不符。	An equipped item conflicts with its slot, style, or unlock conditions.	装備中の品が枠、スタイル、または解放条件に合いません。
-未能完成配装组合校验，未显示不完整的结果。	The search did not verify a complete combination.	装備の組み合わせを最後まで検証できなかったため、結果を表示しません。
-请从存档的当前穿戴打开优化器，暂不支持预设或实时数据。	Open the optimizer from current saved gear. Presets and live data are unsupported.	セーブの現在装備から開いてください。プリセットとリアルタイム情報には未対応です。
-无法读取周目进度，无法确定装备强化上限。	Progress could not be read to determine the upgrade cap.	周回の進行状況を確認できないため、強化上限を判定できません。
-装备、强化或魂核数据表不完整，请核对游戏文件。	Equipment, upgrade, or Soul Core tables are missing. Check the game files.	装備、強化、魂代のデータが不足しています。ゲームファイルを確認してください。
 游戏程序与当前读取引擎的版本不一致，请重启编辑器后重试。	The game and reader versions differ. Restart the editor and retry.	ゲームと読み込みエンジンのバージョンが一致しません。エディターを再起動してください。
 未识别到受支持的游戏程序，请检查游戏安装位置和版本。	No supported game was detected. Check the installation and version.	対応するゲーム本体が見つかりません。場所とバージョンを確認してください。
 读取当前存档，搜索水型剑配装（游戏版本 3.1.1.0）	Read the current save and search Water Sword loadouts (game version 3.1.1.0)	現在のセーブを読み込み、水形剣の装備を検索します（ゲームバージョン 3.1.1.0）
@@ -3874,13 +3859,6 @@ GitHub 没有返回可用的更新信息，当前版本不受影响。请稍后�
 件标识不完整或重复的装备，仅用于只读比较。	items with duplicate or partial identifiers. Used only for read-only comparisons.	件の識別子が不完全または重複している装備を読み取り専用で使用します。
 另有	Also excluded	ほかに
 件背包物品无法可靠识别，未参与推荐。	inventory items could not be verified and were excluded.	件の所持品を確実に識別できないため除外しました。
-角色、守护灵、武家、空手或奥义记录不完整，无法建立伤害对照。	Character, Guardian Spirit, Clan, Bare-Handed, or Mystic Art records are incomplete. A damage baseline cannot be built.	キャラクター・守護霊・武家・素手・奥義の記録が不完全なため、ダメージの比較基準を作成できません。
-已穿戴的物品在本机游戏目录中没有对应条目。	An equipped item has no entry in the installed game data.	装備中のアイテムがゲームのデータに見つかりません。
-无法按本机游戏的成长表计算等级或强化值。	The installed growth tables could not resolve the level or reinforcement value.	ゲームの成長テーブルからレベルまたは強化値を算出できません。
-已穿戴物品存在未识别的词条或特殊形态，本次无法可靠计算伤害。	An equipped effect or special form is unrecognized. Damage cannot be calculated reliably.	装備中の特殊効果または形態を判別できないため、ダメージを正確に計算できません。
-配装复算或位置核对不一致，已停止显示结果。	A replay or slot check failed. Results have been withheld.	再計算または装備位置の確認で不一致があり、結果を表示できません。
-该招式、武器或筛选范围当前不可用，请改选或取消限制。	This move, weapon or filter is unavailable. Change your selection or clear the filters.	この攻撃、武器または絞り込み条件は使用できません。選択を変更するか、条件を解除してください。
-无法校验本机游戏的动作数据，请核对游戏版本与文件完整性。	The motion data could not be verified. Check the game version and file integrity.	モーションデータを確認できません。ゲームのバージョンとファイルの整合性を確認してください。
 同击数伤害	Same hit count	同じ攻撃回数のダメージ
 前六击伤害	First six hits	最初の6ヒットのダメージ
 整条精力总伤害	Full Ki bar	気力を使い切るまでの総ダメージ
@@ -3903,15 +3881,11 @@ GitHub 没有返回可用的更新信息，当前版本不受影响。请稍后�
 · 含贰段	· Includes II	· 弐を含む
 · 持续至收招	· Through finisher	· 終了動作まで
 · 命中点	· Contact	· 命中点
-单次命中	Single hit	単発
-比较目标	Comparison	比較対象
 武器种类	Weapon type	武器種
 主用武器	Main weapon	使用武器
 自动比较全部	Compare all	すべて自動比較
 · 第	· Item	· 第
 水形剑全程	Full Water Sword	水形剣の全段
-筛选招式	Filter moves	技を絞り込む
-招式名或动作序号	Move name or action number	技名または動作番号
 动作	Action	動作
 · 匹配	· Matches	· 該当
 已选 ·	Selected ·	選択中 ·
@@ -3919,21 +3893,10 @@ GitHub 没有返回可用的更新信息，当前版本不受影响。请稍后�
 点 · 第	· Frame	点 · 第
 帧	frames	フレーム
 · 空手	· Bare-handed	· 素手
-只结算选中的一次命中。同名招式的不同动作可能对应不同分支。	Only the selected hit counts. Actions with the same name may be alternative branches.	選んだ1ヒットだけを計算します。同名の技でも動作ごとに分岐が異なる場合があります。
-此招式未在技能配置中启用。只比较招式数值，不保证能直接使用。	This move is inactive in your skill setup. You can compare its damage, but you may need to equip it first.	この技は現在のスキル設定では無効です。数値は比較できますが、使用するには設定の変更が必要な場合があります。
 空手命中使用固定的 180 级 ＋30 参考值。	Bare-handed hits use a fixed level 180 +30 reference.	素手の命中にはレベル180＋30の固定基準値を使用します。
-起手前不同武技数	Distinct skills used before starting	開始前に使った異なる武技の数
-0 · 从零起手	0 · Fresh start	0 · 未発動
 · 假设已触发	· Already triggered	· 発動済みと仮定
-只给已具备对应效果的方案叠层。此前武技与本次不同，假设持续时间未结束。	Only eligible builds gain stacks. Previous skills are different from this move and their effects are assumed to be active.	該当する効果を持つ構成だけに累積数を適用します。事前の武技は今回の技とは異なり、効果は継続中とします。
 允许替换	Allowed replacements	交換の条件
-保留两枚阳座魂核	Keep both Yang cores	陽の座の魂代を2個とも固定
-保留对照装备，只补空位	Keep occupied slots and fill gaps	装備中の品を固定し空き枠のみ補充
-换入装备和魂核的＋值上限	Maximum + value for replacements	交換する装備と魂代の＋値の上限
-换入强化上限	Replacement + limit	交換品の強化上限
 另一形态和六个阴座始终不动。只读背包和可穿戴绘卷，不搜仓库。	The other style and six Yin slots stay fixed. Only inventory items and wearable scrolls are included. Storage is excluded.	別のスタイルと陰の座6枠は固定します。所持品と装備可能な絵巻のみを読み、蔵は対象外です。
-已完成比较	Comparison complete	比較完了
-开始比较	Compare	比較開始
 读取范围 · 可用	Inventory · Eligible	読み取り範囲 · 対象
 件，绘卷	items, scrolls	個、絵巻
 张。只保留可识别且有对应装备位置的物品。	scrolls. Only identified items with a matching slot are included.	枚。識別でき、装備枠が合う品のみが対象です。
@@ -3942,39 +3905,22 @@ GitHub 没有返回可用的更新信息，当前版本不受影响。请稍后�
 件归属或数据不完整，未参与推荐。	items excluded due to incomplete ownership or data.	個は所持情報またはデータが不完全なため除外しました。
 已跳过	Skipped	除外
 行空白占位，保留同件装备的其他词条。	blank placeholders. Other effects on these items were retained.	行の空き枠。ほかの特殊効果は保持しました。
-最高伤害	Highest damage	最大ダメージ
-少换装备	Fewer changes	交換数優先
-仅换阳座	Yang only	陽の座のみ交換
-保留阳座	Keep Yang	陽の座固定
-保留套装档位	Keep set tiers	揃え段階を維持
 本次搜索中该目标得分最高的方案。	The highest score found for this goal.	今回の探索でこの目標の最高値を得た構成です。
 在本次最高值的 99% 以上，优先选择更换件数少的方案。	Use the fewest changes that reach at least 99% of the highest score found.	最高値の99%以上を保つ構成のうち、交換数の少ないものを優先します。
-可更换具体物品，保留对照中本形态已激活的全部套装与恩宠档位。奖励数值可能随装备等级变化。	Keep all active sets and Grace tiers on the reference style. Specific items may change. Values can vary with item level.	基準スタイルで発動中の揃え効果と恩寵の全段階を保持します。装備品は交換でき、レベルにより数値が変わる場合があります。
 保持对照装备和绘卷，最多更换两枚阳座魂核。	Keep equipment and scrolls. Replace up to two Yang cores.	装備と絵巻を固定し、陽の座の魂代を最大2個交換します。
-保持两枚阳座魂核，比较武器、防具、饰品和绘卷。	Keep both Yang cores. Compare weapons, armor, accessories and scrolls.	陽の座の魂代を固定し、武器、防具、小物、絵巻を比較します。
-无法单独复算	Isolated replay unavailable	個別の再計算不可
 可打击数发生变化	Hit count changes	命中回数が変化
-此项不变	Unchanged	変化なし
 增加	Increases by	増加
 减少	Decreases by	減少
-该目标无法单独复算	Cannot replay this goal separately	この目標は個別に再計算できません
 可达到的击数改变	The possible hit count changes	攻撃可能な回数が変化
 伤害	Damage	ダメージ
 点	points	ポイント
-该目标伤害不变	No change to this goal's damage	この目標のダメージは同じ
 另一形态 ·	Other style ·	別スタイル ·
-（需求 −1）	(Req. −1)	（必要数 −1）
 件档	piece tier	つ揃え
 · 未达门槛	· Not reached	· 未達
 · 加强版	· Enhanced	· 強化版
-单独撤掉该档奖励后复算当前目标。各档相互影响，差值不能直接相加。	This goal is recalculated with one tier disabled. Effects interact, so the differences cannot be added together.	該当する1段階のみを除いて再計算します。効果は相互に影響するため、差は合算できません。
-组合效果的所需装备数 −1	Set bonus requirements −1	揃え効果の必要装備品数 −1
 已激活	Active	発動中
 （仅生效一次）	(Does not stack)	(重複なし)
-单独取消减一后，	Without the requirement reduction,	必要数の軽減のみを外すと、
-组合效果所需件数未减少	No set requirement reduction	必要装備品数の軽減なし
 已计入本形态的绘卷。	Includes this style's equipped scroll.	このスタイルの装備中の絵巻を含みます。
-没有已达到的组合档位。	No set thresholds reached.	発動中の揃え効果はありません。
 未达门槛的单件（	Single pieces below threshold (	必要数未満の単品（
 多才多艺 · 首击	Versatility · First hit	多芸多才 · 初撃
 层	stacks	段階
@@ -3983,16 +3929,10 @@ GitHub 没有返回可用的更新信息，当前版本不受影响。请稍后�
 ，多艺真髓需叠层后生效。	. The advanced bonus needs a stack.	。奥義効果は累積後に発動します。
 ，多艺真髓未计入增伤。	. The advanced bonus adds no damage here.	。奥義効果によるダメージ増加は含みません。
 · 记录	· Record	· 記録
-组合效果所需件数 −1	Set pieces required −1	揃え効果の必要数 −1
-更换清单	Replacements	交換一覧
-显示未更换栏位	Show unchanged slots	変更のない枠も表示
 两个阳座使用背包中同名的两枚魂核，记录不同。	The two Yang cores have the same name but are different inventory items.	陽の座は同名の別の魂代を2個使用しています。
 阴座也有同名魂核。	A Yin core also has that name.	陰の座にも同名の魂代があります。
 尚未实机确认同名魂核能否同时装备。	Simultaneous use of same-name cores has not been verified in game.	同名の魂代を同時に装備できるかどうかは実機では未確認です。
-该目标下可以保留对照配装。	You can keep the reference build for this goal.	この目標では基準の構成を維持できます。
 主用	Main	主用
-逐击核对 · 物理伤害、属性伤害与多才多艺层数	Hit breakdown · Physical, elemental and Versatility stacks	各ヒットの物理・属性ダメージと多芸多才の段階
-击次	Hit	命中順
 物理	Physical	物理
 属性	Element	属性
 层数	Stacks	累積数
@@ -4029,9 +3969,6 @@ GitHub 没有返回可用的更新信息，当前版本不受影响。请稍后�
 全部命中，不回精	Every hit lands, no Ki recovery	全段命中、気力回復なし
 · 不预设其他临时增益	· No other temporary buffs assumed	· ほかの一時的な有利効果なし
 套装与恩宠	Sets and Graces	揃え効果と恩寵
-展开查看来源和各档影响	Expand for sources and tier effects	展開して装備と各段階の影響を確認
-各档按当前目标分别复算。伤害不变可能是触发条件未满足、效果未模拟，或奖励只影响其他属性。	Each tier is checked separately for this goal. An unchanged score may reflect an unmet condition, an unmodeled effect or a bonus to a different stat.	各段階を個別に再計算します。変化なしの場合は条件未達、未対応の効果、または別の能力値に対するボーナスの可能性があります。
-角色面板与装备重量	Character stats and weight	能力値と装備重量
 项目	Stat	項目
 负重比例	Weight ratio	重量比率
 已检查当前限制下全部可选组合。	Checked all combinations under these limits.	現在の条件で可能な全構成を確認しました。
@@ -4040,27 +3977,16 @@ GitHub 没有返回可用的更新信息，当前版本不受影响。请稍后�
 其中有	Of these,	うち
 套按套装门槛组合后复算。	builds were assembled around set thresholds and rechecked.	構成は揃え条件を基に組み、再計算しました。
 只计算当前条件能触发的效果。未模拟敌人异常、闪避、化解、外部增益及实战覆盖率。物品来自存档，未验证自然掉落。	Only supported effects under these conditions count. Enemy ailments, dodges, deflections, external buffs and actual uptime are outside this simulation. Items come from the save. Natural drops have not been verified.	現在の条件で発動する対応済みの効果のみを計算します。敵の状態異常、回避、捌き、外部強化、実戦での持続率は対象外です。品はセーブデータにあるもので、自然入手は未確認です。
-正在读取穿戴、背包和本机招式…	Reading equipment, inventory and installed actions…	装備、所持品、ゲームの動作を読み込み中…
-正在比较背包配装…	Comparing inventory loadouts…	所持品の構成を比較中…
-使用当前已打开的存档	Using the current save	開いているセーブデータを使用します
 按套装门槛组合装备，再逐击结算伤害	Building around set thresholds and scoring each hit	揃え条件を基に構成を作り、各ヒットのダメージを計算します
 级 只读预览	· Read-only preview	レベル 読み取り専用
 旧版词条对照	Legacy modifiers	旧版の効果比較
-背包中未找到可用的近战武器。	No eligible melee weapons in your inventory.	所持品に使用できる近接武器がありません。
-比较条件已更改。选择“开始比较”重新计算。	Conditions changed. Select Compare to run again.	比較条件が変わりました。「比較開始」で再計算します。
-读取当前存档，比较背包装备与套装伤害（游戏版本 3.1.1.0）	Read the current save and compare inventory equipment and set damage (3.1.1.0)	現在のセーブデータを読み、所持品と揃え効果のダメージを比較（3.1.1.0）
 旧版词条对照 · 水形剑	Legacy modifiers · Water Sword	旧版の効果比較 · 水形剣
 返回伤害比较	Return to damage comparison	ダメージ比較へ戻る
 本页只按部分词条进行对照，不计算实际伤害。请勿据此拆掉套装。	This page compares selected modifiers only. It does not calculate damage. Do not break a set based on this page alone.	このページは一部の特殊効果のみを比較し、実際のダメージは計算しません。ここでの結果だけで揃え効果を崩さないでください。
 连续技	Sustained attack	継続技
-多段招式	Multi-hit moves	多段攻撃
-本类多段招式尚未启用。	No multi-hit move is enabled in this class.	この武器種の多段攻撃は有効になっていません。
-选择多段招式	Select a multi-hit move	多段攻撃を選択
 按指定节奏逐次扣精，计算到招式结束。	Pay Ki at the specified cadence through the end of the move.	指定の間隔で気力を消費し、技が終わるまで計算します。
 按指定顺序结算全部命中点，不推算耗精。	Resolve the listed hits in order. Ki cost is unspecified.	指定順に全ヒットを計算します。気力消費は推定しません。
 此模式不预叠或追加多才多艺层数。	This mode starts and stays at zero Versatility stacks.	このモードでは多芸多才のカウントを常にゼロとします。
-换入魂核不与其他座位同种	Avoid matching core types in other slots	ほかの枠と同種の魂代への変更を除外
-阳座与阴座有同种魂核，记录不同。可勾选“换入魂核不与其他座位同种”再比较。	Yang and Yin use separate cores of the same type. Enable the core type filter to compare again.	陽と陰に同種の別の魂代があります。同種を除外して再比較できます。
 推荐方案逐段扣精 ·	Recommended Ki payments ·	推奨構成の段階別気力消費 ·
 段	phases	段
 每段按实际扣除的精力显示。持续扣精和收招时，扣精次数可能与命中次数不同。	Net Ki spent in each phase. A sustained drain or finisher may have a different number of payments and hits.	各段階で実際に消費した気力です。継続消費や技の終了時は、消費回数と命中回数が異なる場合があります。
@@ -4074,11 +4000,8 @@ GitHub 没有返回可用的更新信息，当前版本不受影响。请稍后�
 至多六击	Up to six hits	最大6ヒット
 招式全程	Entire move	技全体
 按指定节奏比较，未计算走位与命中率	Fixed cadence. Movement and accuracy are excluded.	指定の間隔で比較します。移動と命中率は含みません。
-多段对照按零层计算，未模拟命中后追加的临时增益。	Multi-hit comparisons keep stacks at zero and exclude new temporary buffs after each hit.	多段攻撃はカウントをゼロに固定し、命中後の一時的な強化を加えません。
 {level} 级	Lv. {level}	Lv.{level}
-{n} · 假设已触发	{n} · Assumed active	{n}・発動済み想定
 {n} 件	{n} pcs	{n}個
-{n} 件档	{n}-pc tier	{n}つ揃え
 {n} 击	{n} hits	{n}ヒット
 {n} 种搭配	{n} combinations	{n}通り
 2636 · 基准目标	2636 · Neutral reference	2636・基準ターゲット
@@ -4088,151 +4011,232 @@ GitHub 没有返回可用的更新信息，当前版本不受影响。请稍后�
 上段	High Stance	上段構え
 中段	Mid Stance	中段構え
 下段	Low Stance	下段構え
-不超重（≤100%）	No overload (≤100%)	重量超過なし（≤100%）
-不限负重（允许超重）	Unlimited (allow overload)	重量無制限（超過許可）
 与代表搭配等效	Equivalent to evaluated representatives	代表構成と等価
-两个阳座使用背包中同名的两枚魂核，记录不同，阴座也有同名魂核。尚未实机确认同名魂核能否同时装备。	Both Yang slots use two distinct inventory records of the same Soul Core type, and Yin also shares it. Simultaneous equip is unverified in-game.	両方の陽の座に同種の魂代（別個体）が使われ、陰の座にも同種があります。同時装備の可否は実機未検証です。
-两个阳座使用背包中同名的两枚魂核，记录不同。尚未实机确认同名魂核能否同时装备。	Both Yang slots use two distinct inventory records of the same Soul Core type. Simultaneous equip is unverified in-game.	両方の陽の座に同種の魂代（別個体）が使われています。同時装備の可否は実機未検証です。
-两把近战武器都能切为主用。允许卸下未锁定的装备。另一形态和六个阴座不动。	Either melee slot can become active. Unlocked slots may be unequipped. The opposite style and six Yin slots stay fixed.	近接武器のどちらを主用にしても比較します。未固定枠は外すことも許可されます。別スタイルと陰の座6枠は固定です。
-仅覆盖可识别装备	Recognized items only	認識済み装備のみ対象
 伤害上限无法改进结果	Pruned by damage upper bound	ダメージ上限で枝刈り
 伤害减少 {n} 点	damage drops by {n}	ダメージが {n} 減少
 伤害增加 {n} 点	damage increases by {n}	ダメージが {n} 増加
-伤害达到最高值的 99%，换件数最少。同件数取最高伤害。	Fewest changes reaching at least 99% of max damage (tie-broken by highest damage).	最大ダメージの99%以上を満たす最小変更数の構成（同変更数は最大ダメージ優先）。
-低精力	Low Ki	低気力
-低精力状态（精力耗竭增伤）	Low Ki (empty-Ki damage bonus)	低気力状態（気力枯渇ダメージ反映）
-满精起手	Full Ki	気力満タン
-保持对照装备、主用位置和绘卷，最多更换两枚阳座魂核。	Keep baseline gear, active hand, and scroll; change at most the two Yang Soul Cores.	基準の装備・主用枠・絵巻を維持し、陽の座の魂代2枠のみ変更します。
 减少 {n}	-{n}	-{n}
 增加 {n}	+{n}	+{n}
-切换至{slot}使用{weapon}。切换主用位置不计入换件数。	Switch active hand to {slot} with {weapon}. Switching hands does not count as a gear change.	主用枠を{slot}の{weapon}に切替えます。主用枠の切替は変更数に数えません。
 加强版 {n} 件	{n} upgraded (+)	強化版 {n}個
-动作 {n}	Action {n}	アクション {n}
-包含仓库装备	Include Storehouse items	蔵の装備を含める
-匹配 {n} 项	{n} matched	{n}件一致
 另一形态	Other style	別スタイル
-另有 {n} 件归属或数据不完整，未参与推荐。	{n} other items had incomplete ownership or data and were excluded.	他に{n}件は帰属またはデータ不完全のため除外されました。
-只计算当前条件能触发的已核实效果。未模拟闪避、化解、外部临时增益及实战覆盖率。物品来自存档，未验证自然掉落。	Models only verified effects active under the selected conditions. Excludes evasion, parries, external temporary buffs, uptime, and natural-drop verification.	選択条件で発動する検証済み効果のみ計算します。回避・受け流し・外部一時バフ・実戦維持率および自然ドロップ検証は含みません。
 只读预览	Read-only preview	読み取り専用プレビュー
 同一套装备从不同主用位置出招，分开计数。五项合计与搭配总数一致。对照和最终方案另行逐击复核。只对当前目标和已建模的触发条件有效。	Attacking from each melee hand is counted separately. The five counts sum exactly to the total volume. Baseline and winners are replayed hit-by-hit. Valid for the selected objective and modeled conditions.	同じ装備でも主用枠ごとに別集計されます。5項目の合計は総構成数と厳密に一致します。基準と最適解は個別に再計算検証されます。
-启用武技熟练度加成	Enable Arts Proficiency bonus	武技熟練度ボーナスを有効化
-命中点 {n}	Hit {n}	ヒット {n}
-在当前条件下，伤害最高。同伤害时优先少换装备。	Maximum damage under the selected constraints (tie-broken by fewest changes).	現在の条件で最大ダメージ（同点は変更数が少ない方を優先）。
 坚若盘石 {n} 层	Rock Solid ×{n}	巌が如し {n}段階
 坚若盘石层数	Rock Solid stacks	巌が如しの段階数
 多才多艺 · 首击 {first} 层，末击 {last} 层	Versatility · Hit 1: {first}, Last: {last}	多芸多才・初撃 {first}、最終 {last}
 多才多艺 · 首击 {n} 层	Versatility · {n} stacks	多芸多才・{n}段階
 套装和恩宠按实际件数、强化档位与减件效果结算。只有确定违反负重、坚忍度或锁定套装限制，或无法改进结果的搭配才会被排除。	Sets and Graces are resolved by actual piece counts, + tiers, and -1 requirements. Only loadouts proven infeasible or unable to improve any winner are pruned.	揃え効果と恩寵は実件数・強化枠・必要数-1で厳密に計算され、制約違反または最適解を更新できない構成のみ枝刈りされます。
-对照仅将{slot}模拟替换为{weapon}，其余穿戴不变。	Simulated baseline replaces only {slot} with {weapon}; all other slots remain unchanged.	基準構成は{slot}のみ{weapon}へ仮置換し、他の装備は現在のままです。
-对照使用当前{weapon}，其余穿戴不变。	Baseline uses your currently equipped {weapon} with all other slots unchanged.	基準構成は現在装備中の{weapon}とその他そのままの構成です。
-对照负重	Baseline load	基準重量
-推荐负重	Recommended load	推奨重量
-少换 {n} 件，伤害相同	{n} fewer changes, same damage	{n}個少ない変更で同ダメージ
-少换 {n} 件，只少 {gap} 点	{n} fewer changes, only -{gap} damage	{n}個少ない変更で -{gap} ダメージ
-已取消本次配装计算。	Combat optimization was cancelled.	装備最適化をキャンセルしました。
-已识别 {n} 件	{n} recognized	{n}件認識
-已跳过 {n} 行空白占位，保留同件装备的其他词条。	Skipped {n} empty placeholder slots while keeping other effects on those items.	空白プレースホルダ{n}行をスキップし、同一装備の他効果は保持しました。
-已载入修罗玉加成：攻击 +{atk} / 防御 +{def}。	Loaded Shura Blood Jade bonus: Attack +{atk} / Defense +{def}.	修羅の血玉ボーナス反映済み：攻撃 +{atk} / 防御 +{def}。
-已载入武家增益：武士 {s} 项 / 忍者 {n} 项。	Loaded Clan benefits: Samurai {s} / Ninja {n}.	武家の加護反映済み：サムライ {s}件 / ニンジャ {n}件。
 当前存档 · {level} 级	Current save · Lv. {level}	現在のセーブ・Lv.{level}
-当前对照配装不满足所选限制，推荐方案已严格满足全部约束。	Baseline loadout violates the selected constraints; recommended loadouts strictly satisfy every constraint.	現在の基準装備は選択した制約を満たしていません。推奨構成はすべての制約を厳密に満たします。
-当前条件下全局最优	Globally optimal	現在条件での大域最適
-当前负重、坚忍度、锁定套装或替换限制下不存在合法配装。请放宽限制或取消锁定后重试。	No legal loadout satisfies the selected load, toughness, locked-set, and replacement constraints. Relax a constraint or remove a lock and retry.	選択した重量・頑強さ・固定揃え・置換条件を満たす合法構成が存在しません。制約を緩めるか固定を解除して再試行してください。
-忍者形态无上中下段架势，架势增伤不生效。	Ninja style has no High/Mid/Low stance; stance damage bonuses do not apply.	ニンジャスタイルに上中下段構えはなく、構えダメージ加算は発動しません。
-忍者无架势	Ninja (no stance)	ニンジャ（構えなし）
 感电	Electrified	雷やられ
 灼烧	Scorched	火やられ
 饱和	Saturated	水やられ
 风异常	Blustered	風やられ
-战斗情景与目标防御	Combat scenario & target defense	戦闘条件・敵防御力
-所选限制下全局最优	Globally optimal (constrained)	制限下での大域最適
-按指定顺序结算全部命中点。此模式不预叠或追加多才多艺层数。	Resolves every hit in authored sequence order with zero prior Versatility stacks.	規定の連続ヒット順で全段計算します。多芸多才の事前・追加スタックは含みません。
-搜索范围过大，已触发计算预算上限。请限制主用武器、强化上限或关闭仓库搜索后重试。	Search exceeded the safety work/memory budget. Pin a weapon, set a +value cap, or disable Storehouse search.	探索範囲が安全予算上限を超えました。主用武器を固定するか、＋値上限・蔵除外を設定してください。
-敌人异常状态	Enemy ailments	敵の状態異常
-敌人满血起手（无伤增伤）	Target at full HP (Unscathed bonus)	敵体力満タン開始（無傷ダメージ反映）
-敌人满血起手	Target full HP	敵体力満タン
-敌人非满血	Target damaged	敵非満タン
 敏捷	Agility	敏捷さ
-敏捷 A 及以上（≤30%）	Agility A or better (≤30%)	敏捷さA以上（≤30%）
-敏捷 B 及以上（≤70%）	Agility B or better (≤70%)	敏捷さB以上（≤70%）
-普通（非满血/非绝境）	Normal (neither full nor critical)	通常（満タン・窮地以外）
-替换与负重限制	Replacement & load constraints	置換・重量制限
-有 {n} 件仅按当前穿戴位置识别。	{n} items are recognized only in their currently equipped positions.	{n}件は現在装備中の枠でのみ認識されています。
-有物品无法确认归属或词条，结果只覆盖可识别的搭配。	Some items could not be verified; results cover only recognized loadouts.	帰属や効果を確認できない装備があるため、認識済み構成のみを対象としています。
 未启用	Inactive	未設定
-未达门槛	Below tier	未到達
-未达门槛的单件（{n}）	Single pieces below threshold ({n})	条件未満の単体装備（{n}）
-武士架势	Samurai stance	サムライ構え
 武技熟练度	Arts Proficiency	武技熟練度
 流连若舞 {n} 层	Death Dancer ×{n}	舞うが如し {n}段階
 流连若舞层数	Death Dancer stacks	舞うが如しの段階数
-比较单次命中或固定连招。水形剑等持续技暂不计算全程伤害。	Compare one hit or a fixed combo. Sustained skills such as Water Sword are deferred.	単発ヒットまたは固定連撃を比較します。水形剣などの持続技は対象外です。
-求解核对	Exact proof accounting	厳密解の検証内訳
-满血（100%）	Full HP (100%)	体力満タン（100%）
-绝境（≤30%）	Critical HP (≤30%)	窮地（≤30%）
-目标防御	Target defense	敵の防御力
-目标防御 {n}	Defense {n}	敵防御 {n}
 空手	Unarmed	素手
 空中	Airborne	空中
-第 {n} 件	Slot {n}	{n}番目
 第 {n} 击	Hit {n}	{n}撃目
-第 {n} 帧	Frame {n}	{n}F
-第 {n} 点	Hit {n}	ヒット{n}
-背包 {held} 件　绘卷 {scrolls} 张	Bag {held} · Scrolls {scrolls}	所持品 {held}・絵巻 {scrolls}
 背包 {held} 件，绘卷 {scrolls} 张，仓库 {stored} 件。	Held: {held}, Scrolls: {scrolls}, Storehouse: {stored}.	所持品 {held}件、絵巻 {scrolls}枚、蔵 {stored}件。
-自动比较全部{family}	Compare all {family}	すべての{family}を自動比較
-自身体力状态	Player HP state	自身の体力状態
 被同条件下更优或持平的方案覆盖	Dominated by an equal or stronger plan	同条件で同等以上の構成に支配
-计算套装与恩宠，逐击核对伤害	Evaluating sets, Graces, and exact hit replay	揃え効果・恩寵を計算し全段検証中
 记录 {n}	Record {n}	レコード {n}
-读取范围	Inventory scope	読込範囲
-负重上限	Equip load cap	装備重量上限
 不满足所选约束条件	Pruned by constraints (infeasible)	制約違反により除外
-不满足限制	Infeasible	制約未達
-达到 99% 伤害的最少换件方案	Fewest changes (≥99% damage)	99%以上ダメージ・最小変更
 逐击结算的代表搭配	Representative loadouts scored	代表構成の厳密計算数
 阳座 {n}	Yang {n}	陽の座 {n}
 阴座 {n}	Yin {n}	陰の座 {n}
-连招总伤害	Combo total damage	連続技の合計ダメージ
 背包 {held} 件 绘卷 {scrolls} 张	Bag {held} · Scrolls {scrolls}	所持品 {held}・絵巻 {scrolls}
 旧版词条对照未完成精确计算。请返回伤害比较。	Legacy modifier comparison did not finish exact evaluation. Return to damage comparison.	旧版特殊効果比較の厳密計算が未完了です。ダメージ比較へ戻ってください。
-空手（主用武器栏留空，副手可配装）	Bare-handed (active hand empty; offhand slot usable)	素手（主用武器欄を空にし、副武器枠は装備可）
-空手攻击力按存档记录（{level} 级 ＋{plus}，基础 {base}）计算。	Bare-handed attack uses your save record (Lv. {level} +{plus}, base {base}).	素手攻撃力はセーブ記録（Lv.{level} ＋{plus}、基礎 {base}）を使用します。
-背后攻击（背击倍率与奥义）	Rear attack (backstab multiplier & Mystic Arts)	背後攻撃（背後倍率・奥義を反映）
-琢技累计权重	Arts Proficiency history weight	琢技の履歴ウェイト
 上限 +100%（秘奥·武士）	Cap +100% (Secret of Samurai)	上限 +100%（秘奥・サムライ）
 上限 +50%	Cap +50%	上限 +50%
-额外正面效果数（黑田等）	Extra positive effects (Kuroda, etc.)	追加の有利効果数（黒田など）
-已载入空手基础：{level} 级 ＋{plus}（基础 {base}），武器奥义 {mystic} 项。	Loaded bare-handed base: Lv. {level} +{plus} (base {base}); {mystic} weapon Mystic Arts.	素手基礎を反映済み：Lv.{level} ＋{plus}（基礎 {base}）、武器奥義 {mystic}件。
-对照仅将{slot}模拟卸下为空手，其余穿戴不变。	Baseline only unequips {slot} for bare-handed comparison; all other slots stay unchanged.	基準は{slot}のみ素手として外し、他の装備は変更しません。
-对照使用当前{slot}空手，其余穿戴不变。	Baseline uses your currently empty {slot} bare-handed; all other slots stay unchanged.	基準は現在の空欄{slot}（素手）を使用し、他の装備は変更しません。
-武技熟练度（权重 {n}）	Arts Proficiency (weight {n})	武技熟練度（重み {n}）
-背后攻击	Rear attack	背後攻撃
-额外正面效果 {n} 个	+{n} positive effects	有利効果 +{n}個
-不限坚忍度	Unlimited toughness	頑強さ無制限
-坚忍度 B 及以上（≥130）	Toughness B or better (≥130)	頑強さB以上（≥130）
-坚忍度 A 及以上（≥260）	Toughness A or better (≥260)	頑強さA以上（≥260）
-坚忍度 AA（≥320，需刚之深奥）	Toughness AA (≥320, Ultimate Stamina)	頑強さAA（≥320・剛の深奥必要）
-坚忍度下限	Minimum toughness	頑強さ下限
 坚忍度	Toughness	頑強さ
-锁定套装与恩宠	Lock required Sets & Graces	必須の揃え効果・恩寵を固定
-必需套装或恩宠	Required Set or Grace	必須の揃え効果・恩寵
-锁定档位	Required tier	固定する揃え数
-添加锁定	Add lock	固定を追加
-移除锁定	Remove lock	固定を解除
-最多同时锁定 4 项套装或恩宠。	Up to 4 Sets or Graces can be locked at once.	同時に固定できる揃え効果・恩寵は最大4件です。
-当前形态背包中无可锁定的套装或恩宠。	No eligible Sets or Graces found in inventory for this style.	このスタイルで固定可能な揃え効果・恩寵が見つかりません。
-可将功能性套装（如木曾紫、牛头天王等）设为必需前提，在满足后求剩余栏位最高伤害。	Lock utility sets (e.g., Unmatched Warrior, Gozu Tenno) as hard requirements while maximizing damage across remaining slots.	機能系揃え（一人当千・牛頭天王など）を必須前提として固定し、残り枠で最大ダメージを求めます。
-存档已启用“多才多艺”技能；0 层起手时多艺真髓不产生增伤。	Versatility skill is active in this save; at 0 prior arts, Versatile Core adds 0% damage.	セーブに「多芸多才」スキルが設定されています。0段階開始では多芸の真髄は加算されません。
-存档未启用“多才多艺”技能；仅当装备提供多才多艺时叠层生效。	Versatility skill is inactive in this save; stacks apply only if gear grants Versatility.	セーブに「多芸多才」スキルが未設定です。装備で多芸多才を得る場合のみ段階加算されます。
 微弱狱光（牛头天王 5 件）	Faint Infernal Glow (Gozu Tenno 5pc)	微弱獄光（牛頭天王5揃え）
-发扬阴阳术激活（月读 7 件）	Empowered Onmyo Magic active (Tsukuyomi 7pc)	陰陽術発揚中（ツクヨミ7揃え）
-使役发扬的施放来源	Empowered Summoning source	使役発揚の発動元
 当前没有可用的阴座术。	No Yin spells are available.	現在使用できる陰の座の術はありません。
 魂核攻击力 {n}	Soul Core attack {n}	魂代の攻撃力 {n}
 同一种术只列出游戏选中的魂核。评级相同时取靠前的阴座。	Each spell lists the core selected by the game. Ties go to the earlier Yin slot.	同じ術はゲームが選ぶ魂代のみを表示します。評価が同じ場合は先の陰の座が優先されます。
-使役发扬激活（猿田彦 6 件）	Empowered Summoning Seal active (Sarutahiko 6pc)	使役発揚中（サルタヒコ6揃え）
 微弱狱光	Faint Infernal Glow	微弱獄光
 发扬阴阳术	Empowered Onmyo Magic	陰陽術発揚
 使役发扬	Empowered Summoning Seal	使役発揚
-有 {n} 件未穿戴装备存在存档残留穿戴标记，已按实际装备栏纳入只读候选。	{n} unequipped items had stale worn flags in the save and were admitted read-only using active equipment links.	未装備の{n}件に残留装備フラグがあり、実装備欄を基準に読み取り専用候補へ含めました。
+空中招式	Air moves	空中の技
+还没学会或没启用	Not learned or not enabled	未習得・未設定
+整套连招	Full combo	連続技
+第 {n} 下	Hit {n}	{n}撃目
+单独一下	Single hit	単発
+不超重就行	Not overloaded	重量超過でなければよい
+敏捷 B 以上（负重不超过 70%）	Agility B or better (70% weight or less)	敏捷さB以上（重量70%以下）
+敏捷 A 以上（负重不超过 30%）	Agility A or better (30% weight or less)	敏捷さA以上（重量30%以下）
+不管负重	Ignore weight	重量を気にしない
+不要求	Any	指定なし
+B 以上（130）	B or better (130)	B以上（130）
+A 以上（260）	A or better (260)	A以上（260）
+AA（320，需要“刚之深奥”）	AA (320, needs Ultimate Stamina)	AA（320、剛の深奥が必要）
+满血	Full Life	体力満タン
+没满，也没到绝境	Neither full nor critical	満タンでも窮地でもない
+绝境（30% 以下）	Critical (30% or less)	窮地（30%以下）
+1. 选武器	1. Choose a weapon	1. 武器を選ぶ
+用哪一把	Which one	どれを使うか
+空手（这一栏不放武器）	Unarmed (leave this slot empty)	素手（この枠は空にする）
+帮我从所有{family}里挑	Pick from all my {family}	手持ちの{family}から選んでもらう
+背包记录 {n}	Inventory record {n}	所持品の記録 {n}
+2. 选招式	2. Choose a move	2. 技を選ぶ
+选你最常用的一招，按它的伤害来挑装备。	Choose the move you use most. Gear is picked for its damage.	よく使う技を選んでください。その技のダメージで装備を選びます。
+这种武器的连招还没学会或没启用。	You have not learned or enabled a combo for this weapon.	この武器の連続技は未習得か未設定です。
+连招	Combo	連続技の種類
+从头打到尾，每一下都算进去。不算“多才多艺”叠层。	Counts every hit from start to finish. Versatility stacks are not included.	最初から最後まで全ヒットを計算します。「多芸多才」の段階は含みません。
+招式	Move	技
+找到 {n} 个	{n} found	{n}件
+这招你还没学会或没装上。可以先看伤害，但要启用后才能打出来。	You have not learned or set this move. You can compare its damage now, but must enable it to use it.	この技は未習得か未設定です。ダメージは比較できますが、使うには設定が必要です。
+空手攻击力按你的存档算（{level} 级 ＋{plus}，基础 {base}）。	Unarmed attack comes from your save (level {level} +{plus}, base {base}).	素手の攻撃力はセーブの値です（レベル{level}＋{plus}、基礎{base}）。
+招式细节	Move details	技の詳細
+搜索招式	Search moves	技を検索
+输入招式名	Type a move name	技名を入力
+算第几下	Which hit to count	何撃目を計算するか
+出手后 {n} 帧	frame {n}	{n}フレーム目
+有的招式会打好几下，这里只算选中的这一下。同名招式可能是不同的打法。	Some moves hit several times. Only the hit chosen here is counted. Moves with the same name may be different attacks.	複数回当たる技でも、ここで選んだ1撃だけを計算します。同じ名前でも別の攻撃の場合があります。
+之前已用过几种武技	Different Martial Arts used just before	直前に使った武技の種類数
+0（刚开打）	0 (fight just started)	0（戦闘開始直後）
+只影响“多才多艺”这类靠换招叠层的加成。不确定就留 0。	Only affects bonuses that stack when you switch moves, such as Versatility. Leave it at 0 if unsure.	「多芸多才」など、技を変えると重なる効果だけに影響します。わからなければ0のままにしてください。
+你已启用“多才多艺”技能。	You have the Versatility skill enabled.	「多芸多才」スキルは設定済みです。
+你没启用“多才多艺”技能，只有装备自带时才会叠层。	The Versatility skill is not enabled. It stacks only if your gear grants it.	「多芸多才」スキルは未設定です。装備で得た場合だけ重なります。
+3. 有什么要求	3. Set your limits	3. 条件を決める
+负重	Weight	重量
+不换魂核	Keep my Soul Cores	魂代を変えない
+不换现在穿的，只补空位	Keep what I wear, fill empty slots only	今の装備は変えず、空き枠だけ埋める
+仓库里的也一起挑	Include the storehouse	蔵の装備も候補に入れる
+另一形态的装备和阴座魂核不会动。	The other style's gear and your Yin cores stay as they are.	別スタイルの装備と陰の座の魂代は変わりません。
+更多要求	More limits	その他の条件
+不装两枚同种魂核	No two cores of the same kind	同種の魂代を2つ付けない
+换上的装备最高＋几	Highest + value for new gear	付け替える装備の＋値の上限
+必须保留的套装	Sets I must keep	必ず残す揃え効果
+不再保留	Stop keeping	残すのをやめる
+套装或恩宠	Set or Grace	揃え効果・恩寵
+至少几件	At least how many pieces	最低何個
+{n} 件效果	{n}-piece bonus	{n}個の効果
+加上	Add	追加
+最多保留 4 种。	You can keep up to 4.	残せるのは4種類までです。
+背包里没有能凑成的套装或恩宠。	Your inventory cannot complete any set or Grace.	所持品で成立する揃え効果・恩寵がありません。
+想留着某个套装效果就加在这里，剩下的位置再挑伤害最高的。	Add a set bonus you want to keep. The remaining slots are picked for the highest damage.	残したい揃え効果をここに追加します。残りの枠はダメージが最大になるように選びます。
+战斗状态（不懂可以不改）	Fight conditions (fine to leave as is)	戦闘中の状態（そのままで大丈夫）
+敌人防御	Enemy defense	敵の防御力
+架势	Stance	構え
+忍者没有上中下段，不用选架势。	Ninja has no High, Mid or Low stance.	ニンジャには上中下段の構えがありません。
+你的血量	Your Life	自分の体力
+敌人还是满血	Enemy is at full Life	敵の体力が満タン
+你的精力很低	Your Ki is low	自分の気力が低い
+从背后打	Hit from behind	背後から攻撃
+算上武技熟练度加成	Count the Arts Proficiency bonus	武技熟練度ボーナスを含める
+武技熟练度层数	Arts Proficiency stacks	武技熟練度の段階
+敌人身上的异常	Ailments on the enemy	敵にかかっている状態異常
+发扬阴阳术已触发（月读 7 件）	Empowered Onmyo Magic is active (Tsukuyomi 7pc)	陰陽術発揚が発動中（ツクヨミ7揃え）
+使役发扬已触发（猿田彦 6 件）	Empowered Summoning Seal is active (Sarutahiko 6pc)	使役発揚が発動中（サルタヒコ6揃え）
+用哪个阴座的术触发	Yin slot that triggered it	発動に使う陰の座
+身上还有几个增益（黑田套装等用）	Other buffs on you (for Kuroda and similar sets)	ほかに付いている有利効果の数（黒田など用）
+正在计算…	Calculating…	計算中…
+已是最新结果	Up to date	最新の結果です
+帮我配装	Find my best gear	装備を選んでもらう
+读到了 {n} 件装备	{n} items read	{n}個の装備を読み取りました
+已算上修罗玉：攻击 +{atk}，防御 +{def}。	Shura Blood Jade counted: Attack +{atk}, Defense +{def}.	修羅の血玉を計算に含めました：攻撃 +{atk}、防御 +{def}。
+已算上武家增益：武士 {s} 项，忍者 {n} 项。	Clan benefits counted: Samurai {s}, Ninja {n}.	武家の加護を計算に含めました：サムライ {s}件、ニンジャ {n}件。
+已算上空手 {level} 级 ＋{plus}（基础 {base}）和 {mystic} 项武器奥义。	Unarmed level {level} +{plus} (base {base}) and {mystic} weapon Mystic Arts counted.	素手レベル{level}＋{plus}（基礎{base}）と武器の奥義{mystic}件を計算に含めました。
+有 {n} 件装备在存档里还标着“穿着”，其实没穿，也一起算进去了。	{n} items are marked as worn in the save but are not. They are included as options.	セーブ上は装備中でも実際は外れている装備が{n}個あります。候補に含めました。
+有 {n} 件穿着的装备编号不清楚，按所在位置识别。	{n} worn items have an unclear ID and were identified by slot.	装備中の{n}個は番号が不明確なため、装備枠で識別しました。
+有 {n} 件数据不完整，没有参与推荐。	{n} items have incomplete data and were left out.	データが不完全な{n}個は候補から外しました。
+伤害最高	Highest damage	最大ダメージ
+少换几件	Fewer changes	交換を少なく
+只换魂核	Cores only	魂代だけ交換
+保留现有套装	Keep my sets	今の揃え効果を維持
+伤害最高的搭配。伤害一样时，选换得最少的。	The highest damage. If several builds tie, this one changes the fewest items.	ダメージが最大の組み合わせです。同じダメージなら交換が最も少ないものを選びます。
+伤害不低于最高的 99%，但换的件数最少。	At least 99% of the highest damage with the fewest changes.	最大の99%以上のダメージで、交換が最も少ない組み合わせです。
+你现在有的套装和恩宠效果都还在，只换具体装备。	Every set and Grace bonus you have now stays active. Only the items change.	今の揃え効果と恩寵はすべて残し、装備だけを替えます。
+装备都不动，最多换两枚阳座魂核。	Your gear stays. Up to two Yang cores change.	装備はそのままで、陽の座の魂代を最大2個交換します。
+魂核不动，只换武器、防具、饰品和绘卷。	Your cores stay. Only weapons, armor, accessories and scrolls change.	魂代はそのままで、武器・防具・装飾品・絵巻だけを替えます。
+没法单独算	Cannot be measured alone	単独では計算できません
+伤害不变	Damage unchanged	ダメージは変わりません
+伤害 +{n}	Damage +{n}	ダメージ +{n}
+伤害 −{n}	Damage −{n}	ダメージ −{n}
+（少凑 1 件）	 (1 fewer needed)	（必要数−1）
+还没凑够	Not enough pieces yet	まだ個数不足
+每个数字是这个效果单独带来的伤害。效果会互相影响，不能直接加起来。	Each number is what this bonus adds by itself. Bonuses affect each other, so do not add them up.	各数値はその効果だけによる差です。効果は互いに影響するため、合計しないでください。
+套装少凑 1 件也能生效	Sets need 1 fewer piece	揃え効果が1個少なくても発動
+去掉它的话，	Without it: 	これがない場合：
+没有“少凑 1 件”的效果	No bonus that lowers set requirements	必要数を減らす効果なし
+没有凑成的套装。	No completed sets.	成立した揃え効果はありません。
+还没凑够的（{n}）	Not enough pieces yet ({n})	まだ個数不足（{n}）
+套装少凑 1 件	Sets need 1 fewer	揃えの必要数−1
+要换的装备	What to change	交換する装備
+也显示不用换的	Show unchanged slots too	変えない枠も表示
+出招时要切到{slot}的{weapon}。	Switch to {weapon} in {slot} for this move.	この技は{slot}の{weapon}に切り替えて使います。
+这里用了同名的魂核，阴座也有一枚。我们还没在游戏里确认能不能同时装。装不上的话，请勾选“不装两枚同种魂核”再算一次。	This uses cores with the same name, and one is also in a Yin slot. We have not confirmed in game that they fit together. If they do not, tick "No two cores of the same kind" and calculate again.	同名の魂代を使い、陰の座にも1個あります。同時に装着できるかはゲーム内で未確認です。装着できない場合は「同種の魂代を2つ付けない」を選んで再計算してください。
+这里用了两枚同名的魂核。我们还没在游戏里确认能不能同时装。装不上的话，请勾选“不装两枚同种魂核”再算一次。	This uses two cores with the same name. We have not confirmed in game that they fit together. If they do not, tick "No two cores of the same kind" and calculate again.	同名の魂代を2個使います。同時に装着できるかはゲーム内で未確認です。装着できない場合は「同種の魂代を2つ付けない」を選んで再計算してください。
+阳座和阴座有同种魂核。装不上的话，请勾选“不装两枚同种魂核”再算一次。	Yang and Yin hold the same kind of core. If they do not fit, tick "No two cores of the same kind" and calculate again.	陽の座と陰の座に同種の魂代があります。装着できない場合は「同種の魂代を2つ付けない」を選んで再計算してください。
+不用换，你现在穿的就是这个条件下的最佳搭配。	Nothing to change. What you wear is already the best for these limits.	交換は不要です。この条件では今の装備が最適です。
+现在	Now	今
+换成	Change to	交換後
+照着上面的清单，在游戏里换上就行。同名的有好几件时，看等级、＋值和恩宠来认。	Equip the items above in the game. If several share a name, match the level, + value and Grace.	上の一覧のとおりにゲーム内で装備してください。同じ名前が複数あるときは、レベル・＋値・恩寵で見分けてください。
+每一下的伤害明细	Damage of each hit	各ヒットのダメージ
+第几下	Hit	何撃目
+一共比较了 {n} 种搭配	Compared {n} combinations	{n}通りの組み合わせを比較
+这一下的伤害	Damage of this hit	この1撃のダメージ
+整套连招的伤害	Damage of the full combo	連続技全体のダメージ
+有些装备读不出来，没算进去	Some items could not be read and were left out	読み取れない装備は含まれていません
+所有搭配都比过了	Every combination checked	すべての組み合わせを比較済み
+“现在”是按你当前穿的算，只把{slot}换成空手。	"Now" is what you wear, with {slot} emptied.	「今」は現在の装備から{slot}だけを素手にした値です。
+“现在”就是你当前穿的，{slot}空手。	"Now" is what you wear, unarmed in {slot}.	「今」は現在の装備で、{slot}は素手です。
+你没装备这种武器，所以“现在”是把{slot}换成{weapon}后算的，其他不变。	You are not wearing this weapon type, so "Now" puts {weapon} in {slot} and keeps the rest.	この種類の武器を装備していないため、「今」は{slot}を{weapon}に替え、ほかはそのままの値です。
+“现在”就是你当前穿的，用{weapon}。	"Now" is what you wear, using {weapon}.	「今」は現在の装備で{weapon}を使った値です。
+你现在的装备达不到所选要求，推荐的搭配都达到了。	Your current gear misses the limits you set. The suggested builds meet them all.	今の装備は選んだ条件を満たしていません。提案はすべて満たしています。
+有几件装备读不出来，没有参与比较。可能还有更好的搭配。	A few items could not be read and were not compared. A better build may exist.	読み取れない装備は比較していません。さらに良い組み合わせがあるかもしれません。
+没有	None	なし
+换 {n} 件	change {n}	{n}個交換
+少换 {n} 件，伤害只低 {gap}	Change {n} fewer for only {gap} less damage	交換を{n}個減らしてもダメージは{gap}低いだけ
+少换 {n} 件，伤害一样	Change {n} fewer for the same damage	交換を{n}個減らしても同じダメージ
+已保留	Kept	維持
+按这个情况算：	Calculated for: 	計算の条件：
+精力很低	Low Ki	気力が低い
+精力全满	Full Ki	気力が満タン
+敌人防御 {n}	Enemy defense {n}	敵の防御力 {n}
+敌人满血	Enemy at full Life	敵の体力満タン
+敌人不是满血	Enemy not at full Life	敵の体力は満タンではない
+武技熟练度 {n} 层	Arts Proficiency ×{n}	武技熟練度 {n}段階
+另有 {n} 个增益	{n} other buffs	ほかに有利効果{n}個
+连招从零层开始算，打中之后才触发的临时增益没算进去。	The combo starts with no stacks. Temporary buffs gained by hitting are not included.	連続技は段階なしから計算します。命中後に得る一時的な効果は含みません。
+为什么推荐这套？看套装和恩宠的变化	Why this build? See how sets and Graces change	この組み合わせの理由（揃え効果と恩寵の変化）
+点开套装名，能看到去掉这个效果后伤害差多少。显示“不变”，说明它不影响这一招的伤害，或者现在没触发。	Open a set to see how much damage you lose without it. "Unchanged" means it does not affect this move or is not active now.	揃え効果を開くと、それがない場合のダメージ差がわかります。「変わりません」は、この技に影響しないか、今は発動していないという意味です。
+攻击、防御等属性的变化	Changes to attack, defense and other stats	攻撃力・防御力などの変化
+伤害是照游戏公式算出来的，用来比较哪套更好。实战还会受敌人、走位和临时增益影响，数字会有出入。	Damage follows the game's formula and is meant for comparing builds. Real numbers vary with the enemy, position and temporary buffs.	ダメージはゲームの計算式に基づく比較用の値です。実戦では敵・位置・一時的な効果によって変わります。
+正在读取你的装备和招式…	Reading your gear and moves…	装備と技を読み取っています…
+正在帮你配装…	Finding your best gear…	装備を選んでいます…
+用的是你现在打开的存档	Uses the save you have open	現在開いているセーブを使います
+一般几秒就好	Usually takes a few seconds	通常は数秒で終わります
+从你已有的装备里，挑出让这一招伤害最高的搭配。只给建议，不会动存档。	Finds the gear you own that gives your move the highest damage. It only advises and never changes your save.	手持ちの装備から、選んだ技のダメージが最大になる組み合わせを探します。提案だけで、セーブは変更しません。
+背包里没有能用的近战武器。先在游戏里拿到一把，存档后再来。	You have no usable melee weapon. Get one in the game, save, then come back.	使える近接武器がありません。ゲーム内で入手してセーブしてから、もう一度開いてください。
+条件改了。点左边的“帮我配装”重新计算。	Your choices changed. Select "Find my best gear" on the left to calculate again.	条件が変わりました。左の「装備を選んでもらう」で再計算してください。
+普通攻击	Basic attacks	通常攻撃
+其他动作	Other actions	その他の動作
+角色、守护灵或武家信息读不全，算不了伤害。进游戏存一次档，再点重新读取。还不行就把下面的诊断信息发给我们。	Your character, Guardian Spirit or clan data is incomplete, so damage cannot be calculated. Save once in the game, then read it again. If it still fails, send us the diagnostic below.	キャラクター・守護霊・武家の情報が不完全なため、ダメージを計算できません。ゲーム内で一度セーブしてから読み直してください。直らない場合は下の診断情報を送ってください。
+你穿着一件编辑器不认识的装备。请把下面的诊断信息发给我们。	You are wearing an item the editor does not know. Please send us the diagnostic below.	エディターが認識できない装備を身に着けています。下の診断情報を送ってください。
+读不出游戏里的等级和强化数值。先在 Steam 里验证游戏文件完整性，再重启编辑器。	The game's level and upgrade values could not be read. Verify the game files in Steam, then restart the editor.	ゲームのレベル・強化の数値を読み取れません。Steamでゲームファイルの整合性を確認し、エディターを再起動してください。
+你穿的装备里有编辑器不认识的词条，伤害会算错，所以先不算。换下那件装备再试，或把下面的诊断信息发给我们。	Your gear has an effect the editor does not know, so the damage would be wrong. Take that item off and try again, or send us the diagnostic below.	装備に認識できない効果があり、正しく計算できません。その装備を外して再試行するか、下の診断情報を送ってください。
+结果没通过核对，所以没有显示。再算一次试试，还不行就把下面的诊断信息发给我们。	The result failed its check and is not shown. Calculate again. If it still fails, send us the diagnostic below.	結果が検証を通らなかったため表示していません。再計算しても直らない場合は、下の診断情報を送ってください。
+这个招式或武器现在用不了。请换一个再算。	This move or weapon is not available now. Choose another one.	この技または武器は今使えません。別のものを選んでください。
+读不出游戏里的招式数据。先在 Steam 里验证游戏文件完整性，再重启编辑器。	The game's move data could not be read. Verify the game files in Steam, then restart the editor.	ゲームの技データを読み取れません。Steamでゲームファイルの整合性を確認し、エディターを再起動してください。
+能换的装备太多，算不完。请指定用哪一把武器，或取消“仓库里的也一起挑”，再算一次。	There are too many items to finish. Choose one weapon, or turn off "Include the storehouse", then try again.	候補が多すぎて計算が終わりません。使う武器を1つ選ぶか、「蔵の装備も候補に入れる」を外して再計算してください。
+已取消。	Cancelled.	キャンセルしました。
+按这些要求，凑不出一套能穿的装备。请放宽负重或坚忍度，或去掉必须保留的套装，再算一次。	No gear you own meets all of these limits. Loosen the weight or toughness limit, or remove a set you must keep, then try again.	この条件をすべて満たす装備がありません。重量や頑強さを緩めるか、必ず残す揃え効果を外して再計算してください。
+你现在穿的装备读不全。进游戏存一次档，再点重新读取。还不行就把下面的诊断信息发给我们。	The gear you are wearing could not be read in full. Save once in the game, then read it again. If it still fails, send us the diagnostic below.	今の装備を完全に読み取れません。ゲーム内で一度セーブしてから読み直してください。直らない場合は下の診断情報を送ってください。
+存档里同一件装备占了几个位置，分不清哪个是真的。进游戏存一次档，再点重新读取。还不行就把下面的诊断信息发给我们。	One item appears in several slots in this save. Save once in the game, then read it again. If it still fails, send us the diagnostic below.	セーブ内で同じ装備が複数の枠に入っています。ゲーム内で一度セーブしてから読み直してください。直らない場合は下の診断情報を送ってください。
+背包、绘卷或仓库没有读全。进游戏存一次档，再点重新读取。还不行就把下面的诊断信息发给我们。	Your inventory, scrolls or storehouse could not be read in full. Save once in the game, then read it again. If it still fails, send us the diagnostic below.	所持品・絵巻・蔵を完全に読み取れません。ゲーム内で一度セーブしてから読み直してください。直らない場合は下の診断情報を送ってください。
+套装和恩宠的数据对不上。请重新下载编辑器。	The set and Grace data does not match. Please download the editor again.	揃え効果と恩寵のデータが一致しません。エディターを再ダウンロードしてください。
+装备优化器只支持游戏版本 3.1.1.0。请更新游戏，或在设置里检查游戏安装位置。	The equipment optimizer only supports game version 3.1.1.0. Update the game, or check its location in Settings.	装備最適化はゲームバージョン3.1.1.0のみ対応です。ゲームを更新するか、設定でインストール先を確認してください。
+认不出你现在的形态或装备栏位。进游戏存一次档，再点重新读取。还不行就把下面的诊断信息发给我们。	Your current style or equipment slots could not be recognised. Save once in the game, then read it again. If it still fails, send us the diagnostic below.	現在のスタイルまたは装備枠を認識できません。ゲーム内で一度セーブしてから読み直してください。直らない場合は下の診断情報を送ってください。
+你穿的装备和背包里的对不上。进游戏存一次档，再点重新读取。还不行就把下面的诊断信息发给我们。	The gear you wear does not match your inventory. Save once in the game, then read it again. If it still fails, send us the diagnostic below.	装備中の品と所持品が一致しません。ゲーム内で一度セーブしてから読み直してください。直らない場合は下の診断情報を送ってください。
+有装备放不进对应的位置，所以没有给出推荐。请把下面的诊断信息发给我们。	Some items do not fit their slots, so no build is suggested. Please send us the diagnostic below.	枠に合わない装備があるため、提案できません。下の診断情報を送ってください。
+有一件装备或绘卷的词条读不出来。进游戏存一次档，再点重新读取。还不行就把下面的诊断信息发给我们。	The effects of an item or scroll could not be read. Save once in the game, then read it again. If it still fails, send us the diagnostic below.	装備または絵巻の効果を読み取れません。ゲーム内で一度セーブしてから読み直してください。直らない場合は下の診断情報を送ってください。
+这个存档还是旧版本的。请用 3.1.1.0 版游戏打开它，正常存一次档，再重新读取。	This save is from an older version. Open it in game version 3.1.1.0, save normally, then read it again.	このセーブは旧バージョンのものです。3.1.1.0のゲームで読み込んで普通にセーブし、読み直してください。
+有一件装备穿在了不该穿的位置。请在游戏里脱下重穿，存档后再重新读取。	An item is worn in the wrong slot. Take it off and put it back on in the game, save, then read again.	装備が正しくない枠に入っています。ゲーム内で付け直してセーブし、読み直してください。
+没能算完，所以没有显示结果。再算一次试试，还不行就把下面的诊断信息发给我们。	The calculation did not finish, so no result is shown. Try again. If it still fails, send us the diagnostic below.	計算が完了しなかったため結果を表示していません。再計算しても直らない場合は、下の診断情報を送ってください。
+装备优化器只能看你现在穿的这一套。请先在左边选当前装备，再打开。	The optimizer only works from the gear you are wearing. Select your current gear on the left first.	装備最適化は現在の装備からのみ使えます。先に左で現在の装備を選んでください。
+读不出你打到了几周目。进游戏存一次档，再点重新读取。还不行就把下面的诊断信息发给我们。	Your playthrough progress could not be read. Save once in the game, then read it again. If it still fails, send us the diagnostic below.	周回の進行状況を読み取れません。ゲーム内で一度セーブしてから読み直してください。直らない場合は下の診断情報を送ってください。
+游戏里的装备数据读不全。先在 Steam 里验证游戏文件完整性，再重启编辑器。	The game's equipment data could not be read in full. Verify the game files in Steam, then restart the editor.	ゲームの装備データを完全に読み取れません。Steamでゲームファイルの整合性を確認し、エディターを再起動してください。
+从你已有的装备里，挑出伤害最高的搭配（支持游戏版本 3.1.1.0）	Find the highest-damage build from the gear you own (game version 3.1.1.0)	手持ちの装備からダメージが最大になる組み合わせを探します（ゲームバージョン3.1.1.0）

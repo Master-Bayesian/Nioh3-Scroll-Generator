@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { loadoutError, loadoutMessages, loadoutReadCode } from "./public-errors";
 import { localize, useUiLocale } from "./presentation";
 
@@ -25,8 +25,21 @@ export function readStatus(stage: ReadStatus["stage"], error: unknown): ReadStat
 export function ReadFeedback({ status }: { status: ReadStatus }) {
   useUiLocale();
   const [copy, setCopy] = useState<"ready" | "done" | "manual">("ready");
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    let live = true;
+    void window.support
+      ?.diagnostics()
+      .then((report) => {
+        if (live) setVersion(report.version);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
   const { stage, code, reason } = status;
-  const diagnostic = ["0.8.33", localize(stages[stage]), code].join(" · ");
+  const diagnostic = [...(version ? [version] : []), localize(stages[stage]), code].join(" · ");
   async function send() {
     try {
       // Never copy an exception, receipt, path, job handle or localized detail.

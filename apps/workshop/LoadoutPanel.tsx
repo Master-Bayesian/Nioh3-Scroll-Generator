@@ -854,7 +854,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
         <aside className="lo-pane lo-sidebar" aria-label="配装列表">
           {!live && saveObserver && <button type="button" className="wo-open"
             disabled={!synced || blocked || reading || !target || source?.index.build !== "3.1.1.0"}
-            title="读取当前存档，比较背包装备与套装伤害（游戏版本 3.1.1.0）"
+            title="从你已有的装备里，挑出伤害最高的搭配（支持游戏版本 3.1.1.0）"
             onClick={() => openOptimizer(source?.index.snapshot_ref ?? null)}>装备优化器</button>}
           {!live && saveObserver && synced && source && source.index.build !== "3.1.1.0" && <LegacyFormatNotice />}
           {optimizer && source && synced && !live && !blocked && target && source.index.snapshot_ref === optimizer &&

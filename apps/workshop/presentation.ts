@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import resources from "./ui-locales.json";
+import newItemNames from "./item-names-v311.json";
 import { archiveCopy, isInterfaceText, parseScrollCompletionError } from "./public-errors";
 import { fillTemplateSlots, plainGameText as plainText, withoutTemplateArguments } from "./game-text";
 export type UiLocale = "zh-CN" | "en-US" | "ja-JP";
@@ -83,6 +84,9 @@ export function localizeTerrainGroup(name: string): string {
 function prepareTranslations(locale: Exclude<UiLocale, "zh-CN">) {
   if (!maps.has(locale)) {
     const entries = {
+      ...Object.fromEntries(
+        Object.values(newItemNames.items).map(([zh, en, ja]) => [zh, locale === "en-US" ? en : ja]),
+      ),
       ...resources.game[locale],
       ...Object.fromEntries(
         Object.entries(resources.ui).map(([key, values]) => [

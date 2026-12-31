@@ -35,7 +35,6 @@ import {
   delta,
   familyNames,
   firstAttack,
-  indexLabel,
   isBareHanded,
   metric,
   moveName,
@@ -87,6 +86,41 @@ function rewardText(id: number, locale: CombatLocale): string {
       .trim() || localize("组合附加效果")
   );
 }
+const moveGroups = ["武技", "普通攻击", "空中招式", "其他动作", "还没学会或没启用"] as const;
+/** The option group of a move: what a player looks for first comes first. */
+function groupOf(x: Move): (typeof moveGroups)[number] {
+  if (!x.enabled) return "还没学会或没启用";
+  if (x.air) return "空中招式";
+  switch (x.kind) {
+    case "skill":
+    case "variant":
+    case "hell":
+      return "武技";
+    case "quick":
+    case "heavy":
+      return "普通攻击";
+    case "other":
+      return "其他动作";
+  }
+}
+/** Moves that share a name within a group get a running number, so each option reads differently. */
+function moveLabels(actions: Move[], locale: CombatLocale): Map<number, string> {
+  const named = actions.map((x) => ({
+    x,
+    key: groupOf(x) + "\t" + moveName({ ...x, air: false, enabled: true }, locale, localize),
+  }));
+  const total = new Map<string, number>();
+  for (const { key } of named) total.set(key, (total.get(key) ?? 0) + 1);
+  const used = new Map<string, number>();
+  return new Map(
+    named.map(({ x, key }) => {
+      const n = (used.get(key) ?? 0) + 1;
+      used.set(key, n);
+      const name = key.slice(key.indexOf("\t") + 1);
+      return [x.index, total.get(key) === 1 ? name : name + " " + n];
+    }),
+  );
+}
 function selectedMove(f: WeaponClass, x: Attack) {
   return x.kind === "direct" ? f.actions.find((a) => a.index === x.action) : undefined;
 }
@@ -103,41 +137,39 @@ function routeName(f: WeaponClass, s: CombatRoute, locale: CombatLocale) {
 function actionTitle(f: WeaponClass, x: Attack, locale: CombatLocale) {
   if (x.kind === "series") {
     const r = f.routes.find((s) => s.start === x.start);
-    return r ? routeName(f, r, locale) : localize("多段招式");
+    return r ? routeName(f, r, locale) : localize("整套连招");
   }
   const a = selectedMove(f, x);
   return a
-    ? moveName(a, locale, localize) +
+    ? moveLabels(f.actions, locale).get(a.index)! +
         " · " +
-        localizeFormat("动作 {n}", { n: a.index + 1 }) +
-        " · " +
-        localizeFormat("命中点 {n}", { n: x.contact + 1 })
-    : localize("单次命中");
+        localizeFormat("第 {n} 下", { n: x.contact + 1 })
+    : localize("单独一下");
 }
 
 function loadCapLabel(cap: LoadCapMode): string {
   switch (cap) {
     case "no_overload":
-      return localize("不超重（≤100%）");
+      return localize("不超重就行");
     case "agility_b":
-      return localize("敏捷 B 及以上（≤70%）");
+      return localize("敏捷 B 以上（负重不超过 70%）");
     case "agility_a":
-      return localize("敏捷 A 及以上（≤30%）");
+      return localize("敏捷 A 以上（负重不超过 30%）");
     case "unlimited":
-      return localize("不限负重（允许超重）");
+      return localize("不管负重");
   }
 }
 
 function toughnessCapLabel(cap: ToughnessCapMode): string {
   switch (cap) {
     case "unlimited":
-      return localize("不限坚忍度");
+      return localize("不要求");
     case "grade_b":
-      return localize("坚忍度 B 及以上（≥130）");
+      return localize("B 以上（130）");
     case "grade_a":
-      return localize("坚忍度 A 及以上（≥260）");
+      return localize("A 以上（260）");
     case "grade_aa":
-      return localize("坚忍度 AA（≥320，需刚之深奥）");
+      return localize("AA（320，需要“刚之深奥”）");
   }
 }
 
@@ -164,11 +196,11 @@ function stanceLabel(stance: CombatStance): string {
 function playerHpLabel(hp: CombatPlayerHp): string {
   switch (hp) {
     case "full":
-      return localize("满血（100%）");
+      return localize("满血");
     case "normal":
-      return localize("普通（非满血/非绝境）");
+      return localize("没满，也没到绝境");
     case "critical":
-      return localize("绝境（≤30%）");
+      return localize("绝境（30% 以下）");
   }
 }
 
@@ -177,6 +209,7 @@ function Filters({
   edit,
   reloadStorage,
   submit,
+  legacy,
   busy,
   ready,
 }: {
@@ -184,6 +217,7 @@ function Filters({
   edit: (q: ComparisonRequest) => void;
   reloadStorage: (next: boolean) => void;
   submit: () => void;
+  legacy: () => void;
   busy: boolean;
   ready: boolean;
 }) {
@@ -206,10 +240,11 @@ function Filters({
     selectedSetOption?.tiers.find((t) => `${t.pieces}:${t.plus ? 1 : 0}` === pickTierKey) ??
     selectedSetOption?.tiers[selectedSetOption.tiers.length - 1] ??
     null;
+  const labels = useMemo(() => moveLabels(f.actions, locale), [f, locale]);
   const list = useMemo(() => {
     const needle = filter.trim().toLowerCase();
-    return f.actions.filter((x) => indexLabel(x, locale, localize).toLowerCase().includes(needle));
-  }, [f, filter, locale]);
+    return f.actions.filter((x) => labels.get(x.index)!.toLowerCase().includes(needle));
+  }, [f, filter, labels]);
   const attack = q.attack;
   const activeRoute =
     attack.kind === "series" ? f.routes.find((x) => x.start === attack.start) : undefined;
@@ -228,7 +263,7 @@ function Filters({
   return (
     <div className="co-options">
       <fieldset disabled={busy}>
-        <legend>{localize("比较目标")}</legend>
+        <legend>{localize("1. 选武器")}</legend>
         <label>
           {localize("武器种类")}
           <select
@@ -258,33 +293,39 @@ function Filters({
           </select>
         </label>
         <label>
-          {localize("主用武器")}
+          {localize("用哪一把")}
           {isBareHanded(q.family) ? (
-            <select value="" aria-label={localize("主用武器")} disabled>
-              <option value="">{localize("空手（主用武器栏留空，副手可配装）")}</option>
+            <select value="" aria-label={localize("用哪一把")} disabled>
+              <option value="">{localize("空手（这一栏不放武器）")}</option>
             </select>
           ) : (
             <select
               value={q.weapon ?? ""}
-              aria-label={localize("主用武器")}
+              aria-label={localize("用哪一把")}
               onChange={(e) =>
                 set({ weapon: e.target.value === "" ? null : Number(e.target.value) })
               }
             >
               <option value="">
-                {localizeFormat("自动比较全部{family}", { family: localize(familyNames[q.family]) })}
+                {localizeFormat("帮我从所有{family}里挑", { family: localize(familyNames[q.family]) })}
               </option>
               {f.weapons.map((w) => (
                 <option value={w.row} key={w.row}>
-                  {itemName(w)} ·{" "}
-                  {localizeFormat("第 {n} 件", { n: w.position + 1 })}
+                  {itemName(w)}
+                  {f.weapons.some((x) => x !== w && itemName(x) === itemName(w))
+                    ? " · " + localizeFormat("背包记录 {n}", { n: w.position + 1 })
+                    : ""}
                   {w.storage ? " · " + localize("仓库") : ""}
                 </option>
               ))}
             </select>
           )}
         </label>
-        <small>{localize("比较单次命中或固定连招。水形剑等持续技暂不计算全程伤害。")}</small>
+      </fieldset>
+
+      <fieldset disabled={busy}>
+        <legend>{localize("2. 选招式")}</legend>
+        <small>{localize("选你最常用的一招，按它的伤害来挑装备。")}</small>
         {f.routes.length > 0 && (
           <div className="co-tabs co-modes">
             <button
@@ -293,24 +334,24 @@ function Filters({
               disabled={!first}
               onClick={() => first && set({ attack: { kind: "series", start: first.start }, prior: 0 })}
             >
-              {localize("多段招式")}
+              {localize("整套连招")}
             </button>
             <button
               type="button"
               aria-pressed={!!a}
               onClick={() => pick(f.actions.find((x) => x.enabled && !!x.name) ?? f.actions[0])}
             >
-              {localize("单次命中")}
+              {localize("单独一下")}
             </button>
           </div>
         )}
-        {f.routes.length > 0 && !first && <small>{localize("本类多段招式尚未启用。")}</small>}
+        {f.routes.length > 0 && !first && <small>{localize("这种武器的连招还没学会或没启用。")}</small>}
         {activeRoute && (
           <>
             <label>
-              {localize("多段招式")}
+              {localize("连招")}
               <select
-                aria-label={localize("选择多段招式")}
+                aria-label={localize("连招")}
                 value={activeRoute.start}
                 onChange={(e) =>
                   set({ attack: { kind: "series", start: Number(e.target.value) }, prior: 0 })
@@ -323,25 +364,16 @@ function Filters({
                 ))}
               </select>
             </label>
-            <small>{localize("按指定顺序结算全部命中点。此模式不预叠或追加多才多艺层数。")}</small>
+            <small>{localize("从头打到尾，每一下都算进去。不算“多才多艺”叠层。")}</small>
           </>
         )}
         {a && q.attack.kind === "direct" && (
           <>
             <label>
-              {localize("筛选招式")}
-              <input
-                type="search"
-                value={filter}
-                placeholder={localize("招式名或动作序号")}
-                onChange={(e) => search(e.target.value)}
-              />
-            </label>
-            <label>
-              {localize("动作")}
-              {filter ? " · " + localizeFormat("匹配 {n} 项", { n: list.length }) : ""}
+              {localize("招式")}
+              {filter ? " · " + localizeFormat("找到 {n} 个", { n: list.length }) : ""}
               <select
-                aria-label={localize("动作")}
+                aria-label={localize("招式")}
                 value={a.index}
                 onChange={(e) => {
                   const next = f.actions.find((x) => x.index === Number(e.target.value));
@@ -350,38 +382,26 @@ function Filters({
               >
                 {!list.includes(a) && (
                   <option value={a.index}>
-                    {localize("已选")} · {indexLabel(a, locale, localize)}
+                    {localize("已选")} · {labels.get(a.index)}
                   </option>
                 )}
-                {list.map((x) => (
-                  <option key={x.index} value={x.index}>
-                    {indexLabel(x, locale, localize)}
-                  </option>
-                ))}
+                {moveGroups.map((g) => {
+                  const rows = list.filter((x) => groupOf(x) === g);
+                  return rows.length ? (
+                    <optgroup key={g} label={localize(g)}>
+                      {rows.map((x) => (
+                        <option key={x.index} value={x.index}>
+                          {labels.get(x.index)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : null;
+                })}
               </select>
             </label>
-            <label>
-              {localize("命中点")}
-              <select
-                value={q.attack.contact}
-                aria-label={localize("命中点")}
-                onChange={(e) =>
-                  set({ attack: { kind: "direct", action: a.index, contact: Number(e.target.value) } })
-                }
-              >
-                {a.hits.map((h) => (
-                  <option key={h.ordinal} value={h.ordinal}>
-                    {localizeFormat("第 {n} 点", { n: h.ordinal + 1 })} ·{" "}
-                    {localizeFormat("第 {n} 帧", { n: h.frame })}
-                    {h.unarmed ? " · " + localize("空手") : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <small>{localize("只结算选中的一次命中。同名招式的不同动作可能对应不同分支。")}</small>
             {!a.enabled && (
               <small className="co-warn">
-                {localize("此招式未在技能配置中启用。只比较招式数值，不保证能直接使用。")}
+                {localize("这招你还没学会或没装上。可以先看伤害，但要启用后才能打出来。")}
               </small>
             )}
             {(isBareHanded(q.family) ||
@@ -389,7 +409,7 @@ function Filters({
                 (x) => x.unarmed && q.attack.kind === "direct" && x.ordinal === q.attack.contact,
               )) && (
               <small className="co-warn">
-                {localizeFormat("空手攻击力按存档记录（{level} 级 ＋{plus}，基础 {base}）计算。", {
+                {localizeFormat("空手攻击力按你的存档算（{level} 级 ＋{plus}，基础 {base}）。", {
                   level: menu.unarmed_level,
                   plus: menu.unarmed_upgrade,
                   base: formatNum(menu.unarmed_base, locale),
@@ -398,43 +418,72 @@ function Filters({
             )}
           </>
         )}
-        {!activeRoute && (
-          <>
+        {a && q.attack.kind === "direct" && (
+          <details className="co-more">
+            <summary>{localize("招式细节")}</summary>
             <label>
-              {localize("起手前不同武技数")}
+              {localize("搜索招式")}
+              <input
+                type="search"
+                value={filter}
+                placeholder={localize("输入招式名")}
+                onChange={(e) => search(e.target.value)}
+              />
+            </label>
+            <label>
+              {localize("算第几下")}
+              <select
+                value={q.attack.contact}
+                aria-label={localize("算第几下")}
+                onChange={(e) =>
+                  set({ attack: { kind: "direct", action: a.index, contact: Number(e.target.value) } })
+                }
+              >
+                {a.hits.map((h) => (
+                  <option key={h.ordinal} value={h.ordinal}>
+                    {localizeFormat("第 {n} 下", { n: h.ordinal + 1 })} ·{" "}
+                    {localizeFormat("出手后 {n} 帧", { n: h.frame })}
+                    {h.unarmed ? " · " + localize("空手") : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <small>{localize("有的招式会打好几下，这里只算选中的这一下。同名招式可能是不同的打法。")}</small>
+            <label>
+              {localize("之前已用过几种武技")}
               <select
                 value={q.prior}
-                aria-label={localize("起手前不同武技数")}
+                aria-label={localize("之前已用过几种武技")}
                 onChange={(e) => set({ prior: Number(e.target.value) })}
               >
                 {Array.from({ length: 10 }, (_, i) => (
                   <option key={i} value={i}>
                     {i === 0
-                      ? localize("0 · 从零起手")
-                      : localizeFormat("{n} · 假设已触发", { n: i })}
+                      ? localize("0（刚开打）")
+                      : String(i)}
                   </option>
                 ))}
               </select>
             </label>
             <small>
-              {localize("只给已具备对应效果的方案叠层。此前武技与本次不同，假设持续时间未结束。")}
+              {localize("只影响“多才多艺”这类靠换招叠层的加成。不确定就留 0。")}
             </small>
             <small>
               {menu.versatile_skill
-                ? localize("存档已启用“多才多艺”技能；0 层起手时多艺真髓不产生增伤。")
-                : localize("存档未启用“多才多艺”技能；仅当装备提供多才多艺时叠层生效。")}
+                ? localize("你已启用“多才多艺”技能。")
+                : localize("你没启用“多才多艺”技能，只有装备自带时才会叠层。")}
             </small>
-          </>
+          </details>
         )}
       </fieldset>
 
       <fieldset disabled={busy}>
-        <legend>{localize("替换与负重限制")}</legend>
+        <legend>{localize("3. 有什么要求")}</legend>
         <label>
-          {localize("负重上限")}
+          {localize("负重")}
           <select
             value={q.load_cap}
-            aria-label={localize("负重上限")}
+            aria-label={localize("负重")}
             onChange={(e) => set({ load_cap: e.target.value as LoadCapMode })}
           >
             {(["no_overload", "agility_b", "agility_a", "unlimited"] as LoadCapMode[]).map((c) => (
@@ -444,11 +493,40 @@ function Filters({
             ))}
           </select>
         </label>
+        <label className="co-check">
+          <input
+            type="checkbox"
+            checked={q.freeze_cores}
+            onChange={(e) => set({ freeze_cores: e.target.checked })}
+          />
+          {localize("不换魂核")}
+        </label>
+        <label className="co-check">
+          <input
+            type="checkbox"
+            checked={q.keep_worn}
+            onChange={(e) => set({ keep_worn: e.target.checked })}
+          />
+          {localize("不换现在穿的，只补空位")}
+        </label>
+        <label className="co-check">
+          <input
+            type="checkbox"
+            checked={menu.include_storage}
+            disabled={busy || menu.stored === 0}
+            onChange={(e) => reloadStorage(e.target.checked)}
+          />
+          {localize("仓库里的也一起挑")}
+          {menu.stored > 0 ? `（${formatNum(menu.stored, locale)}）` : ""}
+        </label>
+        <small>{localize("另一形态的装备和阴座魂核不会动。")}</small>
+        <details className="co-more">
+          <summary>{localize("更多要求")}</summary>
         <label>
-          {localize("坚忍度下限")}
+          {localize("坚忍度")}
           <select
             value={q.toughness_cap}
-            aria-label={localize("坚忍度下限")}
+            aria-label={localize("坚忍度")}
             onChange={(e) => set({ toughness_cap: e.target.value as ToughnessCapMode })}
           >
             {(["unlimited", "grade_b", "grade_a", "grade_aa"] as ToughnessCapMode[]).map((c) => (
@@ -458,9 +536,39 @@ function Filters({
             ))}
           </select>
         </label>
+        <label className="co-check">
+          <input
+            type="checkbox"
+            checked={q.different_cores}
+            disabled={q.freeze_cores}
+            onChange={(e) => set({ different_cores: e.target.checked })}
+          />
+          {localize("不装两枚同种魂核")}
+        </label>
+        <label>
+          {localize("换上的装备最高＋几")}
+          <input
+            type="number"
+            min={0}
+            max={65535}
+            step={1}
+            aria-label={localize("换上的装备最高＋几")}
+            value={q.cap ?? ""}
+            placeholder={localize("不限")}
+            onChange={(e) =>
+              set({
+                cap:
+                  e.target.value === ""
+                    ? null
+                    : Math.min(65535, Math.max(0, Math.trunc(Number(e.target.value)))),
+              })
+            }
+          />
+        </label>
+        </details>
         <details className="co-lock-sets">
           <summary>
-            {localize("锁定套装与恩宠")}
+            {localize("必须保留的套装")}
             {q.locked_sets.length > 0 ? ` (${q.locked_sets.length}/4)` : ""}
           </summary>
           <div className="co-scenario-body">
@@ -472,7 +580,7 @@ function Filters({
                     <button
                       type="button"
                       className="co-lock-rm"
-                      aria-label={localize("移除锁定")}
+                      aria-label={localize("不再保留")}
                       onClick={() =>
                         set({
                           locked_sets: q.locked_sets.filter((x) => x.marker !== ls.marker),
@@ -488,9 +596,9 @@ function Filters({
             {selectedSetOption && selectedTier && q.locked_sets.length < 4 ? (
               <>
                 <label>
-                  {localize("必需套装或恩宠")}
+                  {localize("套装或恩宠")}
                   <select
-                    aria-label={localize("必需套装或恩宠")}
+                    aria-label={localize("套装或恩宠")}
                     value={selectedSetOption.marker}
                     onChange={(e) => {
                       const nextMarker = Number(e.target.value);
@@ -509,7 +617,7 @@ function Filters({
                 </label>
                 <div className="co-lock-add">
                   <select
-                    aria-label={localize("锁定档位")}
+                    aria-label={localize("至少几件")}
                     value={`${selectedTier.pieces}:${selectedTier.plus ? 1 : 0}`}
                     onChange={(e) => setPickTierKey(e.target.value)}
                   >
@@ -517,7 +625,7 @@ function Filters({
                       const key = `${t.pieces}:${t.plus ? 1 : 0}`;
                       return (
                         <option key={key} value={key}>
-                          {localizeFormat("{n} 件档", { n: t.pieces })}
+                          {localizeFormat("{n} 件效果", { n: t.pieces })}
                           {t.plus ? "＋" : ""}
                         </option>
                       );
@@ -538,90 +646,32 @@ function Filters({
                       })
                     }
                   >
-                    {localize("添加锁定")}
+                    {localize("加上")}
                   </button>
                 </div>
               </>
             ) : (
               <small>
                 {q.locked_sets.length >= 4
-                  ? localize("最多同时锁定 4 项套装或恩宠。")
-                  : localize("当前形态背包中无可锁定的套装或恩宠。")}
+                  ? localize("最多保留 4 种。")
+                  : localize("背包里没有能凑成的套装或恩宠。")}
               </small>
             )}
             <small>
-              {localize("可将功能性套装（如木曾紫、牛头天王等）设为必需前提，在满足后求剩余栏位最高伤害。")}
+              {localize("想留着某个套装效果就加在这里，剩下的位置再挑伤害最高的。")}
             </small>
           </div>
         </details>
-        <label className="co-check">
-          <input
-            type="checkbox"
-            checked={q.different_cores}
-            disabled={q.freeze_cores}
-            onChange={(e) => set({ different_cores: e.target.checked })}
-          />
-          {localize("换入魂核不与其他座位同种")}
-        </label>
-        <label className="co-check">
-          <input
-            type="checkbox"
-            checked={q.freeze_cores}
-            onChange={(e) => set({ freeze_cores: e.target.checked })}
-          />
-          {localize("保留两枚阳座魂核")}
-        </label>
-        <label className="co-check">
-          <input
-            type="checkbox"
-            checked={q.keep_worn}
-            onChange={(e) => set({ keep_worn: e.target.checked })}
-          />
-          {localize("保留对照装备，只补空位")}
-        </label>
-        <label className="co-check">
-          <input
-            type="checkbox"
-            checked={menu.include_storage}
-            disabled={busy || menu.stored === 0}
-            onChange={(e) => reloadStorage(e.target.checked)}
-          />
-          {localize("包含仓库装备")}
-          {menu.stored > 0 ? `（${formatNum(menu.stored, locale)}）` : ""}
-        </label>
-        <label>
-          {localize("换入装备和魂核的＋值上限")}
-          <input
-            type="number"
-            min={0}
-            max={65535}
-            step={1}
-            aria-label={localize("换入强化上限")}
-            value={q.cap ?? ""}
-            placeholder={localize("不限")}
-            onChange={(e) =>
-              set({
-                cap:
-                  e.target.value === ""
-                    ? null
-                    : Math.min(65535, Math.max(0, Math.trunc(Number(e.target.value)))),
-              })
-            }
-          />
-        </label>
-        <small>
-          {localize("两把近战武器都能切为主用。允许卸下未锁定的装备。另一形态和六个阴座不动。")}
-        </small>
       </fieldset>
 
       <details className="co-scenario">
-        <summary>{localize("战斗情景与目标防御")}</summary>
+        <summary>{localize("战斗状态（不懂可以不改）")}</summary>
         <fieldset disabled={busy} className="co-scenario-body">
           <label>
-            {localize("目标防御")}
+            {localize("敌人防御")}
             <select
               value={q.scenario.defense}
-              aria-label={localize("目标防御")}
+              aria-label={localize("敌人防御")}
               onChange={(e) => setScenario({ defense: Number(e.target.value) })}
             >
               {DEFENSE_PRESETS.map((p) => (
@@ -633,10 +683,10 @@ function Filters({
           </label>
           {f.style === 0 ? (
             <label>
-              {localize("武士架势")}
+              {localize("架势")}
               <select
                 value={q.scenario.stance}
-                aria-label={localize("武士架势")}
+                aria-label={localize("架势")}
                 onChange={(e) => setScenario({ stance: e.target.value as CombatStance })}
               >
                 {(["high", "mid", "low"] as CombatStance[]).map((st) => (
@@ -647,13 +697,13 @@ function Filters({
               </select>
             </label>
           ) : (
-            <small>{localize("忍者形态无上中下段架势，架势增伤不生效。")}</small>
+            <small>{localize("忍者没有上中下段，不用选架势。")}</small>
           )}
           <label>
-            {localize("自身体力状态")}
+            {localize("你的血量")}
             <select
               value={q.scenario.player_hp}
-              aria-label={localize("自身体力状态")}
+              aria-label={localize("你的血量")}
               onChange={(e) => setScenario({ player_hp: e.target.value as CombatPlayerHp })}
             >
               {(["full", "normal", "critical"] as CombatPlayerHp[]).map((hp) => (
@@ -669,7 +719,7 @@ function Filters({
               checked={q.scenario.target_full_hp}
               onChange={(e) => setScenario({ target_full_hp: e.target.checked })}
             />
-            {localize("敌人满血起手（无伤增伤）")}
+            {localize("敌人还是满血")}
           </label>
           <label className="co-check">
             <input
@@ -677,7 +727,7 @@ function Filters({
               checked={q.scenario.low_ki}
               onChange={(e) => setScenario({ low_ki: e.target.checked })}
             />
-            {localize("低精力状态（精力耗竭增伤）")}
+            {localize("你的精力很低")}
           </label>
           <label className="co-check">
             <input
@@ -685,7 +735,7 @@ function Filters({
               checked={q.scenario.rear_hit}
               onChange={(e) => setScenario({ rear_hit: e.target.checked })}
             />
-            {localize("背后攻击（背击倍率与奥义）")}
+            {localize("从背后打")}
           </label>
           <label className="co-check">
             <input
@@ -693,17 +743,17 @@ function Filters({
               checked={q.scenario.arts_proficiency}
               onChange={(e) => setScenario({ arts_proficiency: e.target.checked })}
             />
-            {localize("启用武技熟练度加成")}
+            {localize("算上武技熟练度加成")}
           </label>
           {f.style === 0 && (
             <label>
-              {localize("琢技累计权重")}
+              {localize("武技熟练度层数")}
               {menu.arts_secret
                 ? " · " + localize("上限 +100%（秘奥·武士）")
                 : " · " + localize("上限 +50%")}
               <select
                 value={q.scenario.arts_history}
-                aria-label={localize("琢技累计权重")}
+                aria-label={localize("武技熟练度层数")}
                 disabled={!q.scenario.arts_proficiency}
                 onChange={(e) => setScenario({ arts_history: Number(e.target.value) })}
               >
@@ -715,7 +765,7 @@ function Filters({
               </select>
             </label>
           )}
-          <label>{localize("敌人异常状态")}</label>
+          <label>{localize("敌人身上的异常")}</label>
           <div className="co-ailments">
             <label className="co-check">
               <input
@@ -764,7 +814,7 @@ function Filters({
               checked={q.scenario.empowered_onmyo}
               onChange={(e) => setScenario({ empowered_onmyo: e.target.checked })}
             />
-            {localize("发扬阴阳术激活（月读 7 件）")}
+            {localize("发扬阴阳术已触发（月读 7 件）")}
           </label>
           <label className="co-check">
             <input
@@ -778,14 +828,14 @@ function Filters({
                 })
               }
             />
-            {localize("使役发扬激活（猿田彦 6 件）")}
+            {localize("使役发扬已触发（猿田彦 6 件）")}
           </label>
           {!firstSummon && <small>{localize("当前没有可用的阴座术。")}</small>}
           {q.scenario.empowered_summoning && (
             <label>
-              {localize("使役发扬的施放来源")}
+              {localize("用哪个阴座的术触发")}
               <select
-                aria-label={localize("使役发扬的施放来源")}
+                aria-label={localize("用哪个阴座的术触发")}
                 value={q.scenario.summon_slot ?? ""}
                 onChange={(e) => setScenario({ summon_slot: Number(e.target.value) })}
               >
@@ -829,10 +879,10 @@ function Filters({
             </select>
           </label>
           <label>
-            {localize("额外正面效果数（黑田等）")}
+            {localize("身上还有几个增益（黑田套装等用）")}
             <select
               value={q.scenario.extra_positive}
-              aria-label={localize("额外正面效果数（黑田等）")}
+              aria-label={localize("身上还有几个增益（黑田套装等用）")}
               onChange={(e) => setScenario({ extra_positive: Number(e.target.value) })}
             >
               {Array.from({ length: 15 }, (_, i) => (
@@ -845,13 +895,15 @@ function Filters({
         </fieldset>
       </details>
 
-      <button type="button" className="primary co-run" onClick={submit} disabled={busy || ready}>
-        {localize(busy ? "正在搜索…" : ready ? "已完成比较" : "开始比较")}
-      </button>
+      <div className="co-go">
+        <button type="button" className="primary co-run" onClick={submit} disabled={busy || ready}>
+          {localize(busy ? "正在计算…" : ready ? "已是最新结果" : "帮我配装")}
+        </button>
+      </div>
 
       <details className="co-note">
         <summary>
-          {localize("读取范围")} · {localizeFormat("已识别 {n} 件", { n: formatNum(menu.admitted, locale) })}
+          {localizeFormat("读到了 {n} 件装备", { n: formatNum(menu.admitted, locale) })}
         </summary>
         <div>
           {localizeFormat("背包 {held} 件，绘卷 {scrolls} 张，仓库 {stored} 件。", {
@@ -862,7 +914,7 @@ function Filters({
         </div>
         {(menu.shura_attack > 0 || menu.shura_defense > 0) && (
           <div>
-            {localizeFormat("已载入修罗玉加成：攻击 +{atk} / 防御 +{def}。", {
+            {localizeFormat("已算上修罗玉：攻击 +{atk}，防御 +{def}。", {
               atk: menu.shura_attack,
               def: menu.shura_defense,
             })}
@@ -870,14 +922,14 @@ function Filters({
         )}
         {(menu.clan_bonuses[0] > 0 || menu.clan_bonuses[1] > 0) && (
           <div>
-            {localizeFormat("已载入武家增益：武士 {s} 项 / 忍者 {n} 项。", {
+            {localizeFormat("已算上武家增益：武士 {s} 项，忍者 {n} 项。", {
               s: menu.clan_bonuses[0],
               n: menu.clan_bonuses[1],
             })}
           </div>
         )}
         <div>
-          {localizeFormat("已载入空手基础：{level} 级 ＋{plus}（基础 {base}），武器奥义 {mystic} 项。", {
+          {localizeFormat("已算上空手 {level} 级 ＋{plus}（基础 {base}）和 {mystic} 项武器奥义。", {
             level: menu.unarmed_level,
             plus: menu.unarmed_upgrade,
             base: formatNum(menu.unarmed_base, locale),
@@ -886,26 +938,24 @@ function Filters({
         </div>
         {menu.stale_worn > 0 && (
           <div>
-            {localizeFormat("有 {n} 件未穿戴装备存在存档残留穿戴标记，已按实际装备栏纳入只读候选。", {
+            {localizeFormat("有 {n} 件装备在存档里还标着“穿着”，其实没穿，也一起算进去了。", {
               n: menu.stale_worn,
             })}
           </div>
         )}
         {menu.ambiguous > 0 && (
           <div>
-            {localizeFormat("有 {n} 件仅按当前穿戴位置识别。", { n: menu.ambiguous })}
+            {localizeFormat("有 {n} 件穿着的装备编号不清楚，按所在位置识别。", { n: menu.ambiguous })}
           </div>
         )}
         {menu.excluded > 0 && (
           <div>
-            {localizeFormat("另有 {n} 件归属或数据不完整，未参与推荐。", { n: menu.excluded })}
+            {localizeFormat("有 {n} 件数据不完整，没有参与推荐。", { n: menu.excluded })}
           </div>
         )}
-        {menu.tails > 0 && (
-          <div>
-            {localizeFormat("已跳过 {n} 行空白占位，保留同件装备的其他词条。", { n: menu.tails })}
-          </div>
-        )}
+        <button type="button" className="co-link" onClick={legacy} disabled={busy}>
+          {localize("旧版词条对照")}
+        </button>
       </details>
     </div>
   );
@@ -913,19 +963,19 @@ function Filters({
 
 type Options = Exclude<keyof Leaders, "goal">;
 const optionLabels: Record<Options, string> = {
-  best: "最高伤害",
-  minimal: "少换装备",
-  same_gear: "仅换阳座",
-  same_cores: "保留阳座",
-  same_sets: "保留套装档位",
+  best: "伤害最高",
+  minimal: "少换几件",
+  same_gear: "只换魂核",
+  same_cores: "不换魂核",
+  same_sets: "保留现有套装",
 };
 const comparisonNotes: Record<Options, string> = {
-  best: "在当前条件下，伤害最高。同伤害时优先少换装备。",
-  minimal: "伤害达到最高值的 99%，换件数最少。同件数取最高伤害。",
+  best: "伤害最高的搭配。伤害一样时，选换得最少的。",
+  minimal: "伤害不低于最高的 99%，但换的件数最少。",
   same_sets:
-    "可更换具体物品，保留对照中本形态已激活的全部套装与恩宠档位。奖励数值可能随装备等级变化。",
-  same_gear: "保持对照装备、主用位置和绘卷，最多更换两枚阳座魂核。",
-  same_cores: "保持两枚阳座魂核，比较武器、防具、饰品和绘卷。",
+    "你现在有的套装和恩宠效果都还在，只换具体装备。",
+  same_gear: "装备都不动，最多换两枚阳座魂核。",
+  same_cores: "魂核不动，只换武器、防具、饰品和绘卷。",
 };
 
 function impact(
@@ -935,12 +985,12 @@ function impact(
   single: boolean,
   locale: CombatLocale,
 ) {
-  if (!w) return localize("无法单独复算");
+  if (!w) return localize("没法单独算");
   if (goal === "window" && (!p.window || !w.window)) return localize("可打击数发生变化");
   const key = single ? "first" : goal === "opening" ? "six" : goal === "window" ? "window" : "total";
   const d = p[key] - w[key];
-  if (!d) return localize("此项不变");
-  return localizeFormat(d > 0 ? "增加 {n}" : "减少 {n}", { n: formatNum(Math.abs(d), locale) });
+  if (!d) return localize("伤害不变");
+  return localizeFormat(d > 0 ? "伤害 +{n}" : "伤害 −{n}", { n: formatNum(Math.abs(d), locale) });
 }
 
 function withoutReduction(
@@ -950,7 +1000,7 @@ function withoutReduction(
   locale: CombatLocale,
 ) {
   const w = p.without_reduction;
-  if (!w) return localize("该目标无法单独复算");
+  if (!w) return localize("没法单独算");
   if (goal === "window" && (!p.window || !w.window)) return localize("可达到的击数改变");
   const key = single ? "first" : goal === "opening" ? "six" : goal === "window" ? "window" : "total";
   const d = p[key] - w[key];
@@ -958,7 +1008,7 @@ function withoutReduction(
     ? localizeFormat(d > 0 ? "伤害减少 {n} 点" : "伤害增加 {n} 点", {
         n: formatNum(Math.abs(d), locale),
       })
-    : localize("该目标伤害不变");
+    : localize("伤害不变");
 }
 
 function TierTable({
@@ -982,10 +1032,10 @@ function TierTable({
         <span>
           {piece.foreign ? localize("另一形态") + " · " : ""}
           {localizeFormat("{n} 件", { n: piece.count })}
-          {piece.reduced ? localize("（需求 −1）") : ""}
+          {piece.reduced ? localize("（少凑 1 件）") : ""}
           {top
-            ? " → " + localizeFormat("{n} 件档", { n: top.count }) + (top.plus ? "＋" : "")
-            : " · " + localize("未达门槛")}
+            ? " → " + localizeFormat("{n} 件效果", { n: top.count }) + (top.plus ? "＋" : "")
+            : " · " + localize("还没凑够")}
         </span>
         {top && <span className="co-tier-name">{rewardText(top.group, locale)}</span>}
       </summary>
@@ -1004,7 +1054,7 @@ function TierTable({
           </div>
         ))}
         {top && (
-          <small>{localize("单独撤掉该档奖励后复算当前目标。各档相互影响，差值不能直接相加。")}</small>
+          <small>{localize("每个数字是这个效果单独带来的伤害。效果会互相影响，不能直接加起来。")}</small>
         )}
       </div>
     </details>
@@ -1040,28 +1090,28 @@ function Sets({
       <div className="co-source">
         {p.reduction ? (
           <>
-            <b>{localize("组合效果的所需装备数 −1")}</b>
+            <b>{localize("套装少凑 1 件也能生效")}</b>
             <small>
               {sources.length ? sources.join("、") : localize("已激活")}
               {sources.length > 1 ? localize("（仅生效一次）") : ""}
             </small>
             <span className="co-impact">
-              {localize("单独取消减一后，")}
+              {localize("去掉它的话，")}
               {withoutReduction(p, goal, single, locale)}
             </span>
           </>
         ) : (
-          <span>{localize("组合效果所需件数未减少")}</span>
+          <span>{localize("没有“少凑 1 件”的效果")}</span>
         )}
       </div>
       {hasScroll && <small>{localize("已计入本形态的绘卷。")}</small>}
       {prominent.map((s, i) => (
         <TierTable key={i} piece={s} p={p} goal={goal} single={single} />
       ))}
-      {!prominent.length && <small>{localize("没有已达到的组合档位。")}</small>}
+      {!prominent.length && <small>{localize("没有凑成的套装。")}</small>}
       {!!rest.length && (
         <details className="co-other">
-          <summary>{localizeFormat("未达门槛的单件（{n}）", { n: rest.length })}</summary>
+          <summary>{localizeFormat("还没凑够的（{n}）", { n: rest.length })}</summary>
           {rest.map((s, i) => (
             <TierTable key={i} piece={s} p={p} goal={goal} single={single} />
           ))}
@@ -1096,7 +1146,7 @@ function GearCell({ item }: { item: CombatItem | null }) {
         {item.storage && <span className="co-tag">{localize("仓库")}</span>}
       </span>
       <small>
-        {itemStats(item)} · {localizeFormat("记录 {n}", { n: item.position + 1 })}
+        {itemStats(item)} · {localizeFormat("背包记录 {n}", { n: item.position + 1 })}
       </small>
       {!!item.marker && (
         <small>
@@ -1104,7 +1154,7 @@ function GearCell({ item }: { item: CombatItem | null }) {
           {item.upgraded ? " ＋" : ""}
         </small>
       )}
-      {item.reducer && <small>{localize("组合效果所需件数 −1")}</small>}
+      {item.reducer && <small>{localize("套装少凑 1 件")}</small>}
     </>
   );
 }
@@ -1121,16 +1171,16 @@ function Differences({ base, p, r }: { base: CombatRecipe; p: CombatRecipe; r: C
     <section>
       <div className="co-row">
         <h3>
-          {localize("更换清单")} <span>{localizeFormat("{n} 件", { n: changed.length })}</span>
+          {localize("要换的装备")} <span>{localizeFormat("{n} 件", { n: changed.length })}</span>
         </h3>
         <label className="co-check">
           <input type="checkbox" checked={showAll} onChange={(e) => toggle(e.target.checked)} />
-          {localize("显示未更换栏位")}
+          {localize("也显示不用换的")}
         </label>
       </div>
       {p.hand !== r.hand && (
         <p className="co-caution">
-          {localizeFormat("切换至{slot}使用{weapon}。切换主用位置不计入换件数。", {
+          {localizeFormat("出招时要切到{slot}的{weapon}。", {
             slot: slotName(r.style * 11 + p.hand),
             weapon: isBareHanded(r.family)
               ? localize("空手")
@@ -1142,25 +1192,25 @@ function Differences({ base, p, r }: { base: CombatRecipe; p: CombatRecipe; r: C
         <p className="co-caution">
           {localize(
             shared
-              ? "两个阳座使用背包中同名的两枚魂核，记录不同，阴座也有同名魂核。尚未实机确认同名魂核能否同时装备。"
-              : "两个阳座使用背包中同名的两枚魂核，记录不同。尚未实机确认同名魂核能否同时装备。",
+              ? "这里用了同名的魂核，阴座也有一枚。我们还没在游戏里确认能不能同时装。装不上的话，请勾选“不装两枚同种魂核”再算一次。"
+              : "这里用了两枚同名的魂核。我们还没在游戏里确认能不能同时装。装不上的话，请勾选“不装两枚同种魂核”再算一次。",
           )}
         </p>
       )}
       {shared && !paired && (
         <p className="co-caution">
-          {localize("阳座与阴座有同种魂核，记录不同。可勾选“换入魂核不与其他座位同种”再比较。")}
+          {localize("阳座和阴座有同种魂核。装不上的话，请勾选“不装两枚同种魂核”再算一次。")}
         </p>
       )}
       {!changed.length && !showAll ? (
-        <p>{localize("该目标下可以保留对照配装。")}</p>
+        <p>{localize("不用换，你现在穿的就是这个条件下的最佳搭配。")}</p>
       ) : (
         <table className="co-gear">
           <thead>
             <tr>
               <th>{localize("栏位")}</th>
-              <th>{localize("对照")}</th>
-              <th>{localize("推荐")}</th>
+              <th>{localize("现在")}</th>
+              <th>{localize("换成")}</th>
             </tr>
           </thead>
           <tbody>
@@ -1181,6 +1231,11 @@ function Differences({ base, p, r }: { base: CombatRecipe; p: CombatRecipe; r: C
           </tbody>
         </table>
       )}
+      {!!changed.length && (
+        <p className="co-howto">
+          {localize("照着上面的清单，在游戏里换上就行。同名的有好几件时，看等级、＋值和恩宠来认。")}
+        </p>
+      )}
     </section>
   );
 }
@@ -1192,12 +1247,12 @@ function Trace({ base, p }: { base: CombatRecipe; p: CombatRecipe }) {
   const pair = (row: number[] | undefined) => (row ? formatNum(row[0] + row[1], locale) : "—");
   return (
     <details className="co-checks">
-      <summary>{localize("逐击核对 · 物理伤害、属性伤害与多才多艺层数")}</summary>
+      <summary>{localize("每一下的伤害明细")}</summary>
       <table>
         <thead>
           <tr>
-            <th>{localize("击次")}</th>
-            <th>{localize("对照")}</th>
+            <th>{localize("第几下")}</th>
+            <th>{localize("现在")}</th>
             <th>{localize("推荐")}</th>
             <th>{localize("物理")}</th>
             <th>{localize("属性")}</th>
@@ -1230,8 +1285,7 @@ function Coverage({ r }: { r: CombatReport }) {
   return (
     <details className="co-checks co-proof">
       <summary>
-        {localize("求解核对")} ·{" "}
-        {localizeFormat("{n} 种搭配", { n: formatBig(r.volume, locale) })}
+        {localizeFormat("一共比较了 {n} 种搭配", { n: formatBig(r.volume, locale) })}
       </summary>
       <p>
         {localize(
@@ -1259,15 +1313,8 @@ function Coverage({ r }: { r: CombatReport }) {
   );
 }
 
-function LoadPill({ label, recipe }: { label: string; recipe: CombatRecipe }) {
-  const ratio = recipe.capacity ? (100 * recipe.weight) / recipe.capacity : 0;
-  const over = recipe.capacity > 0 && recipe.weight > recipe.capacity;
-  const rank = agilityRank(recipe.agility);
-  return (
-    <span className="co-pill" data-over={over}>
-      {label} {ratio.toFixed(1)}% · {localize("敏捷")} {rank}
-    </span>
-  );
+function loadShare(recipe: CombatRecipe): string {
+  return recipe.capacity ? ((100 * recipe.weight) / recipe.capacity).toFixed(1) + "%" : "—";
 }
 
 function Report({ run, r }: { run: Run; r: CombatReport }) {
@@ -1286,7 +1333,7 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
   const v = metric(p, which),
     b = metric(base, which);
   const gap = metric(best, which) - metric(minimal, which);
-  const titleText = localize(single ? "单次命中" : "连招总伤害");
+  const titleText = localize(single ? "这一下的伤害" : "整套连招的伤害");
   const panel: [string, keyof Pick<CombatRecipe, "attack" | "hp" | "ki" | "defense" | "agility">][] =
     [
       ["攻击力", "attack"],
@@ -1313,41 +1360,37 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
         <span className="co-count" data-coverage={r.coverage}>
           {localize(
             r.coverage === "restricted"
-              ? "仅覆盖可识别装备"
-              : resolvedOption === "best"
-                ? "当前条件下全局最优"
-                : resolvedOption === "minimal"
-                  ? "达到 99% 伤害的最少换件方案"
-                  : "所选限制下全局最优",
+              ? "有些装备读不出来，没算进去"
+              : "所有搭配都比过了",
           )}
         </span>
       </div>
       <div className="co-sub">
         {isBareHanded(r.family)
           ? r.changed_weapon
-            ? localizeFormat("对照仅将{slot}模拟卸下为空手，其余穿戴不变。", {
+            ? localizeFormat("“现在”是按你当前穿的算，只把{slot}换成空手。", {
                 slot: slotName(held),
               })
-            : localizeFormat("对照使用当前{slot}空手，其余穿戴不变。", {
+            : localizeFormat("“现在”就是你当前穿的，{slot}空手。", {
                 slot: slotName(held),
               })
           : r.changed_weapon
-            ? localizeFormat("对照仅将{slot}模拟替换为{weapon}，其余穿戴不变。", {
+            ? localizeFormat("你没装备这种武器，所以“现在”是把{slot}换成{weapon}后算的，其他不变。", {
                 slot: slotName(held),
                 weapon: itemName(base.gear[held]!),
               })
-            : localizeFormat("对照使用当前{weapon}，其余穿戴不变。", {
+            : localizeFormat("“现在”就是你当前穿的，用{weapon}。", {
                 weapon: itemName(base.gear[held]!),
               })}
       </div>
       {!r.base_feasible && (
         <p className="co-caution">
-          {localize("当前对照配装不满足所选限制，推荐方案已严格满足全部约束。")}
+          {localize("你现在的装备达不到所选要求，推荐的搭配都达到了。")}
         </p>
       )}
       {r.coverage === "restricted" && (
         <p className="co-caution">
-          {localize("有物品无法确认归属或词条，结果只覆盖可识别的搭配。")}
+          {localize("有几件装备读不出来，没有参与比较。可能还有更好的搭配。")}
         </p>
       )}
       <section className="co-metric">
@@ -1363,24 +1406,6 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
           {delta(v, b)}
         </div>
       </section>
-      <div className="co-load-strip">
-        <LoadPill label={localize("对照负重")} recipe={base} />
-        <span aria-hidden="true">→</span>
-        <LoadPill label={localize("推荐负重")} recipe={p} />
-        <span className="co-pill">
-          {localize("坚忍度")} {formatNum(base.toughness, locale)} ({toughnessRank(base.toughness_grade)}) →{" "}
-          {formatNum(p.toughness, locale)} ({toughnessRank(p.toughness_grade)})
-        </span>
-        <span className="co-pill">{loadCapLabel(r.load_cap)}</span>
-        {r.toughness_cap !== "unlimited" && (
-          <span className="co-pill">{toughnessCapLabel(r.toughness_cap)}</span>
-        )}
-        {r.locked_sets.map((ls) => (
-          <span className="co-pill" key={ls.marker}>
-            {localize("锁定")} · {lockedSetLabel(ls, locale)}
-          </span>
-        ))}
-      </div>
       <div className="co-tabs co-choices">
         {(Object.keys(optionLabels) as Options[]).map((k) => {
           const idx = goal[k];
@@ -1397,8 +1422,8 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
               <span>
                 ·{" "}
                 {unavailable
-                  ? localize("不满足限制")
-                  : localizeFormat("{n} 件", { n: r.recipes[idx].changes })}
+                  ? localize("没有")
+                  : localizeFormat("换 {n} 件", { n: r.recipes[idx].changes })}
               </span>
             </button>
           );
@@ -1409,11 +1434,11 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
         {resolvedOption === "best" && best.changes > minimal.changes && (
           <button type="button" className="co-link" onClick={() => setOption("minimal")}>
             {gap
-              ? localizeFormat("少换 {n} 件，只少 {gap} 点", {
+              ? localizeFormat("少换 {n} 件，伤害只低 {gap}", {
                   n: best.changes - minimal.changes,
                   gap: formatNum(gap, locale),
                 })
-              : localizeFormat("少换 {n} 件，伤害相同", {
+              : localizeFormat("少换 {n} 件，伤害一样", {
                   n: best.changes - minimal.changes,
                 })}
           </button>
@@ -1426,18 +1451,35 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
               <small>{localizeFormat("第 {n} 击", { n: i + 1 })}</small>
               <b>{formatNum(x + y, locale)}</b>
               <small>
-                {localize("对照")}{" "}
+                {localize("现在")}{" "}
                 {formatNum(base.split[i][0] + base.split[i][1], locale)}
               </small>
             </div>
           ))}
         </div>
       )}
+      <Differences p={p} r={r} base={base} />
+      <div className="co-load-strip">
+        <span className="co-pill" data-over={p.capacity > 0 && p.weight > p.capacity}>
+          {localize("负重")} {loadShare(base)} → {loadShare(p)} · {localize("敏捷")}{" "}
+          {agilityRank(base.agility)} → {agilityRank(p.agility)}
+        </span>
+        <span className="co-pill">
+          {localize("坚忍度")} {formatNum(base.toughness, locale)} ({toughnessRank(base.toughness_grade)}) →{" "}
+          {formatNum(p.toughness, locale)} ({toughnessRank(p.toughness_grade)})
+        </span>
+        {r.locked_sets.map((ls) => (
+          <span className="co-pill" key={ls.marker}>
+            {localize("已保留")} · {lockedSetLabel(ls, locale)}
+          </span>
+        ))}
+      </div>
       <div className="co-assume">
-        {playerHpLabel(sc.player_hp)} · {localize(sc.low_ki ? "低精力" : "满精起手")} ·{" "}
-        {r.style === 0 ? stanceLabel(sc.stance) + " · " : localize("忍者无架势") + " · "}
-        {localizeFormat("目标防御 {n}", { n: formatNum(r.defense, locale) })} ·{" "}
-        {localize(sc.target_full_hp ? "敌人满血起手" : "敌人非满血")}
+        {localize("按这个情况算：")}
+        {playerHpLabel(sc.player_hp)} · {localize(sc.low_ki ? "精力很低" : "精力全满")} ·{" "}
+        {r.style === 0 ? stanceLabel(sc.stance) + " · " : ""}
+        {localizeFormat("敌人防御 {n}", { n: formatNum(r.defense, locale) })} ·{" "}
+        {localize(sc.target_full_hp ? "敌人满血" : "敌人不是满血")}
         {activeAilments.length > 0 ? " · " + activeAilments.join("/") : ""}
         {sc.faint_infernal_glow ? " · " + localize("微弱狱光") : ""}
         {sc.empowered_onmyo ? " · " + localize("发扬阴阳术") : ""}
@@ -1451,39 +1493,38 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
         {sc.arts_proficiency
           ? " · " +
             (sc.arts_history > 0
-              ? localizeFormat("武技熟练度（权重 {n}）", { n: sc.arts_history })
+              ? localizeFormat("武技熟练度 {n} 层", { n: sc.arts_history })
               : localize("武技熟练度"))
           : ""}
-        {sc.rear_hit ? " · " + localize("背后攻击") : ""}
+        {sc.rear_hit ? " · " + localize("从背后打") : ""}
         {sc.extra_positive > 0
-          ? " · " + localizeFormat("额外正面效果 {n} 个", { n: sc.extra_positive })
+          ? " · " + localizeFormat("另有 {n} 个增益", { n: sc.extra_positive })
           : ""}
       </div>
       {series && (
         <p className="co-caution">
-          {localize("多段对照按零层计算，未模拟命中后追加的临时增益。")}
+          {localize("连招从零层开始算，打中之后才触发的临时增益没算进去。")}
         </p>
       )}
-      <h3>
-        {localize("套装与恩宠")} <span>{localize("展开查看来源和各档影响")}</span>
-      </h3>
+      <details className="co-checks co-why">
+        <summary>{localize("为什么推荐这套？看套装和恩宠的变化")}</summary>
       <p className="co-explain">
         {localize(
-          "各档按当前目标分别复算。伤害不变可能是触发条件未满足、效果未模拟，或奖励只影响其他属性。",
+          "点开套装名，能看到去掉这个效果后伤害差多少。显示“不变”，说明它不影响这一招的伤害，或者现在没触发。",
         )}
       </p>
       <div className="co-duo">
-        <Sets p={base} heading={localize("对照")} goal={which} single={single} style={r.style} />
+        <Sets p={base} heading={localize("现在")} goal={which} single={single} style={r.style} />
         <Sets p={p} heading={localize("推荐")} goal={which} single={single} style={r.style} />
       </div>
-      <Differences p={p} r={r} base={base} />
+      </details>
       <details className="co-checks">
-        <summary>{localize("角色面板与装备重量")}</summary>
+        <summary>{localize("攻击、防御等属性的变化")}</summary>
         <table>
           <thead>
             <tr>
               <th>{localize("项目")}</th>
-              <th>{localize("对照")}</th>
+              <th>{localize("现在")}</th>
               <th>{localize("推荐")}</th>
             </tr>
           </thead>
@@ -1518,7 +1559,7 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
       <Coverage r={r} />
       <div className="co-foot" role="note">
         {localize(
-          "只计算当前条件能触发的已核实效果。未模拟闪避、化解、外部临时增益及实战覆盖率。物品来自存档，未验证自然掉落。",
+          "伤害是照游戏公式算出来的，用来比较哪套更好。实战还会受敌人、走位和临时增益影响，数字会有出入。",
         )}
       </div>
     </div>
@@ -1538,17 +1579,17 @@ function Progress({
       <div className="co-progress" aria-hidden="true" />
       <b>
         {localize(
-          state === "reading" ? "正在读取穿戴、背包和本机招式…" : "正在比较背包配装…",
+          state === "reading" ? "正在读取你的装备和招式…" : "正在帮你配装…",
         )}
       </b>
       <small>
         {localize(
-          state === "reading" ? "使用当前已打开的存档" : "计算套装与恩宠，逐击核对伤害",
+          state === "reading" ? "用的是你现在打开的存档" : "一般几秒就好",
         )}
       </small>
       {state === "searching" && onCancel && (
         <button type="button" className="co-cancel-btn" onClick={onCancel}>
-          {localize("取消搜索")}
+          {localize("取消")}
         </button>
       )}
     </div>
@@ -1650,22 +1691,11 @@ function Native({ saveId, snapshot, level, close, legacy }: Props & { legacy: ()
         <div>
           <h2>{localize("装备优化器")}</h2>
           <div className="co-sub">
-            {localizeFormat("当前存档 · {level} 级", { level })}　{localize("只读预览")}
-            {"menu" in s && (
-              <>
-                　
-                {localizeFormat("背包 {held} 件　绘卷 {scrolls} 张", {
-                  held: formatNum(s.menu.held, locale),
-                  scrolls: formatNum(s.menu.scrolls, locale),
-                })}
-              </>
-            )}
+            {localize("从你已有的装备里，挑出让这一招伤害最高的搭配。只给建议，不会动存档。")}{" "}
+            {localizeFormat("当前存档 · {level} 级", { level })}
           </div>
         </div>
         <div className="co-actions">
-          <button type="button" onClick={legacy} disabled={busy}>
-            {localize("旧版词条对照")}
-          </button>
           <button type="button" onClick={handleClose}>
             {localize("关闭")}
           </button>
@@ -1678,7 +1708,7 @@ function Native({ saveId, snapshot, level, close, legacy }: Props & { legacy: ()
           <ReadFeedback status={s.status} />
         </div>
       ) : s.phase === "unavailable" ? (
-        <p className="co-state">{localize("背包中未找到可用的近战武器。")}</p>
+        <p className="co-state">{localize("背包里没有能用的近战武器。先在游戏里拿到一把，存档后再来。")}</p>
       ) : (
         <div className="co-work">
           <Filters
@@ -1688,6 +1718,7 @@ function Native({ saveId, snapshot, level, close, legacy }: Props & { legacy: ()
               dispatch({ type: "reload", includeStorage, preferredFamily: s.query.family })
             }
             submit={() => dispatch({ type: "run" })}
+            legacy={legacy}
             busy={busy}
             ready={ready}
           />
@@ -1701,7 +1732,7 @@ function Native({ saveId, snapshot, level, close, legacy }: Props & { legacy: ()
                 }}
               />
             ) : s.phase === "editing" ? (
-              <div className="co-state">{localize("比较条件已更改。选择“开始比较”重新计算。")}</div>
+              <div className="co-state">{localize("条件改了。点左边的“帮我配装”重新计算。")}</div>
             ) : s.phase === "rejected" ? (
               <ReadFeedback status={s.status} />
             ) : s.phase === "ready" ? (
