@@ -109,6 +109,8 @@ $rawResults = @($jobs | ForEach-Object -Parallel {
     foreach ($arg in @(
         '-XX:+UseParallelGC',
         '-Xmx1536m',
+        # TLC 1.7.4 unpacks its standard modules here; parallel cases must not share them.
+        ('-Djava.io.tmpdir=' + $directory),
         '-cp', $using:jar,
         'tlc2.TLC',
         '-metadir', (Join-Path $directory 'states'),
