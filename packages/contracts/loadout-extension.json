@@ -178,6 +178,7 @@
                         "extra_positive": {"type":"integer","minimum":0,"maximum":14},
                         "empowered_onmyo": {"type":"boolean"},
                         "empowered_summoning": {"type":"boolean"},
+                        "summon_slot": {"type":["integer","null"],"minimum":1,"maximum":6},
                         "faint_infernal_glow": {"type":"boolean"}
                       }
                     },
@@ -785,7 +786,7 @@
                 {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["kind","held","scrolls","stored","include_storage","admitted","ambiguous","stale_worn","excluded","tails","other","water","upgrade","versatile_skill","shura_attack","shura_defense","clan_bonuses","unarmed_level","unarmed_upgrade","unarmed_base","arts_secret","mystic_arts","active","families","sets"],
+                  "required": ["kind","held","scrolls","stored","include_storage","admitted","ambiguous","stale_worn","summon_sources","excluded","tails","other","water","upgrade","versatile_skill","shura_attack","shura_defense","clan_bonuses","unarmed_level","unarmed_upgrade","unarmed_base","arts_secret","mystic_arts","active","families","sets"],
                   "properties": {
                     "kind": {"const":"menu"},
                     "held": {"type":"integer","minimum":0,"maximum":4294967295},
@@ -794,6 +795,7 @@
                     "include_storage": {"type":"boolean"},
                     "admitted": {"type":"integer","minimum":0,"maximum":4294967295},
                     "ambiguous": {"type":"integer","minimum":0,"maximum":4294967295},
+                    "summon_sources": {"type":"array","minItems":6,"maxItems":6,"items":{"type":["integer","null"],"minimum":0,"maximum":4294967295}},
                     "stale_worn": {"type":"integer","minimum":0,"maximum":4294967295},
                     "excluded": {"type":"integer","minimum":0,"maximum":4294967295},
                     "tails": {"type":"integer","minimum":0,"maximum":4294967295},
@@ -997,7 +999,7 @@
                     "scenario": {
                       "type": "object",
                       "additionalProperties": false,
-                      "required": ["defense","stance","player_hp","target_full_hp","low_ki","ailments","death_dancer","rock_solid","arts_proficiency","arts_history","rear_hit","extra_positive","empowered_onmyo","empowered_summoning","faint_infernal_glow"],
+                      "required": ["defense","stance","player_hp","target_full_hp","low_ki","ailments","death_dancer","rock_solid","arts_proficiency","arts_history","rear_hit","extra_positive","empowered_onmyo","empowered_summoning","summon_slot","faint_infernal_glow"],
                       "properties": {
                         "defense": {"type":"integer","minimum":1,"maximum":20000},
                         "stance": {"type":"string","enum":["high","mid","low"]},
@@ -1023,6 +1025,7 @@
                         "extra_positive": {"type":"integer","minimum":0,"maximum":14},
                         "empowered_onmyo": {"type":"boolean"},
                         "empowered_summoning": {"type":"boolean"},
+                        "summon_slot": {"type":["integer","null"],"minimum":1,"maximum":6},
                         "faint_infernal_glow": {"type":"boolean"}
                       }
                     },

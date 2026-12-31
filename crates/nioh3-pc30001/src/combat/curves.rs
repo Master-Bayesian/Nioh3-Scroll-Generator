@@ -389,7 +389,7 @@ impl Bonus {
             + u32::from(scenario.death_dancer > 0)
             + u32::from(scenario.rock_solid > 0)
             + u32::from(scenario.empowered_onmyo)
-            + u32::from(scenario.empowered_summoning)
+            + u32::from(scenario.summon_slot.is_some())
             + u32::from(scenario.extra_positive.min(14));
         add(0x267e, 0x8e2d, Position::Weight(fixed.weight), true, false)?;
         add(

@@ -27,6 +27,7 @@ export type CombatScenario = {
   extra_positive: number;
   empowered_onmyo: boolean;
   empowered_summoning: boolean;
+  summon_slot: number | null;
   faint_infernal_glow: boolean;
 };
 export type ComparisonRequest = {
@@ -55,7 +56,7 @@ export type CombatSetOption = {
 };
 export type CombatMenu = {
   kind:"menu"; held:number; scrolls:number; stored:number; include_storage:boolean;
-  admitted:number; excluded:number; ambiguous:number; stale_worn:number; tails:number; other:number;
+  admitted:number; excluded:number; ambiguous:number; stale_worn:number; summon_sources:(number | null)[]; tails:number; other:number;
   water:boolean; upgrade:boolean; versatile_skill:boolean;
   shura_attack:number; shura_defense:number;
   clan_bonuses:[number,number];

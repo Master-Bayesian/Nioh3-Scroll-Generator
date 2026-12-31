@@ -342,6 +342,19 @@ impl<'a> Items<'a> {
             permitted,
         })
     }
+    // 03[216]+1c is the Yin spell key, not the item ID. Native 71FDDC
+    // ranks matching sources independently of the attack calculated by A57B78.
+    pub(super) fn yin_source(&self, b: &Record) -> Result<(u16, u32)> {
+        let key = word(self.get(word(b, 0))?, 0x180);
+        let row = *self.subtype.get(&key).ok_or(Issue::UnknownItem)?;
+        let rarity = self.r.rarity_roll.rows().iter()
+            .find(|r| r[12] == b[0x30]).ok_or(Issue::Growth)?;
+        let level = if long(b, 24) & 0x200000 != 0 { 0 } else { word(b, 6).min(200) };
+        let plus = u32::from(word(b, 10)).min(self.ceiling as u32);
+        let rank = u32::from(level) + u32::from(word(rarity, 24))
+            + 10 * plus.min(99) + 3 * plus.saturating_sub(99);
+        Ok((word(row, 0x1c), rank))
+    }
     pub fn core(&self, b: &Record) -> Result<[u32; 2]> {
         let item = self.get(word(b, 0))?;
         let data = *self

@@ -137,7 +137,8 @@ pub(super) fn project(s: &ReadOnlySnapshot, r: &Resources, plain: &[u8]) -> Resu
             continue;
         };
         match disposition {
-            Disposition::Exclude => {
+            // This legacy response cannot disclose residual links. Keep its original exclusion.
+            Disposition::Exclude | Disposition::Candidate { stale_worn: true } => {
                 excluded += 1;
                 continue;
             }
@@ -145,7 +146,7 @@ pub(super) fn project(s: &ReadOnlySnapshot, r: &Resources, plain: &[u8]) -> Resu
                 physical_only: true,
                 ..
             } => physical += 1,
-            Disposition::Candidate { .. }
+            Disposition::Candidate { stale_worn: false }
             | Disposition::Active {
                 physical_only: false,
                 ..

@@ -70,6 +70,7 @@ pub struct Gear {
     pub level: u16,
     pub plus: bool,
     pub flat: [u32; 2],
+    yin_source: Option<(u16, u32)>,
     pub weight: u32,
     pub toughness: u32,
     pub marker: u16,
@@ -112,6 +113,7 @@ impl Gear {
             weight: 0,
             toughness: 0,
             flat: [0; 2],
+            yin_source: None,
             marker: 0,
             marker_effect: 0,
             reinforcement: if kind == 18 { 0 } else { word(b, 10) },
@@ -129,6 +131,7 @@ impl Gear {
             }
             9 => {
                 gear.flat = items.core(b)?;
+                gear.yin_source = Some(items.yin_source(b)?);
                 let needs = items.core_requirements(b)?;
                 magic[..2].copy_from_slice(&needs);
             }
@@ -210,9 +213,8 @@ pub struct Assembly {
     pub defense: u32,
     pub weight: u32,
     pub toughness: u32,
-    /// Maximum attack power (`flat[0]`, native `0xA57B78`) among equipped Yin Soul Cores
-    /// (`outfit[24..30]` passing their Magic gate), feeding Empowered Summoning Seal (`0xA180` -> `0x1285`).
-    pub summon_core_attack: u32,
+    /// One effective casting slot per nonzero spell key.
+    pub summon_sources: [Option<u32>; 6],
 }
 
 pub struct Builder<'a> {
@@ -230,6 +232,23 @@ pub struct Family<'a> {
     start: Groups,
     pub(super) secondary_mystic: Vec<(u16, u32)>,
 }
+/// PC 3.1.1.0 1B3E2A2..1B3E333. Yang keys and Yin keys are disjoint
+/// in this version. Strictly higher rank wins, ties keep physical order.
+pub fn summon_sources(yin: [Option<&Gear>; 6], magic: u32) -> [Option<u32>; 6] {
+    let entries = std::array::from_fn::<_, 6, _>(|i| {
+        let core = yin[i]?;
+        let (key, rank) = core.yin_source?;
+        (key != 0 && rank != 0 && magic >= MAGIC[i + 2]).then_some((key, rank, core.flat[0]))
+    });
+    std::array::from_fn(|i| {
+        let (key, rank, attack) = entries[i]?;
+        let displaced = entries.iter().enumerate().any(|(j, entry)| {
+            entry.is_some_and(|(k, r, _)| k == key && (r > rank || (r == rank && j < i)))
+        });
+        (!displaced).then_some(attack)
+    })
+}
+
 impl<'a> Builder<'a> {
     pub fn read(r: &'a Resources, t: &'a Tables, actor: &'a Actor) -> Result<Self> {
         let items = Items::read(r, actor.stage, actor.attributes)?;
@@ -393,7 +412,7 @@ impl Family<'_> {
                 groups.collect(r, stats, &spirit.lines)?;
             }
         }
-        let mut summon_core_attack = 0u32;
+        let summon_sources = summon_sources(std::array::from_fn(|i| outfit[i + 24]), stats[6]);
         for (i, cell) in outfit[22..].iter().enumerate() {
             let Some(core) = cell else { continue };
             if stats[6] < MAGIC[i] {
@@ -402,8 +421,6 @@ impl Family<'_> {
             if i < 2 {
                 increase(&mut flat[0], core.flat[0])?;
                 increase(&mut flat[1], core.flat[1])?;
-            } else {
-                summon_core_attack = summon_core_attack.max(core.flat[0]);
             }
             for line in &core.lines {
                 if i < 2 || line.yin {
@@ -461,7 +478,7 @@ impl Family<'_> {
             defense: flat[1],
             weight,
             toughness,
-            summon_core_attack,
+            summon_sources,
         })
     }
 }

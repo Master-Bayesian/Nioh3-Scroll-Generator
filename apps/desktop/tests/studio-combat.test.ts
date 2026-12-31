@@ -47,6 +47,7 @@ function sample() {
     admitted: 36,
     ambiguous: 0,
     stale_worn: 0,
+    summon_sources: [25, 61, null, null, null, null],
     excluded: 0,
     tails: 3,
     other: 0,
@@ -294,6 +295,7 @@ test("ToughnessCap, locked_sets, stale_worn, versatile_skill, and new scenario f
   q.locked_sets = [{ marker: 26650, pieces: 6, plus: true }];
   q.scenario.empowered_onmyo = true;
   q.scenario.empowered_summoning = true;
+  q.scenario.summon_slot = 1;
   q.scenario.faint_infernal_glow = true;
 
   // Baseline fails toughness (210 < 260) and locked set -> base_feasible = false
@@ -341,6 +343,11 @@ test("ToughnessCap, locked_sets, stale_worn, versatile_skill, and new scenario f
   lowPlus.recipes[1].sets[0].plus = 4;
   assert.throws(() => checkReport(menu, q, lowPlus), /INVALID_LOADOUT_RESULT/);
 
+  const invalidCast = structuredClone(q);
+  invalidCast.scenario.summon_slot = 3;
+  const invalidReport = structuredClone(report);
+  invalidReport.scenario.summon_slot = 3;
+  assert.throws(() => checkReport(menu, invalidCast, invalidReport));
   // Mismatched empowered_onmyo / empowered_summoning / faint_infernal_glow MUST be rejected!
   for (const key of ["empowered_onmyo", "empowered_summoning", "faint_infernal_glow"] as const) {
     const badScen = structuredClone(constrainedReport);

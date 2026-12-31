@@ -359,7 +359,7 @@ pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<PreAnalysis> {
         + u8::from(scenario.death_dancer > 0)
         + u8::from(scenario.rock_solid > 0)
         + u8::from(scenario.empowered_onmyo)
-        + u8::from(scenario.empowered_summoning)
+        + u8::from(scenario.summon_slot.is_some())
         + scenario.extra_positive.min(14);
     let mut max_fixed_up = 1.0f64;
     let mut ordered = true;
@@ -584,7 +584,7 @@ impl Packet {
             + u8::from(scenario.death_dancer > 0)
             + u8::from(scenario.rock_solid > 0)
             + u8::from(scenario.empowered_onmyo)
-            + u8::from(scenario.empowered_summoning)
+            + u8::from(scenario.summon_slot.is_some())
             + scenario.extra_positive.min(14);
         let mut phys_up = 0.0f32;
         let mut phys_down = 0.0f32;
@@ -1187,11 +1187,12 @@ impl Packets {
         } else {
             None
         };
-        let empowered_summoning = if scenario.empowered_summoning && read(0xa180).possible() {
+        let empowered_summoning = if let Some(slot) = scenario.summon_slot.filter(|_| read(0xa180).possible()) {
             Some(EmpoweredSummonBound::build(
                 e.model.r,
                 read(0xa180),
-                s.fixed.summon_core_attack,
+                slot.checked_sub(1).and_then(|i| s.fixed.summon_sources.get(usize::from(i)))
+                    .copied().flatten().ok_or(Issue::Eligibility)?,
             )?)
         } else {
             None

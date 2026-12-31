@@ -109,6 +109,8 @@ struct OracleCase {
     #[serde(default)]
     empowered_summoning: bool,
     #[serde(default)]
+    summon_slot: Option<u8>,
+    #[serde(default)]
     faint_infernal_glow: bool,
 }
 
@@ -148,6 +150,7 @@ struct OracleOutput {
     raw_elem: f32,
     terms_phys: f32,
     terms_elem: f32,
+    summon_attack: Option<u32>,
     unrounded_phys: f32,
     unrounded_elem: f32,
     hit_phys: u32,
@@ -297,7 +300,7 @@ fn main() -> AnyResult<()> {
             rear_hit: c.rear_hit,
             extra_positive: c.extra_positive,
             empowered_onmyo: c.empowered_onmyo,
-            empowered_summoning: c.empowered_summoning,
+            summon_slot: c.empowered_summoning.then_some(c.summon_slot.unwrap_or(1)),
             faint_infernal_glow: c.faint_infernal_glow,
             compat_ninja_stance: false,
             compat_keep_target_full: false,
@@ -395,6 +398,7 @@ fn main() -> AnyResult<()> {
             raw_elem: direct.raw.element,
             terms_phys: direct.terms.physical,
             terms_elem: direct.terms.element,
+            summon_attack: scenario.summon_slot.and_then(|slot| assembly.summon_sources[usize::from(slot - 1)]),
             unrounded_phys: unrounded[0],
             unrounded_elem: unrounded[1],
             hit_phys: hit.physical,

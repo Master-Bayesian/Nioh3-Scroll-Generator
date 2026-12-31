@@ -16780,6 +16780,22 @@
       "Empowered Onmyo Magic active (Tsukuyomi 7pc)",
       "陰陽術発揚中（ツクヨミ7揃え）"
     ],
+    "使役发扬的施放来源": [
+      "Empowered Summoning source",
+      "使役発揚の発動元"
+    ],
+    "当前没有可用的阴座术。": [
+      "No Yin spells are available.",
+      "現在使用できる陰の座の術はありません。"
+    ],
+    "魂核攻击力 {n}": [
+      "Soul Core attack {n}",
+      "魂代の攻撃力 {n}"
+    ],
+    "同一种术只列出游戏选中的魂核。评级相同时取靠前的阴座。": [
+      "Each spell lists the core selected by the game. Ties go to the earlier Yin slot.",
+      "同じ術はゲームが選ぶ魂代のみを表示します。評価が同じ場合は先の陰の座が優先されます。"
+    ],
     "使役发扬激活（猿田彦 6 件）": [
       "Empowered Summoning Seal active (Sarutahiko 6pc)",
       "使役発揚中（サルタヒコ6揃え）"

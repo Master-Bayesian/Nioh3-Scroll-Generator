@@ -3,7 +3,8 @@ EXTENDS Naturals
 CONSTANT Fault
 VARIABLES phase, valid, weapons, bound, immutable, checked, allKnown, complete, shown,
           request, reply, avoid, duplicate, evidence, held, loadCap, loadOk, cancelled
-Kinds == {"one A", "one B", "fixed A", "fixed B"}
+\* Distinct cast slots are distinct requests. SameObjective covers stale source echoes.
+Kinds == {"one A Yin1", "one A Yin2", "one A", "one B", "fixed A", "fixed B"}
 selection == <<request,reply,avoid,duplicate,held,loadCap,loadOk,cancelled>>
 vars == <<phase,valid,weapons,bound,immutable,checked,allKnown,complete,shown,selection,evidence>>
 ProofOK == evidence = "complete"

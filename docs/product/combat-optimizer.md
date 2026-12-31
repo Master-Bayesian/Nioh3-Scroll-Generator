@@ -1,6 +1,19 @@
 # Studio 0.8.33 · combat comparisons on an owned inventory
 
 Local, unpublished read-only extension of the independently repaired optimizer at ae43834c.
+Empowered Summoning uses a one-based Yin source slot. Off requires no slot.
+On requires an available slot in the immutable snapshot. A missing, duplicate-loser,
+empty or locked source rejects the request. Menu, replay and bounds use the same
+source projection. The first available source is preselected when enabled.
+CombatCompare treats changes of source as distinct objectives under SameObjective.
+
+For PC 3.1.1.0 the native selector at 1B3E2A2 matches the cast spell key before
+comparing 71FDDC ranks, keeping the earliest tie. The selected A57B78 attack
+feeds 1285. See [spell ordering](../knowledge/versions/pc-v3.01.01/shared-spells-and-slot-order.md).
+The native oracle executes this selection on controlled equipped records. It
+does not verify the player's live cast event. The menu and request validator
+share one tier reader and require the exact threshold and enhancement pair.
+
 Use the PC 3.01.01 [porting contract](../knowledge/versions/pc-v3.01.01/optimizer-port.md).
 Preserve the original modifier search as a separate objective. Objective identity
 includes style, family, action, row or phase, initial state and scoring scope.

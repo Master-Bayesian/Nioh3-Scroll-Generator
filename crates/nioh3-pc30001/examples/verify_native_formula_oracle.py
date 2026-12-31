@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(os.environ['DLC2_RESEARCH']) / 'readonly-tools'))
 
 from lab import p16, p32, u16, u32, f32
 from machine import Lab, ACTOR, STATE, BANK, PACKET, STORE, STACK, NODE, SCRATCH, PLAYER, q, f, fl
+import core_keys as native_keys
 from player_packet import bind
 from stat_builder import BACKPACK, BASE, build
 from equipment import initialize, fixture, PEACE
@@ -86,6 +87,8 @@ def setup_vm():
     bind(vm)
     for a in (0x1c48f2a, 0x2311860, 0x2311e18, 0x1cb72e4, 0x230e004, 0x230dfd4, 0x1cb70f8, 0x6fd6f8, 0x6fd834, 0x59a40c, 0x59a478, 0x59a4e8, 0x716be4, 0xa76fc0, 0x1c50d1e, 0x3033e4, 0xa57b78, 0xa57c04, 0xa57c4c, 0xdd46a0, 0xdd4750):
         permit(vm, a)
+    native_keys.attach(vm)
+    vm.allow(0x1b3e2a2, 0x1b3e338, "Empowered Summoning spell-key selector")
     status_setup(vm)
     # Also wire vtable+0x28 (get_status_type) from real 0x3dd2608 so 0x6f9c20 tree scan succeeds
     fn28 = vt_slot(vm, 0x3dd2608, 0x28)
@@ -95,6 +98,9 @@ def setup_vm():
     vm.buffer(0x4c040000, 0x10000)
     # Hook pre-truncation unrounded physical/elemental at 0x6a43d0
     import unicorn as u
+    def selected_slot(uc, ip, size, ctx):
+        vm.selected_yin = vm.reg_get("rbx") - 1
+    vm.uc.hook_add(u.UC_HOOK_CODE, selected_slot, begin=0x1b3e329, end=0x1b3e329)
     def at_pre(uc, ip, size, ctx):
         vm.raw_phys = vm.xmm(10)
         vm.raw_elem = vm.xmm(7)
@@ -360,17 +366,17 @@ def run_unicorn_case(vm, cfg):
         mgr_root = struct.unpack_from('<Q', vm.peek(0x48f1630, 8), 0)[0]
         bonus_mgr = struct.unpack_from('<Q', vm.peek(mgr_root + 0x718, 8), 0)[0]
         rank_a180 = vm.val(BANK + 0xbe4)
-        core_atk = 0
-        for slot_rust, rec in cfg.get('extra_recs', []):
-            if 24 <= slot_rust < 30:
-                item_id = u16(rec, 0)
-                item_mgr = struct.unpack_from('<Q', vm.peek(mgr_root + 0x68, 8), 0)[0]
-                item_ptr = vm.run(0x3033e4, rcx=item_mgr, rdx=item_id)
-                rec_buf = SCRATCH + 0x400
-                vm.put(rec_buf, rec)
-                val_atk = vm.run(0xa57b78, rcx=item_ptr, rdx=rec_buf) & 0xffffffff
-                if val_atk > core_atk:
-                    core_atk = val_atk
+        # Real slot writes populate the cached spell IDs. Execute the original
+        # 2E7 selector up to its join, without a Python rank or attack heuristic.
+        native_keys.clear(vm)
+        keys = [native_keys.put(vm, i, rec) for i, rec in enumerate(cores)]
+        vm.selected_yin = None
+        spell = keys[cfg.get('summon_slot', 1) + 1]
+        assert spell
+        vm.run(0x1b3e2a2, 0x1b3e0c7, rcx=0, rdi=STATE, rsi=mgr_root,
+               frame={0xb8: p16(spell), 0x20: q(STATE)})
+        assert vm.selected_yin == cfg.get('summon_slot', 1), cfg['id']
+        core_atk = vm.reg_get("r12") & 0xffffffff
         vm.run(0x716be4, rcx=bonus_mgr, rdx=0x1285, r8=core_atk, r9=rank_a180)
         emp = fl(fl(vm.xmm(0) * fl(0.01)) + fl(1.0))
         dd_rs = fl(dd_rs * emp)
@@ -389,6 +395,8 @@ def run_unicorn_case(vm, cfg):
         'ret': ret,
         'attack': atk_s0,
         'agility': agil,
+        'selected_yin': vm.selected_yin if emp_summon_active else None,
+        'summon_attack': core_atk if emp_summon_active else None,
         'toughness': tough,
         'toughness_grade': t_grade,
         'hit_phys': int(out[0]),
@@ -625,6 +633,19 @@ def build_cases():
     add('emp_onmyo_r10_dd5_kuroda', style=0, family=0,
         extra_groups=[(0x8505, 10), (0x9bec, 200), (0x5e16, 1), (0xf2ca, 11)],
         empowered_onmyo=True, death_dancer=5)
+
+    # Different spells must not borrow attack. Equal ranks preserve slot order.
+    a = fixture(0xa688, level=180, rarity=5, plus=30, fam=0)
+    b = fixture(0x2e00, level=200, rarity=5, plus=28, fam=0)
+    stronger = fixture(0xa688, level=181, rarity=5, plus=30, fam=0)
+    weak = fixture(0xa688, level=1, rarity=1, plus=0, fam=0)
+    other = fixture(0x3da6, level=200, rarity=5, plus=30, fam=0)
+    for name, first, second, cast in [
+        ('unrelated', weak, other, 1), ('second_spell', weak, other, 2),
+        ('tie_ab', a, b, 1), ('tie_ba', b, a, 1), ('higher_second', b, stronger, 2),
+    ]:
+        add('source_' + name, style=0, family=0, extra_recs=[(24, first), (25, second)],
+            extra_groups=[(0xa180, 10)], empowered_summoning=True, summon_slot=cast)
 
     # 24. NEW: Empowered Summoning Seal (`0xA180` -> `0x4E`, curve `0x1285`, `0xA57B78` Yin core attack)
     yin_low = fixture(0x3da6, level=1, rarity=1, plus=0, fam=0)
@@ -920,6 +941,7 @@ def main():
         max_float_diff = max(max_float_diff, d_phys, d_elem)
         ok = (
             u['attack'] == r['attack']
+            and u.get('summon_attack') == r['summon_attack']
             and u['agility'] == r['agility']
             and u['toughness'] == r['toughness']
             and u['toughness_grade'] == r['toughness_grade']
@@ -936,7 +958,7 @@ def main():
             'controlled_inputs': c['controlled_inputs'],
             'ok': ok,
             'unicorn': u,
-            'rust': {k: r[k] for k in ('attack', 'agility', 'toughness', 'toughness_grade', 'hit_phys', 'hit_elem', 'total', 'unrounded_phys', 'unrounded_elem')},
+            'rust': {k: r[k] for k in ('attack', 'summon_attack', 'agility', 'toughness', 'toughness_grade', 'hit_phys', 'hit_elem', 'total', 'unrounded_phys', 'unrounded_elem')},
             'float_diff': [round(d_phys, 7), round(d_elem, 7)],
         }
         if c['id'] in polish_obs:

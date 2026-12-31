@@ -4193,6 +4193,10 @@ R5 首通	R5 First clear	R5 初回クリア
 存档未启用“多才多艺”技能；仅当装备提供多才多艺时叠层生效。	Versatility skill is inactive in this save; stacks apply only if gear grants Versatility.	セーブに「多芸多才」スキルが未設定です。装備で多芸多才を得る場合のみ段階加算されます。
 微弱狱光（牛头天王 5 件）	Faint Infernal Glow (Gozu Tenno 5pc)	微弱獄光（牛頭天王5揃え）
 发扬阴阳术激活（月读 7 件）	Empowered Onmyo Magic active (Tsukuyomi 7pc)	陰陽術発揚中（ツクヨミ7揃え）
+使役发扬的施放来源	Empowered Summoning source	使役発揚の発動元
+当前没有可用的阴座术。	No Yin spells are available.	現在使用できる陰の座の術はありません。
+魂核攻击力 {n}	Soul Core attack {n}	魂代の攻撃力 {n}
+同一种术只列出游戏选中的魂核。评级相同时取靠前的阴座。	Each spell lists the core selected by the game. Ties go to the earlier Yin slot.	同じ術はゲームが選ぶ魂代のみを表示します。評価が同じ場合は先の陰の座が優先されます。
 使役发扬激活（猿田彦 6 件）	Empowered Summoning Seal active (Sarutahiko 6pc)	使役発揚中（サルタヒコ6揃え）
 微弱狱光	Faint Infernal Glow	微弱獄光
 发扬阴阳术	Empowered Onmyo Magic	陰陽術発揚

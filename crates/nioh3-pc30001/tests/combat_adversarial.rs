@@ -3990,6 +3990,34 @@ fn toughness_cap_and_0xecc1_and_0x4329_brute_force_exact() {
 }
 
 #[test]
+fn spell_source_is_unique_per_spell_and_requires_an_open_slot() {
+    use nioh3_pc30001::combat::equipment::summon_sources;
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let actor = default_actor([99; 7]);
+    let builder = Builder::read(&r, &t, &actor).unwrap();
+    let core = |id, level, plus| {
+        let mut rec = make_record(id, level, plus, 5, 0, 0, &[]);
+        rec[0x30] = 5;
+        builder.item(&rec).unwrap()
+    };
+    let a = core(0xa688, 180, 30);
+    let b = core(0x2e00, 200, 28);
+    let high = core(0xa688, 181, 30);
+    let other = core(0x3da6, 200, 30);
+    assert_eq!(summon_sources([None; 6], 99), [None; 6]);
+    let sources = |x, y, magic| {
+        summon_sources([Some(x), Some(y), None, None, None, Some(&other)], magic)
+    };
+    assert_eq!(sources(&a, &b, 4), [None; 6]);
+    assert_eq!(sources(&a, &high, 5), [Some(a.flat[0]), None, None, None, None, None]);
+    assert_eq!(sources(&a, &b, 99), [Some(a.flat[0]), None, None, None, None, Some(other.flat[0])]);
+    assert_eq!(sources(&b, &a, 99)[0], Some(b.flat[0]));
+    assert_eq!(sources(&b, &high, 99), [None, Some(high.flat[0]), None, None, None, Some(other.flat[0])]);
+}
+
+#[test]
 fn empowered_onmyo_summoning_gozu_5pc_and_9bec_dominance_brute_force() {
     let Some(exe) = game_exe() else { return };
     let r = Resources::load(&exe).unwrap();
@@ -4212,12 +4240,12 @@ fn empowered_onmyo_summoning_gozu_5pc_and_9bec_dominance_brute_force() {
                 ..Scenario::default()
             },
             Scenario {
-                empowered_summoning: true,
+                summon_slot: Some(1),
                 death_dancer: 5,
                 ..Scenario::default()
             },
             Scenario {
-                empowered_summoning: true,
+                summon_slot: Some(1),
                 faint_infernal_glow: true,
                 death_dancer: 9,
                 ..Scenario::default()

@@ -81,6 +81,7 @@ export const DEFAULT_SCENARIO: CombatScenario = {
   extra_positive: 0,
   empowered_onmyo: false,
   empowered_summoning: false,
+  summon_slot: null,
   faint_infernal_glow: false,
 };
 
@@ -255,6 +256,7 @@ function sameScenario(a: CombatScenario, b: CombatScenario): boolean {
     a.extra_positive === b.extra_positive &&
     a.empowered_onmyo === b.empowered_onmyo &&
     a.empowered_summoning === b.empowered_summoning &&
+    a.summon_slot === b.summon_slot &&
     a.faint_infernal_glow === b.faint_infernal_glow &&
     a.ailments.scorched === b.ailments.scorched &&
     a.ailments.saturated === b.ailments.saturated &&
@@ -282,6 +284,12 @@ export function checkMenu(menu: CombatMenu) {
       menu.stored >= 0 &&
       Number.isInteger(menu.stale_worn) &&
       menu.stale_worn >= 0 &&
+      menu.stale_worn <= menu.admitted &&
+      Array.isArray(menu.summon_sources) &&
+      menu.summon_sources.length === 6 &&
+      menu.summon_sources.every((x, i) =>
+        x === null || (Number.isInteger(x) && x >= 0 && menu.active[24 + i] !== null),
+      ) &&
       typeof menu.versatile_skill === "boolean" &&
       Number.isInteger(menu.shura_attack) &&
       Number.isInteger(menu.shura_defense) &&
@@ -359,6 +367,12 @@ export function rowSlots(page: number) {
 }
 
 export function checkReport(menu: CombatMenu, request: ComparisonRequest, r: CombatReport) {
+  const cast = request.scenario.summon_slot;
+  requireValue(
+    request.scenario.empowered_summoning
+      ? cast !== null && Number.isInteger(cast) && menu.summon_sources[cast - 1] != null
+      : cast === null,
+  );
   const f = menu.families[request.family],
     spec = request.attack;
   const route = spec.kind === "series" ? f.routes.find((x) => x.start === spec.start) : undefined;

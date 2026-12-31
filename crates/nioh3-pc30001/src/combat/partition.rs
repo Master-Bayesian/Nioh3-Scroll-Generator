@@ -263,7 +263,7 @@ fn desired(
             keys.insert(0x9bec);
         }
     }
-    if scenario.empowered_summoning {
+    if scenario.summon_slot.is_some() {
         keys.extend([0xa180, 0xf2ca]);
     }
     if scenario.faint_infernal_glow {

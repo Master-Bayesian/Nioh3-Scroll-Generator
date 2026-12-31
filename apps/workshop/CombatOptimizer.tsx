@@ -192,6 +192,7 @@ function Filters({
   const f = menu.families[q.family];
   const a = selectedMove(f, q.attack);
   const [filter, search] = useState("");
+  const firstSummon = menu.summon_sources.findIndex((x) => x !== null) + 1;
   const styleSets = menu.sets[f.style] ?? [];
   const availableSets = useMemo(
     () => styleSets.filter((s) => !q.locked_sets.some((l) => l.marker === s.marker)),
@@ -769,10 +770,36 @@ function Filters({
             <input
               type="checkbox"
               checked={q.scenario.empowered_summoning}
-              onChange={(e) => setScenario({ empowered_summoning: e.target.checked })}
+              disabled={!firstSummon}
+              onChange={(e) =>
+                setScenario({
+                  empowered_summoning: e.target.checked,
+                  summon_slot: e.target.checked ? firstSummon : null,
+                })
+              }
             />
             {localize("使役发扬激活（猿田彦 6 件）")}
           </label>
+          {!firstSummon && <small>{localize("当前没有可用的阴座术。")}</small>}
+          {q.scenario.empowered_summoning && (
+            <label>
+              {localize("使役发扬的施放来源")}
+              <select
+                aria-label={localize("使役发扬的施放来源")}
+                value={q.scenario.summon_slot ?? ""}
+                onChange={(e) => setScenario({ summon_slot: Number(e.target.value) })}
+              >
+                {menu.summon_sources.map((attack, i) =>
+                  attack === null ? null : (
+                    <option key={i} value={i + 1}>
+                      {localizeFormat("阴座 {n}", { n: i + 1 })} · {localizeFormat("魂核攻击力 {n}", { n: attack })}
+                    </option>
+                  ),
+                )}
+              </select>
+              <small>{localize("同一种术只列出游戏选中的魂核。评级相同时取靠前的阴座。")}</small>
+            </label>
+          )}
           <label>
             {localize("流连若舞层数")}
             <select
@@ -1414,7 +1441,7 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
         {activeAilments.length > 0 ? " · " + activeAilments.join("/") : ""}
         {sc.faint_infernal_glow ? " · " + localize("微弱狱光") : ""}
         {sc.empowered_onmyo ? " · " + localize("发扬阴阳术") : ""}
-        {sc.empowered_summoning ? " · " + localize("使役发扬") : ""}
+        {sc.summon_slot !== null ? " · " + localize("使役发扬") + " · " + localizeFormat("阴座 {n}", { n: sc.summon_slot }) : ""}
         {sc.death_dancer > 0
           ? " · " + localizeFormat("流连若舞 {n} 层", { n: sc.death_dancer })
           : ""}

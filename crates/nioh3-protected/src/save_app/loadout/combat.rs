@@ -175,6 +175,7 @@ struct ScenarioInput {
     extra_positive: Option<u8>,
     empowered_onmyo: Option<bool>,
     empowered_summoning: Option<bool>,
+    summon_slot: Option<u8>,
     faint_infernal_glow: Option<bool>,
 }
 impl ScenarioInput {
@@ -199,6 +200,9 @@ impl ScenarioInput {
         let rear_hit = self.rear_hit.unwrap_or(false);
         let empowered_onmyo = self.empowered_onmyo.unwrap_or(false);
         let empowered_summoning = self.empowered_summoning.unwrap_or(false);
+        if !matches!((empowered_summoning, self.summon_slot), (false, None) | (true, Some(1..=6))) {
+            return Err(ReadIssue::CombatAction.error());
+        }
         let faint_infernal_glow = self.faint_infernal_glow.unwrap_or(false);
         let scenario = Scenario {
             defense,
@@ -219,7 +223,7 @@ impl ScenarioInput {
             rear_hit,
             extra_positive,
             empowered_onmyo,
-            empowered_summoning,
+            summon_slot: self.summon_slot,
             faint_infernal_glow,
             compat_ninja_stance: false,
             compat_keep_target_full: false,
@@ -244,6 +248,7 @@ impl ScenarioInput {
             "extra_positive": extra_positive,
             "empowered_onmyo": empowered_onmyo,
             "empowered_summoning": empowered_summoning,
+            "summon_slot": self.summon_slot,
             "faint_infernal_glow": faint_infernal_glow,
         });
         Ok((scenario, echoed))
@@ -531,11 +536,7 @@ fn inventory(
                 physical_only: false,
                 ..
             } => {}
-            Disposition::Candidate { stale_worn } => {
-                if stale_worn {
-                    data.stale_worn += 1;
-                }
-            }
+            Disposition::Candidate { .. } => {}
         }
         let gear = match builder.item(&p.0) {
             Ok(gear) => gear,
@@ -568,6 +569,9 @@ fn inventory(
         data.positions.push(row.index);
         data.storage.push(is_storage);
         data.bag.entries.push(entry);
+        if matches!(kind, Disposition::Candidate { stale_worn: true }) {
+            data.stale_worn += 1;
+        }
     }
     if data
         .bag
@@ -639,6 +643,23 @@ fn move_label(name: &str, locale: Locale) -> bool {
                 && trimmed.chars().any(|c| c.is_ascii_alphabetic())
         }
     }
+}
+
+fn lock_tiers(row: &[u8; 220]) -> BTreeSet<(u8, bool)> {
+    (52..220).step_by(24).filter_map(|off| {
+        let threshold = long(row, off);
+        let plus = long(row, off + 4) & 1 != 0;
+        (word(row, off + 8) != 0 && (2..=7).contains(&threshold)
+            && (!plus || long(row, 16) != 0)).then_some((threshold as u8, plus))
+    }).collect()
+}
+
+fn fixed_summons(data: &Stock, actor: &Actor) -> [Option<u32>; 6] {
+    let yin = std::array::from_fn(|i| {
+        let id = data.bag.active[i + 24]?;
+        data.bag.entries.get(usize::from(id)).map(|e| &e.gear)
+    });
+    nioh3_pc30001::combat::equipment::summon_sources(yin, actor.attributes[6])
 }
 
 fn menu(
@@ -776,18 +797,7 @@ fn menu(
             } else {
                 0
             };
-            let mut tiers = BTreeSet::<(u8, bool)>::new();
-            for off in (52..220).step_by(24) {
-                let key = word(set_row, off + 8);
-                if key == 0 {
-                    continue;
-                }
-                let thresh = long(set_row, off);
-                if (2..=7).contains(&thresh) {
-                    let plus_only = long(set_row, off + 4) & 1 != 0;
-                    tiers.insert((thresh as u8, plus_only));
-                }
-            }
+            let tiers = lock_tiers(set_row);
             if max_pieces == 0 || tiers.is_empty() {
                 continue;
             }
@@ -817,6 +827,7 @@ fn menu(
         "admitted": data.bag.entries.len(),
         "ambiguous": data.ambiguous,
         "stale_worn": data.stale_worn,
+        "summon_sources": fixed_summons(data, actor),
         "excluded": data.omitted,
         "tails": data.tails,
         "other": data.other,
@@ -1185,7 +1196,7 @@ pub(super) fn project(
                 let Some(set_row) = tables.set(side) else {
                     return Err(ReadIssue::CombatAction.error());
                 };
-                if req.plus && long(set_row, 16) == 0 {
+                if !lock_tiers(set_row).contains(&(req.pieces, req.plus)) {
                     return Err(ReadIssue::CombatAction.error());
                 }
                 if !seen_sides.insert(side) {
@@ -1198,6 +1209,11 @@ pub(super) fn project(
                 });
             }
             let (scenario, scenario_json) = scenario.resolve()?;
+            if let Some(slot) = scenario.summon_slot {
+                if fixed_summons(&data, builder.actor)[usize::from(slot - 1)].is_none() {
+                    return Err(ReadIssue::CombatAction.error());
+                }
+            }
             let correction = Correction::read(r).map_err(|e| reason(e).error())?;
             let tariff = Tariff::read(r).map_err(|e| reason(e).error())?;
             let book;
@@ -1286,6 +1302,31 @@ mod tests {
     use nioh3_pc30001::Locale;
 
     #[test]
+    fn lock_tier_and_cast_input_are_exact() {
+        let mut row = [0u8; 220];
+        row[16] = 1;
+        row[52] = 5;
+        row[60] = 1;
+        row[76] = 6;
+        row[80] = 1;
+        row[84] = 1;
+        row[100] = 3;
+        assert_eq!(super::lock_tiers(&row), [(5, false), (6, true)].into());
+        row[16] = 0;
+        assert_eq!(super::lock_tiers(&row), [(5, false)].into());
+        for enabled in [false, true] {
+            for slot in [None, Some(0), Some(1), Some(6), Some(7)] {
+                let s = super::ScenarioInput {
+                    empowered_summoning: Some(enabled),
+                    summon_slot: slot,
+                    ..Default::default()
+                };
+                assert_eq!(s.resolve().is_ok(), matches!((enabled, slot), (false, None) | (true, Some(1..=6))));
+            }
+        }
+    }
+
+    #[test]
     fn route_queries_carry_no_client_timing_or_damage() {
         let parse = |raw: &str| serde_json::from_str::<super::Attack>(raw).is_ok();
         assert!(!parse(r#"{"kind":"water"}"#));
@@ -1323,7 +1364,7 @@ mod tests {
             assert_eq!(serde_json::to_string(&parsed)?, format!("\"{wire}\""));
         }
         let full: Request = serde_json::from_str(
-            r#"{"mode":"search","family":2,"attack":{"kind":"direct","action":0,"contact":0},"prior":0,"freeze_cores":false,"keep_worn":false,"cap":null,"weapon":null,"toughness_cap":"grade_aa","locked_sets":[{"marker":26650,"pieces":6,"plus":true}],"scenario":{"empowered_onmyo":true,"empowered_summoning":true,"faint_infernal_glow":true}}"#,
+            r#"{"mode":"search","family":2,"attack":{"kind":"direct","action":0,"contact":0},"prior":0,"freeze_cores":false,"keep_worn":false,"cap":null,"weapon":null,"toughness_cap":"grade_aa","locked_sets":[{"marker":26650,"pieces":6,"plus":true}],"scenario":{"empowered_onmyo":true,"empowered_summoning":true,"summon_slot":1,"faint_infernal_glow":true}}"#,
         )?;
         assert!(matches!(
             full,

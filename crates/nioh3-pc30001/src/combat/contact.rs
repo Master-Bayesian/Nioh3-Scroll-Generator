@@ -136,7 +136,7 @@ pub struct Scenario {
     /// Active Empowered Onmyo Magic (`0x8505` -> status `0x1AC`, curve `0xDCF1` on Onmyo Magic Power).
     pub empowered_onmyo: bool,
     /// Active Empowered Summoning Seal (`0xA180` -> status `0x4E`, curve `0x1285` on cast Yin core attack).
-    pub empowered_summoning: bool,
+    pub summon_slot: Option<u8>,
     /// Target afflicted by Faint Infernal Glow (`0x12E`, enabling Gozu Tenno 5pc `0x3268` at `D+0xBBC`).
     pub faint_infernal_glow: bool,
     /// Compatibility flag for archived Unicorn fixtures whose packet template left stale Stance::High on Ninja.
@@ -160,7 +160,7 @@ impl Default for Scenario {
             rear_hit: false,
             extra_positive: 0,
             empowered_onmyo: false,
-            empowered_summoning: false,
+            summon_slot: None,
             faint_infernal_glow: false,
             compat_ninja_stance: false,
             compat_keep_target_full: false,
@@ -231,9 +231,11 @@ pub fn status_multiplier_for(
     // Verified PC 3.1.1.0 0xA80CB9 / 0x1B3E2A2..0x1B3E333 / 0xA57B78 / 0x1B3E0C7..0x1B3E106:
     // Empowered Summoning Seal (0xA180 -> 0x4E) evaluates 1.0 + grade(0x1285, core_attack, rank) * 0.01,
     // multiplies H+0x78 / H+0x7C, and counts +1 positive status object unconditionally.
-    if scenario.empowered_summoning {
+    if let Some(slot) = scenario.summon_slot {
+        let attack = slot.checked_sub(1).and_then(|i| a.summon_sources.get(usize::from(i)))
+            .copied().flatten().ok_or(Issue::Eligibility)?;
         if let Some(rank) = g.lookup(0xa180) {
-            let emp = grade(r, 0x1285, a.summon_core_attack, rank)? * 0.01f32 + 1.0f32;
+            let emp = grade(r, 0x1285, attack, rank)? * 0.01f32 + 1.0f32;
             dd_rs *= emp;
             positive += 1;
         }
