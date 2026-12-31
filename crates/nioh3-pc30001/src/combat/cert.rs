@@ -1153,3 +1153,406 @@ pub(super) fn solve(
         sides,
     })
 }
+
+/// Bounds on partial loadouts, checked against every completion (#98). Final
+/// winners cannot reveal a low bound on a branch that happens to lose.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod bound_tests {
+    use super::*;
+    use crate::{
+        combat::{
+            action::Book,
+            contact::{Ailments, Scenario},
+            direct::Model,
+            equipment::Builder,
+            hit::Correction,
+            item::Record,
+            profile::Actor,
+            rank::Trial,
+            search::{Bag, Entry, LoadCap, Policy},
+            solver::{Plan, SLOTS},
+            tables::Tables,
+        },
+        Resources,
+    };
+    use std::path::PathBuf;
+
+    struct Leaf {
+        plan: Plan,
+        feasible: bool,
+        score: u32,
+        gear: u32,
+        yang: u32,
+    }
+    /// One pruning decision and the completions it would discard.
+    struct Bound {
+        prefix: Plan,
+        leaves: Vec<usize>,
+        feasible: bool,
+        upper: u32,
+        gear: u32,
+        yang: u32,
+    }
+    #[derive(Default)]
+    struct Walk {
+        leaves: Vec<Leaf>,
+        bounds: Vec<Bound>,
+    }
+    impl Walk {
+        fn check(&self) -> std::result::Result<(), String> {
+            for b in &self.bounds {
+                for l in b.leaves.iter().map(|&i| &self.leaves[i]) {
+                    if !l.feasible {
+                        continue;
+                    }
+                    let problem = if !b.feasible {
+                        "infeasible prefix"
+                    } else if l.score > b.upper {
+                        "score above bound"
+                    } else if l.gear < b.gear || l.yang < b.yang {
+                        "changes below bound"
+                    } else {
+                        continue;
+                    };
+                    return Err(format!(
+                        "{problem}: prefix {:?} completion {:?} score {} bound {}",
+                        b.prefix, l.plan, l.score, b.upper
+                    ));
+                }
+            }
+            Ok(())
+        }
+    }
+    struct Context<'a, 'b> {
+        e: &'a Engine<'b>,
+        s: &'a Shape,
+        graph: &'a Graph,
+        packets: &'a Packets,
+        cores: &'a [Choice],
+        trees: &'a [Tree],
+    }
+    impl Context<'_, '_> {
+        /// `by_core[i]` holds the completions below this hull that use core `i`.
+        fn bound(&self, w: &mut Walk, prefix: &Choice, g: &Hull, by_core: &[Vec<usize>]) {
+            fn trees(t: &Tree, out: &mut Vec<(Hull, usize, usize)>) {
+                out.push((t.hull, t.start, t.end));
+                for child in t.split.as_deref().into_iter().flatten() {
+                    trees(child, out);
+                }
+            }
+            let mut parts = Vec::new();
+            for t in self.trees {
+                trees(t, &mut parts);
+            }
+            for (i, c) in self.cores.iter().enumerate() {
+                parts.push((Hull::point(c.value), i, i + 1));
+            }
+            for (c, start, end) in parts {
+                let h = self.s.product(g, &c);
+                w.bounds.push(Bound {
+                    prefix: prefix.plan,
+                    leaves: by_core[start..end].concat(),
+                    feasible: self.s.feasible_hull(&h),
+                    upper: self.packets.upper(self.s, &h),
+                    gear: g.lo.0[CHANGE],
+                    yang: c.lo.0[CHANGE],
+                });
+            }
+        }
+        /// Follow every edge without bounds, memo rules or skip links.
+        fn visit(&self, w: &mut Walk, id: Id, row: &Choice) -> Vec<Vec<usize>> {
+            let node = self.graph.get(id);
+            let mut below = vec![Vec::new(); self.cores.len()];
+            if node.edges.is_empty() {
+                for (i, core) in self.cores.iter().enumerate() {
+                    let plan = row.append(self.s, core, 3 << 11).plan;
+                    let eval = self.e.evaluate_at(plan, self.s.hand, None).unwrap();
+                    let changes = changes(self.e, &plan);
+                    below[i].push(w.leaves.len());
+                    w.leaves.push(Leaf {
+                        plan,
+                        feasible: self.e.is_feasible(&eval),
+                        score: eval.line.six,
+                        gear: changes[0],
+                        yang: changes[1],
+                    });
+                }
+            }
+            for edge in &node.edges {
+                let opt = &self.graph.options[edge.bucket as usize];
+                let mut under = vec![Vec::new(); self.cores.len()];
+                for c in &opt.choices.choices {
+                    let found = self.visit(w, edge.child, &row.append(self.s, c, opt.mask));
+                    for (all, part) in under.iter_mut().zip(found) {
+                        all.extend(part);
+                    }
+                }
+                let part = self.s.product(&opt.hull, &self.graph.get(edge.child).hull);
+                let g = self.s.product(&Hull::point(row.value), &part);
+                self.bound(w, row, &g, &under);
+                for (all, part) in below.iter_mut().zip(under) {
+                    all.extend(part);
+                }
+            }
+            let g = self.s.product(&Hull::point(row.value), &node.hull);
+            self.bound(w, row, &g, &below);
+            below
+        }
+    }
+    /// Changed gear and Yang rows against the worn plan.
+    fn changes(e: &Engine<'_>, plan: &Plan) -> [u32; 2] {
+        [0..11, 11..SLOTS].map(|mut at| {
+            at.clone().count() as u32
+                - at.by_ref().filter(|&i| plan[i] == e.domain.base[i]).count() as u32
+        })
+    }
+    fn walk(e: &Engine<'_>, hand: usize, held: u16, credit: bool, w: &mut Walk) {
+        let x = Execution::default();
+        let Some(mut s) = Shape::build(e, hand, held, credit).unwrap() else {
+            return;
+        };
+        let pre = attack_ordered(e, &s).unwrap();
+        if let Some(whole) = pre.whole_hull {
+            s.tighten_bounds(&whole, pre.lambda_lo, pre.lambda_hi);
+        }
+        let mut budget = WorkBudget::new(x.max_work, x.max_nodes, x.max_states, None);
+        let rules = Rules::new(
+            e.model.r,
+            &s,
+            &e.trial,
+            false,
+            pre.max_pool_up,
+            pre.fixed_contact_elem,
+        )
+        .unwrap();
+        let factors = parts::compile_factors(e, &s, &rules, &mut budget).unwrap();
+        let reduction = s.fixed.sets[usize::from(e.baseline.style)].reduction;
+        let Some(hull) = parts::cardinality_hull(&factors, &s, s.credit, reduction) else {
+            return;
+        };
+        let yang_rules = rules.compile(value_nz_mask(&s.conditional(&hull).hi, s.width));
+        let mut yang = parts::yang(e, &s, &rules, &yang_rules, &mut budget).unwrap();
+        yang.choices.sort_by_key(|c| (c.value.0[CHANGE], c.plan));
+        let rows = &mut yang.choices;
+        let n = rows.len();
+        let trees = [Tree::build(&s, rows, 0, 1), Tree::build(&s, rows, 1, n)];
+        let mut core_hull = trees[0].hull;
+        s.include(&mut core_hull, &trees[1].hull);
+        let graph = parts::build_diagram(e, &s, factors, &mut budget).unwrap();
+        let Some(root) = graph.root else { return };
+        let exact = s.product(&graph.get(root).hull, &core_hull);
+        let packets = Packets::build(e, &s, &exact).unwrap();
+        let context = Context {
+            e,
+            s: &s,
+            graph: &graph,
+            packets: &packets,
+            cores: rows,
+            trees: &trees,
+        };
+        context.visit(w, root, &Choice::default());
+    }
+    fn word(b: &[u8], i: usize) -> u16 {
+        u16::from_le_bytes([b[i], b[i + 1]])
+    }
+    fn record(id: u16, lines: &[(u16, u32)]) -> Record {
+        let mut b = [0u8; 232];
+        b[0..2].copy_from_slice(&id.to_le_bytes());
+        b[6..8].copy_from_slice(&200u16.to_le_bytes());
+        b[10..12].copy_from_slice(&30u16.to_le_bytes());
+        b[12] = 5;
+        for (i, &(alias, value)) in lines.iter().enumerate() {
+            let at = 0x38 + 24 * i;
+            b[at..at + 4].copy_from_slice(&u32::from(alias).to_le_bytes());
+            b[at + 4..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        b
+    }
+
+    #[test]
+    fn every_partial_bound_covers_every_completion() {
+        let exe = std::env::var_os("NIOH3_PC30001_EXECUTABLE").map_or_else(
+            || PathBuf::from(r"D:\Steam\steamapps\common\Nioh3\Nioh3.exe"),
+            PathBuf::from,
+        );
+        if !exe.is_file() {
+            return;
+        }
+        let r = Resources::load(&exe).unwrap();
+        let t = Tables::read(&exe, &r).unwrap();
+        // Low Stamina puts the load threshold between the light and heavy rows.
+        let actor = Actor {
+            stage: 3,
+            level: 600,
+            attributes: [5; 7],
+            // Status, Death Dancer and Rock Solid multipliers apply on top of the gear.
+            extra_lines: vec![(0x8235, 50), (0x5e16, 1), (0xdd84, 1)],
+            ..Actor::default()
+        };
+        let builder = Builder::read(&r, &t, &actor).unwrap();
+        let alias = |keys: &[u16]| {
+            keys.iter()
+                .find_map(|&key| r.effect.rows().iter().find(|row| word(&row[..], 2) == key))
+                .map(|row| word(&row[..], 0))
+                .expect("a known effect line")
+        };
+        let (melee, ailing) = (
+            alias(&[0xb762, 0xeb7a]),
+            alias(&[0x35e2, 0x3864, 0x873f, 0x87d8]),
+        );
+        let fitting = |pos: usize, kind: u8| {
+            let mut found: Vec<(u32, u16)> = r
+                .item
+                .rows()
+                .iter()
+                .filter(|row| kind == 0 || row[0x182] == kind)
+                .map(|row| word(&row[..], 338))
+                .filter(|&id| r.item_fits_slot_and_style(id, pos))
+                .filter_map(|id| {
+                    let gear = builder.item(&record(id, &[])).ok()?;
+                    (gear.permitted && gear.weapon.is_none_or(|w| w.family == 0))
+                        .then_some((gear.weight, id))
+                })
+                .collect();
+            found.sort_unstable();
+            found
+        };
+        let mut bag = Bag {
+            active: [None; 30],
+            entries: Vec::new(),
+        };
+        let mut push = |id: u16, lines: &[(u16, u32)], slots: u32, worn: Option<usize>| {
+            let row = bag.entries.len() as u16;
+            if let Some(pos) = worn {
+                bag.active[pos] = Some(row);
+            }
+            bag.entries.push(Entry {
+                gear: builder.item(&record(id, lines)).unwrap(),
+                slots,
+            });
+        };
+        push(fitting(0, 1)[0].1, &[], 1, Some(0));
+        for (pos, light) in [(3, 90), (4, 140), (6, 60)] {
+            let rows = fitting(pos, 3);
+            // The heavier row hits harder; the other line needs a scorched target.
+            push(rows[0].1, &[(ailing, light)], 1 << pos, Some(pos));
+            push(
+                rows[rows.len() - 1].1,
+                &[(melee, 2 * light)],
+                1 << pos,
+                None,
+            );
+        }
+        // Always worn: these bring the total close to the load limit.
+        for pos in [5, 7] {
+            push(fitting(pos, 3).last().unwrap().1, &[], 1 << pos, Some(pos));
+        }
+        let cores = fitting(22, 0);
+        for (i, &(_, id)) in cores.iter().take(3).enumerate() {
+            let line = [(melee, 40), (ailing, 70), (melee, 95)][i];
+            push(id, &[line], 3 << 22, (i < 2).then_some(22 + i));
+        }
+        bag.check().unwrap();
+        let book = Book::load(&exe, &t, 0).unwrap();
+        let action = book
+            .actions
+            .iter()
+            .find(|a| !a.contacts.is_empty() && !a.airborne)
+            .unwrap();
+        let correction = Correction::read(&r).unwrap();
+        for load_cap in [LoadCap::Unlimited, LoadCap::NoOverload] {
+            let policy = Policy {
+                load_cap,
+                ..Policy::default()
+            };
+            let trial = Trial::Contact {
+                model: Model {
+                    r: &r,
+                    actor: &actor,
+                    correction: &correction,
+                },
+                action,
+                hit: action.contacts.iter().find(|h| !h.uses_unarmed).unwrap(),
+                prior: 3,
+                scenario: Scenario {
+                    ailments: Ailments {
+                        scorched: true,
+                        ..Ailments::default()
+                    },
+                    death_dancer: 7,
+                    rock_solid: 4,
+                    ..Scenario::default()
+                },
+            };
+            let e = Engine::bind(&builder, &bag, 0, policy, trial).unwrap();
+            let mut w = Walk::default();
+            for (hand, held) in e.domain.hands() {
+                for credit in [true, false] {
+                    walk(&e, hand, held, credit, &mut w);
+                }
+            }
+            // A plain product lists every plan without using the search graph.
+            let mut plans = vec![e.domain.base];
+            for (i, rows) in e.domain.slots.iter().enumerate() {
+                plans = plans
+                    .iter()
+                    .flat_map(|p| {
+                        rows.iter().map(move |&id| {
+                            let mut p = *p;
+                            p[i] = id;
+                            p
+                        })
+                    })
+                    .collect();
+            }
+            let expected: BTreeSet<Plan> = plans
+                .into_iter()
+                .filter(|p| p[0] != super::super::solver::EMPTY && e.domain.valid(p))
+                .collect();
+            let reached: BTreeSet<Plan> = w.leaves.iter().map(|l| l.plan).collect();
+            assert!(reached.is_subset(&expected));
+            assert!(reached.len() > 20, "too few plans: {}", reached.len());
+            // A plan dropped while building rows needs a kept one that is as good.
+            for plan in expected.difference(&reached) {
+                let eval = e.evaluate_at(*plan, 0, None).unwrap();
+                let [gear, yang] = changes(&e, plan);
+                assert!(
+                    !e.is_feasible(&eval)
+                        || w.leaves.iter().any(|l| l.feasible
+                            && l.score >= eval.line.six
+                            && l.gear <= gear
+                            && l.yang <= yang),
+                    "dropped plan {plan:?} score {} has no substitute",
+                    eval.line.six
+                );
+            }
+            assert_eq!(e.domain.volume(), Some(expected.len() as u128));
+            let blocked = w.leaves.iter().filter(|l| !l.feasible).count();
+            assert_eq!(load_cap == LoadCap::NoOverload, blocked > 0);
+            assert!(blocked < w.leaves.len());
+            w.check().unwrap();
+
+            // A bound one point too low must name its prefix and completion,
+            // although the search would still account for every plan.
+            let best = |b: &Bound| {
+                b.leaves
+                    .iter()
+                    .map(|&i| &w.leaves[i])
+                    .filter(|l| l.feasible)
+                    .map(|l| l.score)
+                    .max()
+            };
+            let tight = w
+                .bounds
+                .iter()
+                .position(|b| b.leaves.len() > 1 && best(b) == Some(b.upper))
+                .expect("a tight bound on a partial loadout");
+            w.bounds[tight].upper -= 1;
+            let prefix = format!("score above bound: prefix {:?}", w.bounds[tight].prefix);
+            let message = w.check().unwrap_err();
+            assert!(message.starts_with(&prefix), "{message}");
+            assert!(message.contains("completion ["), "{message}");
+        }
+    }
+}
