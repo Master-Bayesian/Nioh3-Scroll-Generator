@@ -33,7 +33,7 @@ test('items first seen in PC 3.x show the game name in every language and stay o
   const { localizeName, setUiLocale } = await import('../../workshop/presentation');
   const added = Object.entries((newNames as { items: Record<string, string[]> }).items);
   const addable = new Set(ADD_CATALOG.map(item => item.id));
-  assert.equal(added.length, 300);
+  assert.equal(added.length, 307);
   for (const [id, names] of added) {
     assert.ok(names.length === 3 && names.every(name => name && !/UNUSED|DUMMY|ダミー|[{}^]/i.test(name)), id);
     assert.equal(items[id]?.[0] ?? '', '', id + ' already has a name');
@@ -43,6 +43,7 @@ test('items first seen in PC 3.x show the game name in every language and stay o
   try {
     setUiLocale('en-US');
     assert.equal(localizeName(itemCatalog[39377][0]), 'Inoue Style Hand Cannon');
+    assert.equal(localizeName(itemCatalog[45210][0]), 'Deathblade Demon Soul Core');
   } finally {
     setUiLocale('zh-CN');
   }
