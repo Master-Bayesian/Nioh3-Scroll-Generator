@@ -132,6 +132,13 @@ pub struct TierId {
     pub slot: u8,
     pub foreign: bool,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LockedSet {
+    pub side: u16,
+    pub threshold: u32,
+    pub plus_only: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reward {
     pub id: TierId,
@@ -170,6 +177,23 @@ impl WornSets {
                     row.count()
                 };
                 n + credit >= t.threshold
+            })
+        })
+    }
+    /// Exact hard-constraint satisfaction for user-locked sets/Graces.
+    pub fn satisfies_locked(&self, locked: &[LockedSet]) -> bool {
+        let credit = u32::from(self.reduction);
+        locked.iter().all(|req| {
+            self.pieces.iter().any(|row| {
+                if row.side != req.side || row.count() == 0 {
+                    return false;
+                }
+                let n = if req.plus_only {
+                    row.enhanced()
+                } else {
+                    row.count()
+                };
+                n + credit >= req.threshold
             })
         })
     }

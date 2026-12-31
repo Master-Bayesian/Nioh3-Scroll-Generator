@@ -19,6 +19,24 @@ pub struct Vitals {
     pub defense: u32,
     pub capacity: u32,
     pub agility: u32,
+    pub toughness: u32,
+    /// Native PC 3.1.1.0 toughness grade (`0xA76FB4`): `0 = AA`, `1 = A`, `2 = B`, `3 = C`.
+    pub toughness_grade: u8,
+}
+
+/// Verified PC 3.1.1.0 toughness grade classifier (`0xA76FB4` / `0x1C50D1E`):
+/// `0 (AA)` iff `unlocked (0x4329) && toughness >= 320`, `1 (A)` iff `>= 260`,
+/// `2 (B)` iff `>= 130`, `3 (C)` otherwise.
+pub const fn toughness_grade(toughness: u32, unlocked: bool) -> u8 {
+    if unlocked && toughness >= 320 {
+        0
+    } else if toughness >= 260 {
+        1
+    } else if toughness >= 130 {
+        2
+    } else {
+        3
+    }
 }
 
 pub fn agility(weight: u32, capacity: u32, boost: u32, unlocked: bool) -> u32 {
@@ -92,13 +110,18 @@ impl Assembly {
         let capacity = plus(&[base, (base as f32 * g.get(0xb3fe) as f32 * 0.001) as u32])?;
         // Native 0x1CB72E4 grants +1 agility tier (BANK+0x668) when 0xE63F is active and all 5 armor pieces are red armor.
         let boost = u32::from(self.red_count == 5 && g.lookup(0xe63f).is_some());
-        let agility = agility(self.weight, capacity, boost, g.lookup(0x4329).is_some());
+        let unlocked = g.lookup(0x4329).is_some();
+        let agility = agility(self.weight, capacity, boost, unlocked);
+        let toughness = plus(&[self.toughness, g.get(0xecc1)])?;
+        let toughness_grade = toughness_grade(toughness, unlocked);
         Ok(Vitals {
             hp,
             ki,
             defense,
             capacity,
             agility,
+            toughness,
+            toughness_grade,
         })
     }
 }
@@ -114,5 +137,12 @@ mod tests {
         assert_eq!(agility(301, 1000, 1, false), 80);
         assert_eq!(agility(200, 1000, 0, true), 100);
         assert_eq!(agility(0, 0, 0, false), 100);
+        assert_eq!(toughness_grade(129, false), 3);
+        assert_eq!(toughness_grade(130, false), 2);
+        assert_eq!(toughness_grade(259, false), 2);
+        assert_eq!(toughness_grade(260, false), 1);
+        assert_eq!(toughness_grade(400, false), 1);
+        assert_eq!(toughness_grade(319, true), 1);
+        assert_eq!(toughness_grade(320, true), 0);
     }
 }

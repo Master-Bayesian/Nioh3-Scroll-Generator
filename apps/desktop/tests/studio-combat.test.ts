@@ -13,8 +13,11 @@ import {
   delta,
   initial,
   loadCapSatisfied,
+  lockedSetsSatisfied,
   metric,
   moveName,
+  toughnessCapSatisfied,
+  toughnessRank,
   transition,
   type PreviewState,
 } from "../../workshop/combat-model";
@@ -43,11 +46,13 @@ function sample() {
     include_storage: false,
     admitted: 36,
     ambiguous: 0,
+    stale_worn: 0,
     excluded: 0,
     tails: 3,
     other: 0,
     water: true,
     upgrade: true,
+    versatile_skill: true,
     shura_attack: 150,
     shura_defense: 150,
     clan_bonuses: [2, 2],
@@ -73,6 +78,21 @@ function sample() {
         },
       ],
     })),
+    sets: [
+      [
+        {
+          marker: 26650,
+          max_pieces: 6,
+          max_plus: 6,
+          tiers: [
+            { pieces: 5, plus: false },
+            { pieces: 6, plus: false },
+            { pieces: 6, plus: true },
+          ],
+        },
+      ],
+      [],
+    ],
   };
   gear[1] = item(1);
   const base: CombatRecipe = {
@@ -85,6 +105,8 @@ function sample() {
     attack: 4000,
     defense: 2000,
     agility: 50,
+    toughness: 210,
+    toughness_grade: 2,
     weight: 20,
     capacity: 45,
     hand: 1,
@@ -110,6 +132,8 @@ function sample() {
     defense: 2636,
     prior: 0,
     load_cap: "no_overload",
+    toughness_cap: "unlimited",
+    locked_sets: [],
     base_feasible: true,
     include_storage: false,
     scenario: defaultScenario(),
@@ -143,9 +167,14 @@ test("Defaults enforce no_overload, different_cores, and non-storage scope", () 
   assert.ok(q);
   assert.equal(q.different_cores, true);
   assert.equal(q.load_cap, "no_overload");
+  assert.equal(q.toughness_cap, "unlimited");
+  assert.deepEqual(q.locked_sets, []);
   assert.equal(q.include_storage, false);
   assert.equal(q.scenario.defense, 2636);
   assert.equal(q.scenario.low_ki, false);
+  assert.equal(q.scenario.empowered_onmyo, false);
+  assert.equal(q.scenario.empowered_summoning, false);
+  assert.equal(q.scenario.faint_infernal_glow, false);
   checkReport(menu, q, report);
   assert.equal(metric(base, "window"), 10);
   assert.equal(delta(105126, 105126), "0.00%");
@@ -240,6 +269,84 @@ test("LoadCap rejects overloaded recommendations and allows nullable alternative
   light.weight = 50;
   light.agility = 0;
   assert.throws(() => checkReport(menu, q, report), /INVALID_LOADOUT_RESULT/);
+});
+
+test("ToughnessCap, locked_sets, stale_worn, versatile_skill, and new scenario flags validate strictly", () => {
+  assert.equal(toughnessRank(0), "AA");
+  assert.equal(toughnessRank(1), "A");
+  assert.equal(toughnessRank(2), "B");
+  assert.equal(toughnessRank(3), "C");
+  assert.equal(toughnessCapSatisfied("grade_b", 130, 2), true);
+  assert.equal(toughnessCapSatisfied("grade_b", 129, 3), false);
+  assert.equal(toughnessCapSatisfied("grade_a", 260, 1), true);
+  assert.equal(toughnessCapSatisfied("grade_a", 259, 2), false);
+  assert.equal(toughnessCapSatisfied("grade_aa", 320, 0), true);
+  assert.equal(toughnessCapSatisfied("grade_aa", 320, 1), false);
+
+  const { menu, report, base } = sample();
+  menu.stale_worn = 1;
+  menu.versatile_skill = false;
+  checkMenu(menu);
+
+  const q = initial(menu);
+  assert.ok(q);
+  q.toughness_cap = "grade_a";
+  q.locked_sets = [{ marker: 26650, pieces: 6, plus: true }];
+  q.scenario.empowered_onmyo = true;
+  q.scenario.empowered_summoning = true;
+  q.scenario.faint_infernal_glow = true;
+
+  // Baseline fails toughness (210 < 260) and locked set -> base_feasible = false
+  const best = structuredClone(base);
+  best.toughness = 280;
+  best.toughness_grade = 1;
+  for (const i of [3, 4, 5, 6, 7]) {
+    best.gear[i]!.marker = 26650;
+    best.gear[i]!.upgraded = true;
+  }
+  best.reduction = true;
+  best.sets = [
+    {
+      marker: 26650,
+      positions: [3, 4, 5, 6, 7],
+      count: 5,
+      plus: 5,
+      reduced: true,
+      foreign: false,
+      tiers: [{ count: 6, plus: true, group: 0xf267, without: null }],
+    },
+  ];
+  assert.equal(lockedSetsSatisfied(q.locked_sets, best.sets), true);
+  assert.equal(lockedSetsSatisfied(q.locked_sets, base.sets), false);
+
+  const constrainedReport: CombatReport = {
+    ...report,
+    toughness_cap: "grade_a",
+    locked_sets: structuredClone(q.locked_sets),
+    base_feasible: false,
+    scenario: structuredClone(q.scenario),
+    recipes: [base, best],
+    goals: [{ goal: "opening", best: 1, minimal: 1, same_gear: null, same_cores: 1, same_sets: null }],
+  };
+  checkReport(menu, q, constrainedReport);
+
+  // Recipe failing toughness_cap MUST be rejected!
+  const lowTough = structuredClone(constrainedReport);
+  lowTough.recipes[1].toughness = 259;
+  lowTough.recipes[1].toughness_grade = 2;
+  assert.throws(() => checkReport(menu, q, lowTough), /INVALID_LOADOUT_RESULT/);
+
+  // Recipe failing locked_sets plus requirement MUST be rejected!
+  const lowPlus = structuredClone(constrainedReport);
+  lowPlus.recipes[1].sets[0].plus = 4;
+  assert.throws(() => checkReport(menu, q, lowPlus), /INVALID_LOADOUT_RESULT/);
+
+  // Mismatched empowered_onmyo / empowered_summoning / faint_infernal_glow MUST be rejected!
+  for (const key of ["empowered_onmyo", "empowered_summoning", "faint_infernal_glow"] as const) {
+    const badScen = structuredClone(constrainedReport);
+    badScen.scenario[key] = false;
+    assert.throws(() => checkReport(menu, q, badScen), /INVALID_LOADOUT_RESULT/, key);
+  }
 });
 
 test("A non-dual family without a paid route is still available; choices cannot overlap", () => {

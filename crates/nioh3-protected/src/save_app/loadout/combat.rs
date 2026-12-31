@@ -5,14 +5,14 @@ use super::*;
 use nioh3_pc30001::{
     combat::{
         action::{is_bare_handed, style, Book},
-        contact::{status_multiplier, Ailments, Art, PlayerHp, Scenario, Stance},
+        contact::{status_multiplier_for, Ailments, Art, PlayerHp, Scenario, Stance},
         direct::Model,
         equipment::{Builder, Skipped},
-        groups::REDUCTION,
+        groups::{LockedSet, REDUCTION},
         hit::{Correction, REFERENCE_DEFENSE},
         profile::{read_spirits, Actor},
         rank::{Goal, Line, Trial},
-        search::{Bag, Engine, Entry, LoadCap, Policy},
+        search::{Bag, Engine, Entry, LoadCap, Policy, ToughnessCap},
         series::{Route, Series, ROUTES},
         solver::{Execution, Pick, Plan},
         tables::Tables,
@@ -21,7 +21,11 @@ use nioh3_pc30001::{
     },
     Catalog, Locale,
 };
-use std::{path::Path, sync::atomic::AtomicBool};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::atomic::AtomicBool,
+};
 
 const DEFAULT_TRUE: fn() -> bool = || true;
 
@@ -51,6 +55,44 @@ impl LoadCapWire {
             Self::Unlimited => "unlimited",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum ToughnessCapWire {
+    #[default]
+    Unlimited,
+    GradeB,
+    GradeA,
+    #[serde(rename = "grade_aa")]
+    GradeAA,
+}
+impl ToughnessCapWire {
+    fn into_cap(self) -> ToughnessCap {
+        match self {
+            Self::Unlimited => ToughnessCap::Unlimited,
+            Self::GradeB => ToughnessCap::GradeB,
+            Self::GradeA => ToughnessCap::GradeA,
+            Self::GradeAA => ToughnessCap::GradeAA,
+        }
+    }
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Unlimited => "unlimited",
+            Self::GradeB => "grade_b",
+            Self::GradeA => "grade_a",
+            Self::GradeAA => "grade_aa",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct LockedSetWire {
+    marker: u16,
+    pieces: u8,
+    #[serde(default)]
+    plus: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
@@ -131,6 +173,9 @@ struct ScenarioInput {
     arts_history: Option<u8>,
     rear_hit: Option<bool>,
     extra_positive: Option<u8>,
+    empowered_onmyo: Option<bool>,
+    empowered_summoning: Option<bool>,
+    faint_infernal_glow: Option<bool>,
 }
 impl ScenarioInput {
     fn resolve(self) -> Result<(Scenario, Value)> {
@@ -152,6 +197,9 @@ impl ScenarioInput {
         }
         let arts_proficiency = self.arts_proficiency.unwrap_or(false);
         let rear_hit = self.rear_hit.unwrap_or(false);
+        let empowered_onmyo = self.empowered_onmyo.unwrap_or(false);
+        let empowered_summoning = self.empowered_summoning.unwrap_or(false);
+        let faint_infernal_glow = self.faint_infernal_glow.unwrap_or(false);
         let scenario = Scenario {
             defense,
             stance: stance.into_stance(),
@@ -170,6 +218,9 @@ impl ScenarioInput {
             arts_history,
             rear_hit,
             extra_positive,
+            empowered_onmyo,
+            empowered_summoning,
+            faint_infernal_glow,
             compat_ninja_stance: false,
             compat_keep_target_full: false,
         };
@@ -191,6 +242,9 @@ impl ScenarioInput {
             "arts_history": arts_history,
             "rear_hit": rear_hit,
             "extra_positive": extra_positive,
+            "empowered_onmyo": empowered_onmyo,
+            "empowered_summoning": empowered_summoning,
+            "faint_infernal_glow": faint_infernal_glow,
         });
         Ok((scenario, echoed))
     }
@@ -220,6 +274,10 @@ enum Request {
         #[serde(default)]
         load_cap: LoadCapWire,
         #[serde(default)]
+        toughness_cap: ToughnessCapWire,
+        #[serde(default)]
+        locked_sets: Vec<LockedSetWire>,
+        #[serde(default)]
         scenario: ScenarioInput,
     },
 }
@@ -238,6 +296,7 @@ struct Stock {
     stored: usize,
     include_storage: bool,
     ambiguous: usize,
+    stale_worn: usize,
     omitted: usize,
     tails: usize,
     other: usize,
@@ -471,8 +530,12 @@ fn inventory(
             Disposition::Active {
                 physical_only: false,
                 ..
+            } => {}
+            Disposition::Candidate { stale_worn } => {
+                if stale_worn {
+                    data.stale_worn += 1;
+                }
             }
-            | Disposition::Candidate => {}
         }
         let gear = match builder.item(&p.0) {
             Ok(gear) => gear,
@@ -664,6 +727,87 @@ fn menu(
             "routes": routes
         }));
     }
+    let mut owned_sets = [Vec::new(), Vec::new()];
+    for (style_idx, out) in owned_sets.iter_mut().enumerate() {
+        let style_mask: u32 = 0x7FFu32 << (style_idx * 11);
+        let mut by_side: BTreeMap<u16, (u16, u16, BTreeSet<u16>, BTreeSet<u16>)> = BTreeMap::new();
+        for entry in &data.bag.entries {
+            let g = &entry.gear;
+            let page_slots = (entry.slots & style_mask) >> (style_idx * 11);
+            if page_slots == 0
+                || !g.permitted
+                || g.marker == 0
+                || g.marker_effect == 0
+                || g.level == 0
+            {
+                continue;
+            }
+            let Some(row) = builder.tables.set(g.marker) else {
+                continue;
+            };
+            let is_fixed = long(row, 16) != 0;
+            if is_fixed && !(0..7).any(|i| word(row, 24 + 4 * i) == g.id) {
+                continue;
+            }
+            let acc = by_side.entry(g.marker).or_insert_with(|| {
+                (g.marker_effect, 0, BTreeSet::new(), BTreeSet::new())
+            });
+            acc.1 |= page_slots as u16;
+            if is_fixed {
+                acc.2.insert(g.id);
+                if g.plus {
+                    acc.3.insert(g.id);
+                }
+            }
+        }
+        let mut rows_vec = Vec::new();
+        for (side, (marker, slot_mask, members, plus_members)) in by_side {
+            let Some(set_row) = builder.tables.set(side) else {
+                continue;
+            };
+            let is_fixed = long(set_row, 16) != 0;
+            let max_pieces = if is_fixed {
+                members.len().min(7) as u8
+            } else {
+                slot_mask.count_ones().min(7) as u8
+            };
+            let max_plus = if is_fixed {
+                plus_members.len().min(7) as u8
+            } else {
+                0
+            };
+            let mut tiers = BTreeSet::<(u8, bool)>::new();
+            for off in (52..220).step_by(24) {
+                let key = word(set_row, off + 8);
+                if key == 0 {
+                    continue;
+                }
+                let thresh = long(set_row, off);
+                if (2..=7).contains(&thresh) {
+                    let plus_only = long(set_row, off + 4) & 1 != 0;
+                    tiers.insert((thresh as u8, plus_only));
+                }
+            }
+            if max_pieces == 0 || tiers.is_empty() {
+                continue;
+            }
+            rows_vec.push((
+                std::cmp::Reverse(max_pieces),
+                marker,
+                json!({
+                    "marker": marker,
+                    "max_pieces": max_pieces,
+                    "max_plus": max_plus,
+                    "tiers": tiers
+                        .into_iter()
+                        .map(|(pieces, plus)| json!({"pieces": pieces, "plus": plus}))
+                        .collect::<Vec<_>>(),
+                }),
+            ));
+        }
+        rows_vec.sort_by_key(|(mp, mk, _)| (*mp, *mk));
+        *out = rows_vec.into_iter().map(|(_, _, v)| v).collect();
+    }
     Ok(json!({
         "kind": "menu",
         "held": data.held,
@@ -672,11 +816,13 @@ fn menu(
         "include_storage": data.include_storage,
         "admitted": data.bag.entries.len(),
         "ambiguous": data.ambiguous,
+        "stale_worn": data.stale_worn,
         "excluded": data.omitted,
         "tails": data.tails,
         "other": data.other,
         "water": owns(actor, 0x98cf),
         "upgrade": owns(actor, 0x2e74),
+        "versatile_skill": actor.has_skill(0x8781),
         "shura_attack": summary.shura_attack,
         "shura_defense": summary.shura_defense,
         "clan_bonuses": summary.clan_bonuses,
@@ -686,7 +832,8 @@ fn menu(
         "arts_secret": actor.has_skill(0xfa29),
         "mystic_arts": summary.mystic_arts,
         "active": data.bag.active,
-        "families": families
+        "families": families,
+        "sets": owned_sets
     }))
 }
 
@@ -808,8 +955,9 @@ fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
             prior,
             scenario,
         } => {
-            let (status, positive) = status_multiplier(model.r, &a.groups, *prior, *scenario)
-                .map_err(|e| reason(e).error())?;
+            let (status, positive) =
+                status_multiplier_for(model.r, model.actor, a, *prior, *scenario)
+                    .map_err(|e| reason(e).error())?;
             let hit = model
                 .contact_with(a, v, action, hit, positive, *scenario, true)
                 .and_then(|d| d.settle(status))
@@ -846,6 +994,8 @@ fn preview(data: &Stock, engine: &Engine<'_>, p: Pick) -> Result<Value> {
         "attack": a.attack,
         "defense": v.defense,
         "agility": v.agility,
+        "toughness": v.toughness,
+        "toughness_grade": v.toughness_grade,
         "weight": a.weight,
         "capacity": v.capacity,
         "first": p.line.first,
@@ -866,6 +1016,8 @@ fn solve(
     data: &Stock,
     engine: &Engine<'_>,
     load_cap: LoadCapWire,
+    toughness_cap: ToughnessCapWire,
+    locked_sets: &[LockedSetWire],
     scenario_json: Value,
     cancel: Option<&AtomicBool>,
 ) -> Result<Value> {
@@ -936,6 +1088,8 @@ fn solve(
         "defense": engine.trial.scenario().defense,
         "prior": engine.trial.prior(),
         "load_cap": load_cap.as_str(),
+        "toughness_cap": toughness_cap.as_str(),
+        "locked_sets": locked_sets,
         "base_feasible": report.base_feasible,
         "include_storage": data.include_storage,
         "scenario": scenario_json,
@@ -999,11 +1153,49 @@ pub(super) fn project(
             cap,
             weapon,
             load_cap,
+            toughness_cap,
+            locked_sets,
             scenario,
             ..
         } => {
-            if prior > 9 || style(family).is_err() || (is_bare_handed(family) && weapon.is_some()) {
+            if prior > 9
+                || style(family).is_err()
+                || (is_bare_handed(family) && weapon.is_some())
+                || locked_sets.len() > 4
+            {
                 return Err(ReadIssue::CombatAction.error());
+            }
+            let mut resolved_locked = Vec::with_capacity(locked_sets.len());
+            let mut seen_sides = BTreeSet::new();
+            for req in &locked_sets {
+                if !(2..=7).contains(&req.pieces) {
+                    return Err(ReadIssue::CombatAction.error());
+                }
+                let alias = r
+                    .effect(req.marker)
+                    .map_err(|_| ReadIssue::CombatAction.error())?;
+                let key = word(alias, 2);
+                if key == 0 {
+                    return Err(ReadIssue::CombatAction.error());
+                }
+                let grp = r
+                    .group(key)
+                    .map_err(|_| ReadIssue::CombatAction.error())?;
+                let side = word(grp, 8);
+                let Some(set_row) = tables.set(side) else {
+                    return Err(ReadIssue::CombatAction.error());
+                };
+                if req.plus && long(set_row, 16) == 0 {
+                    return Err(ReadIssue::CombatAction.error());
+                }
+                if !seen_sides.insert(side) {
+                    return Err(ReadIssue::CombatAction.error());
+                }
+                resolved_locked.push(LockedSet {
+                    side,
+                    threshold: u32::from(req.pieces),
+                    plus_only: req.plus,
+                });
             }
             let (scenario, scenario_json) = scenario.resolve()?;
             let correction = Correction::read(r).map_err(|e| reason(e).error())?;
@@ -1070,10 +1262,20 @@ pub(super) fn project(
                 freeze_cores,
                 different_cores,
                 load_cap: load_cap.into_cap(),
+                toughness_cap: toughness_cap.into_cap(),
+                locked_sets: resolved_locked,
             };
             let engine = Engine::bind(&builder, &data.bag, family, policy, trial)
                 .map_err(|e| reason(e).error())?;
-            solve(&data, &engine, load_cap, scenario_json, cancel)
+            solve(
+                &data,
+                &engine,
+                load_cap,
+                toughness_cap,
+                &locked_sets,
+                scenario_json,
+                cancel,
+            )
         }
     }
 }
@@ -1103,9 +1305,36 @@ mod tests {
             Request::Search {
                 different_cores: true,
                 load_cap: super::LoadCapWire::NoOverload,
+                toughness_cap: super::ToughnessCapWire::Unlimited,
                 include_storage: false,
                 ..
             }
+        ));
+        for (wire, expected) in [
+            ("unlimited", super::ToughnessCapWire::Unlimited),
+            ("grade_b", super::ToughnessCapWire::GradeB),
+            ("grade_a", super::ToughnessCapWire::GradeA),
+            ("grade_aa", super::ToughnessCapWire::GradeAA),
+        ] {
+            let parsed: super::ToughnessCapWire =
+                serde_json::from_str(&format!("\"{wire}\""))?;
+            assert_eq!(parsed, expected);
+            assert_eq!(parsed.as_str(), wire);
+            assert_eq!(serde_json::to_string(&parsed)?, format!("\"{wire}\""));
+        }
+        let full: Request = serde_json::from_str(
+            r#"{"mode":"search","family":2,"attack":{"kind":"direct","action":0,"contact":0},"prior":0,"freeze_cores":false,"keep_worn":false,"cap":null,"weapon":null,"toughness_cap":"grade_aa","locked_sets":[{"marker":26650,"pieces":6,"plus":true}],"scenario":{"empowered_onmyo":true,"empowered_summoning":true,"faint_infernal_glow":true}}"#,
+        )?;
+        assert!(matches!(
+            full,
+            Request::Search {
+                toughness_cap: super::ToughnessCapWire::GradeAA,
+                ref locked_sets,
+                ..
+            } if locked_sets.len() == 1
+                && locked_sets[0].marker == 26650
+                && locked_sets[0].pieces == 6
+                && locked_sets[0].plus
         ));
         Ok(())
     }

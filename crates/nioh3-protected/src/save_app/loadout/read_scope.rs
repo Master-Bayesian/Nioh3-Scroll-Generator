@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Disposition {
-    Candidate,
+    Candidate { stale_worn: bool },
     Active { slots: u32, physical_only: bool },
     Exclude,
 }
@@ -15,7 +15,7 @@ impl Disposition {
     pub(super) fn slots(self) -> u32 {
         match self {
             Self::Active { slots, .. } => slots,
-            Self::Candidate | Self::Exclude => 0,
+            Self::Candidate { .. } | Self::Exclude => 0,
         }
     }
 }
@@ -139,9 +139,14 @@ impl Scope {
             if !matches!(serial, 0 | u64::MAX)
                 && owners[&serial] == 1
                 && row.payload.key() != 0
-                && !stale_link(s, row)
             {
-                *kind = Disposition::Candidate;
+                // Forward equipment slots are the game's authority for active occupancy.
+                // Admit unequipped items with unique identity and complete payload even if
+                // a residual worn backpointer remains, surfacing `stale_worn` for read-only
+                // anomaly disclosure while keeping write paths strictly unchanged.
+                *kind = Disposition::Candidate {
+                    stale_worn: stale_link(s, row),
+                };
             }
         }
         Ok(Self { rows })
@@ -216,6 +221,10 @@ mod tests {
         s.inventory.push(row(101, 500, 3));
         s.inventory[3].worn = Some([4, 17]);
         s.inventory.push(row(102, 0, 0));
+        // Stale worn backpointer with missing key or duplicate serial must still be excluded.
+        let mut bad_stale = row(103, 501, 0);
+        bad_stale.worn = Some([4, 17]);
+        s.inventory.push(bad_stale);
         assert!(s.resolve_active().is_ok());
         assert!(!s.coverage.active_links_verified());
         assert!(!s.owns_unique_identity(42));
@@ -223,14 +232,15 @@ mod tests {
         assert_eq!(
             scope.rows,
             [
-                Disposition::Candidate,
+                Disposition::Candidate { stale_worn: false },
                 Disposition::Active {
                     slots: 1 << 4,
                     physical_only: true
                 },
                 Disposition::Exclude,
+                Disposition::Candidate { stale_worn: true },
                 Disposition::Exclude,
-                Disposition::Exclude
+                Disposition::Exclude,
             ]
         );
         Ok(())

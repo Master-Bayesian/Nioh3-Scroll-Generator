@@ -5,7 +5,10 @@
 use super::{
     dominance::{CompiledRules, MemoKey, Rules},
     packets::{attack_ordered, Packets},
-    partition::{Hull, Shape, Value, ATK_ARMED, CHANGE, ELEMENTAL, LOST, TOTAL_RATE, WEIGHT},
+    partition::{
+        Hull, Shape, Value, ATK_ARMED, CHANGE, ELEMENTAL, LOCK_FAIL, LOST, TOTAL_RATE, TOUGHNESS,
+        WEIGHT,
+    },
     parts::{self, Choice, Graph, WorkBudget},
     search::Engine,
     solver::{Execution, Pick, Report, Winners, PAIRS},
@@ -234,24 +237,31 @@ impl Traverse<'_, '_, '_> {
                     for (ci, c) in opt.choices.choices.iter().enumerate().take(4) {
                         let next_val = self.s.add(row.value, &c.value);
                         let combined = self.s.product(&Hull::point(next_val), child_hull);
-                        let key = match mode {
-                            0 => self.s.order(&combined),
-                            1 => {
-                                // Prefer feasible / lightest weight
-                                -i64::from(combined.lo.0[WEIGHT]) * 1000
-                                    + self.s.order(&combined) / 100
-                            }
-                            2 => {
-                                // Prefer zero gear changes (same_gear / minimal)
-                                -i64::from(combined.lo.0[CHANGE]) * 1_000_000
-                                    + self.s.order(&combined)
-                            }
-                            _ => {
-                                // Prefer preserved tiers (same_sets)
-                                -i64::from(combined.lo.0[LOST]) * 1_000_000
-                                    + self.s.order(&combined)
-                            }
-                        };
+                        let lock_pen = -i64::from(combined.lo.0[LOCK_FAIL]) * 100_000_000;
+                        let key = lock_pen
+                            + match mode {
+                                0 => self.s.order(&combined),
+                                1 => {
+                                    // Prefer feasible / lightest weight
+                                    -i64::from(combined.lo.0[WEIGHT]) * 1000
+                                        + self.s.order(&combined) / 100
+                                }
+                                2 => {
+                                    // Prefer zero gear changes (same_gear / minimal)
+                                    -i64::from(combined.lo.0[CHANGE]) * 1_000_000
+                                        + self.s.order(&combined)
+                                }
+                                3 => {
+                                    // Prefer preserved tiers (same_sets)
+                                    -i64::from(combined.lo.0[LOST]) * 1_000_000
+                                        + self.s.order(&combined)
+                                }
+                                _ => {
+                                    // Prefer highest toughness (for ToughnessCap A / AA feasibility)
+                                    i64::from(combined.hi.0[TOUGHNESS]) * 10_000
+                                        + self.s.order(&combined) / 100
+                                }
+                            };
                         if best.is_none_or(|b| key > b.0) {
                             best = Some((key, ei, ci));
                         }
@@ -266,7 +276,8 @@ impl Traverse<'_, '_, '_> {
                 id = edge.child;
             }
         };
-        for mode in 0..4u8 {
+        let modes = if self.s.track_toughness { 5u8 } else { 4u8 };
+        for mode in 0..modes {
             walk(mode, &mut samples);
         }
         // Pair each sampled gear plan with top Yang choices (original at 0, top 8 sorted,
@@ -279,11 +290,7 @@ impl Traverse<'_, '_, '_> {
             let mut try_core = |yang: &Choice| {
                 let key = gear.append(self.s, yang, 3 << 11).plan;
                 if let Ok(eval) = self.e.evaluate_at(key, self.s.hand, None) {
-                    if self.e.load_cap.satisfies(
-                        eval.assembly.weight,
-                        eval.vitals.capacity,
-                        eval.vitals.agility,
-                    ) {
+                    if self.e.is_feasible(&eval) {
                         let p = Pick::checked(key, self.e.domain.base, self.s.hand, eval.line);
                         self.out.wins.record(p);
                     }
@@ -328,11 +335,7 @@ impl Traverse<'_, '_, '_> {
                             continue;
                         }
                         if let Ok(eval) = self.e.evaluate_at(cand, self.s.hand, None) {
-                            if self.e.load_cap.satisfies(
-                                eval.assembly.weight,
-                                eval.vitals.capacity,
-                                eval.vitals.agility,
-                            ) {
+                            if self.e.is_feasible(&eval) {
                                 let p = Pick::checked(
                                     cand,
                                     self.e.domain.base,
@@ -361,11 +364,7 @@ impl Traverse<'_, '_, '_> {
         let eval = self.e.evaluate_at(key, self.s.hand, None)?;
         let line = eval.line;
         let mult = gear.count.checked_mul(yang.count).ok_or(Issue::Range)?;
-        if !self.e.load_cap.satisfies(
-            eval.assembly.weight,
-            eval.vitals.capacity,
-            eval.vitals.agility,
-        ) {
+        if !self.e.is_feasible(&eval) {
             self.out.proof.infeasible = self
                 .out
                 .proof
@@ -1059,11 +1058,7 @@ pub(super) fn solve(
     d.check()?;
     let volume = d.volume().ok_or(Issue::Range)?;
     let base_eval = e.evaluate(d.base, None)?;
-    let base_feasible = e.load_cap.satisfies(
-        base_eval.assembly.weight,
-        base_eval.vitals.capacity,
-        base_eval.vitals.agility,
-    );
+    let base_feasible = e.is_feasible(&base_eval);
     let base = Pick::checked(d.base, d.base, e.baseline.hand, base_eval.line);
     let mut initial_wins = Winners::new(base, base_feasible);
     let mut ranked_hands: Vec<(u32, u32, bool, usize, u16)> = d
@@ -1081,11 +1076,7 @@ pub(super) fn solve(
             }
             let quick = if d.valid(&probe) {
                 if let Ok(eval) = e.evaluate_at(probe, h, None) {
-                    if e.load_cap.satisfies(
-                        eval.assembly.weight,
-                        eval.vitals.capacity,
-                        eval.vitals.agility,
-                    ) {
+                    if e.is_feasible(&eval) {
                         initial_wins.record(Pick::checked(probe, d.base, h, eval.line));
                     }
                     eval.line.six
@@ -1144,14 +1135,8 @@ pub(super) fn solve(
         if eval.line != p.line {
             return Err(Issue::Conflict);
         }
-        // Every recommended pick (everything except index 2 = base) must satisfy load_cap.
-        if idx != 2
-            && !e.load_cap.satisfies(
-                eval.assembly.weight,
-                eval.vitals.capacity,
-                eval.vitals.agility,
-            )
-        {
+        // Every recommended pick (everything except index 2 = base) must satisfy all hard constraints.
+        if idx != 2 && !e.is_feasible(&eval) {
             return Err(Issue::Conflict);
         }
     }

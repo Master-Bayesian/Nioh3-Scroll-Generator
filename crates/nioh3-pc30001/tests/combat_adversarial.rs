@@ -9,12 +9,12 @@ use nioh3_pc30001::{
         contact::{status_multiplier, Ailments, Motion, PlayerHp, Scenario, Stance},
         direct::Model,
         equipment::{Builder, Outfit},
-        groups::REDUCTION,
+        groups::{LockedSet, REDUCTION},
         hit::{Correction, ENDGAME_DEFENSE_146_50, TRAINING_DEFENSE_741_4},
         item::Record,
         profile::Actor,
         rank::Trial,
-        search::{Bag, Engine, Entry, LoadCap, Policy},
+        search::{Bag, Engine, Entry, LoadCap, Policy, ToughnessCap},
         series::{Route, Series},
         solver::{Execution, Plan, Report, EMPTY, SLOTS},
         tables::Tables,
@@ -247,11 +247,7 @@ fn brute_force_verify(e: &Engine<'_>, report: &Report) {
                 };
                 if can_attack {
                     let ev = e.evaluate_at(p, hand, None).unwrap();
-                    let ok = e.load_cap.satisfies(
-                        ev.assembly.weight,
-                        ev.vitals.capacity,
-                        ev.vitals.agility,
-                    );
+                    let ok = e.is_feasible(&ev);
                     if !ok {
                         infeasible_count += 1;
                         continue;
@@ -1121,8 +1117,7 @@ fn pc3110_verified_multipliers_and_scenarios_exact_parity() {
         arts_history: 5,
         rear_hit: false,
         extra_positive: 4,
-        compat_ninja_stance: false,
-        compat_keep_target_full: false,
+        ..Scenario::default()
     };
     let engine = Engine::bind(
         &builder,
@@ -3832,4 +3827,657 @@ fn adversarial_grid_tightening_calibrated_lambdas_and_kdtree_yang() {
         let rep = eng.run(Execution::default()).unwrap();
         brute_force_verify(&eng, &rep);
     }
+}
+
+#[test]
+fn toughness_cap_and_0xecc1_and_0x4329_brute_force_exact() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    // Stamina = 150 satisfies 0x4329 (Ultimate Stamina) requirement!
+    let actor = default_actor([150; 7]);
+    let builder = Builder::read(&r, &t, &actor).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    let book = Book::load(&exe, &t, 0).unwrap();
+    let act = book
+        .actions
+        .iter()
+        .find(|a| !a.contacts.is_empty() && !a.airborne)
+        .unwrap();
+    let hit = act.contacts.iter().find(|h| !h.uses_unarmed).unwrap();
+
+    let katana_id = find_weapon_id(&r, &builder, 0, 0).unwrap();
+    let melee_alias = find_effect_alias(&r, 0xeb7a).unwrap();
+    let tough_alias = find_effect_alias(&r, 0xecc1).unwrap();
+    let ult_stam_alias = find_effect_alias(&r, 0x4329).unwrap();
+    let scroll_id = find_scroll_id(&r, 10).unwrap();
+
+    let mut bag = Bag {
+        active: [None; 30],
+        entries: Vec::new(),
+    };
+    let mut push = |rec: Record, slots: u32, pos: Option<usize>| {
+        let g = builder.item(&rec).unwrap();
+        let id = bag.entries.len() as u16;
+        if let Some(p) = pos {
+            bag.active[p] = Some(id);
+        }
+        bag.entries.push(Entry { gear: g, slots });
+    };
+    push(make_record(katana_id, 200, 30, 5, 99900, 0, &[]), 3, Some(0));
+    // Light high-damage armor vs heavy high-toughness armor across head/chest/gloves/pants/boots
+    for pos in 3..=7 {
+        let light = find_light_armor(&r, &builder, pos).unwrap();
+        let heavy = find_heavy_armor(&r, &builder, pos).unwrap();
+        push(
+            make_record(light, 200, 30, 5, 0, 0, &[(melee_alias, 180)]),
+            1 << pos,
+            Some(pos),
+        );
+        push(
+            make_record(heavy, 200, 30, 5, 0, 0, &[(tough_alias, 15)]),
+            1 << pos,
+            None,
+        );
+    }
+    // Two scrolls: one with raw damage, one with Ultimate Stamina (0x4329) + Toughness (+40)
+    push(
+        make_record(scroll_id, 180, 0, 4, 0, 0, &[(melee_alias, 200)]),
+        1 << 10,
+        Some(10),
+    );
+    push(
+        make_record(
+            scroll_id,
+            180,
+            0,
+            4,
+            0,
+            0,
+            &[(ult_stam_alias, 150), (tough_alias, 40)],
+        ),
+        1 << 10,
+        None,
+    );
+    drop(push);
+    bag.check().unwrap();
+
+    let mut best_by_cap = Vec::new();
+    for tough_cap in [
+        ToughnessCap::Unlimited,
+        ToughnessCap::GradeB,
+        ToughnessCap::GradeA,
+        ToughnessCap::GradeAA,
+    ] {
+        for load_cap in [LoadCap::NoOverload, LoadCap::AgilityB] {
+            let eng = Engine::bind(
+                &builder,
+                &bag,
+                0,
+                Policy {
+                    load_cap,
+                    toughness_cap: tough_cap,
+                    different_cores: true,
+                    ..Policy::default()
+                },
+                Trial::Contact {
+                    model: Model {
+                        r: &r,
+                        actor: &actor,
+                        correction: &correction,
+                    },
+                    action: act,
+                    hit,
+                    prior: 0,
+                    scenario: Scenario::default(),
+                },
+            )
+            .unwrap();
+            let rep = eng.run(Execution::default()).unwrap();
+            brute_force_verify(&eng, &rep);
+            if load_cap == LoadCap::NoOverload {
+                best_by_cap.push((tough_cap, rep.leads[0].best.line.six, rep.proof.infeasible));
+            }
+        }
+    }
+    // Tighter toughness caps must strictly increase infeasible count and lower/equal damage!
+    assert!(
+        best_by_cap[0].1 >= best_by_cap[1].1
+            && best_by_cap[1].1 >= best_by_cap[2].1
+            && best_by_cap[2].1 > best_by_cap[3].1
+            && best_by_cap[3].2 > best_by_cap[2].2,
+        "ToughnessCap progression mismatch: {best_by_cap:?}"
+    );
+    // Impossible AA when Stamina < 150 (0x4329 rejected by REQUIREMENTS) -> Err(Issue::Infeasible)!
+    let low_actor = default_actor([50; 7]);
+    let low_builder = Builder::read(&r, &t, &low_actor).unwrap();
+    let mut low_bag = Bag {
+        active: [None; 30],
+        entries: Vec::new(),
+    };
+    low_bag.entries.push(Entry {
+        gear: low_builder
+            .item(&make_record(katana_id, 200, 30, 5, 99900, 0, &[]))
+            .unwrap(),
+        slots: 3,
+    });
+    low_bag.active[0] = Some(0);
+    low_bag.check().unwrap();
+    let infeas = Engine::bind(
+        &low_builder,
+        &low_bag,
+        0,
+        Policy {
+            load_cap: LoadCap::Unlimited,
+            toughness_cap: ToughnessCap::GradeAA,
+            different_cores: true,
+            ..Policy::default()
+        },
+        Trial::Contact {
+            model: Model {
+                r: &r,
+                actor: &low_actor,
+                correction: &correction,
+            },
+            action: act,
+            hit,
+            prior: 0,
+            scenario: Scenario::default(),
+        },
+    )
+    .unwrap();
+    assert_eq!(infeas.run(Execution::default()).unwrap_err(), Issue::Infeasible);
+}
+
+#[test]
+fn empowered_onmyo_summoning_gozu_5pc_and_9bec_dominance_brute_force() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let mut actor = default_actor([99; 7]);
+    // Enable Kuroda clan (0xF2CA) and Death Dancer (0x5E16) on actor so positive-status
+    // object count interactions (+1 from 0x8505, +1 from 0xA180) and early H+0x78/0x7C
+    // status multiplication are exercised end-to-end!
+    actor.extra_lines.push((0xf2ca, 11));
+    actor.extra_lines.push((0x5e16, 1));
+    let builder = Builder::read(&r, &t, &actor).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    let book = Book::load(&exe, &t, 0).unwrap();
+    let act = book
+        .actions
+        .iter()
+        .find(|a| !a.contacts.is_empty() && !a.airborne)
+        .unwrap();
+    let hit = act.contacts.iter().find(|h| !h.uses_unarmed).unwrap();
+
+    let katana_id = find_weapon_id(&r, &builder, 0, 0).unwrap();
+    let ranged_id = find_item_id(&r, 2, 2, None, false).unwrap();
+    let head_id = find_item_id(&r, 3, 3, None, false).unwrap();
+    let chest_id = find_item_id(&r, 4, 3, None, false).unwrap();
+    let hands_id = find_item_id(&r, 5, 3, None, false).unwrap();
+    let legs_id = find_item_id(&r, 6, 3, None, false).unwrap();
+    let feet_id = find_item_id(&r, 7, 3, None, false).unwrap();
+    let acc_id = 0x2b98u16;
+    let melee_alias = find_effect_alias(&r, 0xeb7a).unwrap();
+    let onmyo_pow_alias = find_effect_alias(&r, 0x9bec).unwrap();
+    let red_alias = find_effect_alias(&r, REDUCTION).unwrap();
+    let (tsuku_alias, _tsuku_side) =
+        find_grace_effect(&r, &t, 0x8505).expect("Tsukuyomi Grace (0x8505)");
+    let (saru_alias, _saru_side) =
+        find_grace_effect(&r, &t, 0xa180).expect("Sarutahiko Grace (0xA180)");
+    let (gozu_alias, _gozu_side) =
+        find_grace_effect(&r, &t, 0x3268).expect("Gozu Tenno Grace (0x3268)");
+
+    // Find a real Soul Core for fixed Yin slot 24
+    let core_id = find_core_ids(&r, &builder, 1)[0];
+
+    // Part 1: Tsukuyomi 7pc (0x8505) + adversarial 0x9BEC dominance test WITHOUT 0xD764!
+    // 5 fixed Tsukuyomi pieces + `-1` accessory -> head chooses [plain, Tsukuyomi (7pc!), +15% melee],
+    // chest chooses [plain, +400 Onmyo Magic Power (0x9BEC), +5% melee].
+    // With empowered_onmyo=true, Tsukuyomi 7pc + 400 Onmyo Power MUST NOT be pruned by +5% melee!
+    {
+        let mut bag = Bag {
+            active: [None; 30],
+            entries: Vec::new(),
+        };
+        let mut push = |rec: Record, slots: u32, pos: Option<usize>| -> u16 {
+            let g = builder.item(&rec).unwrap();
+            let id = bag.entries.len() as u16;
+            if let Some(p) = pos {
+                bag.active[p] = Some(id);
+            }
+            bag.entries.push(Entry { gear: g, slots });
+            id
+        };
+        push(
+            make_record(katana_id, 200, 30, 5, 99900, 0, &[(tsuku_alias, 1)]),
+            3,
+            Some(0),
+        );
+        push(
+            make_record(ranged_id, 200, 30, 5, 0, 0, &[(tsuku_alias, 1)]),
+            1 << 2,
+            Some(2),
+        );
+        push(
+            make_record(hands_id, 200, 30, 5, 0, 0, &[(tsuku_alias, 1)]),
+            1 << 5,
+            Some(5),
+        );
+        push(
+            make_record(legs_id, 200, 30, 5, 0, 0, &[(tsuku_alias, 1)]),
+            1 << 6,
+            Some(6),
+        );
+        push(
+            make_record(feet_id, 200, 30, 5, 0, 0, &[(tsuku_alias, 1)]),
+            1 << 7,
+            Some(7),
+        );
+        push(
+            make_record(acc_id, 200, 30, 5, 0, 0, &[(red_alias, 1)]),
+            1 << 8,
+            Some(8),
+        );
+        push(make_record(head_id, 200, 30, 5, 0, 0, &[]), 1 << 3, Some(3));
+        let h_tsuku = push(
+            make_record(head_id, 200, 30, 5, 0, 0, &[(tsuku_alias, 1)]),
+            1 << 3,
+            None,
+        );
+        push(
+            make_record(head_id, 200, 30, 5, 0, 0, &[(melee_alias, 150)]),
+            1 << 3,
+            None,
+        );
+        push(make_record(chest_id, 200, 30, 5, 0, 0, &[]), 1 << 4, Some(4));
+        let c_onmyo = push(
+            make_record(chest_id, 200, 30, 5, 0, 0, &[(onmyo_pow_alias, 400)]),
+            1 << 4,
+            None,
+        );
+        let c_melee = push(
+            make_record(chest_id, 200, 30, 5, 0, 0, &[(melee_alias, 30)]),
+            1 << 4,
+            None,
+        );
+        drop(push);
+        bag.check().unwrap();
+
+        for (emp_on, expect_chest) in [(false, c_melee), (true, c_onmyo)] {
+            let eng = Engine::bind(
+                &builder,
+                &bag,
+                0,
+                Policy {
+                    load_cap: LoadCap::NoOverload,
+                    different_cores: true,
+                    ..Policy::default()
+                },
+                Trial::Contact {
+                    model: Model {
+                        r: &r,
+                        actor: &actor,
+                        correction: &correction,
+                    },
+                    action: act,
+                    hit,
+                    prior: 0,
+                    scenario: Scenario {
+                        empowered_onmyo: emp_on,
+                        death_dancer: 5,
+                        ..Scenario::default()
+                    },
+                },
+            )
+            .unwrap();
+            let rep = eng.run(Execution::default()).unwrap();
+            brute_force_verify(&eng, &rep);
+            assert_eq!(rep.leads[0].best.key[4], expect_chest);
+            if emp_on {
+                assert_eq!(rep.leads[0].best.key[3], h_tsuku);
+            }
+        }
+    }
+
+    // Part 2: Real Sarutahiko 6pc (0xA180 + fixed Yin core at slot 24) vs Gozu Tenno 5pc
+    // (0x3268 + faint_infernal_glow) vs raw melee across all scenario combinations!
+    {
+        let mut bag = Bag {
+            active: [None; 30],
+            entries: Vec::new(),
+        };
+        let mut push = |rec: Record, slots: u32, pos: Option<usize>| {
+            let g = builder.item(&rec).unwrap();
+            let id = bag.entries.len() as u16;
+            if let Some(p) = pos {
+                bag.active[p] = Some(id);
+            }
+            bag.entries.push(Entry { gear: g, slots });
+        };
+        // Active katana: Sarutahiko or Gozu
+        push(
+            make_record(katana_id, 200, 30, 5, 99900, 0, &[(saru_alias, 1)]),
+            3,
+            Some(0),
+        );
+        push(
+            make_record(katana_id, 200, 30, 5, 99900, 0, &[(gozu_alias, 1)]),
+            3,
+            None,
+        );
+        // Fixed Yin Soul Core at slot 24 (level 200 +30 -> flat[0] >= 100 -> 1.30x on 0xA180!)
+        push(
+            make_record(core_id, 200, 30, 5, 0, 0, &[]),
+            1 << 24,
+            Some(24),
+        );
+        // Accessory with `-1` set requirement
+        push(
+            make_record(acc_id, 200, 30, 5, 0, 0, &[(red_alias, 1)]),
+            1 << 8,
+            Some(8),
+        );
+        // 4 armor slots + ranged slot: each chooses between Sarutahiko, Gozu, and raw +6% melee
+        for (slot, item_id) in [
+            (2usize, ranged_id),
+            (3, head_id),
+            (4, chest_id),
+            (5, hands_id),
+            (6, legs_id),
+        ] {
+            push(
+                make_record(item_id, 200, 30, 5, 0, 0, &[(melee_alias, 60)]),
+                1 << slot,
+                Some(slot),
+            );
+            push(
+                make_record(item_id, 200, 30, 5, 0, 0, &[(saru_alias, 1)]),
+                1 << slot,
+                None,
+            );
+            push(
+                make_record(item_id, 200, 30, 5, 0, 0, &[(gozu_alias, 1)]),
+                1 << slot,
+                None,
+            );
+        }
+        drop(push);
+        bag.check().unwrap();
+
+        for scen in [
+            Scenario::default(),
+            Scenario {
+                faint_infernal_glow: true,
+                ..Scenario::default()
+            },
+            Scenario {
+                empowered_summoning: true,
+                death_dancer: 5,
+                ..Scenario::default()
+            },
+            Scenario {
+                empowered_summoning: true,
+                faint_infernal_glow: true,
+                death_dancer: 9,
+                ..Scenario::default()
+            },
+        ] {
+            let eng = Engine::bind(
+                &builder,
+                &bag,
+                0,
+                Policy {
+                    load_cap: LoadCap::NoOverload,
+                    different_cores: true,
+                    ..Policy::default()
+                },
+                Trial::Contact {
+                    model: Model {
+                        r: &r,
+                        actor: &actor,
+                        correction: &correction,
+                    },
+                    action: act,
+                    hit,
+                    prior: 0,
+                    scenario: scen,
+                },
+            )
+            .unwrap();
+            let rep = eng.run(Execution::default()).unwrap();
+            brute_force_verify(&eng, &rep);
+        }
+    }
+}
+
+#[test]
+fn locked_sets_grace_and_fixed_plus_and_zero_damage_utility_brute_force() {
+    let Some(exe) = game_exe() else { return };
+    let r = Resources::load(&exe).unwrap();
+    let t = Tables::read(&exe, &r).unwrap();
+    let actor = default_actor([99; 7]);
+    let builder = Builder::read(&r, &t, &actor).unwrap();
+    let correction = Correction::read(&r).unwrap();
+    let book = Book::load(&exe, &t, 0).unwrap();
+    let act = book
+        .actions
+        .iter()
+        .find(|a| !a.contacts.is_empty() && !a.airborne)
+        .unwrap();
+    let hit = act.contacts.iter().find(|h| !h.uses_unarmed).unwrap();
+
+    // Find Kiso Purple / Unmatched Warrior (side 0xB2C1: 100% zero-damage utility set with 6pc+!)
+    // and Gozu Tenno Grace (side 0x796E)!
+    let find_set_marker = |target_side: u16| -> u16 {
+        r.effect
+            .rows()
+            .iter()
+            .find_map(|row| {
+                let alias = word(row, 0);
+                let key = word(row, 2);
+                let g = r.group(key).ok()?;
+                (word(g, 8) == target_side).then_some(alias)
+            })
+            .expect("marker alias for side")
+    };
+    let kiso_side = 0xb2c1u16;
+    let gozu_side = 0x796eu16;
+    let kiso_marker = find_set_marker(kiso_side);
+    let gozu_marker = find_set_marker(gozu_side);
+    let red_alias = find_effect_alias(&r, REDUCTION).unwrap();
+    let melee_alias = find_effect_alias(&r, 0xeb7a).unwrap();
+
+    // Read the exact 5 armor + 1 weapon member item IDs of Kiso Purple (side 0xB2C1) from ord 273!
+    let kiso_row = t.set(kiso_side).unwrap();
+    let kiso_members: Vec<u16> = (0..7)
+        .map(|i| word(kiso_row, 24 + 4 * i))
+        .filter(|&id| id != 0)
+        .collect();
+    assert!(kiso_members.len() >= 5);
+
+    let katana_id = find_weapon_id(&r, &builder, 0, 0).unwrap();
+    let acc_id = r
+        .item
+        .rows()
+        .iter()
+        .find_map(|row| {
+            let id = word(row, 338);
+            r.item_fits_slot_and_style(id, 8).then_some(id)
+        })
+        .unwrap();
+
+    let mut bag = Bag {
+        active: [None; 30],
+        entries: Vec::new(),
+    };
+    let mut push = |rec: Record, slots: u32, pos: Option<usize>| {
+        let g = builder.item(&rec).unwrap();
+        let id = bag.entries.len() as u16;
+        if let Some(p) = pos {
+            bag.active[p] = Some(id);
+        }
+        bag.entries.push(Entry { gear: g, slots });
+    };
+    // Active katana with Gozu Grace
+    push(
+        make_record(katana_id, 200, 30, 5, 99900, 0, &[(gozu_marker, 1)]),
+        3,
+        Some(0),
+    );
+    // Add all Kiso Purple members into their fitting Samurai slots:
+    // BOTH non-plus (with higher +20% melee) AND plus (flags = 0x80000, with lower +5% melee),
+    // PLUS a non-Kiso Gozu piece (+30% melee) in every armor slot to force real trade-offs
+    // AND mixed `(mask, credit)` buckets (`LOCK_FAIL = 0` vs `LOCK_FAIL = 1` in same bucket)!
+    for &mid in &kiso_members {
+        let fit_slot = (0..10).find(|&pos| r.item_fits_slot_and_style(mid, pos));
+        let Some(pos) = fit_slot else { continue };
+        let mask = if pos < 2 { 3 } else { 1 << pos };
+        // Non-plus Kiso piece with higher melee
+        push(
+            make_record(
+                mid,
+                200,
+                30,
+                5,
+                0,
+                0,
+                &[(kiso_marker, 1), (melee_alias, 200)],
+            ),
+            mask,
+            None,
+        );
+        // Plus Kiso piece (`flags & 0x80000`) with lower melee
+        push(
+            make_record(
+                mid,
+                200,
+                30,
+                5,
+                0,
+                0x80000,
+                &[(kiso_marker, 1), (melee_alias, 50)],
+            ),
+            mask,
+            None,
+        );
+    }
+    // Equip plain non-Kiso armor with Gozu Grace & huge melee (+30%) as baseline
+    for pos in 3..=7 {
+        let armor_id = find_light_armor(&r, &builder, pos).unwrap();
+        push(
+            make_record(
+                armor_id,
+                200,
+                30,
+                5,
+                0,
+                0,
+                &[(gozu_marker, 1), (melee_alias, 300)],
+            ),
+            1 << pos,
+            Some(pos),
+        );
+    }
+    // Accessories: one with `-1` reduction + Gozu, one plain with huge melee
+    push(
+        make_record(acc_id, 200, 30, 5, 0, 0, &[(red_alias, 1), (gozu_marker, 1)]),
+        (1 << 8) | (1 << 9),
+        Some(8),
+    );
+    push(
+        make_record(acc_id, 200, 30, 5, 0, 0, &[(melee_alias, 400)]),
+        (1 << 8) | (1 << 9),
+        None,
+    );
+    drop(push);
+    bag.check().unwrap();
+
+    // 1. Lock Kiso Purple 5pc (normal, zero direct damage!)
+    // 2. Lock Kiso Purple 6pc+ (`plus_only = true` -> MUST wear plus pieces + `-1` reduction!)
+    // 3. Lock BOTH Kiso Purple 5pc AND Gozu Tenno 3pc simultaneously!
+    for locks in [
+        vec![LockedSet {
+            side: kiso_side,
+            threshold: 5,
+            plus_only: false,
+        }],
+        vec![LockedSet {
+            side: kiso_side,
+            threshold: 6,
+            plus_only: true,
+        }],
+        vec![
+            LockedSet {
+                side: kiso_side,
+                threshold: 5,
+                plus_only: false,
+            },
+            LockedSet {
+                side: gozu_side,
+                threshold: 3,
+                plus_only: false,
+            },
+        ],
+    ] {
+        let eng = Engine::bind(
+            &builder,
+            &bag,
+            0,
+            Policy {
+                load_cap: LoadCap::NoOverload,
+                different_cores: true,
+                locked_sets: locks.clone(),
+                ..Policy::default()
+            },
+            Trial::Contact {
+                model: Model {
+                    r: &r,
+                    actor: &actor,
+                    correction: &correction,
+                },
+                action: act,
+                hit,
+                prior: 0,
+                scenario: Scenario::default(),
+            },
+        )
+        .unwrap();
+        let rep = eng.run(Execution::default()).unwrap();
+        brute_force_verify(&eng, &rep);
+        // Baseline wears 0 Kiso pieces -> base_feasible must be false and same_gear must be None!
+        assert!(!rep.base_feasible);
+        assert!(rep.leads[0].same_gear.is_none());
+        assert!(rep.proof.infeasible > 0);
+    }
+
+    // 4. Impossible locked set (7pc Kiso Purple when only 6 pieces exist + max +1 = 7, lock 7pc+ or nonexistent side)
+    let imp_eng = Engine::bind(
+        &builder,
+        &bag,
+        0,
+        Policy {
+            load_cap: LoadCap::NoOverload,
+            different_cores: true,
+            locked_sets: vec![LockedSet {
+                side: 0x16e3, // Tsukuyomi: 0 pieces in bag!
+                threshold: 7,
+                plus_only: false,
+            }],
+            ..Policy::default()
+        },
+        Trial::Contact {
+            model: Model {
+                r: &r,
+                actor: &actor,
+                correction: &correction,
+            },
+            action: act,
+            hit,
+            prior: 0,
+            scenario: Scenario::default(),
+        },
+    )
+    .unwrap();
+    assert_eq!(imp_eng.run(Execution::default()).unwrap_err(), Issue::Infeasible);
 }

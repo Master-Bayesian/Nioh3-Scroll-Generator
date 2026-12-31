@@ -5,11 +5,11 @@ use super::{
     contact::{Art, Condition, PlayerHp, Scenario, Stance},
     curves::Read,
     equipment::{mystic_dyad_keys, Assembly, Gear, Outfit},
-    groups::{Reward, BOTH_SPIRITS, REDUCTION, REQUIREMENTS},
+    groups::{LockedSet, Reward, BOTH_SPIRITS, REDUCTION, REQUIREMENTS},
     rank::Trial,
-    search::{Engine, LoadCap},
+    search::{Engine, LoadCap, ToughnessCap},
     solver::{Plan, EMPTY, SLOTS},
-    vitals::{agility, Vitals},
+    vitals::{agility, toughness_grade, Vitals},
     Issue, Result,
 };
 use crate::catalog::{long, word};
@@ -33,7 +33,9 @@ pub(super) const COUPLED_HI: usize = 13;
 pub(super) const COUPLED_LO: usize = 14;
 pub(super) const MYSTIC_DYAD_FLAG: usize = 15;
 pub(super) const COAT_MASK: usize = 16;
-pub(super) const FIRST: usize = 17;
+pub(super) const TOUGHNESS: usize = 17;
+pub(super) const LOCK_FAIL: usize = 18;
+pub(super) const FIRST: usize = 19;
 pub(super) const WIDTH: usize = 96;
 pub(super) const COAT: [u16; 8] = [
     0x3503, 0x684f, 0xbb6d, 0x794d, 0x7808, 0x5344, 0xf791, 0xa024,
@@ -100,8 +102,12 @@ pub(super) struct Shape {
     pub sums: usize,
     pub weight: bool,
     pub track_red: bool,
+    pub track_toughness: bool,
     pub load_cap: LoadCap,
+    pub toughness_cap: ToughnessCap,
     pub base_capacity: u32,
+    pub base_toughness: u32,
+    pub tough_need: u32,
     pub scenario: Scenario,
     pub variable_coat: bool,
     /// Bitmask of `COAT[0..8]` keys present in `fixed.groups` (even with raw value 0).
@@ -114,6 +120,7 @@ pub(super) struct Shape {
     pub enhanced_attack: Option<u16>,
     pub baseline: Plan,
     pub required: Vec<Reward>,
+    pub locked_sets: Vec<LockedSet>,
     pub attributes: [u32; 7],
     pub active: BTreeMap<u16, bool>,
     pub secondary: Option<Value>,
@@ -152,11 +159,19 @@ impl Algebra for Shape {
         } else {
             i64::from(v[WEIGHT]) * 3
         };
+        let tough_term = if self.track_toughness {
+            i64::from(v[TOUGHNESS]) * 5
+        } else {
+            0
+        };
+        let lock_term = -i64::from(h.lo.0[LOCK_FAIL]) * 1_000_000;
         let atk_w = i64::from(self.bonus.lambdas().0.clamp(40, 250));
         i64::from(v[TOTAL_RATE])
             + i64::from(v[ELEMENTAL]) / 5
             + i64::from(v[ATK_ARMED]) * atk_w
             + weight_term
+            + tough_term
+            + lock_term
             - i64::from(h.lo.0[CHANGE])
     }
 }
@@ -166,6 +181,7 @@ fn desired(
     available: &BTreeSet<u16>,
     varies: &BTreeSet<u16>,
     load_cap: LoadCap,
+    toughness_cap: ToughnessCap,
 ) -> BTreeSet<u16> {
     let w = a.weapon;
     let scenario = e.trial.scenario();
@@ -241,8 +257,26 @@ fn desired(
     if scenario.extra_positive > 0 {
         keys.insert(0xf2ca);
     }
+    if scenario.empowered_onmyo {
+        keys.extend([0x8505, 0xf2ca]);
+        if available.contains(&0x8505) {
+            keys.insert(0x9bec);
+        }
+    }
+    if scenario.empowered_summoning {
+        keys.extend([0xa180, 0xf2ca]);
+    }
+    if scenario.faint_infernal_glow {
+        keys.insert(0x3268);
+    }
     if load_cap.active() {
         keys.extend([0x4329, 0xb3fe, 0xe63f]);
+    }
+    if toughness_cap.active() {
+        keys.insert(0xecc1);
+        if toughness_cap.requires_unlock() {
+            keys.insert(0x4329);
+        }
     }
     if let Some(k) = e.model.tables.family_keys.get(&w.token) {
         keys.insert(*k);
@@ -496,14 +530,29 @@ impl Shape {
         for i in self.sums..self.width {
             a.0[i] = a.0[i].max(b.0[i]);
         }
-        // Pure presence booleans & coating presence bitmask.
+        // Pure presence booleans, clamped toughness monoid, lock failure, & coating mask.
         a.0[SPIRIT] = a.0[SPIRIT].min(1);
         a.0[REAR] = a.0[REAR].min(1);
         a.0[MYSTIC_DYAD_FLAG] = a.0[MYSTIC_DYAD_FLAG].min(1);
+        if self.track_toughness {
+            a.0[TOUGHNESS] = a.0[TOUGHNESS].min(self.tough_need);
+        }
+        a.0[LOCK_FAIL] = a.0[LOCK_FAIL].min(1);
         a.0[COAT_MASK] = coat_or;
         a
     }
     pub fn emit(&self, v: &mut Value, k: u16, raw: u32) -> Result<()> {
+        if k == 0xecc1 {
+            if self.track_toughness {
+                if raw > 1_000_000 {
+                    return Err(Issue::Range);
+                }
+                v.0[TOUGHNESS] = v.0[TOUGHNESS]
+                    .saturating_add(raw)
+                    .min(self.tough_need);
+            }
+            return Ok(());
+        }
         if k == 0x83a4 {
             v.0[REAR] = 1;
         }
@@ -554,6 +603,9 @@ impl Shape {
         if self.weight && slot < 11 {
             v.0[WEIGHT] = g.weight;
         }
+        if self.track_toughness && slot < 11 {
+            v.0[TOUGHNESS] = g.toughness.min(self.tough_need);
+        }
         if self.track_red && (3..=7).contains(&slot) && g.red_armor {
             v.0[RED] = 1;
         }
@@ -595,11 +647,14 @@ impl Shape {
         }
         out
     }
-    /// Admissible feasibility test for LoadCap over a hull of loadouts.
-    /// Returns false only when EVERY assignment enclosed by `h` provably violates `self.load_cap`.
+    /// Admissible feasibility test for locked sets, LoadCap, and ToughnessCap over a hull.
+    /// Returns false only when EVERY assignment enclosed by `h` provably violates a hard constraint.
     #[inline]
     pub fn feasible_hull(&self, h: &Hull) -> bool {
-        if !self.load_cap.active() {
+        if h.lo.0[LOCK_FAIL] > 0 {
+            return false;
+        }
+        if !self.load_cap.active() && !self.toughness_cap.active() {
             return true;
         }
         let augmented;
@@ -609,20 +664,35 @@ impl Shape {
         } else {
             h
         };
-        let min_weight = self.fixed.weight.saturating_add(h.lo.0[WEIGHT]);
-        let b3fe_hi = Read::new(&self.fixed, &self.axes, 0xb3fe).get(&h.hi);
-        let cap_hi = self
-            .base_capacity
-            .saturating_add((self.base_capacity as f32 * b3fe_hi as f32 * 0.001) as u32);
-        let boost_hi = u32::from(
-            self.fixed.red_count.saturating_add(h.hi.0[RED].min(5) as u8) >= 5
-                && Read::new(&self.fixed, &self.axes, 0xe63f).raw(&h.hi).is_some(),
-        );
-        let unlocked_hi = Read::new(&self.fixed, &self.axes, 0x4329)
-            .raw(&h.hi)
-            .is_some();
-        let best_agility = agility(min_weight, cap_hi, boost_hi, unlocked_hi);
-        self.load_cap.satisfies(min_weight, cap_hi, best_agility)
+        if self.load_cap.active() {
+            let min_weight = self.fixed.weight.saturating_add(h.lo.0[WEIGHT]);
+            let b3fe_hi = Read::new(&self.fixed, &self.axes, 0xb3fe).get(&h.hi);
+            let cap_hi = self
+                .base_capacity
+                .saturating_add((self.base_capacity as f32 * b3fe_hi as f32 * 0.001) as u32);
+            let boost_hi = u32::from(
+                self.fixed.red_count.saturating_add(h.hi.0[RED].min(5) as u8) >= 5
+                    && Read::new(&self.fixed, &self.axes, 0xe63f).raw(&h.hi).is_some(),
+            );
+            let unlocked_hi = Read::new(&self.fixed, &self.axes, 0x4329)
+                .raw(&h.hi)
+                .is_some();
+            let best_agility = agility(min_weight, cap_hi, boost_hi, unlocked_hi);
+            if !self.load_cap.satisfies(min_weight, cap_hi, best_agility) {
+                return false;
+            }
+        }
+        if self.toughness_cap.active() {
+            let max_tough = self.base_toughness.saturating_add(h.hi.0[TOUGHNESS]);
+            let unlocked_hi = Read::new(&self.fixed, &self.axes, 0x4329)
+                .raw(&h.hi)
+                .is_some();
+            let best_grade = toughness_grade(max_tough, unlocked_hi);
+            if !self.toughness_cap.satisfies(max_tough, best_grade) {
+                return false;
+            }
+        }
+        true
     }
     pub fn build(e: &Engine<'_>, hand: usize, held: u16, credit: bool) -> Result<Option<Self>> {
         let b = e.baseline;
@@ -751,7 +821,18 @@ impl Shape {
         } else {
             e.load_cap
         };
-        let wanted = desired(e, &fixed, &available, &varies, load_cap);
+        let base_toughness = fixed.toughness.saturating_add(fixed.groups.get(0xecc1));
+        let toughness_cap = if e.toughness_cap.satisfies(
+            base_toughness,
+            toughness_grade(base_toughness, fixed.groups.lookup(0x4329).is_some()),
+        ) {
+            ToughnessCap::Unlimited
+        } else {
+            e.toughness_cap
+        };
+        let tough_need = toughness_cap.min_toughness().saturating_sub(base_toughness);
+        let track_toughness = toughness_cap.active() && tough_need > 0;
+        let wanted = desired(e, &fixed, &available, &varies, load_cap, toughness_cap);
         let mystic_dyad_active = mystic_dyad_needed
             && e.family
                 .secondary_mystic
@@ -774,10 +855,13 @@ impl Shape {
         for row in &e.required {
             active.entry(row.id.side).or_default();
         }
+        for req in &e.locked_sets {
+            active.entry(req.side).or_default();
+        }
         let mut axes = Vec::new();
         let mut index = FIRST;
         for &k in varies.intersection(&wanted) {
-            if k == REDUCTION {
+            if k == REDUCTION || k == 0xecc1 {
                 continue;
             }
             let row = r.group(k).map_err(|_| Issue::UnknownItem)?;
@@ -873,8 +957,12 @@ impl Shape {
             sums,
             weight,
             track_red,
+            track_toughness,
             load_cap,
+            toughness_cap,
             base_capacity,
+            base_toughness,
+            tough_need,
             scenario: e.trial.scenario(),
             variable_coat,
             fixed_coat_mask,
@@ -887,6 +975,7 @@ impl Shape {
             enhanced_attack,
             baseline: b.key,
             required: e.required.clone(),
+            locked_sets: e.locked_sets.clone(),
             attributes: e.model.actor.attributes,
             active,
             credit,

@@ -1,7 +1,7 @@
 //! Each direct or fixed-route objective ranks settled integer damage only.
 use super::{
     action::{Action, Contact},
-    contact::{status_multiplier, Scenario},
+    contact::{status_multiplier_for, Scenario},
     direct::Model,
     equipment::Assembly,
     vitals::Vitals,
@@ -101,7 +101,8 @@ impl Trial<'_> {
                 prior,
                 scenario,
             } => {
-                let (status, positive) = status_multiplier(model.r, &a.groups, *prior, *scenario)?;
+                let (status, positive) =
+                    status_multiplier_for(model.r, model.actor, a, *prior, *scenario)?;
                 let contact =
                     model.contact_with(a, v, action, hit, positive, *scenario, true)?;
                 let damage = contact.settle(status)?.total() as u32;

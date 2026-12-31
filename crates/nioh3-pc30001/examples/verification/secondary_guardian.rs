@@ -23,12 +23,12 @@ pub(super) fn run<'a>(
         let f = b.family;
         let mut policy = Policy::default();
         let mut bag = source.clone();
-        let base = bag.baseline(f, policy).map_err(|_| "baseline")?;
+        let base = bag.baseline(f, &policy).map_err(|_| "baseline")?;
         if !nioh3_pc30001::combat::action::is_bare_handed(f) {
             policy.weapon = Some(base.key[base.hand]);
         }
         let d = bag
-            .domain(builder.tables, f, base, policy)
+            .domain(builder.tables, f, base, &policy)
             .map_err(|_| "positions")?;
         let mut target = d.base;
         for (j, id) in MEMBERS.into_iter().enumerate() {

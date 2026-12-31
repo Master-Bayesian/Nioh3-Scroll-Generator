@@ -4084,11 +4084,11 @@ R5 首通	R5 First clear	R5 初回クリア
 启用武技熟练度加成	Enable Arts Proficiency bonus	武技熟練度ボーナスを有効化
 命中点 {n}	Hit {n}	ヒット {n}
 在当前条件下，伤害最高。同伤害时优先少换装备。	Maximum damage under the selected constraints (tie-broken by fewest changes).	現在の条件で最大ダメージ（同点は変更数が少ない方を優先）。
-坚如磐石 {n} 层	Rock Solid ×{n}	堅忍不抜 {n}段階
-坚如磐石层数	Rock Solid stacks	堅忍不抜の段階数
+坚若盘石 {n} 层	Rock Solid ×{n}	巌が如し {n}段階
+坚若盘石层数	Rock Solid stacks	巌が如しの段階数
 多才多艺 · 首击 {first} 层，末击 {last} 层	Versatility · Hit 1: {first}, Last: {last}	多芸多才・初撃 {first}、最終 {last}
 多才多艺 · 首击 {n} 层	Versatility · {n} stacks	多芸多才・{n}段階
-套装和恩宠按实际件数、强化档位与减件效果结算。只有确定违反负重限制或无法改进结果的搭配才会被排除。	Sets and Graces are resolved by actual piece counts, + tiers, and -1 requirements. Only loadouts proven infeasible or unable to improve any winner are pruned.	揃え効果と恩寵は実件数・強化枠・必要数-1で厳密に計算され、重量違反または最適解を更新できない構成のみ枝刈りされます。
+套装和恩宠按实际件数、强化档位与减件效果结算。只有确定违反负重、坚忍度或锁定套装限制，或无法改进结果的搭配才会被排除。	Sets and Graces are resolved by actual piece counts, + tiers, and -1 requirements. Only loadouts proven infeasible or unable to improve any winner are pruned.	揃え効果と恩寵は実件数・強化枠・必要数-1で厳密に計算され、制約違反または最適解を更新できない構成のみ枝刈りされます。
 对照仅将{slot}模拟替换为{weapon}，其余穿戴不变。	Simulated baseline replaces only {slot} with {weapon}; all other slots remain unchanged.	基準構成は{slot}のみ{weapon}へ仮置換し、他の装備は現在のままです。
 对照使用当前{weapon}，其余穿戴不变。	Baseline uses your currently equipped {weapon} with all other slots unchanged.	基準構成は現在装備中の{weapon}とその他そのままの構成です。
 对照负重	Baseline load	基準重量
@@ -4101,9 +4101,9 @@ R5 首通	R5 First clear	R5 初回クリア
 已载入修罗玉加成：攻击 +{atk} / 防御 +{def}。	Loaded Shura Blood Jade bonus: Attack +{atk} / Defense +{def}.	修羅の血玉ボーナス反映済み：攻撃 +{atk} / 防御 +{def}。
 已载入武家增益：武士 {s} 项 / 忍者 {n} 项。	Loaded Clan benefits: Samurai {s} / Ninja {n}.	武家の加護反映済み：サムライ {s}件 / ニンジャ {n}件。
 当前存档 · {level} 级	Current save · Lv. {level}	現在のセーブ・Lv.{level}
-当前对照配装超出所选负重上限，推荐方案已严格满足负重限制。	Baseline loadout exceeds the selected weight cap; recommended loadouts strictly satisfy it.	現在の基準装備は選択した重量上限を超過しています。推奨構成は重量制限を厳密に満たします。
+当前对照配装不满足所选限制，推荐方案已严格满足全部约束。	Baseline loadout violates the selected constraints; recommended loadouts strictly satisfy every constraint.	現在の基準装備は選択した制約を満たしていません。推奨構成はすべての制約を厳密に満たします。
 当前条件下全局最优	Globally optimal	現在条件での大域最適
-当前负重或替换限制下不存在合法配装。请放宽负重上限或取消“保留对照装备”后重试。	No legal loadout satisfies the selected weight cap and lock rules. Relax the load cap or uncheck Keep worn gear.	選択した重量上限・固定条件を満たす合法構成が存在しません。重量上限を緩めるか固定を解除して再試行してください。
+当前负重、坚忍度、锁定套装或替换限制下不存在合法配装。请放宽限制或取消锁定后重试。	No legal loadout satisfies the selected load, toughness, locked-set, and replacement constraints. Relax a constraint or remove a lock and retry.	選択した重量・頑強さ・固定揃え・置換条件を満たす合法構成が存在しません。制約を緩めるか固定を解除して再試行してください。
 忍者形态无上中下段架势，架势增伤不生效。	Ninja style has no High/Mid/Low stance; stance damage bonuses do not apply.	ニンジャスタイルに上中下段構えはなく、構えダメージ加算は発動しません。
 忍者无架势	Ninja (no stance)	ニンジャ（構えなし）
 感电	Electrified	雷やられ
@@ -4130,8 +4130,8 @@ R5 首通	R5 First clear	R5 初回クリア
 未达门槛的单件（{n}）	Single pieces below threshold ({n})	条件未満の単体装備（{n}）
 武士架势	Samurai stance	サムライ構え
 武技熟练度	Arts Proficiency	武技熟練度
-死里求生 {n} 层	Death Dancer ×{n}	死中求活 {n}段階
-死里求生层数	Death Dancer stacks	死中求活の段階数
+流连若舞 {n} 层	Death Dancer ×{n}	舞うが如し {n}段階
+流连若舞层数	Death Dancer stacks	舞うが如しの段階数
 比较单次命中或固定连招。水形剑等持续技暂不计算全程伤害。	Compare one hit or a fixed combo. Sustained skills such as Water Sword are deferred.	単発ヒットまたは固定連撃を比較します。水形剣などの持続技は対象外です。
 求解核对	Exact proof accounting	厳密解の検証内訳
 满血（100%）	Full HP (100%)	体力満タン（100%）
@@ -4153,8 +4153,8 @@ R5 首通	R5 First clear	R5 初回クリア
 记录 {n}	Record {n}	レコード {n}
 读取范围	Inventory scope	読込範囲
 负重上限	Equip load cap	装備重量上限
-超出所选负重上限	Pruned by load cap (infeasible)	重量上限超過により除外
-超重不可用	Infeasible	重量超過
+不满足所选约束条件	Pruned by constraints (infeasible)	制約違反により除外
+不满足限制	Infeasible	制約未達
 达到 99% 伤害的最少换件方案	Fewest changes (≥99% damage)	99%以上ダメージ・最小変更
 逐击结算的代表搭配	Representative loadouts scored	代表構成の厳密計算数
 阳座 {n}	Yang {n}	陽の座 {n}
@@ -4175,3 +4175,26 @@ R5 首通	R5 First clear	R5 初回クリア
 武技熟练度（权重 {n}）	Arts Proficiency (weight {n})	武技熟練度（重み {n}）
 背后攻击	Rear attack	背後攻撃
 额外正面效果 {n} 个	+{n} positive effects	有利効果 +{n}個
+不限坚忍度	Unlimited toughness	頑強さ無制限
+坚忍度 B 及以上（≥130）	Toughness B or better (≥130)	頑強さB以上（≥130）
+坚忍度 A 及以上（≥260）	Toughness A or better (≥260)	頑強さA以上（≥260）
+坚忍度 AA（≥320，需刚之深奥）	Toughness AA (≥320, Ultimate Stamina)	頑強さAA（≥320・剛の深奥必要）
+坚忍度下限	Minimum toughness	頑強さ下限
+坚忍度	Toughness	頑強さ
+锁定套装与恩宠	Lock required Sets & Graces	必須の揃え効果・恩寵を固定
+必需套装或恩宠	Required Set or Grace	必須の揃え効果・恩寵
+锁定档位	Required tier	固定する揃え数
+添加锁定	Add lock	固定を追加
+移除锁定	Remove lock	固定を解除
+最多同时锁定 4 项套装或恩宠。	Up to 4 Sets or Graces can be locked at once.	同時に固定できる揃え効果・恩寵は最大4件です。
+当前形态背包中无可锁定的套装或恩宠。	No eligible Sets or Graces found in inventory for this style.	このスタイルで固定可能な揃え効果・恩寵が見つかりません。
+可将功能性套装（如木曾紫、牛头天王等）设为必需前提，在满足后求剩余栏位最高伤害。	Lock utility sets (e.g., Unmatched Warrior, Gozu Tenno) as hard requirements while maximizing damage across remaining slots.	機能系揃え（一人当千・牛頭天王など）を必須前提として固定し、残り枠で最大ダメージを求めます。
+存档已启用“多才多艺”技能；0 层起手时多艺真髓不产生增伤。	Versatility skill is active in this save; at 0 prior arts, Versatile Core adds 0% damage.	セーブに「多芸多才」スキルが設定されています。0段階開始では多芸の真髄は加算されません。
+存档未启用“多才多艺”技能；仅当装备提供多才多艺时叠层生效。	Versatility skill is inactive in this save; stacks apply only if gear grants Versatility.	セーブに「多芸多才」スキルが未設定です。装備で多芸多才を得る場合のみ段階加算されます。
+微弱狱光（牛头天王 5 件）	Faint Infernal Glow (Gozu Tenno 5pc)	微弱獄光（牛頭天王5揃え）
+发扬阴阳术激活（月读 7 件）	Empowered Onmyo Magic active (Tsukuyomi 7pc)	陰陽術発揚中（ツクヨミ7揃え）
+使役发扬激活（猿田彦 6 件）	Empowered Summoning Seal active (Sarutahiko 6pc)	使役発揚中（サルタヒコ6揃え）
+微弱狱光	Faint Infernal Glow	微弱獄光
+发扬阴阳术	Empowered Onmyo Magic	陰陽術発揚
+使役发扬	Empowered Summoning Seal	使役発揚
+有 {n} 件未穿戴装备存在存档残留穿戴标记，已按实际装备栏纳入只读候选。	{n} unequipped items had stale worn flags in the save and were admitted read-only using active equipment links.	未装備の{n}件に残留装備フラグがあり、実装備欄を基準に読み取り専用候補へ含めました。

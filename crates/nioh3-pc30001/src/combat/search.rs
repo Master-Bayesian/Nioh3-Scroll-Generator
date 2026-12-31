@@ -3,7 +3,7 @@
 use super::{
     action::{is_bare_handed, style},
     equipment::{Assembly, Builder, Family, Gear, Outfit, Skipped},
-    groups::{Omission, Reward, TierId, REDUCTION},
+    groups::{LockedSet, Omission, Reward, TierId, REDUCTION},
     rank::{Line, Trial},
     solver::{Domain, Execution, Mark, Plan, Report, EMPTY, SLOTS},
     tables::Tables,
@@ -95,6 +95,38 @@ impl LoadCap {
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToughnessCap {
+    #[default]
+    Unlimited,
+    GradeB,
+    GradeA,
+    GradeAA,
+}
+impl ToughnessCap {
+    pub const fn active(self) -> bool {
+        !matches!(self, Self::Unlimited)
+    }
+    pub const fn min_toughness(self) -> u32 {
+        match self {
+            Self::Unlimited => 0,
+            Self::GradeB => 130,
+            Self::GradeA => 260,
+            Self::GradeAA => 320,
+        }
+    }
+    pub const fn requires_unlock(self) -> bool {
+        matches!(self, Self::GradeAA)
+    }
+    pub const fn satisfies(self, toughness: u32, grade: u8) -> bool {
+        match self {
+            Self::Unlimited => true,
+            Self::GradeB => toughness >= 130 && grade <= 2,
+            Self::GradeA => toughness >= 260 && grade <= 1,
+            Self::GradeAA => toughness >= 320 && grade == 0,
+        }
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Policy {
     pub weapon: Option<u16>,
     pub different_cores: bool,
@@ -102,6 +134,8 @@ pub struct Policy {
     pub keep_worn: bool,
     pub cap: Option<u16>,
     pub load_cap: LoadCap,
+    pub toughness_cap: ToughnessCap,
+    pub locked_sets: Vec<LockedSet>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Baseline {
@@ -161,7 +195,7 @@ impl Bag {
         }
         Ok(ids)
     }
-    pub fn baseline(&self, family: u8, policy: Policy) -> Result<Baseline> {
+    pub fn baseline(&self, family: u8, policy: &Policy) -> Result<Baseline> {
         self.check()?;
         let style = style(family)?;
         let start = 11 * usize::from(style);
@@ -221,7 +255,7 @@ impl Bag {
         b.key[hand] = selected;
         Ok(b)
     }
-    pub fn domain(&self, t: &Tables, family: u8, b: Baseline, policy: Policy) -> Result<Domain> {
+    pub fn domain(&self, t: &Tables, family: u8, b: Baseline, policy: &Policy) -> Result<Domain> {
         let bare = is_bare_handed(family);
         let mut slots: [Vec<u16>; SLOTS] = std::array::from_fn(|_| Vec::new());
         let mut marks = Vec::with_capacity(self.entries.len());
@@ -295,6 +329,8 @@ pub struct Engine<'a> {
     pub baseline: Baseline,
     pub domain: Domain,
     pub load_cap: LoadCap,
+    pub toughness_cap: ToughnessCap,
+    pub locked_sets: Vec<LockedSet>,
     pub window: u32,
     pub(super) required: Vec<Reward>,
 }
@@ -306,8 +342,8 @@ impl<'a> Engine<'a> {
         policy: Policy,
         trial: Trial<'a>,
     ) -> Result<Self> {
-        let baseline = bag.baseline(family, policy)?;
-        let domain = bag.domain(model.tables, family, baseline, policy)?;
+        let baseline = bag.baseline(family, &policy)?;
+        let domain = bag.domain(model.tables, family, baseline, &policy)?;
         let family = model.select(family, baseline.style)?;
         let mut engine = Self {
             model,
@@ -317,6 +353,8 @@ impl<'a> Engine<'a> {
             baseline,
             domain,
             load_cap: policy.load_cap,
+            toughness_cap: policy.toughness_cap,
+            locked_sets: policy.locked_sets,
             window: 0,
             required: Vec::new(),
         };
@@ -325,6 +363,20 @@ impl<'a> Engine<'a> {
         engine.required =
             original.assembly.sets[usize::from(baseline.style)].rewards(model.tables, false)?;
         Ok(engine)
+    }
+    /// Single source of truth for hard feasibility constraints (`LoadCap`, `ToughnessCap`,
+    /// and `locked_sets`) across baseline, seeding, leaves, and final verification.
+    #[inline]
+    pub fn is_feasible(&self, eval: &Evaluation) -> bool {
+        self.load_cap.satisfies(
+            eval.assembly.weight,
+            eval.vitals.capacity,
+            eval.vitals.agility,
+        ) && self
+            .toughness_cap
+            .satisfies(eval.vitals.toughness, eval.vitals.toughness_grade)
+            && eval.assembly.sets[usize::from(self.baseline.style)]
+                .satisfies_locked(&self.locked_sets)
     }
     fn compute(&self, key: Plan, hand: usize, omit: Omission) -> Result<Evaluation> {
         let attack_ok = if self.domain.bare_handed {

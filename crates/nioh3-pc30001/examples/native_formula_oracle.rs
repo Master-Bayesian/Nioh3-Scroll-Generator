@@ -5,7 +5,7 @@ use nioh3_pc30001::{
     combat::{
         action::{Action, ArtLink, Book, Contact, Element},
         contact::{
-            status_multiplier, Ailments, Art, Motion, PlayerHp, Scenario, Stance,
+            status_multiplier_for, Ailments, Art, Motion, PlayerHp, Scenario, Stance,
         },
         direct::Model,
         equipment::{Builder, Gear, Outfit},
@@ -104,6 +104,12 @@ struct OracleCase {
     rear_hit: bool,
     #[serde(default)]
     extra_positive: u8,
+    #[serde(default)]
+    empowered_onmyo: bool,
+    #[serde(default)]
+    empowered_summoning: bool,
+    #[serde(default)]
+    faint_infernal_glow: bool,
 }
 
 fn default_stage() -> u8 {
@@ -131,6 +137,8 @@ struct OracleOutput {
     attack: u32,
     unarmed: u32,
     agility: u32,
+    toughness: u32,
+    toughness_grade: u8,
     weight: u32,
     capacity: u32,
     red_count: u8,
@@ -288,11 +296,14 @@ fn main() -> AnyResult<()> {
             arts_history: c.arts_history,
             rear_hit: c.rear_hit,
             extra_positive: c.extra_positive,
+            empowered_onmyo: c.empowered_onmyo,
+            empowered_summoning: c.empowered_summoning,
+            faint_infernal_glow: c.faint_infernal_glow,
             compat_ninja_stance: false,
             compat_keep_target_full: false,
         };
         let (status, computed_pos) =
-            status_multiplier(&r, &assembly.groups, c.prior, scenario)
+            status_multiplier_for(&r, &actor, &assembly, c.prior, scenario)
                 .map_err(|e| format!("{}: status {e:?}", c.id))?;
         let positive = c.positive_override.unwrap_or(computed_pos);
         let model = Model {
@@ -373,6 +384,8 @@ fn main() -> AnyResult<()> {
             attack: assembly.attack,
             unarmed: assembly.unarmed,
             agility: vitals.agility,
+            toughness: vitals.toughness,
+            toughness_grade: vitals.toughness_grade,
             weight: assembly.weight,
             capacity: vitals.capacity,
             red_count: assembly.red_count,

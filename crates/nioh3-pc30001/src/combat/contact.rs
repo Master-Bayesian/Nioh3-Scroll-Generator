@@ -133,6 +133,12 @@ pub struct Scenario {
     pub rear_hit: bool,
     /// External positive status object count (`0..=14`) feeding `0xF2CA` (`0xB554`, e.g., Kuroda Clan).
     pub extra_positive: u8,
+    /// Active Empowered Onmyo Magic (`0x8505` -> status `0x1AC`, curve `0xDCF1` on Onmyo Magic Power).
+    pub empowered_onmyo: bool,
+    /// Active Empowered Summoning Seal (`0xA180` -> status `0x4E`, curve `0x1285` on cast Yin core attack).
+    pub empowered_summoning: bool,
+    /// Target afflicted by Faint Infernal Glow (`0x12E`, enabling Gozu Tenno 5pc `0x3268` at `D+0xBBC`).
+    pub faint_infernal_glow: bool,
     /// Compatibility flag for archived Unicorn fixtures whose packet template left stale Stance::High on Ninja.
     pub compat_ninja_stance: bool,
     /// Compatibility flag for archived Unicorn fixtures that did not decrement target HP across multi-hit sequences.
@@ -153,6 +159,9 @@ impl Default for Scenario {
             arts_history: 0,
             rear_hit: false,
             extra_positive: 0,
+            empowered_onmyo: false,
+            empowered_summoning: false,
+            faint_infernal_glow: false,
             compat_ninja_stance: false,
             compat_keep_target_full: false,
         }
@@ -172,7 +181,68 @@ impl Scenario {
 }
 
 /// Combined early status pool (H+0x78 / H+0x7C) for Versatility, Death Dancer (0x5E16),
-/// and Rock Solid (0xDD84), plus count of active positive status objects for 0xF2CA.
+/// Rock Solid (0xDD84), Empowered Onmyo Magic (0x8505 -> 0x1AC), and Empowered Summoning Seal
+/// (0xA180 -> 0x4E), plus count of active positive status objects for 0xF2CA.
+pub fn status_multiplier_for(
+    r: &Resources,
+    actor: &Actor,
+    a: &Assembly,
+    prior: u8,
+    scenario: Scenario,
+) -> Result<(f32, u8)> {
+    let g = &a.groups;
+    let history = History::new(g, prior)?;
+    let vers = history.coefficient(rate(g, 0xe2cd));
+    let mut positive = u8::from(history.damage_stacks() > 0)
+        + u8::from(history.cost_stacks() > 0)
+        + scenario.extra_positive.min(14);
+    let mut dd_rs = 1.0f32;
+    if scenario.death_dancer > 0 && has(g, 0x5e16) {
+        let dd = linear_curve(r, 0x1822, f32::from(scenario.death_dancer.min(9)))?;
+        if dd > 1.0 {
+            dd_rs *= dd;
+            positive += 1;
+        }
+    }
+    if scenario.rock_solid > 0 && has(g, 0xdd84) {
+        let rs = linear_curve(r, 0x5b15, f32::from(scenario.rock_solid.min(9)))?;
+        if rs > 1.0 {
+            dd_rs *= rs;
+            positive += 1;
+        }
+    }
+    // Verified PC 3.1.1.0 0xA80C09 / 0x1B3E0AA..0x1B3E106 / vtable 0x3DC9BD8:
+    // Empowered Onmyo Magic (0x8505 -> 0x1AC) evaluates 1.0 + grade(0xDCF1, onmyo_power, rank) * 0.01,
+    // multiplies H+0x78 / H+0x7C, and counts +1 positive status object unconditionally.
+    if scenario.empowered_onmyo {
+        if let Some(rank) = g.lookup(0x8505) {
+            let row = r
+                .challenge_control
+                .row(actor.attributes[6].clamp(1, 999) as usize)
+                .map_err(|_| Issue::Growth)?;
+            let onmyo = u32::from(word(row, 24))
+                .checked_add(g.get(0x9bec))
+                .ok_or(Issue::Range)?;
+            let emp = grade(r, 0xdcf1, onmyo, rank)? * 0.01f32 + 1.0f32;
+            dd_rs *= emp;
+            positive += 1;
+        }
+    }
+    // Verified PC 3.1.1.0 0xA80CB9 / 0x1B3E2A2..0x1B3E333 / 0xA57B78 / 0x1B3E0C7..0x1B3E106:
+    // Empowered Summoning Seal (0xA180 -> 0x4E) evaluates 1.0 + grade(0x1285, core_attack, rank) * 0.01,
+    // multiplies H+0x78 / H+0x7C, and counts +1 positive status object unconditionally.
+    if scenario.empowered_summoning {
+        if let Some(rank) = g.lookup(0xa180) {
+            let emp = grade(r, 0x1285, a.summon_core_attack, rank)? * 0.01f32 + 1.0f32;
+            dd_rs *= emp;
+            positive += 1;
+        }
+    }
+    Ok((vers + (dd_rs - 1.0), positive))
+}
+
+/// Group-only early status pool helper (valid when neither Empowered Onmyo nor
+/// Empowered Summoning Seal is enabled).
 pub fn status_multiplier(
     r: &Resources,
     g: &Groups,
@@ -289,6 +359,7 @@ pub struct Modifiers {
     familiarity: f32,
     enhanced_bank: f32,
     shinsengumi: f32,
+    faint_infernal_glow: f32,
     ruthless: f32,
     ailment_sum: f32,
     ailment_count: f32,
@@ -471,6 +542,13 @@ impl Modifiers {
             Some(level) => grade(r, 0x00ef, 0, level)? * 0.001,
             None => 0.0,
         };
+        // Verified PC 3.1.1.0 Gozu Tenno 5pc 0x3268 (0x69D389..0x69D3E3, D+0xBBC):
+        // gated on target status 0x12E (Faint Infernal Glow), pushes 1.0 + rate(0x3268) to both channels.
+        let faint_infernal_glow = if scenario.faint_infernal_glow {
+            value(0x3268)
+        } else {
+            0.0
+        };
         // Verified PC 3.1.1.0 Scroll Path of the Ruthless (0x69DCC5..0x69DCE8):
         // option 0x3CE1 returns 20.0 (ar03[1473]) and native 0x69DCD2 multiplies by 0.01f = +0.20.
         let ruthless = if has(g, 0x8048) {
@@ -595,6 +673,7 @@ impl Modifiers {
             familiarity,
             enhanced_bank,
             shinsengumi,
+            faint_infernal_glow,
             ruthless,
             ailment_sum,
             ailment_count,
@@ -685,6 +764,7 @@ impl Modifiers {
         let mut pool = self.start;
         pool.both(self.enhanced_bank)?;
         pool.both(self.shinsengumi)?;
+        pool.both(self.faint_infernal_glow)?;
         pool.both(self.ruthless)?;
         pool.both(self.martial)?;
         pool.both(self.arts_prof)?;

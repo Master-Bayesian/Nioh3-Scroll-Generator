@@ -16,7 +16,7 @@ export const loadoutMessages: Record<string,string> = {
   LOADOUT_OPT_MOTIONS: "无法校验本机游戏的动作数据，请核对游戏版本与文件完整性。",
   LOADOUT_OPT_BUDGET: "搜索范围过大，已触发计算预算上限。请限制主用武器、强化上限或关闭仓库搜索后重试。",
   LOADOUT_OPT_CANCELLED: "已取消本次配装计算。",
-  LOADOUT_OPT_INFEASIBLE: "当前负重或替换限制下不存在合法配装。请放宽负重上限或取消“保留对照装备”后重试。",
+  LOADOUT_OPT_INFEASIBLE: "当前负重、坚忍度、锁定套装或替换限制下不存在合法配装。请放宽限制或取消锁定后重试。",
   LOADOUT_OPT_ACTIVE: "当前穿戴信息不完整，无法建立对照。",
   LOADOUT_OPT_ALIAS: "多个穿戴栏位重复引用同一件物品，无法安全区分。",
   LOADOUT_OPT_BANKS: "背包、绘卷或仓库未完整读取，无法核对物品归属。",

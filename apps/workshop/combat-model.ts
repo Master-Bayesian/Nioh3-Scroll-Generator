@@ -6,10 +6,13 @@ import type {
   CombatRecipe,
   CombatReport,
   CombatScenario,
+  CombatSet,
   ComparisonRequest,
   LoadCapMode,
+  LockedSetSpec,
   Move,
   Objective,
+  ToughnessCapMode,
   WeaponClass,
 } from "../../packages/contracts/combat";
 import type { ReadStatus } from "./ReadFeedback";
@@ -76,6 +79,9 @@ export const DEFAULT_SCENARIO: CombatScenario = {
   arts_history: 0,
   rear_hit: false,
   extra_positive: 0,
+  empowered_onmyo: false,
+  empowered_summoning: false,
+  faint_infernal_glow: false,
 };
 
 export function defaultScenario(): CombatScenario {
@@ -91,6 +97,42 @@ export function agilityRank(agility: number): "AA" | "A" | "B" | "C" | "D" {
   if (agility >= 50) return "B";
   if (agility >= 20) return "C";
   return "D";
+}
+
+export function toughnessRank(grade: number): "AA" | "A" | "B" | "C" {
+  if (grade === 0) return "AA";
+  if (grade === 1) return "A";
+  if (grade === 2) return "B";
+  return "C";
+}
+
+export function toughnessCapSatisfied(
+  cap: ToughnessCapMode,
+  toughness: number,
+  grade: number,
+): boolean {
+  switch (cap) {
+    case "unlimited":
+      return true;
+    case "grade_b":
+      return toughness >= 130 && grade <= 2;
+    case "grade_a":
+      return toughness >= 260 && grade <= 1;
+    case "grade_aa":
+      return toughness >= 320 && grade === 0;
+  }
+}
+
+export function lockedSetsSatisfied(
+  locks: readonly LockedSetSpec[],
+  sets: readonly CombatSet[],
+): boolean {
+  return locks.every((lock) => {
+    const s = sets.find((x) => !x.foreign && x.marker === lock.marker);
+    if (!s || s.count < 1) return false;
+    const count = lock.plus ? s.plus : s.count;
+    return count >= 1 && count + Number(s.reduced) >= lock.pieces;
+  });
 }
 
 export function loadCapSatisfied(
@@ -187,6 +229,8 @@ export function initial(menu: CombatMenu, preferredFamily?: number): ComparisonR
         weapon: null,
         include_storage: menu.include_storage,
         load_cap: "no_overload",
+        toughness_cap: "unlimited",
+        locked_sets: [],
         scenario: defaultScenario(),
       }
     : null;
@@ -209,10 +253,22 @@ function sameScenario(a: CombatScenario, b: CombatScenario): boolean {
     a.arts_history === b.arts_history &&
     a.rear_hit === b.rear_hit &&
     a.extra_positive === b.extra_positive &&
+    a.empowered_onmyo === b.empowered_onmyo &&
+    a.empowered_summoning === b.empowered_summoning &&
+    a.faint_infernal_glow === b.faint_infernal_glow &&
     a.ailments.scorched === b.ailments.scorched &&
     a.ailments.saturated === b.ailments.saturated &&
     a.ailments.electrified === b.ailments.electrified &&
     a.ailments.blustered === b.ailments.blustered
+  );
+}
+
+function sameLockedSets(a: readonly LockedSetSpec[], b: readonly LockedSetSpec[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (x, i) => x.marker === b[i].marker && x.pieces === b[i].pieces && x.plus === b[i].plus,
+    )
   );
 }
 
@@ -224,6 +280,9 @@ export function checkMenu(menu: CombatMenu) {
       typeof menu.include_storage === "boolean" &&
       Number.isInteger(menu.stored) &&
       menu.stored >= 0 &&
+      Number.isInteger(menu.stale_worn) &&
+      menu.stale_worn >= 0 &&
+      typeof menu.versatile_skill === "boolean" &&
       Number.isInteger(menu.shura_attack) &&
       Number.isInteger(menu.shura_defense) &&
       Array.isArray(menu.clan_bonuses) &&
@@ -232,8 +291,34 @@ export function checkMenu(menu: CombatMenu) {
       Number.isInteger(menu.unarmed_upgrade) &&
       Number.isInteger(menu.unarmed_base) &&
       typeof menu.arts_secret === "boolean" &&
-      Number.isInteger(menu.mystic_arts),
+      Number.isInteger(menu.mystic_arts) &&
+      Array.isArray(menu.sets) &&
+      menu.sets.length === 2,
   );
+  for (const pageSets of menu.sets) {
+    requireValue(Array.isArray(pageSets));
+    for (const s of pageSets) {
+      requireValue(
+        Number.isInteger(s.marker) &&
+          s.marker >= 0 &&
+          Number.isInteger(s.max_pieces) &&
+          s.max_pieces >= 1 &&
+          s.max_pieces <= 7 &&
+          Number.isInteger(s.max_plus) &&
+          s.max_plus >= 0 &&
+          s.max_plus <= 7 &&
+          Array.isArray(s.tiers) &&
+          s.tiers.length > 0 &&
+          s.tiers.every(
+            (t) =>
+              Number.isInteger(t.pieces) &&
+              t.pieces >= 2 &&
+              t.pieces <= 7 &&
+              typeof t.plus === "boolean",
+          ),
+      );
+    }
+  }
   const rows = new Set<number>();
   for (const [i, f] of menu.families.entries()) {
     requireValue(f.family === i && f.actions.length > 0 && f.actions.every((a) => a.hits.length));
@@ -295,6 +380,9 @@ export function checkReport(menu: CombatMenu, request: ComparisonRequest, r: Com
       r.style === f.style &&
       r.prior === request.prior &&
       r.load_cap === request.load_cap &&
+      r.toughness_cap === request.toughness_cap &&
+      Array.isArray(r.locked_sets) &&
+      sameLockedSets(r.locked_sets, request.locked_sets) &&
       r.include_storage === request.include_storage &&
       r.defense === request.scenario.defense &&
       typeof r.base_feasible === "boolean" &&
@@ -334,14 +422,25 @@ export function checkReport(menu: CombatMenu, request: ComparisonRequest, r: Com
       (bare ? base.gear[held] === null : base.gear[held] !== null) &&
       base.changes === 0,
   );
-  requireValue(
-    r.base_feasible === loadCapSatisfied(r.load_cap, base.weight, base.capacity, base.agility),
-  );
+  const recipeFeasible = (p: CombatRecipe) =>
+    loadCapSatisfied(r.load_cap, p.weight, p.capacity, p.agility) &&
+    toughnessCapSatisfied(r.toughness_cap, p.toughness, p.toughness_grade) &&
+    lockedSetsSatisfied(r.locked_sets, p.sets);
+  requireValue(r.base_feasible === recipeFeasible(base));
   const ids = (x: CombatItem | null) => x?.row ?? null;
   const eligible = new Set(rowSlots(r.style));
   requireValue(r.changed_weapon === (ids(base.gear[held]) !== menu.active[held]));
   for (const [recipeIdx, p] of r.recipes.entries()) {
-    requireValue(p.gear.length === 30 && p.split.length === p.hits && p.hits > 0);
+    requireValue(
+      p.gear.length === 30 &&
+        p.split.length === p.hits &&
+        p.hits > 0 &&
+        Number.isInteger(p.toughness) &&
+        p.toughness >= 0 &&
+        Number.isInteger(p.toughness_grade) &&
+        p.toughness_grade >= 0 &&
+        p.toughness_grade <= 3,
+    );
     requireValue(p.phases.length === 0 && p.hits === (route?.templates ?? 1));
     if (route) requireValue(p.ending === 0 && p.split.every((h) => h[2] === 0));
     const sum = (n: number) => p.split.slice(0, n).reduce((s, [a, b]) => s + a + b, 0);
@@ -350,7 +449,7 @@ export function checkReport(menu: CombatMenu, request: ComparisonRequest, r: Com
     requireValue(p.changes === p.gear.filter((item, i) => !same(item, base.gear[i])).length);
     requireValue(p.hand === 0 || p.hand === 1);
     if (recipeIdx !== r.base || r.base_feasible) {
-      requireValue(loadCapSatisfied(r.load_cap, p.weight, p.capacity, p.agility));
+      requireValue(recipeFeasible(p));
     }
     const used = p.hand + r.style * 11;
     if (bare) {
@@ -409,8 +508,8 @@ export function checkReport(menu: CombatMenu, request: ComparisonRequest, r: Com
     const cores = goal.same_cores !== null ? r.recipes[goal.same_cores] : null;
     const retained = goal.same_sets !== null ? r.recipes[goal.same_sets] : null;
     requireValue(best && minimal);
-    requireValue(loadCapSatisfied(r.load_cap, best.weight, best.capacity, best.agility));
-    requireValue(loadCapSatisfied(r.load_cap, minimal.weight, minimal.capacity, minimal.agility));
+    requireValue(recipeFeasible(best));
+    requireValue(recipeFeasible(minimal));
     if (r.base_feasible) {
       requireValue(page && cores && retained);
       requireValue(metric(best, goal.goal) >= metric(base, goal.goal));
@@ -419,7 +518,7 @@ export function checkReport(menu: CombatMenu, request: ComparisonRequest, r: Com
     for (const alt of [minimal, page, cores, retained]) {
       if (alt) {
         requireValue(metric(best, goal.goal) >= metric(alt, goal.goal));
-        requireValue(loadCapSatisfied(r.load_cap, alt.weight, alt.capacity, alt.agility));
+        requireValue(recipeFeasible(alt));
       }
     }
     if (retained) {

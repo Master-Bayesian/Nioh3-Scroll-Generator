@@ -19,9 +19,11 @@ use super::{
     rank::Trial,
     search::Engine,
     solver::EMPTY,
+    vitals::grade,
     water::History,
     Issue, Result,
 };
+use crate::catalog::{long, word};
 use nioh3_water::exact::Algebra;
 use std::collections::BTreeSet;
 
@@ -356,6 +358,8 @@ pub(super) fn attack_ordered(e: &Engine<'_>, s: &Shape) -> Result<PreAnalysis> {
     let max_pos = u8::from(e.trial.prior() > 0) * 2
         + u8::from(scenario.death_dancer > 0)
         + u8::from(scenario.rock_solid > 0)
+        + u8::from(scenario.empowered_onmyo)
+        + u8::from(scenario.empowered_summoning)
         + scenario.extra_positive.min(14);
     let mut max_fixed_up = 1.0f64;
     let mut ordered = true;
@@ -579,6 +583,8 @@ impl Packet {
         let max_pos = u8::from(prior > 0) * 2
             + u8::from(scenario.death_dancer > 0)
             + u8::from(scenario.rock_solid > 0)
+            + u8::from(scenario.empowered_onmyo)
+            + u8::from(scenario.empowered_summoning)
             + scenario.extra_positive.min(14);
         let mut phys_up = 0.0f32;
         let mut phys_down = 0.0f32;
@@ -1020,6 +1026,72 @@ impl Packet {
     }
 }
 
+struct EmpoweredOnmyoBound {
+    rank: Read,
+    bonus_9bec: Read,
+    base_onmyo: u32,
+    cols: usize,
+    data: Vec<f32>,
+}
+impl EmpoweredOnmyoBound {
+    fn build(r: &crate::Resources, rank: Read, bonus_9bec: Read, base_onmyo: u32) -> Result<Self> {
+        let rows = r.bonus_rows(0xdcf1);
+        let last = rows.last().ok_or(Issue::Growth)?;
+        let end = (long(last, 4) as i32).max(0) as u32 + 1;
+        if end > 10_000 || rows.iter().any(|row| !(1..=18).contains(&word(row, 82))) {
+            return Err(Issue::Growth);
+        }
+        let cols = end as usize + 1;
+        let mut data = vec![1.0f32; cols * 19];
+        for v in 0..19 {
+            for x in 0..cols {
+                let i = cols * v + x;
+                let mult = (grade(r, 0xdcf1, x as u32, v as u32)? * 0.01f32 + 1.0f32).max(1.0);
+                let p = if v > 0 { data[i - cols] } else { 1.0 };
+                let q = if x > 0 { data[i - 1] } else { 1.0 };
+                data[i] = mult.max(p).max(q);
+            }
+        }
+        Ok(Self {
+            rank,
+            bonus_9bec,
+            base_onmyo,
+            cols,
+            data,
+        })
+    }
+    #[inline]
+    fn upper_mult(&self, h: &Hull) -> f32 {
+        let Some(rk) = self.rank.raw(&h.hi) else {
+            return 1.0;
+        };
+        let x = self
+            .base_onmyo
+            .saturating_add(self.bonus_9bec.get(&h.hi)) as usize;
+        self.data[rk.min(18) as usize * self.cols + x.min(self.cols - 1)]
+    }
+}
+
+struct EmpoweredSummonBound {
+    rank: Read,
+    upper: [f32; 20],
+}
+impl EmpoweredSummonBound {
+    fn build(r: &crate::Resources, rank: Read, core_attack: u32) -> Result<Self> {
+        let mut upper = [1.0f32; 20];
+        for v in 0..19 {
+            let mult = (grade(r, 0x1285, core_attack, v as u32)? * 0.01f32 + 1.0f32).max(1.0);
+            upper[v + 1] = upper[v].max(mult);
+        }
+        Ok(Self { rank, upper })
+    }
+    #[inline]
+    fn upper_mult(&self, hi: &Value) -> f32 {
+        let idx = self.rank.raw(hi).map_or(0, |r| (r.min(18) + 1) as usize);
+        self.upper[idx]
+    }
+}
+
 pub(super) struct Packets {
     hits: Vec<Packet>,
     power: Power,
@@ -1028,6 +1100,8 @@ pub(super) struct Packets {
     prior: u8,
     death_dancer: Option<(Read, f32)>,
     rock_solid: Option<(Read, f32)>,
+    empowered_onmyo: Option<EmpoweredOnmyoBound>,
+    empowered_summoning: Option<EmpoweredSummonBound>,
 }
 impl Packets {
     pub fn build(e: &Engine<'_>, s: &Shape, h: &Hull) -> Result<Self> {
@@ -1096,6 +1170,32 @@ impl Packets {
         } else {
             None
         };
+        let empowered_onmyo = if scenario.empowered_onmyo && read(0x8505).possible() {
+            let row = e
+                .model
+                .r
+                .challenge_control
+                .row(e.model.actor.attributes[6].clamp(1, 999) as usize)
+                .map_err(|_| Issue::Growth)?;
+            let base_onmyo = u32::from(word(row, 24));
+            Some(EmpoweredOnmyoBound::build(
+                e.model.r,
+                read(0x8505),
+                read(0x9bec),
+                base_onmyo,
+            )?)
+        } else {
+            None
+        };
+        let empowered_summoning = if scenario.empowered_summoning && read(0xa180).possible() {
+            Some(EmpoweredSummonBound::build(
+                e.model.r,
+                read(0xa180),
+                s.fixed.summon_core_attack,
+            )?)
+        } else {
+            None
+        };
         Ok(Self {
             hits,
             power,
@@ -1104,6 +1204,8 @@ impl Packets {
             prior,
             death_dancer,
             rock_solid,
+            empowered_onmyo,
+            empowered_summoning,
         })
     }
     pub fn ordered(&self) -> bool {
@@ -1133,6 +1235,12 @@ impl Packets {
             if key.raw(&h.hi).is_some() {
                 dd_rs *= mult;
             }
+        }
+        if let Some(ref eo) = self.empowered_onmyo {
+            dd_rs *= eo.upper_mult(h);
+        }
+        if let Some(ref es) = self.empowered_summoning {
+            dd_rs *= es.upper_mult(&h.hi);
         }
         status += dd_rs - 1.0;
         let delta = self.power.delta_sealed(&h.hi);

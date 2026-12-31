@@ -71,6 +71,7 @@ pub struct Gear {
     pub plus: bool,
     pub flat: [u32; 2],
     pub weight: u32,
+    pub toughness: u32,
     pub marker: u16,
     pub marker_effect: u16,
     pub reinforcement: u16,
@@ -109,6 +110,7 @@ impl Gear {
             level,
             plus,
             weight: 0,
+            toughness: 0,
             flat: [0; 2],
             marker: 0,
             marker_effect: 0,
@@ -123,6 +125,7 @@ impl Gear {
             3 => {
                 gear.flat[1] = items.armor(b)?;
                 gear.weight = items.weight(b)?;
+                gear.toughness = items.toughness(b)?;
             }
             9 => {
                 gear.flat = items.core(b)?;
@@ -206,6 +209,10 @@ pub struct Assembly {
     pub unarmed_add: u32,
     pub defense: u32,
     pub weight: u32,
+    pub toughness: u32,
+    /// Maximum attack power (`flat[0]`, native `0xA57B78`) among equipped Yin Soul Cores
+    /// (`outfit[24..30]` passing their Magic gate), feeding Empowered Summoning Seal (`0xA180` -> `0x1285`).
+    pub summon_core_attack: u32,
 }
 
 pub struct Builder<'a> {
@@ -311,6 +318,7 @@ impl Family<'_> {
         let mut sets = [WornSets::default(), WornSets::default()];
         let mut flat = [0; 2];
         let mut weight = 0u32;
+        let mut toughness = 0u32;
         let mut red_count = 0u8;
         for page in [style, 1 - style] {
             let set = &mut sets[page];
@@ -325,6 +333,7 @@ impl Family<'_> {
                     increase(&mut flat[0], item.flat[0])?;
                     increase(&mut flat[1], item.flat[1])?;
                     increase(&mut weight, item.weight)?;
+                    increase(&mut toughness, item.toughness)?;
                     if (3..=7).contains(&i) && item.red_armor {
                         red_count += 1;
                     }
@@ -384,6 +393,7 @@ impl Family<'_> {
                 groups.collect(r, stats, &spirit.lines)?;
             }
         }
+        let mut summon_core_attack = 0u32;
         for (i, cell) in outfit[22..].iter().enumerate() {
             let Some(core) = cell else { continue };
             if stats[6] < MAGIC[i] {
@@ -392,6 +402,8 @@ impl Family<'_> {
             if i < 2 {
                 increase(&mut flat[0], core.flat[0])?;
                 increase(&mut flat[1], core.flat[1])?;
+            } else {
+                summon_core_attack = summon_core_attack.max(core.flat[0]);
             }
             for line in &core.lines {
                 if i < 2 || line.yin {
@@ -448,6 +460,8 @@ impl Family<'_> {
             unarmed_add,
             defense: flat[1],
             weight,
+            toughness,
+            summon_core_attack,
         })
     }
 }

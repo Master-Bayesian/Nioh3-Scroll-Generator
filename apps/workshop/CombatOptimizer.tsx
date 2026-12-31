@@ -13,14 +13,17 @@ import type {
   ComparisonRequest,
   Leaders,
   LoadCapMode,
+  LockedSetSpec,
   Metrics,
   Move,
   Objective,
+  ToughnessCapMode,
   WeaponClass,
 } from "../../packages/contracts/combat";
 import { saveObserver } from "./save-workspace";
 import { bonusSets, rewardGroups, slotLabels } from "./loadout-model";
 import { itemCatalog } from "./equipment-facets";
+import { plainGameText } from "./game-text";
 import { localize, localizeFormat, localizeName, useUiLocale } from "./presentation";
 import { ReadFeedback, readStatus } from "./ReadFeedback";
 import { WaterOptimizer } from "./WaterOptimizer";
@@ -38,6 +41,7 @@ import {
   moveName,
   rowSlots,
   same,
+  toughnessRank,
   transition,
   type PreviewState,
   type Run,
@@ -64,7 +68,8 @@ function itemName(q: CombatItem): string {
   return itemTitle(q) + " · " + itemStats(q);
 }
 function setName(k: number, locale: CombatLocale): string {
-  return bonusSets[k]?.[locale] || bonusSets[k]?.["zh-CN"] || localize("组合效果");
+  const raw = bonusSets[k]?.[locale] || bonusSets[k]?.["zh-CN"];
+  return raw ? plainGameText(raw) : localize("组合效果");
 }
 function slotName(i: number): string {
   if (i < 22) return localize(slotLabels[i % 11]);
@@ -123,6 +128,28 @@ function loadCapLabel(cap: LoadCapMode): string {
   }
 }
 
+function toughnessCapLabel(cap: ToughnessCapMode): string {
+  switch (cap) {
+    case "unlimited":
+      return localize("不限坚忍度");
+    case "grade_b":
+      return localize("坚忍度 B 及以上（≥130）");
+    case "grade_a":
+      return localize("坚忍度 A 及以上（≥260）");
+    case "grade_aa":
+      return localize("坚忍度 AA（≥320，需刚之深奥）");
+  }
+}
+
+function lockedSetLabel(lock: LockedSetSpec, locale: CombatLocale): string {
+  return (
+    setName(lock.marker, locale) +
+    " " +
+    localizeFormat("{n} 件", { n: lock.pieces }) +
+    (lock.plus ? "＋" : "")
+  );
+}
+
 function stanceLabel(stance: CombatStance): string {
   switch (stance) {
     case "high":
@@ -165,6 +192,19 @@ function Filters({
   const f = menu.families[q.family];
   const a = selectedMove(f, q.attack);
   const [filter, search] = useState("");
+  const styleSets = menu.sets[f.style] ?? [];
+  const availableSets = useMemo(
+    () => styleSets.filter((s) => !q.locked_sets.some((l) => l.marker === s.marker)),
+    [styleSets, q.locked_sets],
+  );
+  const [pickMarker, setPickMarker] = useState<number>(availableSets[0]?.marker ?? 0);
+  const selectedSetOption =
+    availableSets.find((s) => s.marker === pickMarker) ?? availableSets[0] ?? null;
+  const [pickTierKey, setPickTierKey] = useState<string>("");
+  const selectedTier =
+    selectedSetOption?.tiers.find((t) => `${t.pieces}:${t.plus ? 1 : 0}` === pickTierKey) ??
+    selectedSetOption?.tiers[selectedSetOption.tiers.length - 1] ??
+    null;
   const list = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     return f.actions.filter((x) => indexLabel(x, locale, localize).toLowerCase().includes(needle));
@@ -195,8 +235,14 @@ function Filters({
             aria-label={localize("武器种类")}
             onChange={(e) => {
               const family = Number(e.target.value);
+              const nextClass = menu.families[family];
               search("");
-              set({ family, weapon: null, attack: firstAttack(menu.families[family]) });
+              set({
+                family,
+                weapon: null,
+                attack: firstAttack(nextClass),
+                locked_sets: nextClass.style === f.style ? q.locked_sets : [],
+              });
             }}
           >
             {menu.families.map((x) => {
@@ -372,6 +418,11 @@ function Filters({
             <small>
               {localize("只给已具备对应效果的方案叠层。此前武技与本次不同，假设持续时间未结束。")}
             </small>
+            <small>
+              {menu.versatile_skill
+                ? localize("存档已启用“多才多艺”技能；0 层起手时多艺真髓不产生增伤。")
+                : localize("存档未启用“多才多艺”技能；仅当装备提供多才多艺时叠层生效。")}
+            </small>
           </>
         )}
       </fieldset>
@@ -392,6 +443,116 @@ function Filters({
             ))}
           </select>
         </label>
+        <label>
+          {localize("坚忍度下限")}
+          <select
+            value={q.toughness_cap}
+            aria-label={localize("坚忍度下限")}
+            onChange={(e) => set({ toughness_cap: e.target.value as ToughnessCapMode })}
+          >
+            {(["unlimited", "grade_b", "grade_a", "grade_aa"] as ToughnessCapMode[]).map((c) => (
+              <option key={c} value={c}>
+                {toughnessCapLabel(c)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <details className="co-scenario co-lock-sets">
+          <summary>
+            {localize("锁定套装与恩宠")}
+            {q.locked_sets.length > 0 ? ` (${q.locked_sets.length}/4)` : ""}
+          </summary>
+          <div className="co-scenario-body">
+            {q.locked_sets.length > 0 && (
+              <div className="co-lock-list">
+                {q.locked_sets.map((ls) => (
+                  <span className="co-pill co-lock-pill" key={ls.marker}>
+                    <span>{lockedSetLabel(ls, locale)}</span>
+                    <button
+                      type="button"
+                      className="co-lock-rm"
+                      aria-label={localize("移除锁定")}
+                      onClick={() =>
+                        set({
+                          locked_sets: q.locked_sets.filter((x) => x.marker !== ls.marker),
+                        })
+                      }
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            {selectedSetOption && selectedTier && q.locked_sets.length < 4 ? (
+              <>
+                <label>
+                  {localize("必需套装或恩宠")}
+                  <select
+                    aria-label={localize("必需套装或恩宠")}
+                    value={selectedSetOption.marker}
+                    onChange={(e) => {
+                      const nextMarker = Number(e.target.value);
+                      setPickMarker(nextMarker);
+                      const opt = availableSets.find((s) => s.marker === nextMarker);
+                      const last = opt?.tiers[opt.tiers.length - 1];
+                      setPickTierKey(last ? `${last.pieces}:${last.plus ? 1 : 0}` : "");
+                    }}
+                  >
+                    {availableSets.map((s) => (
+                      <option key={s.marker} value={s.marker}>
+                        {setName(s.marker, locale)} ({localizeFormat("{n} 件", { n: s.max_pieces })})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="co-lock-add">
+                  <select
+                    aria-label={localize("锁定档位")}
+                    value={`${selectedTier.pieces}:${selectedTier.plus ? 1 : 0}`}
+                    onChange={(e) => setPickTierKey(e.target.value)}
+                  >
+                    {selectedSetOption.tiers.map((t) => {
+                      const key = `${t.pieces}:${t.plus ? 1 : 0}`;
+                      return (
+                        <option key={key} value={key}>
+                          {localizeFormat("{n} 件档", { n: t.pieces })}
+                          {t.plus ? "＋" : ""}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      set({
+                        locked_sets: [
+                          ...q.locked_sets,
+                          {
+                            marker: selectedSetOption.marker,
+                            pieces: selectedTier.pieces,
+                            plus: selectedTier.plus,
+                          },
+                        ],
+                      })
+                    }
+                  >
+                    {localize("添加锁定")}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <small>
+                {q.locked_sets.length >= 4
+                  ? localize("最多同时锁定 4 项套装或恩宠。")
+                  : localize("当前形态背包中无可锁定的套装或恩宠。")}
+              </small>
+            )}
+            <small>
+              {localize("可将功能性套装（如木曾紫、牛头天王等）设为必需前提，在满足后求剩余栏位最高伤害。")}
+            </small>
+          </div>
+        </details>
         <label className="co-check">
           <input
             type="checkbox"
@@ -588,11 +749,35 @@ function Filters({
               {localize("风异常")}
             </label>
           </div>
+          <label className="co-check">
+            <input
+              type="checkbox"
+              checked={q.scenario.faint_infernal_glow}
+              onChange={(e) => setScenario({ faint_infernal_glow: e.target.checked })}
+            />
+            {localize("微弱狱光（牛头天王 5 件）")}
+          </label>
+          <label className="co-check">
+            <input
+              type="checkbox"
+              checked={q.scenario.empowered_onmyo}
+              onChange={(e) => setScenario({ empowered_onmyo: e.target.checked })}
+            />
+            {localize("发扬阴阳术激活（月读 7 件）")}
+          </label>
+          <label className="co-check">
+            <input
+              type="checkbox"
+              checked={q.scenario.empowered_summoning}
+              onChange={(e) => setScenario({ empowered_summoning: e.target.checked })}
+            />
+            {localize("使役发扬激活（猿田彦 6 件）")}
+          </label>
           <label>
-            {localize("死里求生层数")}
+            {localize("流连若舞层数")}
             <select
               value={q.scenario.death_dancer}
-              aria-label={localize("死里求生层数")}
+              aria-label={localize("流连若舞层数")}
               onChange={(e) => setScenario({ death_dancer: Number(e.target.value) })}
             >
               {Array.from({ length: 10 }, (_, i) => (
@@ -603,10 +788,10 @@ function Filters({
             </select>
           </label>
           <label>
-            {localize("坚如磐石层数")}
+            {localize("坚若盘石层数")}
             <select
               value={q.scenario.rock_solid}
-              aria-label={localize("坚如磐石层数")}
+              aria-label={localize("坚若盘石层数")}
               onChange={(e) => setScenario({ rock_solid: Number(e.target.value) })}
             >
               {Array.from({ length: 10 }, (_, i) => (
@@ -672,6 +857,13 @@ function Filters({
             mystic: menu.mystic_arts,
           })}
         </div>
+        {menu.stale_worn > 0 && (
+          <div>
+            {localizeFormat("有 {n} 件未穿戴装备存在存档残留穿戴标记，已按实际装备栏纳入只读候选。", {
+              n: menu.stale_worn,
+            })}
+          </div>
+        )}
         {menu.ambiguous > 0 && (
           <div>
             {localizeFormat("有 {n} 件仅按当前穿戴位置识别。", { n: menu.ambiguous })}
@@ -1016,7 +1208,7 @@ function Coverage({ r }: { r: CombatReport }) {
       </summary>
       <p>
         {localize(
-          "套装和恩宠按实际件数、强化档位与减件效果结算。只有确定违反负重限制或无法改进结果的搭配才会被排除。",
+          "套装和恩宠按实际件数、强化档位与减件效果结算。只有确定违反负重、坚忍度或锁定套装限制，或无法改进结果的搭配才会被排除。",
         )}
       </p>
       <dl>
@@ -1028,7 +1220,7 @@ function Coverage({ r }: { r: CombatReport }) {
         <dd>{formatBig(p.dominated, locale)}</dd>
         <dt>{localize("伤害上限无法改进结果")}</dt>
         <dd>{formatBig(p.pruned, locale)}</dd>
-        <dt>{localize("超出所选负重上限")}</dt>
+        <dt>{localize("不满足所选约束条件")}</dt>
         <dd>{formatBig(p.infeasible, locale)}</dd>
       </dl>
       <p>
@@ -1123,7 +1315,7 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
       </div>
       {!r.base_feasible && (
         <p className="co-caution">
-          {localize("当前对照配装超出所选负重上限，推荐方案已严格满足负重限制。")}
+          {localize("当前对照配装不满足所选限制，推荐方案已严格满足全部约束。")}
         </p>
       )}
       {r.coverage === "restricted" && (
@@ -1148,7 +1340,19 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
         <LoadPill label={localize("对照负重")} recipe={base} />
         <span aria-hidden="true">→</span>
         <LoadPill label={localize("推荐负重")} recipe={p} />
+        <span className="co-pill">
+          {localize("坚忍度")} {formatNum(base.toughness, locale)} ({toughnessRank(base.toughness_grade)}) →{" "}
+          {formatNum(p.toughness, locale)} ({toughnessRank(p.toughness_grade)})
+        </span>
         <span className="co-pill">{loadCapLabel(r.load_cap)}</span>
+        {r.toughness_cap !== "unlimited" && (
+          <span className="co-pill">{toughnessCapLabel(r.toughness_cap)}</span>
+        )}
+        {r.locked_sets.map((ls) => (
+          <span className="co-pill" key={ls.marker}>
+            {localize("锁定")} · {lockedSetLabel(ls, locale)}
+          </span>
+        ))}
       </div>
       <div className="co-tabs co-choices">
         {(Object.keys(optionLabels) as Options[]).map((k) => {
@@ -1166,7 +1370,7 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
               <span>
                 ·{" "}
                 {unavailable
-                  ? localize("超重不可用")
+                  ? localize("不满足限制")
                   : localizeFormat("{n} 件", { n: r.recipes[idx].changes })}
               </span>
             </button>
@@ -1208,11 +1412,14 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
         {localizeFormat("目标防御 {n}", { n: formatNum(r.defense, locale) })} ·{" "}
         {localize(sc.target_full_hp ? "敌人满血起手" : "敌人非满血")}
         {activeAilments.length > 0 ? " · " + activeAilments.join("/") : ""}
+        {sc.faint_infernal_glow ? " · " + localize("微弱狱光") : ""}
+        {sc.empowered_onmyo ? " · " + localize("发扬阴阳术") : ""}
+        {sc.empowered_summoning ? " · " + localize("使役发扬") : ""}
         {sc.death_dancer > 0
-          ? " · " + localizeFormat("死里求生 {n} 层", { n: sc.death_dancer })
+          ? " · " + localizeFormat("流连若舞 {n} 层", { n: sc.death_dancer })
           : ""}
         {sc.rock_solid > 0
-          ? " · " + localizeFormat("坚如磐石 {n} 层", { n: sc.rock_solid })
+          ? " · " + localizeFormat("坚若盘石 {n} 层", { n: sc.rock_solid })
           : ""}
         {sc.arts_proficiency
           ? " · " +
@@ -1261,6 +1468,14 @@ function Report({ run, r }: { run: Run; r: CombatReport }) {
                 <td>{formatNum(p[k], locale)}</td>
               </tr>
             ))}
+            <tr>
+              <td>{localize("坚忍度")}</td>
+              {[base, p].map((x, i) => (
+                <td key={i}>
+                  {formatNum(x.toughness, locale)} ({toughnessRank(x.toughness_grade)})
+                </td>
+              ))}
+            </tr>
             <tr>
               <td>{localize("负重比例")}</td>
               {[base, p].map((x, i) => (

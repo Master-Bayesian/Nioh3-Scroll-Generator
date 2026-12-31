@@ -3,7 +3,7 @@
 //! Neither an action number nor the order of the animation rows defines a route.
 use super::{
     action::{Action, Book, Contact},
-    contact::{rate, status_multiplier, Scenario},
+    contact::{rate, status_multiplier_for, Scenario},
     direct::Model,
     equipment::Assembly,
     hit::Hit,
@@ -375,7 +375,8 @@ impl Series<'_> {
             1.0
         };
         let history = History::new(&a.groups, 0)?;
-        let (status, positive) = status_multiplier(self.model.r, &a.groups, 0, self.scenario)?;
+        let (status, positive) =
+            status_multiplier_for(self.model.r, self.model.actor, a, 0, self.scenario)?;
         let maximum = v.ki as f32;
         let mut balance = Balance {
             ki: maximum,

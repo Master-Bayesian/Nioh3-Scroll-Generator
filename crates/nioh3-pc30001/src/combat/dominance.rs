@@ -65,7 +65,7 @@ use super::{
     contact::{Art, Condition, PlayerHp, Stance, BY_ATTRIBUTE},
     curves::Read,
     hit::linear_curve,
-    partition::{Axis, Shape, Value, CHANGE, COAT, FLAT, LOST, RED, WEIGHT},
+    partition::{Axis, Shape, Value, CHANGE, COAT, FLAT, LOCK_FAIL, LOST, RED, TOUGHNESS, WEIGHT},
     rank::Trial,
     vitals::grade,
     Issue, Result,
@@ -164,6 +164,7 @@ fn active_single_contact_linear(
         0x3d3d => scenario.ailments.electrified,
         0x8b9e => scenario.ailments.blustered,
         0x89ed => scenario.ailments.any(),
+        0x3268 => scenario.faint_infernal_glow,
         0x62c5 => {
             scenario.arts_proficiency
                 && s.fixed.style == 0
@@ -565,6 +566,12 @@ impl Rules {
         if s.variable_coat {
             same.push(super::partition::COAT_MASK);
         }
+        if s.track_toughness {
+            up.push(TOUGHNESS);
+        }
+        if !s.locked_sets.is_empty() {
+            same.push(LOCK_FAIL);
+        }
         if s.track_red {
             if !has_ae3d || good(0x4354)? {
                 up.push(RED);
@@ -709,8 +716,8 @@ impl Rules {
                 0xb762 | 0x53ca | 0x2e35 | 0x72ea | 0x16c8 | 0xd989 | 0xaa25 | 0xeb7a | 0x3000
                 | 0x1a25 | 0xb08a | 0x873f | 0xaf2c | 0x9dfc | 0x09f1 | 0x46f3 | 0x0347 | 0x0a05
                 | 0x5049 | 0x2f6e | 0x87d8 | 0x8039 | 0x3c09 | 0xc342 | 0x43b5 | 0x3864 | 0x35e2
-                | 0xae4b | 0x3d3d | 0x8b9e | 0x89ed | 0x62c5 | 0xb489 | 0xcbee | 0x7000 | 0xb628
-                | 0xbf4a | 0x5c3d | 0x4dcb | 0x5350 | 0xfe30 | 0x5b9d | 0xa69e | 0x0899
+                | 0xae4b | 0x3d3d | 0x8b9e | 0x89ed | 0x3268 | 0x62c5 | 0xb489 | 0xcbee | 0x7000
+                | 0xb628 | 0xbf4a | 0x5c3d | 0x4dcb | 0x5350 | 0xfe30 | 0x5b9d | 0xa69e | 0x0899
                 | 0xe2cd => true,
                 // Mystic Art multipliers require explicit param >= 1.0 (and !has_83a4 for rear ones).
                 0xdb3c => !has_83a4 && mystic_ge_one(0x075d),
@@ -722,9 +729,20 @@ impl Rules {
                 0x5e16 | 0xdd84 => {
                     s.index(0xf2ca).is_none() && s.fixed.groups.lookup(0xf2ca).is_none()
                 }
+                0x8505 => {
+                    good(0xdcf1)?
+                        && s.index(0xf2ca).is_none()
+                        && s.fixed.groups.lookup(0xf2ca).is_none()
+                }
+                0xa180 => {
+                    good(0x1285)?
+                        && s.index(0xf2ca).is_none()
+                        && s.fixed.groups.lookup(0xf2ca).is_none()
+                }
                 0x267e => good(0x8e2d)?,
                 0xae3d => good(0x4354)?,
-                0xd764 | 0x9bec => good(0x5731)?,
+                0xd764 => good(0x5731)?,
+                0x9bec => good(0x5731)? && (!s.scenario.empowered_onmyo || good(0xdcf1)?),
                 0xb6a5 | 0x3af1 => good(0x4f75)?,
                 0xa61b | 0x3b0e => good(0x6741)?,
                 0xc2b4 => good(0x2019)?,
@@ -897,9 +915,15 @@ impl Rules {
             }
         }
         // Build parent-gated child-field dependency table for `up` axes (Theorem 2).
+        // When `scenario.empowered_onmyo` is active, `0x9BEC` feeds BOTH `0xD764` and `0x8505`.
+        let onmyo_parents: &[u16] = if s.scenario.empowered_onmyo {
+            &[0xd764u16, 0x8505u16]
+        } else {
+            &[0xd764u16]
+        };
         let mut child_deps = Vec::new();
         for &(child_key, parents) in &[
-            (0x9becu16, &[0xd764u16][..]),
+            (0x9becu16, onmyo_parents),
             (0x3af1, &[0xb6a5][..]),
             (0x3b0e, &[0xa61b][..]),
             (0x0f5d, &[0xd903][..]),

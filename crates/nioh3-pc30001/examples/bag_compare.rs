@@ -2,7 +2,7 @@
 use nioh3_pc30001::{
     combat::{
         action::Book,
-        contact::{status_multiplier, Scenario},
+        contact::{status_multiplier_for, Scenario},
         direct::Model,
         equipment::Builder,
         hit::Correction,
@@ -132,6 +132,7 @@ fn main() -> Result<()> {
             keep_worn: c.keep,
             freeze_cores: c.freeze,
             load_cap: LoadCap::Unlimited,
+            ..Policy::default()
         };
         let trial = if let Some(start) = c.route {
             if c.prior != 0 || c.action.is_some() {
@@ -265,7 +266,7 @@ fn main() -> Result<()> {
             } = &engine.trial
             {
                 let (status, positive) =
-                    status_multiplier(model.r, &a.groups, *prior, *scenario)
+                    status_multiplier_for(model.r, model.actor, &a, *prior, *scenario)
                         .map_err(|_| "status")?;
                 let x = model
                     .contact_with(&a, v, action, hit, positive, *scenario, true)

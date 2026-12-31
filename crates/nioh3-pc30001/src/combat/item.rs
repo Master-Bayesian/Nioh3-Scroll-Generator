@@ -390,6 +390,17 @@ impl<'a> Items<'a> {
         };
         long(base, 0x98).checked_add(add).ok_or(Issue::Range)
     }
+    /// Exact PC 3.1.1.0 armor toughness (`0x714744` -> `u32(source(b).1, 0xFC)` when bit 18 is clear).
+    pub fn toughness(&self, b: &Record) -> Result<u32> {
+        let (item, base) = self.source(b)?;
+        if long(b, 24) & 0x40000 != 0 {
+            return Err(Issue::Unsupported);
+        }
+        if item[0x182] != 3 {
+            return Err(Issue::UnknownItem);
+        }
+        Ok(long(base, 0xfc))
+    }
     pub fn core_requirements(&self, b: &Record) -> Result<[u32; 2]> {
         let item = self.get(word(b, 0))?;
         let data = *self

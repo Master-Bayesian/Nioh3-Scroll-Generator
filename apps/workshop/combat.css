@@ -121,7 +121,7 @@ html .lo-panel .co-dialog button.co-link {
   html .lo-panel .co-actions button {font-size:.8rem;padding:.25rem .5rem;}
   .co-main,.co-options{overflow:visible;}.co-options{border-right:0;border-bottom:1px solid var(--a-line);}
   .co-options fieldset {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem;}
-  .co-options fieldset>small,.co-options .co-modes {grid-column:1/-1;}
+  .co-options fieldset>small,.co-options .co-modes,.co-options .co-lock-sets {grid-column:1/-1;}
   .co-header {padding:.7rem;}
 }
 @media(max-width:550px){
@@ -186,4 +186,26 @@ html .lo-panel .co-modes button:disabled {opacity:.62;cursor:default;}
 }
 .co-dialog .co-cancel-btn {
   margin-top:.55rem;padding:.38rem .95rem;font-size:.84rem;
+}
+.co-dialog .co-lock-list {
+  display:flex;flex-wrap:wrap;gap:.3rem;margin:.25rem 0 .45rem;
+}
+.co-dialog .co-lock-pill {
+  white-space:normal;overflow-wrap:anywhere;
+}
+html .lo-panel .co-dialog button.co-lock-rm {
+  padding:0 .22rem;margin-left:.15rem;border:0;background:transparent;
+  color:var(--a-text2);box-shadow:none;font-size:.88rem;line-height:1;
+}
+html .lo-panel .co-dialog button.co-lock-rm:hover {
+  color:var(--a-warn);
+}
+.co-dialog .co-lock-add {
+  display:flex;gap:.35rem;align-items:stretch;margin-top:.35rem;
+}
+.co-dialog .co-lock-add select {
+  flex:1;margin:0;
+}
+html .lo-panel .co-dialog .co-lock-add button {
+  flex-shrink:0;padding:.32rem .62rem;font-size:.8rem;white-space:nowrap;
 }

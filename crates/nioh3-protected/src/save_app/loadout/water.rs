@@ -145,7 +145,7 @@ pub(super) fn project(s: &ReadOnlySnapshot, r: &Resources, plain: &[u8]) -> Resu
                 physical_only: true,
                 ..
             } => physical += 1,
-            Disposition::Candidate
+            Disposition::Candidate { .. }
             | Disposition::Active {
                 physical_only: false,
                 ..

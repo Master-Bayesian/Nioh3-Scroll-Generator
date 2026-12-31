@@ -4,8 +4,8 @@
 //! exact pre-dominance multiplicity accounting (`dropped = total - active`).
 use super::{
     dominance::{CompiledRules, MemoKey, Rules},
-    groups::{Reward, WornSets},
-    partition::{Hull, Shape, Value, LOST},
+    groups::{LockedSet, Reward, WornSets},
+    partition::{Hull, Shape, Value, CHANGE, LOCK_FAIL, LOST, WEIGHT},
     search::Engine,
     solver::{Plan, EMPTY, SLOTS},
     Issue, Result,
@@ -175,6 +175,33 @@ impl LocalBin {
     ) -> Result<Bucket<BucketChoices, Hull>> {
         if self.front.is_empty() {
             return Err(Issue::Conflict);
+        }
+        // If every physical assignment in this `(mask, credit)` bucket provably violates a
+        // locked-set constraint (`LOCK_FAIL == 1`), collapse into a single canonical infeasible
+        // choice with zero damage-hull bloat and exact `total_count` accounted to `proof.infeasible`.
+        if self.front.iter().all(|c| c.value.0[LOCK_FAIL] > 0) {
+            let mut v = Value::default();
+            v.0[LOCK_FAIL] = 1;
+            v.0[CHANGE] = SLOTS as u32;
+            v.0[LOST] = 1;
+            if s.load_cap.active() {
+                v.0[WEIGHT] = u32::MAX / 4;
+            }
+            let choice = Choice {
+                value: v,
+                plan: self.front[0].plan,
+                count: self.total_count,
+            };
+            return Ok(Bucket {
+                mask,
+                credit,
+                count: self.total_count,
+                hull: Hull::point(v),
+                choices: BucketChoices {
+                    choices: vec![choice],
+                    dropped: 0,
+                },
+            });
         }
         let mut active_count = 0u128;
         for c in &mut self.front {
@@ -429,6 +456,7 @@ fn compile_uniform_grace(
     side: u16,
     uniform_level: u16,
     required: &[Reward],
+    locked: &[LockedSet],
     parts: &BTreeMap<usize, Vec<u16>>,
     budget: &mut WorkBudget<'_>,
 ) -> Result<Vec<Bucket<BucketChoices, Hull>>> {
@@ -461,6 +489,31 @@ fn compile_uniform_grace(
         };
         for _ in 0..piece_count {
             set.add(t, side, 0, uniform_level, false)?;
+        }
+        if !set.satisfies_locked(locked) {
+            let mut v = Value::default();
+            v.0[LOCK_FAIL] = 1;
+            v.0[CHANGE] = SLOTS as u32;
+            v.0[LOST] = 1;
+            if s.load_cap.active() {
+                v.0[WEIGHT] = u32::MAX / 4;
+            }
+            let choice = Choice {
+                value: v,
+                plan: bin.front[0].plan,
+                count: bin.total_count,
+            };
+            buckets.push(Bucket {
+                mask,
+                credit,
+                count: bin.total_count,
+                hull: Hull::point(v),
+                choices: BucketChoices {
+                    choices: vec![choice],
+                    dropped: 0,
+                },
+            });
+            continue;
         }
         let mut reward_delta = Value::default();
         set.visit(t, false, |reward| {
@@ -517,6 +570,7 @@ struct Local<'a, 'b, 'c> {
     rules: &'a Rules,
     side: u16,
     required: Vec<Reward>,
+    locked: Vec<LockedSet>,
     steps: Vec<LocalStep>,
     set: WornSets,
     bins: LocalBins,
@@ -540,12 +594,23 @@ impl Local<'_, '_, '_> {
                 self.set.add(t, self.side, g.id, g.level, g.plus)?;
                 m &= m - 1;
             }
-            self.set.visit(t, false, |reward| {
-                self.s.emit(&mut row.value, reward.key, reward.raw)?;
-                Ok(false)
-            })?;
-            if !self.set.preserves(&self.required) {
-                row.value.0[LOST] = 1;
+            if !self.set.satisfies_locked(&self.locked) {
+                let mut v = Value::default();
+                v.0[LOCK_FAIL] = 1;
+                v.0[CHANGE] = SLOTS as u32;
+                v.0[LOST] = 1;
+                if self.s.load_cap.active() {
+                    v.0[WEIGHT] = u32::MAX / 4;
+                }
+                row.value = v;
+            } else {
+                self.set.visit(t, false, |reward| {
+                    self.s.emit(&mut row.value, reward.key, reward.raw)?;
+                    Ok(false)
+                })?;
+                if !self.set.preserves(&self.required) {
+                    row.value.0[LOST] = 1;
+                }
             }
         }
         let entry = self.bins.entry((mask, credit)).or_default();
@@ -697,6 +762,12 @@ pub(super) fn compile_factors(
             .filter(|t| t.id.side == side)
             .copied()
             .collect();
+        let locked: Vec<LockedSet> = s
+            .locked_sets
+            .iter()
+            .filter(|t| t.side == side)
+            .copied()
+            .collect();
         let is_grace = e
             .model
             .tables
@@ -729,7 +800,7 @@ pub(super) fn compile_factors(
             if !slope || same_lv {
                 let lv = uniform_lv.unwrap_or(1);
                 let factor = compile_uniform_grace(
-                    e, s, rules, side, lv, &required, &parts, budget,
+                    e, s, rules, side, lv, &required, &locked, &parts, budget,
                 )?;
                 factors.push(factor);
                 continue;
@@ -971,6 +1042,7 @@ pub(super) fn compile_factors(
             rules,
             side,
             required,
+            locked,
             steps,
             set,
             bins: LocalBins::new(),

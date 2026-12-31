@@ -29,7 +29,7 @@ from pathlib import Path
 os.environ.setdefault('DLC2_RESEARCH', r'D:\Nioh3_v080_deliverables\deliverables\pc30101-combat-knowledge-20261227')
 os.environ.setdefault('DLC2_ARCHIVE', r'D:\Nioh3_v080_deliverables\deliverables\custom-scroll-encounters')
 os.environ.setdefault('DLC2_GAMEROOT', r'D:\Steam\steamapps\common\NIOH3')
-os.environ.setdefault('DLC2_WC', r'D:\Nioh3_v080_deliverables\worktrees\studio-0833-combat-neon-20261229')
+os.environ.setdefault('DLC2_WC', r'D:\Nioh3_v080_deliverables\worktrees\studio-0833-effect-485')
 os.environ.setdefault('DLC2_OP', r'D:\Nioh3_v080_deliverables')
 sys.path.insert(0, str(Path(os.environ['DLC2_RESEARCH']) / 'readonly-tools'))
 
@@ -84,7 +84,7 @@ MYSTIC_DYAD_INDIV = [
 def setup_vm():
     vm = Lab()
     bind(vm)
-    for a in (0x1c48f2a, 0x2311860, 0x2311e18, 0x1cb72e4, 0x230e004, 0x230dfd4, 0x1cb70f8, 0x6fd6f8, 0x6fd834, 0x59a40c, 0x59a478, 0x59a4e8):
+    for a in (0x1c48f2a, 0x2311860, 0x2311e18, 0x1cb72e4, 0x230e004, 0x230dfd4, 0x1cb70f8, 0x6fd6f8, 0x6fd834, 0x59a40c, 0x59a478, 0x59a4e8, 0x716be4, 0xa76fc0, 0x1c50d1e, 0x3033e4, 0xa57b78, 0xa57c04, 0xa57c4c, 0xdd46a0, 0xdd4750):
         permit(vm, a)
     status_setup(vm)
     # Also wire vtable+0x28 (get_status_type) from real 0x3dd2608 so 0x6f9c20 tree scan succeeds
@@ -138,8 +138,14 @@ def classify_case(cfg):
         controlled.append('packet+0x282(rear_hit)')
     if any(cfg.get('ailments', [False, False, False, False])):
         controlled.extend(['target_ailment_nodes', 'target_receiver_vuln(H+0x3c/0x40)'])
+    if cfg.get('faint_infernal_glow', False):
+        controlled.append('target_status_0x12e(faint_infernal_glow)')
     if cfg.get('death_dancer', 0) > 0 or cfg.get('rock_solid', 0) > 0:
         controlled.append('actor_early_status_pool(H+0x78/0x7c)')
+    if cfg.get('empowered_onmyo', False):
+        controlled.append('actor_empowered_onmyo_0x1ac(H+0x78/0x7c+pos)')
+    if cfg.get('empowered_summoning', False):
+        controlled.append('actor_empowered_summon_0x4e(H+0x78/0x7c+pos)')
     if cfg.get('positive_override') is not None or cfg.get('extra_positive', 0) > 0:
         controlled.append('positive_status_tree(extra_positive)')
     tier = 'native_producer_and_consumer' if not controlled else 'native_consumer_with_controlled_state'
@@ -188,9 +194,15 @@ def run_unicorn_case(vm, cfg):
                     vm.run(0x6fdb28, rcx=STATE, rdx=grp, r8=raw)
     # Populate neutral status container (positive objects for 0xF2CA Kuroda)
     populate(vm, [])
+    emp_onmyo_active = bool(cfg.get('empowered_onmyo', False) and vm.val(BANK + 0x728) != 0xffffffff)
+    emp_summon_active = bool(cfg.get('empowered_summoning', False) and vm.val(BANK + 0xbe4) != 0xffffffff)
     n_pos = cfg.get('positive_override')
     if n_pos is None:
-        n_pos = min(14, cfg.get('extra_positive', 0))
+        n_pos = min(14, cfg.get('extra_positive', 0)) + int(emp_onmyo_active) + int(emp_summon_active)
+        if cfg.get('death_dancer', 0) > 0 and any(g == 0x5e16 for g, _ in extra_grps):
+            n_pos += 1
+        if cfg.get('rock_solid', 0) > 0 and any(g == 0xdd84 for g, _ in extra_grps):
+            n_pos += 1
     if n_pos > 0:
         set_positive_tree(vm, [(1, 1.1)] * n_pos)
     else:
@@ -281,6 +293,8 @@ def run_unicorn_case(vm, cfg):
     # Also insert active ailment status nodes into TARGET+0x2DC0+0x368 RB-tree if any active!
     # Check 0x69a0ac: it searches TARGET+0x2dc0+0x368 tree by key u16 at node+0x20!
     ail_keys = [k for k, on in zip((0x39, 0x22f, 0x226, 0xf9), ail) if on]
+    if cfg.get('faint_infernal_glow', False):
+        ail_keys.append(0x12e)
     ail_keys.sort()
     t_sent = 0x4c04c000
     if ail_keys:
@@ -323,7 +337,8 @@ def run_unicorn_case(vm, cfg):
     else:
         patches.append((PACKET + 0x178, f(0.0)))
 
-    # Death Dancer / Rock Solid early status pool H+0x78 / H+0x7C (ACTOR+0x2DC0+0x78/+0x7C)!
+    # Death Dancer / Rock Solid / Empowered Onmyo (0x8505 -> 0x1AC) / Empowered Summoning
+    # Seal (0xA180 -> 0x4E) early status pool H+0x78 / H+0x7C (ACTOR+0x2DC0+0x78/+0x7C)!
     dd_rs = 1.0
     if cfg.get('death_dancer', 0) > 0 and any(g == 0x5e16 for g, _ in cfg.get('extra_groups', [])):
         mgr = vm.run(0x6fd834)
@@ -333,6 +348,32 @@ def run_unicorn_case(vm, cfg):
         mgr = vm.run(0x6fd834)
         vm.run(0x6fd6f8, rcx=mgr, rdx=0x5b15, r8=cfg['rock_solid'])
         dd_rs = fl(dd_rs * vm.xmm(0))
+    if emp_onmyo_active:
+        mgr_root = struct.unpack_from('<Q', vm.peek(0x48f1630, 8), 0)[0]
+        bonus_mgr = struct.unpack_from('<Q', vm.peek(mgr_root + 0x718, 8), 0)[0]
+        onmyo_pow = vm.val(STATE + 0x1c4)
+        rank_8505 = vm.val(BANK + 0x728)
+        vm.run(0x716be4, rcx=bonus_mgr, rdx=0xdcf1, r8=onmyo_pow, r9=rank_8505)
+        emp = fl(fl(vm.xmm(0) * fl(0.01)) + fl(1.0))
+        dd_rs = fl(dd_rs * emp)
+    if emp_summon_active:
+        mgr_root = struct.unpack_from('<Q', vm.peek(0x48f1630, 8), 0)[0]
+        bonus_mgr = struct.unpack_from('<Q', vm.peek(mgr_root + 0x718, 8), 0)[0]
+        rank_a180 = vm.val(BANK + 0xbe4)
+        core_atk = 0
+        for slot_rust, rec in cfg.get('extra_recs', []):
+            if 24 <= slot_rust < 30:
+                item_id = u16(rec, 0)
+                item_mgr = struct.unpack_from('<Q', vm.peek(mgr_root + 0x68, 8), 0)[0]
+                item_ptr = vm.run(0x3033e4, rcx=item_mgr, rdx=item_id)
+                rec_buf = SCRATCH + 0x400
+                vm.put(rec_buf, rec)
+                val_atk = vm.run(0xa57b78, rcx=item_ptr, rdx=rec_buf) & 0xffffffff
+                if val_atk > core_atk:
+                    core_atk = val_atk
+        vm.run(0x716be4, rcx=bonus_mgr, rdx=0x1285, r8=core_atk, r9=rank_a180)
+        emp = fl(fl(vm.xmm(0) * fl(0.01)) + fl(1.0))
+        dd_rs = fl(dd_rs * emp)
     patches.append((ACTOR + 0x2dc0 + 0x78, f(dd_rs) + f(dd_rs)))
 
     # Verify packet+0x148 weapon token matches
@@ -341,11 +382,15 @@ def run_unicorn_case(vm, cfg):
     ret, out, _, _ = sample(vm, *patches)
     atk_s0 = vm.val(STATE + 0x24) + vm.val(STATE + 0x2c)
     agil = vm.val(STATE + 0x79c)
+    tough = vm.val(STATE + 0x218)
+    t_grade = vm.run(0xa76fc0, rcx=STATE, rdx=tough) & 0xffffffff
     release(vm)
     return {
         'ret': ret,
         'attack': atk_s0,
         'agility': agil,
+        'toughness': tough,
+        'toughness_grade': t_grade,
         'hit_phys': int(out[0]),
         'hit_elem': int(out[1]),
         'total': int(out[2]),
@@ -553,6 +598,47 @@ def build_cases():
     add('nin_bare_peace5_scroll_yang', style=1, family=17, bare=True,
         extra_recs=peace5 + [(21, scroll_rec), (22, yang_core)])
 
+    # 21. NEW: Toughness (`STAT+0x218` + `0xECC1` + `0xA76FB4` / `0x1C50D1E` AA unlock `0x4329`)
+    heavy_5 = [(3 + i, fixture(PEACE[i], level=200, rarity=5, plus=30, fam=0)) for i in range(5)]
+    add('toughness_c_boundary_129', style=0, family=0, extra_groups=[(0xecc1, 129)])
+    add('toughness_b_boundary_130', style=0, family=0, extra_groups=[(0xecc1, 130)])
+    add('toughness_a_boundary_260', style=0, family=0, extra_groups=[(0xecc1, 260)])
+    add('toughness_320_without_4329_is_a', style=0, family=0, extra_groups=[(0xecc1, 320)])
+    add('toughness_320_with_4329_is_aa', style=0, family=0, extra_groups=[(0xecc1, 320), (0x4329, 0)])
+    add('toughness_heavy5_plus_ecc1_aa', style=0, family=0, extra_recs=heavy_5,
+        extra_groups=[(0xecc1, 120), (0x4329, 0)])
+
+    # 22. NEW: Gozu Tenno 5pc (`0x3268`, `D+0xBBC`, target status `0x12E` Faint Infernal Glow)
+    add('gozu_3268_clear_off', style=0, family=0, extra_groups=[(0x3268, 250), (0x89ed, 150)],
+        faint_infernal_glow=False)
+    add('gozu_3268_faint_glow_on_no_89ed', style=0, family=0, extra_groups=[(0x3268, 250), (0x89ed, 150)],
+        faint_infernal_glow=True)
+    add('gozu_3268_faint_glow_plus_scorched', style=0, family=0,
+        extra_groups=[(0x3268, 250), (0x89ed, 150), (0x35e2, 120)],
+        faint_infernal_glow=True, ailments=[True, False, False, False])
+
+    # 23. NEW: Empowered Onmyo Magic (`0x8505` -> `0x1AC`, curve `0xDCF1`, `0x9BEC`, +1 Kuroda)
+    add('emp_onmyo_off', style=0, family=0, extra_groups=[(0x8505, 10), (0x9bec, 200)], empowered_onmyo=False)
+    add('emp_onmyo_r5_base', style=0, family=0, extra_groups=[(0x8505, 5)], empowered_onmyo=True)
+    add('emp_onmyo_r10_plus_9bec_300', style=0, family=0, extra_groups=[(0x8505, 10), (0x9bec, 300)],
+        empowered_onmyo=True)
+    add('emp_onmyo_r10_dd5_kuroda', style=0, family=0,
+        extra_groups=[(0x8505, 10), (0x9bec, 200), (0x5e16, 1), (0xf2ca, 11)],
+        empowered_onmyo=True, death_dancer=5)
+
+    # 24. NEW: Empowered Summoning Seal (`0xA180` -> `0x4E`, curve `0x1285`, `0xA57B78` Yin core attack)
+    yin_low = fixture(0x3da6, level=1, rarity=1, plus=0, fam=0)
+    yin_high = fixture(0x3da6, level=200, rarity=5, plus=30, fam=0)
+    add('emp_summon_off', style=0, family=0, extra_recs=[(24, yin_high)],
+        extra_groups=[(0xa180, 10)], empowered_summoning=False)
+    add('emp_summon_yin_lv1_r10', style=0, family=0, extra_recs=[(24, yin_low)],
+        extra_groups=[(0xa180, 10)], empowered_summoning=True)
+    add('emp_summon_yin_lv200_r10', style=0, family=0, extra_recs=[(24, yin_high)],
+        extra_groups=[(0xa180, 10)], empowered_summoning=True)
+    add('emp_both_onmyo_summon_kuroda', style=0, family=0, extra_recs=[(24, yin_high)],
+        extra_groups=[(0x8505, 10), (0x9bec, 300), (0xa180, 10), (0xf2ca, 11)],
+        empowered_onmyo=True, empowered_summoning=True)
+
     return cases
 
 
@@ -591,6 +677,10 @@ def run_polish_producer_cases():
 
     atk_s0 = vm.val(STATE + 0x24) + vm.val(STATE + 0x2c)
     agil = vm.val(STATE + 0x79c)
+    tough_p = vm.val(STATE + 0x218)
+    permit(vm, 0xa76fc0)
+    permit(vm, 0x1c50d1e)
+    t_grade_p = vm.run(0xa76fc0, rcx=STATE, rdx=tough_p) & 0xffffffff
 
     rust_cases = []
     native_out = {}
@@ -618,6 +708,8 @@ def run_polish_producer_cases():
                 'ret': 0,
                 'attack': atk_s0,
                 'agility': agil,
+                'toughness': tough_p,
+                'toughness_grade': t_grade_p,
                 'hit_phys': int(val[0]),
                 'hit_elem': int(val[1]),
                 'total': int(val[2]),
@@ -667,6 +759,8 @@ def run_polish_producer_cases():
             'ret': 0,
             'attack': atk_s0,
             'agility': agil,
+            'toughness': tough_p,
+            'toughness_grade': t_grade_p,
             'hit_phys': int(val42[0]),
             'hit_elem': int(val42[1]),
             'total': int(val42[2]),
@@ -741,6 +835,8 @@ def run_polish_producer_cases():
             'ret': 0,
             'attack': atk_s0,
             'agility': agil,
+            'toughness': tough_p,
+            'toughness_grade': t_grade_p,
             'hit_phys': int(out[0]),
             'hit_elem': int(out[1]),
             'total': int(out[2]),
@@ -825,6 +921,8 @@ def main():
         ok = (
             u['attack'] == r['attack']
             and u['agility'] == r['agility']
+            and u['toughness'] == r['toughness']
+            and u['toughness_grade'] == r['toughness_grade']
             and u['hit_phys'] == r['hit_phys']
             and u['hit_elem'] == r['hit_elem']
             and u['total'] == r['total']
@@ -838,7 +936,7 @@ def main():
             'controlled_inputs': c['controlled_inputs'],
             'ok': ok,
             'unicorn': u,
-            'rust': {k: r[k] for k in ('attack', 'agility', 'hit_phys', 'hit_elem', 'total', 'unrounded_phys', 'unrounded_elem')},
+            'rust': {k: r[k] for k in ('attack', 'agility', 'toughness', 'toughness_grade', 'hit_phys', 'hit_elem', 'total', 'unrounded_phys', 'unrounded_elem')},
             'float_diff': [round(d_phys, 7), round(d_elem, 7)],
         }
         if c['id'] in polish_obs:
