@@ -152,9 +152,9 @@ function loadCapLabel(cap: LoadCapMode): string {
     case "no_overload":
       return localize("不超重就行");
     case "agility_b":
-      return localize("敏捷 B 以上（负重不超过 70%）");
+      return localize("敏捷 B 以上");
     case "agility_a":
-      return localize("敏捷 A 以上（负重不超过 30%）");
+      return localize("敏捷 A 以上");
     case "unlimited":
       return localize("不管负重");
   }

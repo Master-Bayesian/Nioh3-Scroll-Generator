@@ -16264,13 +16264,13 @@
       "Not overloaded",
       "重量超過でなければよい"
     ],
-    "敏捷 B 以上（负重不超过 70%）": [
-      "Agility B or better (70% weight or less)",
-      "敏捷さB以上（重量70%以下）"
+    "敏捷 B 以上": [
+      "Agility B or better",
+      "敏捷さB以上"
     ],
-    "敏捷 A 以上（负重不超过 30%）": [
-      "Agility A or better (30% weight or less)",
-      "敏捷さA以上（重量30%以下）"
+    "敏捷 A 以上": [
+      "Agility A or better",
+      "敏捷さA以上"
     ],
     "不管负重": [
       "Ignore weight",

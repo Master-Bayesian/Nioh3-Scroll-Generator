@@ -123,8 +123,11 @@ A mixed set can win. Do not assign a score to an item merely for completing a ti
   coverage. The read count is the number recognized, before request filters.
 - Default legality enforces `load_cap = "no_overload"` (`weight <= capacity`,
   `agility >= 20`). Users may also choose
-  `agility_b` (`<=70%`), `agility_a` (`<=30%`), or `unlimited`, an exact
-  minimum toughness grade `toughness_cap` (`unlimited`, `grade_b >= 130`,
+  `agility_b` (score at least 50), `agility_a` (score at least 80), or `unlimited`.
+  Both agility options require weight within capacity and use the final
+  [agility score](../knowledge/versions/pc-v3.01.01/agility-and-red-armor.md),
+  including integer truncation and any active Crimson Zephyr bonus.
+  Users can set a minimum toughness grade `toughness_cap` (`unlimited`, `grade_b >= 130`,
   `grade_a >= 260`, `grade_aa >= 320` requiring `0x4329` Ultimate Stamina per
   native `STAT+0x218` / `0xA76FB4` / `0x1C50D1E`), and up to 4 hard-required
   `locked_sets` (`{ marker, pieces: 2..=7, plus }`) so utility Sets and Graces
