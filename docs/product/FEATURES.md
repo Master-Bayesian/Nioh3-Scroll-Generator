@@ -1,6 +1,6 @@
 # Product feature catalog
 
-## [v0.8.36](releases/v0.8.36.md) (candidate)
+## [v0.8.36](releases/v0.8.36.md) (published stable)
 
 ### Equipment optimizer (Beta)
 
