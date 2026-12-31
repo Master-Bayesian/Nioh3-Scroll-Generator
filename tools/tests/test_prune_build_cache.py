@@ -1424,3 +1424,29 @@ $scriptText = [System.IO.File]::ReadAllText('{PRUNE_SCRIPT}')
 
     assert data["hasUndoResultReturn"] is True
     assert data["hasDirRollbackField"] is True
+
+
+def test_wrapper_leaves_cargo_target_creation_to_cargo(prune_sandbox: Path) -> None:
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("pwsh not available")
+
+    def resolve_environment(target: Path) -> None:
+        env = {**os.environ, "NIOH3_BUILD_ROOT": str(target.parents[1]), "CARGO_TARGET_DIR": str(target)}
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-File", str(WRAPPER_SCRIPT), "-PrintEnvironment"],
+            env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert f"NIOH3_ENV CARGO_TARGET={target}" in proc.stdout
+
+    fresh = prune_sandbox / "root-fresh-target" / "build-cache" / "probe"
+    resolve_environment(fresh)
+    assert fresh.parent.is_dir()
+    assert not fresh.exists(), "an untagged directory cannot be cleaned by cargo"
+
+    existing = prune_sandbox / "root-own-target" / "build-cache" / "probe"
+    existing.mkdir(parents=True)
+    (existing / "keep.txt").write_text("mine", encoding="utf-8")
+    resolve_environment(existing)
+    assert [entry.name for entry in existing.iterdir()] == ["keep.txt"]

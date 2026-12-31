@@ -447,7 +447,8 @@ $freeBytes = if ($PrintEnvironment) {
     Assert-BuildVolumeCapacity -RootInfo $rootInfo -RequiredGiB $MinimumFreeGiB
 }
 $runTemp = Join-Path $tempRoot ('pytest-' + $PID + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-foreach ($directory in @($rootInfo.Path, $cargoTargetDirectory, $tempRoot, $runTemp)) {
+# Cargo creates and tags its own target. It refuses to clean an untagged directory (#94).
+foreach ($directory in @($rootInfo.Path, [System.IO.Path]::GetDirectoryName($cargoTargetDirectory), $tempRoot, $runTemp)) {
     New-Item -ItemType Directory -Path $directory -Force | Out-Null
 }
 
