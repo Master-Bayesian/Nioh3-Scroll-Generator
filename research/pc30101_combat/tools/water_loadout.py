@@ -43,7 +43,7 @@ def equipped(vm, armor, stats=BASE, held=0, passive=True):
     return result
 
 
-def context(vm, passive=True, meter=0.0, upgrade=True, *, first=False):
+def context(vm, passive=True, meter=0.0, upgrade=True, *, first=False, bound_hand=None):
     from ki_cast import ARENA, SLOTS
 
     maximum = vm.val(STATE + 0x1C)
@@ -79,6 +79,16 @@ def context(vm, passive=True, meter=0.0, upgrade=True, *, first=False):
         vm.put(GLOBAL + 0x1008, q(node))
     for k, on in ((SECRET, False), (VERS, passive), (0x2E74, upgrade)):
         check(vm.run(0x31A0B8, rcx=HANDLE, rdx=k) & 255 == on, ("skill input", hex(k)))
+    if bound_hand is not None:
+        style = vm.val(ACTOR + 0x2C)
+        check(style in (0, 1) and bound_hand in (0, 1), "unknown held position")
+        check(
+            vm.peek(ACTOR + 0x14F8 + 0xF70 * style, 1) == bytes([1 - bound_hand]),
+            "selected melee position",
+        )
+        slot = 15 + style + 2 * bound_hand
+        check(pointer(vm, SLOTS + 8 * slot) == ARENA, "bound action library")
+        return
     if first:
         style = vm.val(ACTOR + 0x2C)
         check(

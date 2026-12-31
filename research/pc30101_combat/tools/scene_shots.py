@@ -95,10 +95,13 @@ def enable(vm):
     return vm
 
 
-def locate(vm, case):
+def locate(vm, case, *, setup=None):
     suf, action, idx, aid, which, ref = case
     code = hex(6 << 32 | suf)
-    arm(vm, code)
+    if setup is None:
+        arm(vm, code)
+    else:
+        setup(vm, code)
     root = vm.cast_rows[vm.cast_ids[action][0]]
     triggers = [e for e in event_slots(root[0], root[2]) if e[1] == 20000 + idx]
     check(len(triggers) == 1, ("spawn trigger", case, triggers))

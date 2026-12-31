@@ -7,6 +7,33 @@ const backupRequired = "这份备份仍用于核对未完成的操作。请先�
 const activeReference = "无法安全解除当前配装中的引用。请先在游戏中卸下相关物品或魂核，保存后重新读取。";
 
 export const loadoutMessages: Record<string,string> = {
+  LOADOUT_OPT_ACTOR: "角色、守护灵、武家、空手或奥义记录不完整，无法建立伤害对照。",
+  LOADOUT_OPT_ITEM: "已穿戴的物品在本机游戏目录中没有对应条目。",
+  LOADOUT_OPT_GROWTH: "无法按本机游戏的成长表计算等级或强化值。",
+  LOADOUT_OPT_EFFECT: "已穿戴物品存在未识别的词条或特殊形态，本次无法可靠计算伤害。",
+  LOADOUT_OPT_REPLAY: "配装复算或位置核对不一致，已停止显示结果。",
+  LOADOUT_OPT_ACTION: "该招式、武器或筛选范围当前不可用，请改选或取消限制。",
+  LOADOUT_OPT_MOTIONS: "无法校验本机游戏的动作数据，请核对游戏版本与文件完整性。",
+  LOADOUT_OPT_BUDGET: "搜索范围过大，已触发计算预算上限。请限制主用武器、强化上限或关闭仓库搜索后重试。",
+  LOADOUT_OPT_CANCELLED: "已取消本次配装计算。",
+  LOADOUT_OPT_INFEASIBLE: "当前负重、坚忍度、锁定套装或替换限制下不存在合法配装。请放宽限制或取消锁定后重试。",
+  LOADOUT_OPT_ACTIVE: "当前穿戴信息不完整，无法建立对照。",
+  LOADOUT_OPT_ALIAS: "多个穿戴栏位重复引用同一件物品，无法安全区分。",
+  LOADOUT_OPT_BANKS: "背包、绘卷或仓库未完整读取，无法核对物品归属。",
+  LOADOUT_OPT_CATALOG: "套装与恩宠效果表校验失败，无法比较。",
+  LOADOUT_OPT_GAME: "装备优化器需要游戏版本 3.1.1.0，请核对编辑器识别的安装目录。",
+  LOADOUT_OPT_LAYOUT: "当前形态或额外装备栏位无法识别，已停止计算。",
+  LOADOUT_OPT_LINKS: "当前穿戴与背包位置不一致，无法确认对照装备。",
+  LOADOUT_OPT_POOL: "候选装备与可用栏位不一致，未生成推荐。",
+  LOADOUT_OPT_RECORD: "当前装备或绘卷的词条格式无法读取。",
+  LOADOUT_OPT_REVISION: "此存档使用旧格式。请用 3.1.1.0 版游戏载入并正常保存后，再重新读取。",
+  LOADOUT_OPT_ROLE: "有穿戴物品与所在栏位、形态或解锁条件不符。",
+  LOADOUT_OPT_SEARCH: "未能完成配装组合校验，未显示不完整的结果。",
+  LOADOUT_OPT_SELECTION: "请从存档的当前穿戴打开优化器，暂不支持预设或实时数据。",
+  LOADOUT_OPT_STAGE: "无法读取周目进度，无法确定装备强化上限。",
+  LOADOUT_OPT_TABLES: "装备、强化或魂核数据表不完整，请核对游戏文件。",
+  LOADOUT_READ_CONTEXT: "游戏程序与当前读取引擎的版本不一致，请重启编辑器后重试。",
+  LOADOUT_READ_INSTALL: "未识别到受支持的游戏程序，请检查游戏安装位置和版本。",
   LOADOUT_PACKAGE: "配装文件无效。请选择不超过 1 MiB 的原始配装 JSON。",
   LOADOUT_STALE: "配装来源或计划已变化，请重新读取并检查。",
   LOADOUT_UNSUPPORTED: "当前版本或来源不支持此配装操作。",
@@ -24,6 +51,12 @@ export const loadoutMessages: Record<string,string> = {
   LOADOUT_EQUIP_INCOMPATIBLE: "部分物品与目标栏位或形态不兼容，无法直接应用到当前穿戴。",
   LOADOUT_EQUIP_NO_CHANGES: "当前穿戴的装备与绘卷已与该配装一致，无需再次直接应用。",
 };
+export function loadoutReadCode(error: unknown) {
+  const {code} = backendFailure(error);
+  if (Object.hasOwn(loadoutMessages, code) || code === "INVALID_LOADOUT_RESULT") return code;
+  if (["SAVE_VIEW_STALE", "SAVE_PLAN_EXPIRED", "SAVE_PLAN_IDENTITY_MISMATCH"].includes(code)) return "LOADOUT_STALE";
+  return "LOADOUT_FAILED";
+}
 export function loadoutError(error: unknown) {
   const failure = backendFailure(error);
   const { code } = failure;

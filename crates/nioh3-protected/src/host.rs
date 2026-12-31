@@ -812,6 +812,7 @@ fn dispatch(
                     | "save.soul_core_search"
                     | "save.equipment_affix_search"
                     | "save.scroll_completion_plan"
+                    | "save.loadout_detail"
                     | "runtime.scroll_completion_plan"
                     | "runtime.generate"
                     | "runtime.search"

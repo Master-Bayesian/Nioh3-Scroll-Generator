@@ -38,9 +38,12 @@ def bind(vm):
     return scenes
 
 
-def score(vm, name, link, *, at_entry=False, initial=None, configure=None):
+def score(vm, name, link, *, at_entry=False, initial=None, configure=None, setup=None):
     key, code, groups = link
-    arm(vm, code)
+    if setup is None:
+        arm(vm, code)
+    else:
+        setup(vm, code)
     if configure:
         configure(vm, name)
     _, a, b, style = PLANS[name]

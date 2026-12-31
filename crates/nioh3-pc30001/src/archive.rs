@@ -133,6 +133,7 @@ fn offset(bytes: &[u8], n: usize) -> Result<usize> {
 pub(crate) enum Source {
     Parameters,
     Messages,
+    AttackMotions,
 }
 pub(crate) struct Archive {
     data: Vec<u8>,
@@ -145,6 +146,7 @@ impl Archive {
         let (number, entries, max_archive_bytes) = match src {
             Source::Parameters => (3, 1534, 64 * 1024 * 1024),
             Source::Messages => (17, 920, 64 * 1024 * 1024),
+            Source::AttackMotions => (1, 570, 16 * 1024 * 1024),
         };
         let read = |prefix: &str, max_bytes| {
             bounded_read(&root.join(format!("{prefix}_{number:02}.bin")), max_bytes)

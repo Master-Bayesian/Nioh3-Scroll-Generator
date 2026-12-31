@@ -39,7 +39,7 @@ pub struct Table<const W: usize> {
     suffix: Vec<u8>,
 }
 impl<const W: usize> Table<W> {
-    fn read_checked(
+    pub(crate) fn read_checked(
         a: &Archive,
         ordinal: usize,
         count: usize,

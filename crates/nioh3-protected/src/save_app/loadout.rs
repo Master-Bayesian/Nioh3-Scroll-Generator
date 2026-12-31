@@ -24,6 +24,101 @@ use nioh3_save::transform::SaveTransformHost;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod combat;
+mod read_scope;
+mod water;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadIssue {
+    Install,
+    Context,
+    Game,
+    Revision,
+    Selection,
+    Banks,
+    Active,
+    Layout,
+    Links,
+    Alias,
+    Role,
+    Stage,
+    Tables,
+    Record,
+    Pool,
+    Catalog,
+    Search,
+    CombatActor,
+    CombatItem,
+    CombatGrowth,
+    CombatEffect,
+    CombatReplay,
+    CombatAction,
+    CombatMotions,
+    CombatBudget,
+    CombatCancelled,
+    CombatInfeasible,
+}
+
+impl ReadIssue {
+    fn error(self) -> HostError {
+        fail(match self {
+            Self::Install => "LOADOUT_READ_INSTALL",
+            Self::Context => "LOADOUT_READ_CONTEXT",
+            Self::Game => "LOADOUT_OPT_GAME",
+            Self::Revision => "LOADOUT_OPT_REVISION",
+            Self::Selection => "LOADOUT_OPT_SELECTION",
+            Self::Banks => "LOADOUT_OPT_BANKS",
+            Self::Active => "LOADOUT_OPT_ACTIVE",
+            Self::Layout => "LOADOUT_OPT_LAYOUT",
+            Self::Links => "LOADOUT_OPT_LINKS",
+            Self::Alias => "LOADOUT_OPT_ALIAS",
+            Self::Role => "LOADOUT_OPT_ROLE",
+            Self::Stage => "LOADOUT_OPT_STAGE",
+            Self::Tables => "LOADOUT_OPT_TABLES",
+            Self::Record => "LOADOUT_OPT_RECORD",
+            Self::Pool => "LOADOUT_OPT_POOL",
+            Self::Catalog => "LOADOUT_OPT_CATALOG",
+            Self::Search => "LOADOUT_OPT_SEARCH",
+            Self::CombatActor => "LOADOUT_OPT_ACTOR",
+            Self::CombatItem => "LOADOUT_OPT_ITEM",
+            Self::CombatGrowth => "LOADOUT_OPT_GROWTH",
+            Self::CombatEffect => "LOADOUT_OPT_EFFECT",
+            Self::CombatReplay => "LOADOUT_OPT_REPLAY",
+            Self::CombatAction => "LOADOUT_OPT_ACTION",
+            Self::CombatMotions => "LOADOUT_OPT_MOTIONS",
+            Self::CombatBudget => "LOADOUT_OPT_BUDGET",
+            Self::CombatCancelled => "LOADOUT_OPT_CANCELLED",
+            Self::CombatInfeasible => "LOADOUT_OPT_INFEASIBLE",
+        })
+    }
+}
+
+fn validate_optimizer_request(
+    op: &str,
+    params: &Value,
+    current_game: bool,
+    build: &str,
+    selected: bool,
+) -> Result<()> {
+    if !current_game {
+        return Err(ReadIssue::Game.error());
+    }
+    if build != BUILD_30101 {
+        return Err(ReadIssue::Revision.error());
+    }
+    if op != "loadout_detail"
+        || selected
+        || params["selection"]["kind"] != "active"
+        || !matches!(
+            (params.get("water"), params.get("combat")),
+            (Some(Value::Bool(true)), None) | (None, Some(Value::Object(_)))
+        )
+    {
+        return Err(ReadIssue::Selection.error());
+    }
+    Ok(())
+}
+
 type Result<T> = std::result::Result<T, HostError>;
 /// Positions 22 and 23 are the Yang cores, 24 to 29 the Yin cores.
 const FIRST_YIN_POSITION: usize = 24;
@@ -1824,14 +1919,35 @@ impl Target<'_> {
 }
 
 impl SaveApplication {
-    pub(super) fn loadout(&mut self, op: &str, params: &Value) -> Result<Value> {
+    pub(super) fn loadout(
+        &mut self,
+        op: &str,
+        params: &Value,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Value> {
         let id = param_str(params, "save_id")?;
+        let rejection = |reason: ReadIssue| {
+            if matches!(op, "loadout_index" | "loadout_detail") {
+                reason.error()
+            } else {
+                unsupported()
+            }
+        };
         let installed = self
             .source
             .installed()
-            .filter(|s| matches!(s.file_version, GameFileVersion(3, 0, 2, 0) | GameFileVersion(3, 1, 1, 0))
-                && matches!(s.engine.context(), EngineContext::Production(p) if p.game_file_version == s.file_version))
-            .ok_or_else(unsupported)?;
+            .filter(|s| {
+                matches!(
+                    s.file_version,
+                    GameFileVersion(3, 0, 2, 0) | GameFileVersion(3, 1, 1, 0)
+                )
+            })
+            .ok_or_else(|| rejection(ReadIssue::Install))?;
+        if !matches!(installed.engine.context(), EngineContext::Production(p) if p.game_file_version == installed.file_version)
+        {
+            return Err(rejection(ReadIssue::Context));
+        }
+        let current_game = installed.file_version == GameFileVersion(3, 1, 1, 0);
         let pc = installed.equipment;
         let exe = installed.executable.clone();
         let (hash, inventory) = self.current_inventory(&id)?;
@@ -1851,6 +1967,28 @@ impl SaveApplication {
             let snapshot = sha256_bytes(format!("{build}/{id}/{hash}").as_bytes());
             let mut result =
                 project_for_build(&view, params, &snapshot, Some(&hash), pc, &exe, build)?;
+            if let Some(input) = params.get("combat") {
+                validate_optimizer_request(
+                    op,
+                    params,
+                    current_game,
+                    build,
+                    view.selected.is_some(),
+                )?;
+                result["loadout_detail"]["combat"] =
+                    combat::project(&view, &pc.r, decrypted.as_bytes(), &exe, input, cancel)?;
+            }
+            if params.get("water").is_some() {
+                validate_optimizer_request(
+                    op,
+                    params,
+                    current_game,
+                    build,
+                    view.selected.is_some(),
+                )?;
+                result["loadout_detail"]["water"] =
+                    water::project(&view, &pc.r, decrypted.as_bytes())?;
+            }
             if op == "loadout_index"
                 && pc.r.verified_core_tables().is_some()
                 && validate_core_layout(decrypted.as_bytes()).is_ok()

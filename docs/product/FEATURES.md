@@ -1,5 +1,12 @@
 # Product feature catalog
 
+## Equipment optimizer (unreleased)
+
+The [optimizer read contract](optimizer-read.md) covers physically verified worn items, anonymous diagnostics, source restrictions and the read-only boundary.
+
+- **[Equipment comparison](combat-optimizer.md) (`LOADOUT-COMBAT`).** From the active Studio save, optimize integer damage for a selected contact in any of 16 weapon classes or one of five fixed sequences. Both attacking positions, gear removal, a chosen weapon, reinforcement, core locks and replacement-type filters affect the proof. Compare five choices, tier omissions, named sets, Graces and the single requirement credit. The opposite style and six Yin positions stay fixed. Empowered Summoning selects an available Yin spell source. Set locks require an actual reward tier. The local Chinese preview requires complete accounting for the declared domain and identifies restricted reads. Duration and Ki-paid objectives are deferred by owner request. See the local trial receipts for packaged coverage. Live parity remains unverified.
+- **[Legacy modifier comparison](water-native.md).** Open separately from the calculation for the current save. Compare three modifier goals or lock a reference dual sword only when the native solver certifies the entire modifier domain. Missing or incomplete evidence returns no recommendation. This objective is independent of the damage ranking.
+
 ## [v0.8.35](releases/v0.8.35.md) (published stable)
 
 - **[Collections](../knowledge/versions/pc-v3.01.01/collection-progress.md).** The Skill Capacity tab lists defeated Crucible Wraiths, skill books and smithing texts, with counts of what is left and the confirmed sources. An unreadable save table is reported instead of counted as missing.

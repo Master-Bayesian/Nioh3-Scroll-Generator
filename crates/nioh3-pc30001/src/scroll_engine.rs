@@ -331,6 +331,10 @@ impl Resources {
     }
     pub fn bonus_value(&self, key: u16, pos: i32, ch: u16) -> Result<f32> {
         let rows = self.bonus_rows(key);
+        // The last four bytes are the key and column count, never a float.
+        if rows.iter().any(|row| !(1..=18).contains(&word(row, 82))) {
+            return Err("invalid bonus column count".into());
+        }
         let read = |r: &[u8; 84]| float(r, 8 + 4 * usize::from(ch.min(word(r, 82) - 1)));
         let i = rows.partition_point(|r| (long(r, 4) as i32) < pos);
         if i == 0 {

@@ -87,7 +87,21 @@ const diagnosticCodes = new Set([
   "JADE_OVERFLOW", "JADE_READ_DENIED", "JADE_STACK_ABSENT", "JADE_STAT_UNAVAILABLE", "JOB_OBSERVE_FAILED",
   "LOADOUT_AMBIGUOUS", "LOADOUT_CAPACITY", "LOADOUT_COVERAGE_INCOMPLETE", "LOADOUT_EQUIP_INCOMPATIBLE",
   "LOADOUT_EQUIP_NO_CHANGES", "LOADOUT_EXPORT_FAILED", "LOADOUT_FAILED", "LOADOUT_FIELD",
-  "LOADOUT_ITEM_IN_STORAGE", "LOADOUT_LAYOUT", "LOADOUT_MISSING_ITEMS", "LOADOUT_PACKAGE",
+  "LOADOUT_ITEM_IN_STORAGE", "LOADOUT_LAYOUT", "LOADOUT_MISSING_ITEMS",
+  "LOADOUT_OPT_ACTIVE", "LOADOUT_OPT_ALIAS", "LOADOUT_OPT_BANKS",
+  "LOADOUT_OPT_ACTOR",
+  "LOADOUT_OPT_ITEM",
+  "LOADOUT_OPT_GROWTH",
+  "LOADOUT_OPT_EFFECT",
+  "LOADOUT_OPT_REPLAY",
+  "LOADOUT_OPT_ACTION",
+  "LOADOUT_OPT_MOTIONS",
+  "LOADOUT_OPT_CATALOG", "LOADOUT_OPT_GAME", "LOADOUT_OPT_LAYOUT",
+  "LOADOUT_OPT_LINKS", "LOADOUT_OPT_POOL", "LOADOUT_OPT_RECORD",
+  "LOADOUT_OPT_REVISION", "LOADOUT_OPT_ROLE", "LOADOUT_OPT_SEARCH",
+  "LOADOUT_OPT_SELECTION", "LOADOUT_OPT_STAGE", "LOADOUT_OPT_TABLES",
+  "LOADOUT_READ_CONTEXT", "LOADOUT_READ_INSTALL",
+  "LOADOUT_PACKAGE",
   "LOADOUT_PRESET_FULL", "LOADOUT_PRESET_NAME_INVALID", "LOADOUT_PRESET_OCCUPIED", "LOADOUT_REFERENCE",
   "LOADOUT_REVEAL_FAILED", "LOADOUT_STALE", "LOADOUT_UNSUPPORTED", "OFFLINE_WORKER_CLOSED", "OPERATION_FAILED",
   "OPERATION_REJECTED", "PACKAGE_VERIFICATION_FAILED", "PC30001_INVALID_DATA", "PC30001_SOURCE_MISSING",
@@ -430,13 +444,17 @@ function failureLine(header: string, fields: Fields, modules?: string[]) {
   return clientLine(header + " " + tokens({ origin, phase, member, os_error, game_version, reference_match }), rest, modules);
 }
 
-function loadoutLine(method: string, elapsed: number, input: unknown, failure?: unknown) {
+type LoadoutReader = "optimizer" | "detail" | "index" | "unknown";
+function loadoutLine(method: string, elapsed: number, input: unknown, failure?: unknown,
+  reader?: LoadoutReader, phase?: "dispatch" | "observe", state?: string) {
   const params = object(object(input)?.params);
   const refs = params?.choices ?? params?.selected_refs;
   return failureLine("[loadout]", {
     method, elapsed_ms: counter(elapsed),
-    bytes: typeof params?.package === "string" ? byteLength(params.package) : 0,
-    count: Array.isArray(refs) ? Math.min(30, refs.length) : 0,
+    ...(reader ? {reader, phase, state} : {
+      bytes: typeof params?.package === "string" ? byteLength(params.package) : 0,
+      count: Array.isArray(refs) ? Math.min(30, refs.length) : 0,
+    }),
     ...(failure === undefined ? {} : failureFields(failure, "LOADOUT_FAILED")),
   });
 }
@@ -445,6 +463,26 @@ function loadoutLine(method: string, elapsed: number, input: unknown, failure?: 
 export function createDiagnosticInvoker(rawInvoke: Invoke, diagnosticTimeoutMs = 750): Invoke {
   let requestSequence = 0;
   const jobStates = new Map<string, string>();
+  // The public job kind is shared by ordinary detail and optimizer requests.
+  // Retain a fixed label only for the lifetime of that job.
+  const readers = new Map<string, LoadoutReader>();
+  function traceRead(method: string, elapsed: number, input: unknown, failure?: unknown, job?: Data | null) {
+    if (method !== "save.loadout_detail" && method !== "save.loadout_index")
+      return loadoutLine(method, elapsed, input, failure);
+    const cmd = object(input);
+    const submitted = cmd?.method === method;
+    const id = typeof job?.job_id === "string" ? job.job_id : undefined;
+    const reader = method === "save.loadout_index" ? "index"
+      : submitted ? (object(cmd?.params)?.water === true ? "optimizer" : "detail")
+      : (id && readers.get(id)) || "unknown";
+    const state = known(knownStates, job?.state);
+    if (id && submitted) {
+      readers.set(id, reader);
+      if (readers.size > 64) readers.delete(readers.keys().next().value!);
+    }
+    if (id && (state === "failed" || state === "completed" || state === "cancelled")) readers.delete(id);
+    return loadoutLine(method, elapsed, input, failure, reader, submitted ? "dispatch" : "observe", state);
+  }
   const scheduled = new Map<string, number>();
   const write = (message: string) => bestEffort(
     () => rawInvoke("review:log", message), diagnosticTimeoutMs,
@@ -512,7 +550,7 @@ export function createDiagnosticInvoker(rawInvoke: Invoke, diagnosticTimeoutMs =
       result = await rawInvoke(channel, value);
     } catch (error) {
       try {
-        if (loadout) await write(loadoutLine(loadout, elapsed(), value, error ?? null));
+        if (loadout) await write(traceRead(loadout, elapsed(), value, error ?? null));
         else {
           const fallback = observation.has(channel) ? "JOB_OBSERVE_FAILED" : read ? "READ_FAILED" :
             channel === "review:visual-addon" ? "REQUEST_REJECTED" : "OPERATION_FAILED";
@@ -528,7 +566,7 @@ export function createDiagnosticInvoker(rawInvoke: Invoke, diagnosticTimeoutMs =
       const job = jobFrom(result);
       const effective = method ?? knownMethod(job?.kind);
       if (effective && loadoutMethods.has(effective)) {
-        await write(loadoutLine(effective, elapsed(), value, job?.state === "failed" ? job.error ?? null : undefined));
+        await write(traceRead(effective, elapsed(), value, job?.state === "failed" ? job.error ?? null : undefined, job));
         return result;
       }
       const outcome = operationOutcome(effective, job, object(result));

@@ -1,0 +1,54 @@
+html .lo-panel .wo-open { width:100%; font-weight:650; color:var(--a-pri); border:1px solid var(--a-pri); padding:.45rem; }
+html dialog.wo-dialog {
+  box-sizing:border-box; margin:auto; padding:0; color:var(--a-text); background:var(--a-card);
+  width:min(68rem,94vw); max-width:94vw; max-height:92vh; border:1px solid var(--a-line);
+  border-radius:1rem; box-shadow:var(--a-shadow); font-size:.88rem; line-height:1.5; overflow:hidden;
+}
+.wo-dialog[open] { display:flex; flex-direction:column; }
+.wo-feedback { font-size:.875rem; padding:.65rem .8rem; line-height:1.55; border-left:3px solid var(--a-pri); }
+.wo-feedback div { display:flex; align-items:center; flex-wrap:wrap; gap:.45rem; margin-top:.4rem; }
+.wo-feedback code { user-select:text; color:var(--a-text2); font-size:.8rem; overflow-wrap:anywhere; }
+html .lo-panel .wo-feedback button { font-size:.8rem; padding:.2rem .55rem; }
+.wo-dialog .wo-compat { margin:.3rem 0 .45rem; font-size:.8rem; }
+.wo-dialog::backdrop { background:rgba(10,20,38,.48); }
+.wo-top { padding:1rem 1.35rem .85rem; border-bottom:1px solid var(--a-line); }
+.wo-body { overflow:auto; min-height:0; padding:1rem 1.35rem; }
+.wo-title, .wo-tools { display:flex; justify-content:space-between; align-items:center; gap:.55rem; flex-wrap:wrap; }
+.wo-dialog h2 { margin:0; font-size:1.25rem; letter-spacing:.02em; }
+.wo-dialog small, .wo-dim { display:block; color:var(--a-text2); font-size:.79rem; }
+.wo-tools { margin-top:.7rem; }
+.wo-tools > div { display:flex; gap:.3rem; }
+html .wo-dialog .wo-tools select { width:min(47%,26rem); text-overflow:ellipsis; }
+.wo-weapon { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.6rem; padding:.6rem .9rem; margin-bottom:.75rem; border-left:3px solid var(--a-pri); background:var(--a-fill); border-radius:.25rem .65rem .65rem .25rem; }
+.wo-weapon small { margin-top:.15rem; }
+.wo-weapon button { flex:none; color:var(--a-pri); }
+.wo-title small[data-search] { font-variant-numeric:tabular-nums; }
+.wo-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.65rem; }
+.wo-stats > div { border:1px solid var(--a-line); border-radius:.75rem; padding:.65rem .9rem; background:var(--a-fill); }
+.wo-stats span { font-size:1.04rem; font-variant-numeric:tabular-nums; }
+.wo-stats strong, .wo-dialog tr[data-change=true] td:nth-child(3) > span { color:var(--a-pri); font-weight:650; }
+.wo-notes { color:var(--a-text2); font-size:.81rem; margin:.7rem 0 1rem; line-height:1.65; }
+.wo-dialog table { border-collapse:collapse; width:100%; table-layout:fixed; margin:.48rem 0 .9rem; }
+.wo-dialog :is(th,td) { font-size:.84rem; padding:.45rem .55rem; text-align:left; border-bottom:1px solid var(--a-line); white-space:normal; overflow-wrap:anywhere; }
+.wo-dialog th:first-child { width:14%; }
+.wo-dialog :is(td,th):last-child { width:8%; text-align:right; }
+.wo-dialog thead { background:var(--a-fill); color:var(--a-text2); }
+.wo-dialog tbody tr:hover { background:var(--a-hover); }
+.wo-dialog summary { cursor:pointer; font-weight:600; }
+.wo-dialog details { font-size:.81rem; color:var(--a-text2); }
+@media(max-width:800px) { .wo-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+.wo-switch, .wo-switch > div { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; }
+.wo-switch { border-top:1px solid var(--a-line); padding:.75rem 0; }
+.wo-switch button { font-weight:600; }
+.wo-switch button[aria-pressed=true], .wo-dialog .wo-tag { color:var(--a-pri); }
+.wo-switch span, .wo-help { color:var(--a-text2); font-size:.81rem; }
+.wo-help { margin:0 0 .7rem; }
+.wo-dialog tr[data-replaced=true] { background:var(--a-fill); }
+.wo-dialog .wo-choice { display:block; box-sizing:border-box; width:100%; min-width:0; max-width:100%; margin-top:.28rem; padding:.24rem .4rem; font-size:.79rem; cursor:pointer; color:var(--a-pri); }
+
+.wo-omissions ul { padding:0; list-style:none; margin:.48rem 0; }
+.wo-omissions li { display:grid; grid-template-columns:1fr 1.7fr 2fr; gap:.4rem; border-bottom:1px solid var(--a-line); padding:.16rem 0; }
+.wo-omissions li span:first-child { color:var(--a-text); }
+@media(max-width:720px) {
+  .wo-omissions li { grid-template-columns:1fr; gap:0; }
+}

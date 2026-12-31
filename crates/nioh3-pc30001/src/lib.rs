@@ -2,6 +2,7 @@
 //! No reference to the PC 2.02 generator, runtime mutation engine or legality tables.
 mod archive;
 mod catalog;
+pub mod combat;
 pub mod equipment_rules;
 mod wire;
 pub use wire::compatibility_schema;

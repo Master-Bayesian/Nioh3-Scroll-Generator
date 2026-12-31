@@ -2724,6 +2724,9 @@ impl RoleApplication for SaveApplication {
         } else if operation == "scroll_completion_plan" {
             self.source.authorize_operation(operation)?;
             crate::scroll_route::plan_json(self.source.generation()?, &params, ctx.cancel_flag())
+        } else if operation == "loadout_detail" {
+            self.source.authorize_operation(operation)?;
+            self.loadout(operation, &params, Some(ctx.cancel_flag()))
         } else {
             self.dispatch(operation, params)
         };
@@ -2776,7 +2779,7 @@ impl SaveApplication {
             | "loadout_review"
             | "prepare_loadout_items"
             | "prepare_loadout_preset"
-            | "prepare_loadout_equip" => self.loadout(operation, &params),
+            | "prepare_loadout_equip" => self.loadout(operation, &params, None),
             "inventory" => self.inventory(&param_str(&params, "save_id")?),
             "character" => self.character(&param_str(&params, "save_id")?),
             "equipment_collection" | "equipment_batch_review" | "prepare_equipment_batch" => {
