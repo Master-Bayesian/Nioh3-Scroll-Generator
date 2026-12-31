@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import locales from "../../workshop/ui-locales.json";
 import type {
   CombatItem,
   CombatMenu,
@@ -227,6 +228,25 @@ test("Frozen Yin, the other page, duplicate physical items, storage leakage and 
     }
     assert.throws(() => checkReport(menu, q, report), /INVALID_LOADOUT_RESULT/, fault);
   }
+});
+
+test("Agility filter labels describe grades in all three languages", () => {
+  assert.deepEqual(locales.ui["敏捷 A 以上"], ["Agility A or better", "敏捷さA以上"]);
+  assert.deepEqual(locales.ui["敏捷 B 以上"], ["Agility B or better", "敏捷さB以上"]);
+});
+
+test("Agility filters use the final grade and still reject overload", () => {
+  // Integer load thresholds admit ratios slightly above 30% and 70%.
+  assert.equal(loadCapSatisfied("agility_a", 301, 1001, 80), true);
+  assert.equal(loadCapSatisfied("agility_b", 701, 1001, 50), true);
+
+  // A grade bonus can change eligibility at the same weight.
+  assert.equal(loadCapSatisfied("agility_a", 60, 100, 50), false);
+  assert.equal(loadCapSatisfied("agility_a", 60, 100, 80), true);
+  assert.equal(loadCapSatisfied("agility_b", 80, 100, 20), false);
+  assert.equal(loadCapSatisfied("agility_b", 80, 100, 50), true);
+  assert.equal(loadCapSatisfied("agility_a", 101, 100, 80), false);
+  assert.equal(loadCapSatisfied("agility_b", 101, 100, 50), false);
 });
 
 test("LoadCap rejects overloaded recommendations and allows nullable alternatives when baseline is overloaded", () => {

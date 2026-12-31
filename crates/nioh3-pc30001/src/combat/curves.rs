@@ -164,7 +164,9 @@ impl Grid {
             Position::Fixed(x) => x,
             Position::Field(base, bonus) => base.saturating_add(bonus.get(&h.hi)),
             Position::Ranged(a, b) => {
-                // Provably >= ((1.0 + (a*0.001 + b*0.001)) - 1.0) * 1000.0 for all binary32 sums.
+                // Bound the clamped index. Up to a + b = 10_000, binary32
+                // roundoff is below one unit. For larger sums this bound
+                // already reaches the last column (end <= 10_000).
                 let sum = a.get(&h.hi).saturating_add(b.get(&h.hi));
                 if sum == 0 {
                     0
