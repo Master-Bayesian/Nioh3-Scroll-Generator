@@ -106,8 +106,10 @@ test("collections join every catalog entry and never invent a source", () => {
     books: collectionCatalog.books.map(({key}) => ({key, state: "unread" as const})),
     texts: collectionCatalog.texts.map(({key}) => ({key, unlocked: true})),
   });
-  assert.deepEqual([all.wraith.length, all.book.length, all.text.length], [96, 317, 232]);
-  assert.deepEqual([unfinished(all.wraith), unfinished(all.book), unfinished(all.text)], [96, 317, 0]);
+  assert.deepEqual([all.wraith.length, all.book.length, all.text.length], [96, 315, 232]);
+  assert.deepEqual([unfinished(all.wraith), unfinished(all.book), unfinished(all.text)], [96, 315, 0]);
+  // Acrobatics and Rising Frost Moon exist in the data, but no source or owner is known.
+  for (const key of [59016, 59078]) assert.ok(!all.book.some(item => item.key === key));
   for (const items of Object.values(all)) {
     assert.equal(new Set(items.map(item => item.key)).size, items.length);
     for (const item of items) for (const name of Object.values(item.name)) {
