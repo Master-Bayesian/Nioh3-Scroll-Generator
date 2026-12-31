@@ -18,6 +18,42 @@ fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+fn hit_identity(hits: &mut [PivotMatch], cursor: u64) -> Value {
+    hits.sort_unstable_by_key(|h| (h.trial, h.seed));
+    let mut digest = Sha256::new();
+    let ids = hits
+        .iter()
+        .map(|hit| {
+            digest.update(hit.trial.to_le_bytes());
+            digest.update(hit.seed.to_le_bytes());
+            [hit.trial, u64::from(hit.seed)]
+        })
+        .collect::<Vec<_>>();
+    json!({"sorted_hit_sha256":format!("{:x}", digest.finalize()),"next_cursor":cursor,
+        "hits":hits.len(),"hit_ids":ids})
+}
+
+#[test]
+fn bench_hit_identity_matches_python_contract() {
+    let mut hits = [
+        PivotMatch {
+            trial: 110,
+            seed: 0,
+        },
+        PivotMatch {
+            trial: 11,
+            seed: 42,
+        },
+    ];
+    assert_eq!(
+        hit_identity(&mut hits, 110),
+        json!({
+            "sorted_hit_sha256":"1e35231f47427cf6a35c21e2a5f5c10d2fb9eeac150020f66d6eefba7a83db25",
+            "next_cursor":110, "hits":2, "hit_ids":[[11,42],[110,0]]
+        })
+    );
+}
+
 fn base_query(revision: u8, rarity: u8, extra: bool) -> Value {
     json!({
         "playthrough":5,"record_type":sc::CALAMITY,"revision":revision,"rarity":rarity,
@@ -342,19 +378,7 @@ pub(crate) fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
                 cursor = end;
             }
             let ms = elapsed_ms(time);
-            hits.sort_unstable_by_key(|h| (h.trial, h.seed));
-            let hash = hash(
-                &hits
-                    .iter()
-                    .flat_map(|h| {
-                        h.trial
-                            .to_le_bytes()
-                            .into_iter()
-                            .chain(h.seed.to_le_bytes())
-                    })
-                    .collect::<Vec<_>>(),
-            );
-            let current = json!({"sorted_hit_sha256":hash,"next_cursor":cursor,"hits":hits.len()});
+            let current = hit_identity(&mut hits, cursor);
             if identity
                 .as_ref()
                 .is_some_and(|previous| previous != &current)
@@ -367,7 +391,7 @@ pub(crate) fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
                 "native_calls":native_calls,"overflow_replays":overflow,"fused_abi_return_bytes":abi_return_bytes,
                 "materialize_ms":materialize_ms}));
         }
-        eprintln!("{name} {id}: {}", identity.as_ref().unwrap());
+        eprintln!("{name} {id}: {} hits", identity.as_ref().unwrap()["hits"]);
         cases.push(json!({"id":id,"start":start,"stop":stop,"plan_sha256":plan_hash,"compile_ms":compile_ms,
             "plan_flags":plan.words()[13],"identity":identity,"cold":samples[0],"warm":samples[1..]}));
     }
