@@ -1,6 +1,33 @@
-# Current release checkpoint — 2026-12-31
+# Current release checkpoint — 2027-01-01
 
-[0.8.36](../product/releases/v0.8.36.md) is the **published** stable release, superseding [0.8.35](../product/releases/v0.8.35.md). Keep the published tag fixed.
+[0.8.37](../product/releases/v0.8.37.md) is the **published** stable release, superseding [0.8.36](../product/releases/v0.8.36.md). Keep the published tag fixed.
+
+## Published release evidence (`v0.8.37`)
+
+- [GitHub Release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/tag/v0.8.37) · [Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.37/Nioh3Studio-0.8.37-win-x64.exe) · [Stable feed](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest/download/tauri-update.json)
+- Published at `2027-01-01T13:23:53Z` with release ID `506498329`. The annotated tag `v0.8.37` and clean package manifest identify `9636fea95dfd051f1056c2475d2809e231e75b29`.
+- [Signed build 53141330381](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/53141330381) passed the `extended` profile.
+- [Full Tests 53139605162](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/53139605162) passed. [Full Tests 53141330446](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/53141330446) passed on its third attempt. The first failed once in `equipment_add_dispatch_helper` with a partial module snapshot (error 299) before any write, in code unchanged since 0.8.36. The second reran only the failed job and could not start.
+- The read-only plan passed 39 checks. All 55 public checks passed. The published 0.8.36 EXE then downloaded, installed and restarted into 0.8.37 from the public feed.
+
+| Asset | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `Nioh3Studio-0.8.37-win-x64.exe` | `17960095` | `4402b2cfc0f2c16f303031620222431a80850d23403c86bf6720f08ecda8b261` |
+| `Nioh3Studio-0.8.37-win-x64.exe.sha256` | `98` | `d2af3c4380586c39be40178544c5ded188b73956be0b439044ca3a2a6045f867` |
+| `Nioh3Studio-0.8.37-win-x64.sha256` | `98` | `d5dd73ff13b1bc98ab42d41c3896da4579478040de90ebbde9314e79641a59ce` |
+| `Nioh3Studio-0.8.37-win-x64.zip` | `17314919` | `c5a7855fbfc7f1491e341fd2d8324a711dd6d659e0cadf7a06672b1ce8adb74f` |
+| `tauri-update.json` | `1320` | `c6cc61bf4bd2d3adad0bbbd01500870aa754d53d7f5752875da3d771c2d714ee` |
+| `test-inventory.json` | `2938` | `1c8dcfb154c1dcd217aef76505e4b63a497c30b3b20a3e4aa7da85652c7106e9` |
+
+## Acceptance boundaries (`v0.8.37`)
+
+- The equipment optimizer stays in Beta. Its predicted damage has not been compared with hits in game version 3.1.1.0.
+- Two skill books are left out on strong but not conclusive evidence.
+- The launcher has no code-signing certificate.
+
+## Historical release checkpoint (`v0.8.36`)
+
+[0.8.36](../product/releases/v0.8.36.md) preceded v0.8.37.
 
 ## Published release evidence (`v0.8.36`)
 
