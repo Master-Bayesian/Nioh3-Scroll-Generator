@@ -280,6 +280,7 @@
         <div class="seg" id="mode-seg">
           <button type="button" data-mode="ng" class="active">周目 + 提高建议等级</button>
           <button type="button" data-mode="abyss">修罗战场深处</button>
+          <button type="button" data-mode="custom">自定义等级</button>
         </div>
       </div>
 
@@ -299,6 +300,28 @@
         </div>
       </div>
 
+      <div id="custom-panel" style="display:none">
+        <div class="field">
+          <label for="custom-lvl"><span>敌人等级（1 到 1000000，与自定义绘卷填的等级相同）</span></label>
+          <input type="number" id="custom-lvl" value="300000" min="1" max="1000000" step="1" />
+          <div class="chips">
+            <button class="chip" type="button" onclick="setCustom(2350)">2350</button>
+            <button class="chip" type="button" onclick="setCustom(10000)">1 万</button>
+            <button class="chip" type="button" onclick="setCustom(65285)">65285</button>
+            <button class="chip" type="button" onclick="setCustom(300000)">30 万</button>
+            <button class="chip" type="button" onclick="setCustom(1000000)">100 万</button>
+          </div>
+        </div>
+        <div class="field" id="growth-field">
+          <label><span>成长方式（与编辑器里选的一致）</span></label>
+          <div class="seg" id="growth-seg">
+            <button type="button" data-growth="full" class="active">完整成长</button>
+            <button type="button" data-growth="native">原生成长</button>
+          </div>
+          <div class="explain-box" id="growth-note" style="margin:8px 0 12px"></div>
+        </div>
+      </div>
+
       <div id="abyss-panel" style="display:none">
         <div class="field">
           <label><span>修罗战场深处层数</span><strong id="lbl-floor">深处 80 层</strong></label>
@@ -312,7 +335,7 @@
       </div>
 
       <div class="stat-strip">
-        <span>推算等级：<strong id="out-lvl" style="font-family:var(--mono)">2600</strong></span>
+        <span>内部等级：<strong id="out-lvl" style="font-family:var(--mono)">2600</strong>（显示 <span id="out-shown">2350</span> 级）</span>
         <span>敌人攻击力 A：<b id="out-atk">10900</b></span>
       </div>
     </div>
@@ -323,13 +346,13 @@
 
       <div class="field">
         <label><span>面板防御力 D</span><strong id="lbl-def" class="c-warn">6000</strong></label>
-        <input type="number" id="def-num" value="6000" min="0" max="25000" step="50" style="margin-bottom:6px" />
-        <input type="range" id="def-slider" min="2000" max="16000" step="100" value="6000" />
+        <input type="number" id="def-num" value="6000" min="0" step="any" style="margin-bottom:6px" />
+        <input type="range" id="def-slider" min="0" max="16000" step="100" value="6000" />
         <div class="chips">
-          <button class="chip" type="button" onclick="setDefRel(-2000)">A − 2000</button>
+          <button class="chip" type="button" id="rel-m2" onclick="setDefRel(-2)">A − 2000</button>
           <button class="chip" type="button" onclick="setDefRel(0)">等于攻击力 A</button>
-          <button class="chip" type="button" onclick="setDefRel(1000)">A + 1000</button>
-          <button class="chip" type="button" onclick="setDefRel(2000)">A + 2000</button>
+          <button class="chip" type="button" id="rel-p1" onclick="setDefRel(1)">A + 1000</button>
+          <button class="chip" type="button" id="rel-p2" onclick="setDefRel(2)">A + 2000</button>
         </div>
       </div>
 
@@ -343,7 +366,7 @@
           <button class="chip" type="button" data-slot="4" data-cls="1" title="点击切换 轻/中/重">腿:中<br><small>2.3%</small></button>
         </div>
         <div style="display:flex;gap:6px;align-items:center">
-          <input type="number" id="phys-pct" value="15.0" min="0" max="80" step="0.1" style="width:90px;flex-shrink:0" />
+          <input type="number" id="phys-pct" value="15.0" min="0" max="100" step="0.1" style="width:90px;flex-shrink:0" />
           <div class="chips" style="margin-top:0">
             <button class="chip" type="button" onclick="setAllArmor(0)">全轻 7.8%</button>
             <button class="chip" type="button" onclick="setAllArmor(1)">全中 15.0%</button>
@@ -355,7 +378,7 @@
       <div class="field">
         <label><span>面板属性抗性（对火/水/雷/风，走 0xA988 曲线）</span><strong id="lbl-elem">0 → 0.0%</strong></label>
         <div style="display:flex;gap:6px;align-items:center">
-          <input type="number" id="elem-pct" value="0" min="0" max="1000" step="5" style="width:90px;flex-shrink:0" />
+          <input type="number" id="elem-pct" value="0" min="0" step="5" style="width:90px;flex-shrink:0" />
           <div class="chips" style="margin-top:0">
             <button class="chip" type="button" onclick="setElem(0)">0</button>
             <button class="chip" type="button" onclick="setElem(50)">50 (25%)</button>
@@ -368,7 +391,7 @@
       <div class="field">
         <label><span>通用百分比减伤 %（如承受伤害降低）</span><strong id="lbl-extra">0%</strong></label>
         <div style="display:flex;gap:6px;align-items:center">
-          <input type="number" id="extra-pct" value="0" min="0" max="90" step="1" style="width:90px;flex-shrink:0" />
+          <input type="number" id="extra-pct" value="0" min="0" max="100" step="1" style="width:90px;flex-shrink:0" />
           <div class="chips" style="margin-top:0">
             <button class="chip" type="button" onclick="setExtra(0)">0%</button>
             <button class="chip" type="button" onclick="setExtra(10)">10%</button>
@@ -405,11 +428,11 @@
           <b id="out-def-pct">-</b>
         </div>
         <div class="out-row">
-          <span>再 +1000 防御 = 等效减伤</span>
+          <span>再 +<span class="step">1000</span> 防御 = 等效减伤</span>
           <b class="c-warn" id="out-plus1k">-</b>
         </div>
         <div class="out-row">
-          <span>轻招(500) / 重招(2000) 再+1000</span>
+          <span>轻招(500) / 重招(2000) 再+<span class="step">1000</span></span>
           <b class="c-good" id="out-lh">-</b>
         </div>
       </div>
@@ -419,7 +442,7 @@
   <!-- Bottom: Charts -->
   <div class="charts-2">
     <div class="card">
-      <div class="col-title">非线性核心：当前防御再 +1000 = 多少 % 减伤？（倒 U 型峰）</div>
+      <div class="col-title"><div>非线性核心：当前防御再 +<b class="step">1000</b> = 多少 % 减伤？（倒 U 型峰）</div></div>
       <svg id="svg-gain" viewBox="0 0 540 200" height="200"></svg>
     </div>
     <div class="card">
@@ -453,7 +476,11 @@
 
 <script>
   const BOSSES = {"由井正雪": [100, 1300], "草薙": [100, 1300], "一目连": [100, 1300], "两面宿傩": [100, 1300], "中根正盛": [100, 1300], "丸桥忠弥": [100, 1300], "乌鸦天狗": [100, 1300], "亡骸武者": [100, 1300], "亲鸾": [100, 1300], "人鱼": [100, 1300], "以津真天": [100, 1300], "伊东一刀斋": [100, 1300], "传林坊赖庆": [100, 1300], "傲岸鬼": [100, 1300], "内藤昌丰": [100, 1300], "冒疾鬼": [100, 1300], "冰柱女": [100, 1300], "冲田总司": [100, 1300], "前田光高": [100, 1300], "千眼方术士": [100, 1300], "叛军浪士": [100, 1300], "古笼火": [100, 1300], "土方岁三": [100, 1300], "外道兵": [100, 1300], "夜叉": [100, 1300], "夜行兵": [100, 1300], "大天狗": [100, 1300], "大蛤蟆": [100, 1300], "太原雪斋": [100, 1300], "女郎蜘蛛": [100, 1300], "妖蟹": [100, 1300], "妖鬼": [100, 1300], "姑获鸟": [100, 1300], "子泣爷爷": [100, 1300], "山县昌景（人形）": [100, 1300], "山县昌景（妖怪形态）": [100, 1300], "山姥": [100, 1300], "山彦": [100, 1300], "山狗": [100, 1300], "山田真龙轩": [100, 1300], "巴御前": [100, 1300], "幕府兵": [100, 1300], "异想的贝伦加莉亚": [100, 1300], "德川国松": [100, 1300], "德川庆喜": [100, 1300], "忍者妖鬼": [100, 1300], "怨嗟武人": [100, 1300], "怨灵鬼": [100, 1300], "惧鬼": [100, 1300], "执心鬼": [100, 1300], "撒沙婆婆": [100, 1300], "敷次郎": [100, 1300], "斋藤一": [100, 1300], "斩鬼武士": [100, 1300], "新选组·服部武雄": [100, 1300], "新选组队士": [100, 1300], "旗本武士": [100, 1300], "服部半藏（先代／父（鬼半藏））": [100, 1300], "本多忠胜": [100, 1300], "朱盆": [100, 1300], "杉谷善住坊": [100, 1300], "柳生十兵卫": [100, 1300], "梶原景时": [100, 1300], "棘饿鬼": [100, 1300], "武田信玄（人形）": [100, 1300], "武田信玄（妖怪形态）": [100, 1300], "武田士兵": [100, 1300], "比留呼（人形）": [100, 1300], "比留呼（古代妖怪形态）": [100, 1300], "比留呼（江户妖怪形态）": [100, 1300], "毛利玄达": [100, 1300], "永仓新八": [100, 1300], "河原十郎兵卫": [100, 1300], "河童": [100, 1300], "泽村保佑": [100, 1300], "涂佛": [100, 1300], "源赖朝": [100, 1300], "濡女": [100, 1300], "火车": [100, 1300], "灵窟修验者": [100, 1300], "炼造武士": [100, 1300], "炼金术师": [100, 1300], "烟烟罗": [100, 1300], "熊谷直义": [100, 1300], "牛头鬼": [100, 1300], "狂骨": [100, 1300], "独眼鬼": [100, 1300], "独脚踏鞴": [100, 1300], "狱卒鬼": [100, 1300], "猥裸": [100, 1300], "猿鬼": [100, 1300], "田鹤夫人": [100, 1300], "盗贼": [100, 1300], "石川五右卫门": [100, 1300], "碓井贞光": [100, 1300], "祸津武士": [100, 1300], "穴山信君": [100, 1300], "穴泽盛秀": [100, 1300], "绿影剑鬼": [100, 1300], "肉户景俊": [100, 1300], "肉瘤怪": [100, 1300], "茨木童子": [100, 1300], "荒木又右卫门": [100, 1300], "蛇骨婆": [100, 1300], "血刀修罗": [100, 1300], "血烟阿银": [100, 1300], "见越入道": [100, 1300], "赤河童": [100, 1300], "轮入道": [100, 1300], "近藤勇": [100, 1300], "那须与一": [100, 1300], "邪马台国兵": [100, 1300], "野槌": [100, 1300], "野武士": [100, 1300], "金井半兵卫（人形）": [100, 1300], "金井半兵卫（妖怪形态）": [100, 1300], "铁鼠": [100, 1300], "镰仓武士": [100, 1300], "镰鼬": [100, 1300], "阴摩罗鬼": [100, 1300], "阴阳师": [100, 1300], "雪入道": [100, 1300], "雷兽": [100, 1300], "风魔小太郎": [100, 1300], "飞缘魔": [100, 1300], "饿鬼": [100, 1300], "饿鬼大将": [100, 1300], "马场信春": [100, 1300], "马头鬼": [100, 1300], "高坂昌信": [100, 1300], "高岛秋帆": [100, 1300], "高杉晋作": [100, 1300], "高桥泥舟": [100, 1300]};
-  const CURVE = [[1, 65], [26, 273], [51, 473], [76, 670], [101, 862], [126, 1114], [151, 1386], [176, 1495], [201, 1570], [226, 1662], [251, 1737], [276, 1829], [301, 1903], [326, 1953], [351, 2003], [376, 2078], [401, 2166], [426, 2253], [451, 2341], [476, 2420], [501, 2495], [526, 2595], [551, 2682], [576, 2770], [601, 2885], [626, 3035], [651, 3185], [676, 3335], [701, 3467], [726, 3580], [751, 3692], [776, 3805], [801, 3917], [826, 4030], [851, 4142], [876, 4255], [901, 4367], [926, 4480], [951, 4592], [976, 4705], [999, 4808], [1000, 5108], [1001, 5110], [1026, 5160], [1051, 5210], [1076, 5260], [1101, 5310], [1105, 5318], [1126, 5360], [1151, 5410], [1176, 5460], [1201, 5510], [1226, 5560], [1251, 5610], [1276, 5660], [1301, 5710], [1326, 5760], [1351, 5810], [1376, 5860], [1401, 5910], [1426, 5960], [1451, 6010], [1476, 6060], [1501, 6110], [1526, 6160], [1551, 6210], [1576, 6260], [1601, 6310], [1626, 6360], [1651, 6410], [1676, 6460], [1701, 6510], [1726, 6560], [1751, 6610], [1776, 6660], [1801, 6710], [1826, 6760], [1851, 6810], [1876, 6860], [1901, 6910], [1926, 6960], [1951, 7010], [1976, 7060], [2001, 7110], [2026, 7160], [2051, 7210], [2076, 7260], [2101, 7310], [2126, 7360], [2151, 7410], [2176, 7460], [2201, 7510], [2226, 7560], [2251, 7610], [2276, 7660], [2301, 7710], [2326, 7760], [2351, 7810], [2376, 7860], [2401, 7910], [2426, 7960], [2451, 8010], [2476, 8060], [2501, 8110], [2526, 8160], [2551, 8210], [2576, 8260], [2600, 8308], [2601, 8310], [2626, 8360], [2651, 8410], [2676, 8460], [2701, 8510], [2726, 8560], [2751, 8610], [2776, 8660], [3533, 10174]];
+  // Every slope change of the weapon attack column, archive_03[294] (PC 3.1.1.0)
+  const CURVE = [[0,40],[1,65],[5,105],[70,625],[71,632],[72,640],[73,647],[74,655],[75,662],[76,670],[77,677],[78,685],[79,692],[80,700],[81,707],[82,715],[83,722],[84,730],[85,737],[86,745],[87,752],[88,760],[90,774],[125,1054],[126,1114],[130,1146],[150,1286],[151,1386],[158,1407],[159,1427],[175,1475],[176,1495],[202,1573],[203,1593],[255,1749],[256,1769],[300,1901],[370,2041],[371,2061],[372,2064],[373,2068],[374,2071],[375,2075],[376,2078],[377,2082],[378,2085],[379,2089],[380,2092],[381,2096],[382,2099],[383,2103],[384,2106],[385,2110],[386,2113],[387,2117],[388,2120],[389,2124],[390,2127],[391,2131],[392,2134],[393,2138],[394,2141],[395,2145],[396,2148],[397,2152],[398,2155],[399,2159],[400,2162],[401,2166],[402,2169],[403,2173],[404,2176],[405,2180],[406,2183],[407,2187],[408,2190],[409,2194],[410,2197],[411,2201],[412,2204],[413,2208],[414,2211],[415,2215],[416,2218],[417,2222],[418,2225],[419,2229],[420,2232],[421,2236],[422,2239],[423,2243],[424,2246],[425,2250],[426,2253],[427,2257],[428,2260],[429,2264],[430,2267],[431,2271],[432,2274],[433,2278],[434,2281],[435,2285],[436,2288],[437,2292],[438,2295],[439,2299],[440,2302],[441,2306],[442,2309],[443,2313],[444,2316],[445,2320],[446,2323],[447,2327],[448,2330],[449,2334],[450,2337],[451,2341],[452,2344],[453,2348],[454,2351],[455,2355],[456,2358],[457,2362],[458,2365],[459,2369],[510,2522],[511,2542],[512,2546],[513,2549],[514,2553],[515,2556],[516,2560],[517,2563],[518,2567],[519,2570],[520,2574],[521,2577],[522,2581],[523,2584],[524,2588],[525,2591],[526,2595],[527,2598],[528,2602],[529,2605],[530,2609],[531,2612],[532,2616],[533,2619],[534,2623],[535,2626],[536,2630],[537,2633],[538,2637],[539,2640],[540,2644],[541,2647],[542,2651],[543,2654],[544,2658],[545,2661],[546,2665],[547,2668],[548,2672],[549,2675],[550,2679],[551,2682],[552,2686],[553,2689],[554,2693],[555,2696],[556,2700],[557,2703],[558,2707],[559,2710],[560,2714],[561,2717],[562,2721],[563,2724],[564,2728],[565,2731],[566,2735],[567,2738],[568,2742],[569,2745],[570,2749],[571,2752],[572,2756],[573,2759],[574,2763],[575,2766],[576,2770],[577,2773],[578,2777],[579,2780],[580,2784],[581,2787],[582,2791],[583,2794],[584,2798],[585,2801],[586,2805],[587,2808],[588,2812],[589,2815],[590,2819],[689,3413],[690,3418],[691,3422],[692,3427],[693,3431],[694,3436],[695,3440],[696,3445],[697,3449],[698,3454],[699,3458],[700,3463],[701,3467],[702,3472],[703,3476],[704,3481],[705,3485],[706,3490],[707,3494],[708,3499],[709,3503],[710,3508],[711,3512],[712,3517],[713,3521],[714,3526],[715,3530],[716,3535],[717,3539],[718,3544],[719,3548],[720,3553],[721,3557],[722,3562],[723,3566],[724,3571],[725,3575],[726,3580],[727,3584],[728,3589],[729,3593],[730,3598],[731,3602],[732,3607],[733,3611],[734,3616],[735,3620],[736,3625],[737,3629],[738,3634],[739,3638],[740,3643],[741,3647],[742,3652],[743,3656],[744,3661],[745,3665],[746,3670],[747,3674],[748,3679],[749,3683],[750,3688],[751,3692],[752,3697],[753,3701],[754,3706],[755,3710],[756,3715],[757,3719],[758,3724],[759,3728],[760,3733],[761,3737],[762,3742],[763,3746],[764,3751],[765,3755],[766,3760],[767,3764],[768,3769],[769,3773],[770,3778],[771,3782],[772,3787],[773,3791],[774,3796],[775,3800],[776,3805],[777,3809],[778,3814],[779,3818],[780,3823],[781,3827],[782,3832],[783,3836],[784,3841],[785,3845],[786,3850],[787,3854],[788,3859],[789,3863],[790,3868],[791,3872],[792,3877],[793,3881],[794,3886],[795,3890],[796,3895],[797,3899],[798,3904],[799,3908],[800,3913],[801,3917],[802,3922],[803,3926],[804,3931],[805,3935],[806,3940],[807,3944],[808,3949],[809,3953],[810,3958],[811,3962],[812,3967],[813,3971],[814,3976],[815,3980],[816,3985],[817,3989],[818,3994],[819,3998],[820,4003],[821,4007],[822,4012],[823,4016],[824,4021],[825,4025],[826,4030],[827,4034],[828,4039],[829,4043],[830,4048],[831,4052],[832,4057],[833,4061],[834,4066],[835,4070],[836,4075],[837,4079],[838,4084],[839,4088],[840,4093],[841,4097],[842,4102],[843,4106],[844,4111],[845,4115],[846,4120],[847,4124],[848,4129],[849,4133],[850,4138],[851,4142],[852,4147],[853,4151],[854,4156],[855,4160],[856,4165],[857,4169],[858,4174],[859,4178],[860,4183],[861,4187],[862,4192],[863,4196],[864,4201],[865,4205],[866,4210],[867,4214],[868,4219],[869,4223],[870,4228],[871,4232],[872,4237],[873,4241],[874,4246],[875,4250],[876,4255],[877,4259],[878,4264],[879,4268],[880,4273],[881,4277],[882,4282],[883,4286],[884,4291],[885,4295],[886,4300],[887,4304],[888,4309],[889,4313],[890,4318],[891,4322],[892,4327],[893,4331],[894,4336],[895,4340],[896,4345],[897,4349],[898,4354],[899,4358],[900,4363],[901,4367],[902,4372],[903,4376],[904,4381],[905,4385],[906,4390],[907,4394],[908,4399],[909,4403],[910,4408],[911,4412],[912,4417],[913,4421],[914,4426],[915,4430],[916,4435],[917,4439],[918,4444],[919,4448],[920,4453],[921,4457],[922,4462],[923,4466],[924,4471],[925,4475],[926,4480],[927,4484],[928,4489],[929,4493],[930,4498],[931,4502],[932,4507],[933,4511],[934,4516],[935,4520],[936,4525],[937,4529],[938,4534],[939,4538],[940,4543],[941,4547],[942,4552],[943,4556],[944,4561],[945,4565],[946,4570],[947,4574],[948,4579],[949,4583],[950,4588],[951,4592],[952,4597],[953,4601],[954,4606],[955,4610],[956,4615],[957,4619],[958,4624],[959,4628],[960,4633],[961,4637],[962,4642],[963,4646],[964,4651],[965,4655],[966,4660],[967,4664],[968,4669],[969,4673],[970,4678],[971,4682],[972,4687],[973,4691],[974,4696],[975,4700],[976,4705],[977,4709],[978,4714],[979,4718],[980,4723],[981,4727],[982,4732],[983,4736],[984,4741],[985,4745],[986,4750],[987,4754],[988,4759],[989,4763],[990,4768],[991,4772],[992,4777],[993,4781],[994,4786],[995,4790],[996,4795],[997,4799],[998,4804],[999,4808],[1000,5108],[3532,10172],[3533,10174]];
+  // Internal level -> level shown in game, archive_03[1346]
+  const LEVELS = [[0,0],[1,1],[10,10],[20,22],[30,32],[40,37],[50,47],[60,57],[70,66],[80,76],[90,85],[100,95],[110,104],[120,112],[130,121],[140,130],[145,134],[150,137],[170,154],[200,169],[230,180],[300,214],[305,215],[306,215],[351,239],[370,242],[371,242],[401,246],[419,249],[420,250],[421,251],[451,266],[471,277],[500,292],[521,313],[550,342],[570,344],[600,356],[620,365],[675,392],[975,537],[1000,750],[2600,2350]];
+  const LAST_LEVEL = 1000000, LAST_NATIVE = 65285;
   const f = v => Math.fround(v);
   // Exact Curve_0x7982 from archive_03[228] (PC 3.1.1.0)
   const CURVE_7982 = [
@@ -494,9 +521,26 @@
     { name: '大招', pmv: 120, emv: 0 }
   ];
 
+  // Game lookup for levels shown in game, truncating like the original.
+  function shownLevel(raw) {
+    const i = LEVELS.findIndex(p => p[0] > raw);
+    if (i < 0) return raw > 2600 ? raw - 250 : LEVELS[LEVELS.length - 1][1];
+    const [x0, y0] = LEVELS[i - 1], [x1, y1] = LEVELS[i];
+    return y0 + Math.trunc(f(f(y1 - y0) * f(f(raw - x0) / f(x1 - x0))));
+  }
+  // Same rule as the custom scroll editor: first internal level reaching the shown level.
+  function internalLevel(shown) {
+    if (shown >= 750) return shown + 250;
+    let raw = 1;
+    while (shownLevel(raw) < shown) raw++;
+    return raw;
+  }
+
   function curveVal(lvl) {
     if (lvl <= CURVE[0][0]) return CURVE[0][1];
-    if (lvl >= CURVE[CURVE.length - 1][0]) return CURVE[CURVE.length - 1][1];
+    const [l1, v1] = CURVE[CURVE.length - 1], [l0, v0] = CURVE[CURVE.length - 2];
+    // The game keeps adding the difference of its last two rows.
+    if (lvl >= l1) return v1 + (lvl - l1) * (v1 - v0) / (l1 - l0);
     for (let i = 0; i < CURVE.length - 1; i++) {
       const [l0, v0] = CURVE[i], [l1, v1] = CURVE[i + 1];
       if (lvl === l0) return v0;
@@ -560,7 +604,7 @@
 
   function gain1kDual(pmv, emv, atk, def, physPct, elemPct, extraPct) {
     const a = finalDual(pmv, emv, atk, def, physPct, elemPct, extraPct).hp;
-    const b = finalDual(pmv, emv, atk, def + 1000, physPct, elemPct, extraPct).hp;
+    const b = finalDual(pmv, emv, atk, def + defStep, physPct, elemPct, extraPct).hp;
     return a > 0 ? (1 - b / a) * 100 : 0;
   }
 
@@ -569,6 +613,16 @@
   let ngBaseLvl = 1000;
   let moveIdx = 1;
   let currentAtk = 10900;
+  let growth = 'full';
+  // Chart range and "+N defense" step. 1000 in the normal game, about a tenth of very high attack.
+  let defStep = 1000;
+  function stepFor(atk) {
+    if (atk <= 20000) return 1000;
+    const unit = 10 ** Math.floor(Math.log10(atk / 10));
+    return Math.round(atk / 10 / unit) * unit;
+  }
+  const axisText = v => v >= 100000 ? `${+(v / 10000).toFixed(1)}万` : String(v);
+  function setCustom(v) { document.getElementById('custom-lvl').value = v; render(); }
 
   // Populate boss select
   const bossSelect = document.getElementById('boss-select');
@@ -595,6 +649,7 @@
       mode = btn.dataset.mode;
       document.getElementById('ng-panel').style.display = mode === 'ng' ? '' : 'none';
       document.getElementById('abyss-panel').style.display = mode === 'abyss' ? '' : 'none';
+      document.getElementById('custom-panel').style.display = mode === 'custom' ? '' : 'none';
       render();
     });
   });
@@ -611,6 +666,17 @@
     });
   });
 
+  document.querySelectorAll('#growth-seg button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#growth-seg button').forEach(b => b.classList.toggle('active', b === btn));
+      growth = btn.dataset.growth;
+      render();
+    });
+  });
+  const customInput = document.getElementById('custom-lvl');
+  const customLevel = () => Math.min(LAST_LEVEL, Math.max(1, Math.trunc(Number(customInput.value)) || 1));
+  customInput.addEventListener('input', render);
+  customInput.addEventListener('change', () => { customInput.value = customLevel(); render(); });
   document.getElementById('ng-inc').addEventListener('input', render);
   document.getElementById('abyss-floor').addEventListener('input', render);
 
@@ -634,9 +700,9 @@
   document.getElementById('phys-pct').addEventListener('input', render);
   document.getElementById('extra-pct').addEventListener('input', render);
 
-  function setDefRel(delta) {
-    const v = Math.max(0, currentAtk + delta);
-    defNum.value = v; defSlider.value = Math.min(16000, Math.max(2000, v));
+  function setDefRel(steps) {
+    const v = Math.max(0, currentAtk + steps * defStep);
+    defNum.value = v; defSlider.value = v;
     render();
   }
   // 5-slot armor vs-physical table (PC 3.1.1.0 table 282 exact values)
@@ -687,21 +753,35 @@
       const inc = ngBaseLvl >= 1000 ? Number(document.getElementById('ng-inc').value) : 0;
       document.getElementById('lbl-inc').textContent = `+${inc}`;
       lvl = ngBaseLvl + inc;
+    } else if (mode === 'custom') {
+      lvl = internalLevel(customLevel());
     } else {
       const fl = Number(document.getElementById('abyss-floor').value);
       document.getElementById('lbl-floor').textContent = `深处 ${fl} 层`;
       lvl = fl === 80 ? 2600 : 1000 + 25 + 20 * (fl - 1);
     }
 
-    const atk = calcBossAtk(boss, lvl);
+    const wraps = mode === 'custom' && customLevel() > LAST_NATIVE;
+    const fullAtk = calcBossAtk(boss, lvl), nativeAtk = calcBossAtk(boss, lvl & 0xffff);
+    document.getElementById('growth-field').style.display = wraps ? '' : 'none';
+    document.getElementById('growth-note').textContent =
+      `超过 ${LAST_NATIVE} 级后，原生成长会从头计算，所以敌人反而可能变弱。这一级的攻击力：完整成长 ${fullAtk}，原生成长 ${nativeAtk}。`;
+    const atk = wraps && growth === 'native' ? nativeAtk : fullAtk;
     currentAtk = atk;
+    defStep = stepFor(atk);
+    document.querySelectorAll('.step').forEach(n => { n.textContent = defStep; });
+    for (const [id, text] of [['m2', `A − ${2 * defStep}`], ['p1', `A + ${defStep}`], ['p2', `A + ${2 * defStep}`]]) {
+      document.getElementById('rel-' + id).textContent = text;
+    }
+    defSlider.max = Math.max(16000, Math.ceil(atk * 1.5 / 100) * 100);
+    defSlider.value = defNum.value;
 
     const mv = renderMoveChips(boss);
     const def = Math.max(0, Number(defNum.value) || 0);
-    const phys = Math.min(80, Math.max(0, Number(document.getElementById('phys-pct').value) || 0));
+    const phys = Math.min(100, Math.max(0, Number(document.getElementById('phys-pct').value) || 0));
     const elemStat = Math.max(0, Number(document.getElementById('elem-pct').value) || 0);
     const elem = elemResistToPct(elemStat);
-    const extra = Math.min(90, Math.max(0, Number(document.getElementById('extra-pct').value) || 0));
+    const extra = Math.min(100, Math.max(0, Number(document.getElementById('extra-pct').value) || 0));
 
     const r = finalDual(mv.pmv, mv.emv, atk, def, phys, elem, extra);
     const eqHp = finalDual(mv.pmv, mv.emv, atk, atk, phys, elem, extra).hp;
@@ -712,6 +792,7 @@
     const gH = gain1kDual(100, 0, atk, def, phys, elem, extra);
 
     document.getElementById('out-lvl').textContent = lvl;
+    document.getElementById('out-shown').textContent = mode === 'custom' ? customLevel() : shownLevel(lvl);
     document.getElementById('out-atk').textContent = atk;
     document.getElementById('lbl-base').textContent = `物 ${Math.round(r.bp)}` + (r.be > 0 ? ` + 属 ${Math.round(r.be)}` : '');
     document.getElementById('lbl-def').textContent = def;
@@ -730,10 +811,11 @@
     document.getElementById('out-lh').textContent = `${gL.toFixed(0)}% / ${gH.toFixed(0)}%`;
 
     const vBox = document.getElementById('mid-verdict');
-    if (def < atk - 1800) {
+    const scale = defStep / 1000;
+    if (def < atk - 1800 * scale) {
       vBox.textContent = `⚠️ 低收益平缓区（差攻击力 ${atk - def}）：堆防御不如堆百分比减伤`;
       vBox.style.borderLeftColor = 'var(--bad)';
-    } else if (def <= atk + 1200) {
+    } else if (def <= atk + 1200 * scale) {
       vBox.textContent = `🔥 黄金陡坡区（接近攻击力 ${atk}）：此时堆防御性价比最高！`;
       vBox.style.borderLeftColor = 'var(--warn)';
     } else {
@@ -741,7 +823,7 @@
       vBox.style.borderLeftColor = 'var(--good)';
     }
 
-    const headLine = `[${boss} Lv.${lvl} 攻击 ${atk}] ${mv.name}(动作值 ${mv.pmv}${mv.emv ? '+' + mv.emv + '属' : ''}) vs [防御 ${def}]`;
+    const headLine = `[${boss} 内部等级 ${lvl} 攻击 ${atk}] ${mv.name}(动作值 ${mv.pmv}${mv.emv ? '+' + mv.emv + '属' : ''}) vs [防御 ${def}]`;
     const tailLine = `→ 最终：物理 ${r.hpP} + 属性 ${r.hpE} = ${r.hp} 血（属性与物理共用防御力 D，分别套用各自减伤乘区）`;
     document.getElementById('trace-box').innerHTML =
       `<div style="color:var(--text);font-weight:600;margin-bottom:4px">${headLine}</div>` +
@@ -752,8 +834,9 @@
   }
 
   function drawCharts(atk, def, mv, phys, elem, extra) {
-    const minD = Math.max(0, Math.min(def - 1000, atk - 5500));
-    const maxD = Math.max(def + 1500, atk + 4500);
+    const scale = defStep / 1000;
+    const minD = Math.max(0, Math.min(def - 1000 * scale, atk - 5500 * scale));
+    const maxD = Math.max(def + 1500 * scale, atk + 4500 * scale);
     const spanD = Math.max(2000, maxD - minD);
 
     // Chart 1: Marginal +1000 gain %
@@ -765,7 +848,7 @@
       const x = v => pad.l + ((v - minD) / spanD) * W;
       const y = v => pad.t + H - (Math.min(50, v) / 50) * H;
 
-      const z1 = Math.max(minD, atk - 1500), z2 = Math.min(maxD, atk + 1200);
+      const z1 = Math.max(minD, atk - 1500 * scale), z2 = Math.min(maxD, atk + 1200 * scale);
       svg.appendChild(el('rect', { x: x(z1), y: pad.t, width: Math.max(0, x(z2) - x(z1)), height: H, fill: 'var(--warn)', opacity: '0.12', rx: 4 }));
 
       for (const v of [0, 10, 20, 30, 40, 50]) {
@@ -774,7 +857,7 @@
       }
       for (let i = 0; i <= 4; i++) {
         const v = Math.round(minD + (spanD * i) / 4);
-        svg.appendChild(el('text', { x: x(v), y: pad.t + H + 17, 'text-anchor': 'middle', fill: 'var(--muted)', 'font-size': '10', 'font-family': 'var(--mono)' }, String(v)));
+        svg.appendChild(el('text', { x: x(v), y: pad.t + H + 17, 'text-anchor': 'middle', fill: 'var(--muted)', 'font-size': '10', 'font-family': 'var(--mono)' }, axisText(v)));
       }
 
       const drawLine = (b, col, w, dash = '') => {
@@ -819,17 +902,17 @@
       maxHp = Math.ceil(maxHp / 200) * 200;
       const y = v => pad.t + H - (v / maxHp) * H;
 
-      const z1 = Math.max(minD, atk - 1500), z2 = Math.min(maxD, atk + 1200);
+      const z1 = Math.max(minD, atk - 1500 * scale), z2 = Math.min(maxD, atk + 1200 * scale);
       svg.appendChild(el('rect', { x: x(z1), y: pad.t, width: Math.max(0, x(z2) - x(z1)), height: H, fill: 'var(--warn)', opacity: '0.12', rx: 4 }));
 
       for (let i = 0; i <= 4; i++) {
         const v = Math.round((maxHp * i) / 4);
         svg.appendChild(el('line', { x1: pad.l, y1: y(v), x2: pad.l + W, y2: y(v), stroke: 'var(--border)', 'stroke-dasharray': '3 3' }));
-        svg.appendChild(el('text', { x: pad.l - 6, y: y(v) + 4, 'text-anchor': 'end', fill: 'var(--muted)', 'font-size': '10', 'font-family': 'var(--mono)' }, String(v)));
+        svg.appendChild(el('text', { x: pad.l - 6, y: y(v) + 4, 'text-anchor': 'end', fill: 'var(--muted)', 'font-size': '10', 'font-family': 'var(--mono)' }, axisText(v)));
       }
       for (let i = 0; i <= 4; i++) {
         const v = Math.round(minD + (spanD * i) / 4);
-        svg.appendChild(el('text', { x: x(v), y: pad.t + H + 17, 'text-anchor': 'middle', fill: 'var(--muted)', 'font-size': '10', 'font-family': 'var(--mono)' }, String(v)));
+        svg.appendChild(el('text', { x: x(v), y: pad.t + H + 17, 'text-anchor': 'middle', fill: 'var(--muted)', 'font-size': '10', 'font-family': 'var(--mono)' }, axisText(v)));
       }
 
       const dStr = samples.map(([dv, hp], i) => `${i === 0 ? 'M' : 'L'} ${x(dv).toFixed(1)} ${y(hp).toFixed(1)}`).join(' ');
