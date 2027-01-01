@@ -19,6 +19,14 @@ WebView2 Runtime, normally already present on Windows.
 [Download the latest release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [Read the current release notes](packaging/release-notes.md)
 
+## 0.8.37 highlights
+
+[Release details](docs/product/releases/v0.8.37.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.37/Nioh3Studio-0.8.37-win-x64.exe)
+
+- **The affix picker remembers your recent choices.** When you edit equipment or scrolls, or look for gear by affix, up to eight recent affixes come first. You can clear them at any time.
+- **Acrobatics and Rising Frost Moon are off the skill book list.** Both are in the game data, but we found no source and no player who has them. If you have one, please tell us.
+- **Clearer weight limits in the equipment optimizer.** They now name the agility grade. The old 30% and 70% figures were not accurate.
+
 ## 0.8.36 highlights
 
 [Release details](docs/product/releases/v0.8.36.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.36/Nioh3Studio-0.8.36-win-x64.exe)

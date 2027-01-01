@@ -15,6 +15,14 @@
 [下载最新版本](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [查看当前发布说明](packaging/release-notes.md)
 
+## 0.8.37 更新内容
+
+[查看版本说明](docs/product/releases/v0.8.37.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.37/Nioh3Studio-0.8.37-win-x64.exe)
+
+- **词条框会记住你最近选过的词条。** 改装备、改绘卷或按词条找装备时，最近用过的会排在最上面，最多显示 8 个，可以随时清空。
+- **技能书清单去掉了“轻业法”和“冬月明澄法”。** 游戏数据里有这两本，但目前没查到来源，也没发现有人拿到过。如果你拿到过，请告诉我们。
+- **装备优化器的负重选项改了说法。** 现在只写敏捷等级，不再写不准确的 30% 和 70%。
+
 ## 0.8.36 更新内容
 
 [查看版本说明](docs/product/releases/v0.8.36.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.36/Nioh3Studio-0.8.36-win-x64.exe)
