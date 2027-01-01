@@ -1,5 +1,15 @@
 # Product feature catalog
 
+## Unreleased
+
+- **Equipment optimizer in the top bar.** One click on **Equipment optimizer (Beta)** opens it from any page. It waits for the chosen save and then opens by itself. Under Loadouts the entry is always visible. When it cannot open, the reason and the next step appear beside it, and live mode offers a button that switches to the save file.
+
+Lead the next release notes with this item:
+
+> - **装备优化器（Beta）现在就在顶部菜单。** 更新后点顶部的“装备优化器”，选好存档就会打开。选好武器和招式，它会从你已有的装备里挑出伤害最高的搭配，并列出该换哪几件。它只给建议，不会改存档。需要游戏版本 3.1.1.0。
+>
+> - **The equipment optimizer (Beta) is now in the top bar.** Select Equipment optimizer and choose a save. Pick a weapon and a move, and it finds the highest-damage build from the gear you own. It only advises and never edits your save. It needs game version 3.1.1.0.
+
 ## [v0.8.37](releases/v0.8.37.md) (published stable)
 
 - **Recently used affixes (#88).** Opening an affix picker in the equipment or scroll editor, or in an equipment search, shows up to eight affixes you chose before, newest first. Only entries the slot already allows appear, and each is listed once. Typing searches the full list. The last 20 choices are stored on this computer, separately for equipment and scrolls, and can be cleared from the list.

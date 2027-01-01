@@ -5,6 +5,7 @@ Read only. The Studio save observer owns save selection and the hash-bound index
 | Current | Event | Guard | Next | Outcome |
 | --- | --- | --- | --- | --- |
 | Closed | Open | Current supported save, synchronized index and no uncertainty | Reading | Project active only |
+| Closed | Request from the navigation | None. `optimizerGate` names what is missing | Closed, or Open once the same guard holds | The request is used once. Choosing a section by hand drops it |
 | Reading | Read | Same save and snapshot, complete projection | Searching | Evaluate held candidates |
 | Reading or searching | Error | Still mounted | Failed | Localized read error or missing dual swords |
 | Searching | Complete | Still current, distinct positions | Ready | Advisory result |

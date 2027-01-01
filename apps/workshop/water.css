@@ -52,3 +52,6 @@ html .wo-dialog .wo-tools select { width:min(47%,26rem); text-overflow:ellipsis;
 @media(max-width:720px) {
   .wo-omissions li { grid-template-columns:1fr; gap:0; }
 }
+html .lo-panel .wo-entry { display:grid; gap:.35rem; margin-bottom:.25rem; }
+html .lo-panel .wo-entry p { margin:0; font-size:.75rem; line-height:1.45; color:var(--a-text2); }
+html .lo-panel .wo-entry:not([data-gate=ready]):not([data-gate=reading]) p { color:var(--a-text); }

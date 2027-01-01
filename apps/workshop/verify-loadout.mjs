@@ -220,7 +220,7 @@ try {
         await page.waitForFunction(()=>window.fixtureCalls.some(c=>c.method==="save.character"));
         await page.evaluate(()=>document.fonts.ready);
         record.baseline = await rows();
-        assert.equal(record.baseline.count,8);
+        assert.equal(record.baseline.count,9);
         const capture = (width===1280 || width===820) && (scale===100 || scale===150);
         const runModuleAFlow = (width===1280 && scale===100) || (width===820 && scale===150);
         if (width===820) await page.evaluate(()=>document.documentElement.dataset.style="compact");

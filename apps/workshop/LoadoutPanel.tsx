@@ -21,8 +21,12 @@ import soulCoreOnmyo from "./soul-core-onmyo.json";
 import { RarityMark } from "./ItemCard";
 import "./loadout.css";
 import { CombatOptimizer } from "./CombatOptimizer";
+import { optimizerGate, optimizerHints } from "./optimizer-entry";
 
-type Props = { mode: "live" | "save"; save: SaveSessionState | null; effects: Map<number, string> };
+type Props = {
+  mode: "live" | "save"; save: SaveSessionState | null; effects: Map<number, string>;
+  optimizerRequested: boolean; onOptimizerOpened: () => void; onUseSave: () => void;
+};
 type Source = { index: LoadoutIndex; active: LoadoutDetail; preset: LoadoutDetail | null };
 type SourceKey = "active" | `preset:${number}` | `draft:${string}`;
 
@@ -225,7 +229,7 @@ function draftIssue(state: Extract<DraftState, {phase: "failed"}>) {
   }
 }
 
-export function LoadoutPanel({ mode, save, effects }: Props) {
+export function LoadoutPanel({ mode, save, effects, optimizerRequested, onOptimizerOpened, onUseSave }: Props) {
   const locale = useUiLocale();
   const [source, setSource] = useState<Source | null>(null);
   const [problem, setProblem] = useState<string | ReadStatus>("");
@@ -279,6 +283,18 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
   const modalOpen = review !== null;
   const loaded = useRef<{ live: boolean; target: ViewSnapshot | null | undefined; blocked: boolean } | null>(null);
   const synced = !!loaded.current && loaded.current.live === live && loaded.current.target === target && loaded.current.blocked === blocked;
+
+  const gate = optimizerGate({
+    live, blocked, selected: !!target, saveBusy: !!save?.busy, synced, reading, failed: !!problem,
+    build: source?.index.build ?? null,
+  });
+  // A request from the navigation waits for its save, then opens exactly once.
+  const snapshot = source?.index.snapshot_ref ?? null;
+  useEffect(() => {
+    if (!optimizerRequested || gate !== "ready" || modalOpen) return;
+    openOptimizer(snapshot);
+    onOptimizerOpened();
+  }, [optimizerRequested, gate, modalOpen, snapshot, onOptimizerOpened]);
 
   const effectsDlgOpen = panelModal.kind === "effects" && !modalOpen;
   const importDlgOpen = panelModal.kind === "import" && !modalOpen;
@@ -852,11 +868,13 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
       <div className="lo-workspace">
         {/* Left column: New draft + active gear + local cached drafts + Shrine Battle Preparation presets */}
         <aside className="lo-pane lo-sidebar" aria-label="配装列表">
-          {!live && saveObserver && <button type="button" className="wo-open"
-            disabled={!synced || blocked || reading || !target || source?.index.build !== "3.1.1.0"}
-            title="从你已有的装备里，挑出伤害最高的搭配（支持游戏版本 3.1.1.0）"
-            onClick={() => openOptimizer(source?.index.snapshot_ref ?? null)}>装备优化器 <span className="co-beta">Beta</span></button>}
-          {!live && saveObserver && synced && source && source.index.build !== "3.1.1.0" && <LegacyFormatNotice />}
+          {saveObserver && <div className="wo-entry" data-gate={gate}>
+            <button type="button" className="wo-open" disabled={gate !== "ready"} aria-describedby="wo-entry-hint"
+              onClick={() => openOptimizer(snapshot)}>装备优化器 <span className="co-beta">Beta</span></button>
+            <p id="wo-entry-hint" role="status">{localize(optimizerHints[gate])}</p>
+            {gate === "live" && <button type="button" className="wo-use-save" onClick={onUseSave}>改用存档文件</button>}
+          </div>}
+          {gate === "old_game" && <LegacyFormatNotice />}
           {optimizer && source && synced && !live && !blocked && target && source.index.snapshot_ref === optimizer &&
             <CombatOptimizer key={optimizer} saveId={target.save_id} snapshot={optimizer} level={source.active.summary.character.level}
               close={() => openOptimizer(null)} />}

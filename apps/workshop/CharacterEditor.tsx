@@ -545,8 +545,10 @@ const InventoryRow = React.memo(function InventoryRow({render}: {
 
 const SHURA_BLOOD_JADE_ITEM_ID = 0x6a7f;
 
-export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
+export function CharacterEditor({ showIds = false, optimizerRequest = 0, onOpenShuraJade }: {
   showIds?: boolean;
+  /** Counts explicit requests from the navigation. Zero means an ordinary visit. */
+  optimizerRequest?: number;
   onOpenShuraJade?: (mode: Mode) => void;
 }) {
   const locale = useUiLocale();
@@ -622,6 +624,9 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   const [addQuery, setAddQuery] = useState("");
   const [loadoutCode, setLoadoutCode] = useState("");
   const [section, setSection] = useState<Section>("edit");
+  // The navigation asks once. "waiting" holds that request until the panel has its save.
+  const [optimizerVisit, setOptimizerVisit] = useState<{ seen: number; phase: "idle" | "waiting" }>({ seen: 0, phase: "idle" });
+  const clearOptimizerRequest = React.useCallback(() => setOptimizerVisit(old => old.phase === "idle" ? old : { ...old, phase: "idle" }), []);
   const [liveAddDraft,setLiveAddDraft] = useState(false);
   const [liveAddRefreshEpoch, bumpLiveAddRefreshEpoch] = useReducer((n: number) => n + 1, 0);
   const pendingLiveAdd = useSyncExternalStore(subscribeEquipmentAddGuard, pendingEquipmentAddition, () => false);
@@ -842,14 +847,15 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   const [liveReceipt, setLiveReceipt] = useState<LiveEditReceipt | null>(null);
   const readBlocked = mode === "live" && liveReceipt?.readback === "failed";
   useEffect(() => {
-    if (section === "loadout") return;
+    // A new optimizer request decides the section first, so both pages never read at once.
+    if (section === "loadout" || optimizerRequest !== optimizerVisit.seen) return;
     const currentCharacter = character && (mode !== "save" || characterMatchesSave);
     if (currentCharacter || busy || (mode === "save" && (!saveId || save?.busy || !save?.inventory))) return;
     const identity = JSON.stringify([mode, saveId, save?.inventory?.source_sha256 ?? null]);
     if (automaticCharacterLoad.current === identity) return;
     automaticCharacterLoad.current = identity;
     void load(mode,true);
-  }, [mode, saveId, save?.busy, save?.inventory?.source_sha256, busy, characterMatchesSave, section]);
+  }, [mode, saveId, save?.busy, save?.inventory?.source_sha256, busy, characterMatchesSave, section, optimizerRequest, optimizerVisit.seen]);
   const revealRef = useRef<{ tab: Tab; key: number } | null>(null);
   const missingRef = useRef<string | null>(null);
   const baselineDraft = draft && row ? staged(row.slot_index)?.draft ?? draftOf(row) : null;
@@ -2870,6 +2876,15 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
           : <small key={`${finding.code}-${finding.slot ?? ""}`} className={finding.code === "crucible_r5_purification_five_affixes" ? "purification-info" : "character-muted"} title={localize(findingText(finding))} aria-label={localize(findingText(finding))}> {localize(findingText(finding))}</small>)}</>;
   }
 
+  const openOptimizerEntry = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (optimizerRequest === optimizerVisit.seen) return;
+    // The section buttons are locked during a read as well. Open when it ends.
+    if (optimizerRequest && (busy || save?.busy)) return;
+    setOptimizerVisit({ seen: optimizerRequest, phase: "idle" });
+    if (optimizerRequest) openOptimizerEntry.current();
+  }, [optimizerRequest, optimizerVisit.seen, busy, save?.busy]);
+
   const rowActions = useRef<{select:(entry:CharacterEquipment)=>void; favorite:(entry:CharacterEquipment)=>void} | null>(null);
   const localNavigationBlocked = !!(
     dirty || dirtyCurrencies || plan || queue.length || newItem || save?.plan ||
@@ -2960,7 +2975,10 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     reviewRequired: authority.reviewRequired,
     blocksLocal: blocksNavigationLocal,
     enterLoadout: () => enterSection("loadout"),
-    onBlocked: () => setMessage("请先处理未完成的修改或核对上次写入。"),
+    onBlocked: () => {
+      clearOptimizerRequest();
+      setMessage("请先处理未完成的修改或核对上次写入。");
+    },
   };
   /** Keep pending edits and recovery ownership out of the loadout reader. */
   const openSection = (next: Section) => {
@@ -2982,6 +3000,18 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     if (section === "loadout") requestDeparture(["loadout"], change, setMessage);
     else if (plan) setMessage("请先写入或放弃当前修改计划。");
     else requestReplacement(equipmentDirty || liveAddDraft, change);
+  };
+  openOptimizerEntry.current = () => {
+    if (authority.reviewRequired || (section !== "loadout" && blocksNavigationLocal())) {
+      setMessage("请先处理未完成的修改或核对上次写入。");
+      return;
+    }
+    setOptimizerVisit(old => ({ ...old, phase: "waiting" }));
+    openSection("loadout");
+  };
+  const chooseSection = (next: Section) => {
+    clearOptimizerRequest();
+    openSection(next);
   };
   const refreshLiveAddSources = () => {
     const currentSave = saveSession?.getSnapshot();
@@ -4139,18 +4169,18 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       <div className="character-sections with-loadouts" role="group" aria-label="功能">
         <button type="button" aria-pressed={section === "edit"} className={section === "edit" ? "active" : ""}
           title="装备的词条与数值、道具数量、精华与金钱"
-          onClick={() => openSection("edit")} disabled={busy}>
+          onClick={() => chooseSection("edit")} disabled={busy}>
           修改已有物品<small>装备的词条与数值、道具数量、精华与金钱</small>
         </button>
         <button type="button" aria-pressed={section === "add"} className={section === "add" ? "active" : ""}
           title="像游戏掉落一样生成一件新装备，或自由魔改"
-          onClick={() => openSection("add")} disabled={busy}>
+          onClick={() => chooseSection("add")} disabled={busy}>
           添加新装备<small>像游戏掉落一样生成一件新装备，或自由魔改</small>
         </button>
         <button type="button" aria-pressed={section === "loadout"} className={section === "loadout" ? "active" : ""}
-          title="查看、导出或补齐配装物品"
-          onClick={() => openSection("loadout")} disabled={busy}>
-          配装<small>查看、导出或补齐配装物品</small>
+          title="用装备优化器挑搭配，查看、导出或补齐配装物品"
+          onClick={() => chooseSection("loadout")} disabled={busy}>
+          配装<small>用装备优化器挑搭配，查看、导出或补齐配装物品</small>
         </button>
       </div>
       <div className="character-toolbar">
@@ -4202,7 +4232,8 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         <Notice text={message} subject="equipment" />
       )}
       {section === "loadout" ? (
-        <LoadoutPanel key={JSON.stringify([mode,saveId,loadoutEpoch,resourceEpoch])} mode={mode} save={save} effects={effectNames} />
+        <LoadoutPanel key={JSON.stringify([mode,saveId,loadoutEpoch,resourceEpoch])} mode={mode} save={save} effects={effectNames}
+          optimizerRequested={optimizerVisit.phase === "waiting"} onOptimizerOpened={clearOptimizerRequest} onUseSave={() => switchMode("save")} />
       ) : section === "add" && mode === "live" ? (
         <LiveEquipmentAdd hasPageRefresh refreshEpoch={liveAddRefreshEpoch} onBusy={setBusy} onDraft={setLiveAddDraft} />
       ) : character && section === "add" ? (

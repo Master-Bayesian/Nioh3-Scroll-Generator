@@ -18,6 +18,7 @@ const rust = [
 const browser = [
   ['live-equipment', 'apps/workshop/verify-live-equipment-add.mjs', 'equipment-ui-e2e.json'],
   ['runtime-compatibility', 'apps/workshop/verify-runtime-compatibility.mjs', 'compatibility-ui.json'],
+  ['optimizer-entry', 'apps/workshop/verify-optimizer-entry.mjs', 'optimizer-entry.json'],
   ['character-draft', 'apps/workshop/verify-character-draft.mjs', 'verify-character-draft-final.json'],
   ['grace-seeker', 'apps/workshop/verify-grace-seeker.mjs', 'grace-seeker-ui.json'],
   ['prestige', 'apps/workshop/verify-prestige.mjs', 'result.json'],

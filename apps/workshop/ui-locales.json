@@ -16963,6 +16963,42 @@
     "其他词条": [
       "Other affixes",
       "その他の効果"
+    ],
+    "装备优化器要用存档里的装备来算，请先改用存档文件并选好存档。": [
+      "The equipment optimizer works from the gear in your save. Switch to the save file and choose a save first.",
+      "装備最適化はセーブ内の装備から計算します。先にセーブファイルへ切り替えて、セーブを選んでください。"
+    ],
+    "上次写入还没核对完。请先按页面上方的提示核对，再打开装备优化器。": [
+      "The last write still needs checking. Follow the prompt at the top of the page, then open the optimizer.",
+      "前回の書き込みの確認が終わっていません。ページ上部の案内に従って確認してから、装備最適化を開いてください。"
+    ],
+    "请先在上方“目标存档”里选好角色存档，再打开装备优化器。": [
+      "Choose a character save under Target save above, then open the optimizer.",
+      "上の「対象セーブ」でキャラクターのセーブを選んでから、装備最適化を開いてください。"
+    ],
+    "正在读取存档里的装备，读完就能打开。": [
+      "Reading the gear in your save. The optimizer opens when this finishes.",
+      "セーブ内の装備を読み込んでいます。終わると開けます。"
+    ],
+    "没有读出存档里的装备。请点上方的“重新读取”再试。": [
+      "Could not read the gear in your save. Select Reload above and try again.",
+      "セーブ内の装備を読み込めませんでした。上の「再読み込み」を押してもう一度お試しください。"
+    ],
+    "装备优化器只支持游戏版本 3.1.1.0。请先在 Steam 里更新游戏，再重启本工具。": [
+      "The equipment optimizer only supports game version 3.1.1.0. Update the game in Steam, then restart Studio.",
+      "装備最適化はゲームバージョン3.1.1.0のみ対応です。Steamでゲームを更新してから、本ツールを再起動してください。"
+    ],
+    "从你已有的装备里挑出伤害最高的搭配，不会改存档。": [
+      "Finds the highest-damage build from the gear you own. It never edits your save.",
+      "手持ちの装備からダメージが最も高い組み合わせを探します。セーブは変更しません。"
+    ],
+    "改用存档文件": [
+      "Use save file",
+      "セーブファイルに切り替え"
+    ],
+    "用装备优化器挑搭配，查看、导出或补齐配装物品": [
+      "Find the best build, or inspect, export and add missing items",
+      "装備最適化、装備構成の確認・出力・不足品の追加"
     ]
   },
   "game": {

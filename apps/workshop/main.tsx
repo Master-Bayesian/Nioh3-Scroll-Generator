@@ -995,10 +995,15 @@ function App() {
     void window.review.openBackupFolder().catch(() =>
       setToast(localize("无法打开备份目录，请检查数据目录是否可用。")));
   }
-  function setPage(next: string) {
+  const [optimizerRequest, setOptimizerRequest] = useState(0);
+  function openOptimizer() {
+    if (page === "equipment") setOptimizerRequest(n => n + 1);
+    else setPage("equipment", () => setOptimizerRequest(n => n + 1));
+  }
+  function setPage(next: string, arrive: () => void = () => setOptimizerRequest(0)) {
     if (next === page) return;
     // The scroll editor stays mounted. Its review can be resumed in place.
-    const leave = () => showPage(next);
+    const leave = () => { showPage(next); arrive(); };
     if (page === "equipment") requestDeparture(equipmentOwners, leave, setToast);
     else if (page === "backups") requestDeparture(["backups"], leave, setToast);
     else if (page === "player") requestDeparture(["jade"], leave, setToast);
@@ -1743,6 +1748,15 @@ function App() {
           >
             <span>装备与道具</span>
           </button>
+          {desktop && pc30001 && <button
+            data-page="optimizer"
+            disabled={playerBusy || !!pc30001Problem}
+            onClick={openOptimizer}
+            aria-label="装备优化器"
+            title="从你已有的装备里挑出伤害最高的搭配，不会改存档。"
+          >
+            <span>装备优化器 <small className="co-beta">Beta</small></span>
+          </button>}
           {desktop && <button
             className={page === "player" ? "active" : ""}
             data-page="player"
@@ -3435,7 +3449,7 @@ function App() {
         </main>
       )}
       {page === "backups" && <BackupManager />}
-      {page === "equipment" && <CharacterEditor showIds={showIds}
+      {page === "equipment" && <CharacterEditor showIds={showIds} optimizerRequest={optimizerRequest}
         onOpenShuraJade={desktop ? mode => { setJadeStartMode(mode); setPlayerStart("shura_jade"); setPage("player"); } : undefined} />}
       {page === "player" && desktop && <PlayerEditor initialSection={playerStart} jadeMode={playerStart === "shura_jade" ? jadeStartMode : "save"} onBusy={setPlayerBusy} />}
       {page === "visual" && desktop && <section className="visual-page"><h2>护眼模式</h2><VisualAddonPanel /></section>}
