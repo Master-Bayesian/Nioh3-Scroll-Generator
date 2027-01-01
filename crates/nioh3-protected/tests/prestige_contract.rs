@@ -56,7 +56,7 @@ fn prestige_contract_rejects_unknown_categories_addresses_and_unconfirmed_writes
     );
 }
 #[test]
-fn only_the_exact_v202_reference_gets_prestige_capability() {
+fn prestige_requires_a_supported_layout() {
     let mut identity = ExecutableIdentity {
         pid: 42,
         creation_filetime: 77,
@@ -69,7 +69,8 @@ fn only_the_exact_v202_reference_gets_prestige_capability() {
     assert!(validate_feature(&identity, "live_prestige").is_err());
     identity.version = "2.0.2.0".into();
     identity.sha256 = "0".repeat(64);
-    assert!(validate_feature(&identity, "live_prestige").is_err());
+    assert!(!identity.reference());
+    assert!(validate_feature(&identity, "live_prestige").is_ok());
 }
 #[test]
 fn production_receipt_route_needs_no_game_or_generation_resources() {

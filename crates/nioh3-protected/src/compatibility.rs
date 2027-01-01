@@ -30,7 +30,7 @@ pub struct ExecutableIdentity {
 }
 impl ExecutableIdentity {
     pub fn reference(&self) -> bool {
-        self.player_build().is_some()
+        PlayerBuild::verified(&self.version, &self.sha256).is_some()
     }
 
     fn runtime_check(&self, phase: &str) -> String {
@@ -52,8 +52,9 @@ impl ExecutableIdentity {
     pub(crate) fn prestige_verification_failure(&self) -> HostError {
         HostError::coded("PRESTIGE_UNSUPPORTED", self.runtime_check("verify"))
     }
+    #[cfg(windows)]
     pub(crate) fn player_build(&self) -> Option<nioh3_runtime::player_build::PlayerBuild> {
-        nioh3_runtime::player_build::PlayerBuild::verified(&self.version, &self.sha256)
+        PlayerBuild::for_version(&self.version).ok()
     }
     pub fn supported(&self) -> bool {
         matches!(
@@ -151,7 +152,12 @@ impl BoundFeature {
         if pc3_only && !nioh3_runtime::pc30001::is_pc3_version(&identity.version) {
             return Err(BindingMismatch::Version);
         }
-        let build = PlayerBuild::check(&identity.version, &identity.sha256)?;
+        // Skill markers have their own exact-image runtime binding outside Player Editor.
+        let build = if self == Self::SkillMarkers {
+            PlayerBuild::check(&identity.version, &identity.sha256)?
+        } else {
+            PlayerBuild::for_version(&identity.version)?
+        };
         if pc3_only && !build.is_pc3() {
             return Err(BindingMismatch::Version);
         }
@@ -207,13 +213,8 @@ fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 14] {
     ]
 }
 
-/// Title Progress live writing is enabled strictly for verified PC 3.0.2.0
-/// (`PlayerBuild::Pc30002`, `V30002_SHA256`) and PC 3.1.1.0
-/// (`PlayerBuild::Pc30101`, `V30101_SHA256`), backed by NtContinue DR7
-/// resurrection prevention and Stage 3A/3B reload verification.
-/// All other versions and hash mismatches fail closed with
-/// `TITLE_PROGRESS_UNSUPPORTED`; the runtime must additionally verify the
-/// optional insertion windows and table before admitting a missing key.
+/// Select the title review capability. Actual dispatch requires compatibility
+/// admission and fresh verification of the code windows and tables.
 #[cfg(windows)]
 pub(crate) fn title_writer(
     identity: &ExecutableIdentity,
@@ -853,7 +854,7 @@ fn pc30002_matches_reference_when_hash_matches_and_blocks_mismatch() {
 }
 
 #[test]
-fn exact_live_features_and_reasons_agree_for_version_identity_and_layout() {
+fn live_features_and_reasons_agree_for_version_identity_and_layout() {
     use nioh3_runtime::pc30001::{SHA256, V30101_SHA256};
     let cases = [
         ("3.1.1.0", V30101_SHA256, true, true, None),
@@ -900,6 +901,14 @@ fn exact_live_features_and_reasons_agree_for_version_identity_and_layout() {
         }
         for feature in BoundFeature::ALL {
             let name = feature.name();
+            if phase == Some("binary_identity") && feature != BoundFeature::SkillMarkers {
+                assert_eq!(report["features"][name], true);
+                assert!(feature.for_read(&id).is_ok());
+                assert!(session.require_feature(&id, name).is_err_and(|error| error
+                    .message
+                    .starts_with("COMPATIBILITY_CONFIRMATION_REQUIRED")));
+                continue;
+            }
             assert_eq!(report["features"][name], matched, "{version}: {name}");
             let read = feature.for_read(&id);
             let write = session.require_feature(&id, name);
@@ -974,8 +983,8 @@ fn pc30101_matches_reference_when_hash_matches_and_blocks_mismatch() {
     assert!(session.require(&id).is_ok());
     id.sha256 = "bad".into();
     assert!(id.supported() && !id.reference());
-    assert!(validate_feature(&id, "live_title_progress").is_err());
-    assert!(validate_feature(&id, "live_shura_jade").is_err());
+    assert!(validate_feature(&id, "live_title_progress").is_ok());
+    assert!(validate_feature(&id, "live_shura_jade").is_ok());
     assert!(validate_feature(&id, "live_skill_capacity_markers").is_err());
     let diffs = differences(&id);
     assert_eq!(diffs.len(), 1);
@@ -1006,10 +1015,11 @@ fn skill_capacity_markers_require_the_exact_pc302_reference() {
 
 #[cfg(windows)]
 #[test]
-fn title_writer_allows_optional_defeat_proof_only_for_verified_pc3_builds() {
+fn title_review_selects_supported_pc3_layouts() {
     for (version, sha256) in [
         ("3.0.2.0", nioh3_runtime::pc30001::V30002_SHA256),
         ("3.1.1.0", nioh3_runtime::pc30001::V30101_SHA256),
+        ("3.1.1.0", &"a".repeat(64)),
     ] {
         let verified = ExecutableIdentity {
             pid: 42,
@@ -1031,13 +1041,6 @@ fn title_writer_allows_optional_defeat_proof_only_for_verified_pc3_builds() {
             "pc202",
             "2.0.2.0",
             nioh3_runtime::INVENTORY_EXECUTABLE_SHA256,
-        ),
-        ("pc30002_sha_mismatch", "3.0.2.0", "bad_sha256"),
-        ("pc30101_sha_mismatch", "3.1.1.0", "bad_sha256"),
-        (
-            "pc30101_with_302_sha",
-            "3.1.1.0",
-            nioh3_runtime::pc30001::V30002_SHA256,
         ),
     ] {
         let id = ExecutableIdentity {
