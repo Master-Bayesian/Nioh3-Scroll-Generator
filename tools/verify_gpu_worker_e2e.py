@@ -22,15 +22,22 @@ from cargo_target import cargo_target_dir, build_root
 
 
 class Worker:
-    def __init__(self, binary: Path, vendor: int, evidence: Path):
+    def __init__(self, binary: Path, vendor: int, evidence: Path, *,
+                 backend="directcompute", game_version="2.0.2.0", fixture=None):
         self.evidence, self.sequence, self.frames = evidence, 0, []
         self.replies = queue.Queue()
         environment = os.environ.copy()
-        environment["NIOH3_SEED_BACKEND"] = "directcompute"
+        environment["NIOH3_SEED_BACKEND"] = backend
         environment["NIOH3_D3D11_VENDOR"] = str(vendor)
         environment.pop("NIOH3_RUST_SEARCH_WORKER", None)
         self.errors = (evidence / "worker.stderr.log").open("wb")
-        self.process = subprocess.Popen([str(binary), "--packaged-worker", "--game-file-version", "2.0.2.0", "--data-root", str(ROOT / "data"), "--contract-dir", str(ROOT / "packages/contracts"), "--accelerator", str(ROOT / "bin/nioh3_seed_accelerator.dll")], cwd=ROOT, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors)
+        command = [str(binary), "--packaged-worker", "--game-file-version", game_version,
+                   "--data-root", str(ROOT / "data"), "--contract-dir", str(ROOT / "packages/contracts"),
+                   "--accelerator", str(ROOT / "bin/nioh3_seed_accelerator.dll")]
+        if fixture is not None:
+            command.extend(["--pc30001-executable", str(fixture)])
+        self.process = subprocess.Popen(command, cwd=ROOT, env=environment, stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, stderr=self.errors)
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read_exact(self, count):

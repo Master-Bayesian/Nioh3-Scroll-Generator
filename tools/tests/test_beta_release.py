@@ -23,7 +23,7 @@ verifier = load_verifier()
 
 
 @pytest.mark.parametrize("profile", ["release", "extended"])
-@pytest.mark.parametrize("fault", ["none", "wrong-run", "wrong-outer", "missing-report", "missing-entry"])
+@pytest.mark.parametrize("fault", ["none", "wrong-run", "wrong-outer", "missing-report", "missing-entry", "stale-exe", "wrong-profile", "changed-bytes", "duplicate"])
 def test_release_inventory_binds_retained_reports(tmp_path, profile, fault):
     version, commit, run = "1.2.3", "a" * 40, "123456"
     outer = {"name": f"Nioh3Studio-{version}-win-x64.exe", "bytes": 123, "sha256": "b" * 64}
@@ -32,16 +32,18 @@ def test_release_inventory_binds_retained_reports(tmp_path, profile, fault):
     for name in sorted(verifier.ACCEPTANCE_REPORTS):
         receipt = {"pass": True}
         if name == "rust-packaged/packaged-frontend.json":
-            receipt.update(profile=profile, releaseCandidate=True)
+            receipt.update(profile="other" if fault == "wrong-profile" else profile, releaseCandidate=True)
         elif name == "enemy-preview/report.json":
-            receipt.update(sourceExeSha256=outer["sha256"], sourceCommit=commit)
+            receipt.update(sourceExeSha256="0" * 64 if fault == "stale-exe" else outer["sha256"], sourceCommit=commit)
         data = json.dumps(receipt).encode("utf-8")
         if name != "onefile-standalone.json" or fault != "missing-report":
             path = tmp_path / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
+            path.write_bytes(data.replace(b"true", b"null") if fault == "changed-bytes" else data)
         if name != "onefile-standalone.json" or fault != "missing-entry":
             entries.append({"path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+    if fault == "duplicate":
+        entries[-1] = entries[0]
     inventory = {
         "schema": "nioh3-release-test-inventory/v1",
         "workflowRunId": "123457" if fault == "wrong-run" else run,
@@ -56,7 +58,7 @@ def test_release_inventory_binds_retained_reports(tmp_path, profile, fault):
     assert result.passed == (fault == "none")
     assert {item["check"]: item["ok"] for item in result.checks} == {
         "test_inventory_identity": fault not in {"wrong-run", "wrong-outer"},
-        "test_inventory_reports": fault not in {"missing-report", "missing-entry"},
+        "test_inventory_reports": fault not in {"missing-report", "missing-entry", "stale-exe", "wrong-profile", "changed-bytes", "duplicate"},
     }
 
 
