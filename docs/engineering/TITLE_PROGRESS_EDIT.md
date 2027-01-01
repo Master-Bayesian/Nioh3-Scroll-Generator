@@ -2,10 +2,13 @@
 
 PC 3.0.2.0 and PC 3.1.1.0 (product version `0.8.28`, prepared for release). The released 0.8.21 viewer remains available.
 The production adapter in [compatibility.rs](../../crates/nioh3-protected/src/compatibility.rs)
-returns `WriterCapability::OrdinaryDefeatInsertionAndEvent` strictly after exact
-PC 3.0.2.0 (`V30002_SHA256`) or PC 3.1.1.0 (`V30101_SHA256`) version and SHA-256
-validation, and fails closed with `TITLE_PROGRESS_UNSUPPORTED` for PC 3.0.1.0,
-PC 2.0.2.0, and any executable hash mismatch.
+returns `WriterCapability::OrdinaryDefeatInsertionAndEvent` for PC 3.0.2.0 and
+PC 3.1.1.0, and fails closed with `TITLE_PROGRESS_UNSUPPORTED` for PC 3.0.1.0,
+PC 2.0.2.0 and unknown versions. This selects a review layout only. When the
+program file differs from `V30002_SHA256` or `V30101_SHA256`, dispatch also
+requires the process-bound compatibility consent and verified backup, and the
+approved identity is checked again before the call. Code windows and tables are
+verified in every case.
 - Non-zero scene `selector` (`s + 0x28`, including Shura Battlefield `8915`) is
   evaluated against the native mode table `[manager + 0x00]` (`archive_03.bin`
   `ord 478`, stride `0x198`, `flags@+0x40` bit 2), opening `155/161` scenes
