@@ -15,6 +15,8 @@
 [下载最新版本](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [查看当前发布说明](packaging/release-notes.md)
 
+**名词对照：** 武技、道具、妖怪、词条等的[中英日对照表](docs/glossary/README.md)。
+
 ## 0.8.37 更新内容
 
 [查看版本说明](docs/product/releases/v0.8.37.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.37/Nioh3Studio-0.8.37-win-x64.exe)

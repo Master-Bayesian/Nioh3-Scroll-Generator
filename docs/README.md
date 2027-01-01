@@ -7,6 +7,7 @@
 - [Product feature catalog](product/FEATURES.md) records shipped user-visible
   behavior, safety boundaries, and implementation anchors. Version records live
   under `product/releases/`.
+- [Name glossary](glossary/README.md) lists martial arts, skills, items, yokai, effects, places and titles in Chinese, English and Japanese, from the game's own text.
 - `knowledge/versions/` holds reverse-engineering and acceptance records scoped
   to one game executable. Each version gets its own directory; an older
   version's records are never rewritten into a newer version's truth.

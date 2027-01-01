@@ -19,6 +19,8 @@ WebView2 Runtime, normally already present on Windows.
 [Download the latest release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [Read the current release notes](packaging/release-notes.md)
 
+**Names in three languages:** the [glossary](docs/glossary/README.md) lists martial arts, items, yokai, effects and more in Chinese, English and Japanese.
+
 ## 0.8.37 highlights
 
 [Release details](docs/product/releases/v0.8.37.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.37/Nioh3Studio-0.8.37-win-x64.exe)
