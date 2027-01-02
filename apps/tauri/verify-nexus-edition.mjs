@@ -26,17 +26,21 @@ await mkdir(profile, {recursive: true});
 /** One row per outside TCP connection owned by the program or any of its children. */
 function watchConnections(pid) {
   const script = `
-    $until = (Get-Date).AddSeconds(${seconds}); $seen = @{}; $samples = 0
+    $until = (Get-Date).AddSeconds(${seconds}); $seen = @{}; $samples = 0; $next = Get-Date
+    $tree = @{${pid} = 'Nioh3Studio.exe'}
     while ((Get-Date) -lt $until) {
-      $all = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name
-      $tree = @{${pid} = 'Nioh3Studio.exe'}
-      do { $before = $tree.Count; foreach ($p in $all) { if ($tree.ContainsKey([int]$p.ParentProcessId)) { $tree[[int]$p.ProcessId] = $p.Name } } } while ($tree.Count -ne $before)
-      foreach ($c in Get-NetTCPConnection -ErrorAction SilentlyContinue) {
-        if ($tree.ContainsKey([int]$c.OwningProcess) -and $c.State -notin 'Listen','Bound' -and $c.RemoteAddress -notin '127.0.0.1','::1','0.0.0.0','::') {
-          $seen["$($tree[[int]$c.OwningProcess]) $($c.RemoteAddress):$($c.RemotePort)"] = $true
-        }
+      if ((Get-Date) -ge $next) {
+        $all = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name
+        do { $before = $tree.Count; foreach ($p in $all) { if ($tree.ContainsKey([int]$p.ParentProcessId)) { $tree[[int]$p.ProcessId] = $p.Name } } } while ($tree.Count -ne $before)
+        $next = (Get-Date).AddSeconds(2)
       }
-      $samples++; Start-Sleep -Milliseconds 100
+      foreach ($line in @(netstat.exe -ano -p TCP) + @(netstat.exe -ano -p TCPv6)) {
+        $f = -split $line
+        if ($f.Count -ne 5 -or $f[0] -ne 'TCP' -or -not $tree.ContainsKey([int]$f[4])) { continue }
+        if ($f[2] -match '^(127\\.|\\[::1\\]|0\\.0\\.0\\.0|\\[::\\])') { continue }
+        $seen["$($tree[[int]$f[4]]) $($f[2])"] = $true
+      }
+      $samples++; Start-Sleep -Milliseconds 20
     }
     @{samples=$samples; processes=$tree.Count; connections=@($seen.Keys)} | ConvertTo-Json -Compress`;
   return new Promise((done, fail) => {
@@ -61,7 +65,11 @@ try {
   page = browser.contexts()[0].pages()[0] ?? await browser.contexts()[0].waitForEvent('page');
   await page.locator('.app-version').waitFor({timeout: 60000});
   const report = {schema: 'nioh3-nexus-edition/v1', expectOnline, shown: {}, refused: {}, screenshots: []};
-  if (!expectOnline) {
+  if (expectOnline) {
+    // The watcher needs a moment to learn the process tree before the request starts.
+    await pause(5000);
+    report.check = await page.evaluate(() => window.review.update({action: 'check', channel: 'stable'}).then(value => value.phase, error => String(error)));
+  } else {
     const shot = async name => { const file = join(out, name + '.png'); await page.screenshot({path: file}); report.screenshots.push(file); };
     assert.match(await page.locator('.app-version').innerText(), /Nexus Mods/);
     await shot('home');
@@ -85,12 +93,12 @@ try {
     report.refused.fetch = await page.evaluate(() => fetch('https://example.com/', {mode: 'no-cors'}).then(() => 'ACCEPTED', error => String(error)));
   }
   report.network = await watching;
-  const log = (await Promise.all(['studio.log', 'logs/studio.log'].map(name => join(profile, name)).filter(existsSync).map(file => readFile(file, 'utf8')))).join('');
+  const log = (await Promise.all(['logs/desktop.log'].map(name => join(profile, name)).filter(existsSync).map(file => readFile(file, 'utf8')))).join('');
+  report.logged = /\[edition\] nexus/.test(log);
   report.pass = expectOnline
     ? report.network.connections.length > 0
-    : report.network.connections.length === 0 && Object.values(report.shown).every(list => list.length === 0) &&
+    : report.network.connections.length === 0 && report.logged && Object.values(report.shown).every(list => list.length === 0) &&
       Object.values(report.refused).every(text => text !== 'ACCEPTED');
-  report.logged = /nexus/.test(log);
   await writeFile(join(out, 'nexus-edition.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify(report, null, 2));
   assert(report.pass, 'Nexus edition acceptance failed');
