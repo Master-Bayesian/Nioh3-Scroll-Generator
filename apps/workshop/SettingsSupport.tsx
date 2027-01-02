@@ -5,6 +5,17 @@ import { alipayQr, wechatQr } from "./support-codes";
 
 const kofi = "https://ko-fi.com/masterbayesian";
 
+export function TeaCup() {
+  return (
+    <svg width="26" height="26" stroke="var(--a-accent)" strokeWidth="1.6" strokeLinecap="round" fill="none" viewBox="0 0 44 44" aria-hidden="true">
+      <path d="M15 11c-4-4 4-5 1-9m6 10c-4-5 5-6 1-11m6 10c-3-4 4-4 1-8"/>
+      <path d="M6 20q1 12 11 15h10q10-3 11-15m-21 15v2q5 2 10 0v-2m-23 3q18 6 36 0"/>
+      <ellipse cx="22" cy="20" rx="16" ry="4"/>
+      <path d="M10 22q11-5 24 0M12 27l5 4" opacity=".65"/>
+    </svg>
+  );
+}
+
 function KofiLink() {
   const [failed, setFailed] = useState(false);
   function open() {
@@ -14,18 +25,16 @@ function KofiLink() {
   }
   return (
     <div className="support-way support-kofi">
-      <h3><span>赞赏</span> <bdi>MasterBayesian</bdi></h3>
       <button type="button" onClick={open}>打开 Ko-fi 页面</button>
       {failed && <p role="alert"><span>网页没有打开。请在浏览器里访问：</span> <bdi>{kofi}</bdi></p>}
     </div>
   );
 }
 
-/** Each way to tip names who receives it. The local way comes first. */
+/** Two channels for the same tip; the authors share it. The local channel comes first. */
 export function SupportWays() {
   const codes = (
     <div className="support-way support-codes" key="codes">
-      <h3><span>赞赏</span> <bdi>Saber_Li</bdi></h3>
       <div className="support-code-pair">
         <figure className="support-wechat">
           <figcaption>
@@ -52,7 +61,10 @@ export function SupportWays() {
     </div>
   );
   const link = <KofiLink key="kofi" />;
-  return <>{useUiLocale() === "zh-CN" ? [codes, link] : [link, codes]}</>;
+  return <>
+    <p className="support-hint">能用微信或支付宝就直接扫码，不方便的话可以试试 Ko-fi。</p>
+    {useUiLocale() === "zh-CN" ? [codes, link] : [link, codes]}
+  </>;
 }
 
 export function SettingsSupport({ onClose }: { onClose: () => void }) {
@@ -60,12 +72,7 @@ export function SettingsSupport({ onClose }: { onClose: () => void }) {
     <aside className="settings-support" aria-labelledby="support-heading">
       <button className="support-close" onClick={onClose} aria-label="关闭设置">×</button>
       <h2 id="support-heading">
-        <svg width="26" height="26" stroke="var(--a-accent)" strokeWidth="1.6" strokeLinecap="round" fill="none" viewBox="0 0 44 44" aria-hidden="true">
-          <path d="M15 11c-4-4 4-5 1-9m6 10c-4-5 5-6 1-11m6 10c-3-4 4-4 1-8"/>
-          <path d="M6 20q1 12 11 15h10q10-3 11-15m-21 15v2q5 2 10 0v-2m-23 3q18 6 36 0"/>
-          <ellipse cx="22" cy="20" rx="16" ry="4"/>
-          <path d="M10 22q11-5 24 0M12 27l5 4" opacity=".65"/>
-        </svg>
+        <TeaCup />
         请作者喝杯茶
       </h2>
       <p>感谢你支持工作室的开发与维护。</p>

@@ -57,6 +57,8 @@ const shot = async (page, name) => {
 };
 const fits = (page, selector) => page.locator(selector).evaluate(el => [el, ...el.querySelectorAll("button,h2,h3,p,figure")]
   .every(n => n.scrollWidth <= n.clientWidth + 2));
+// Simplified-only characters that correct Japanese and English copy never contain.
+const untranslated = /[这页询问网没请试过欢觉间]/;
 const images = scope => scope.locator("img").evaluateAll(list => Promise.all(list.map(i => i.decode().then(() => i.getBoundingClientRect().width))));
 
 async function updatePrompt(locale) {
@@ -69,10 +71,11 @@ async function updatePrompt(locale) {
   await tip(page).locator(".support-prompt-open").click();
   const widths = await images(tip(page));
   check(locale + " opens both codes large enough to scan", widths.length === 2 && widths.every(w => w >= 150));
-  const order = await tip(page).locator("h3 bdi").allTextContents();
-  check(locale + " names each recipient, local way first",
-    order.join() === (locale === "zh-CN" ? "Saber_Li,MasterBayesian" : "MasterBayesian,Saber_Li"));
+  const kofiFirst = await tip(page).evaluate(el => !!(el.querySelector(".support-kofi").compareDocumentPosition(el.querySelector(".support-codes")) & Node.DOCUMENT_POSITION_FOLLOWING));
+  check(locale + " local channel comes first", kofiFirst === (locale !== "zh-CN"));
+  check(locale + " no single recipient is named", !/Saber_Li|MasterBayesian/.test(await tip(page).textContent()));
   check(locale + " expanded line fits", await fits(page, "dialog[open] .update-panel"));
+  if (locale !== "zh-CN") check(locale + " tip copy is translated", !untranslated.test(await tip(page).innerText()));
   await shot(page, locale + "-update-open");
   await tip(page).locator(".support-kofi button").click();
   check(locale + " Ko-fi opens through the host", (await page.evaluate(() => window.openedLinks)).join() === "kofi");
@@ -93,6 +96,70 @@ async function updatePrompt(locale) {
   await page.close();
 }
 
+/** Mounts the scroll write panel alone; only the host bridge is synthetic. */
+async function scrollWrites() {
+  const bundle = await build({
+    stdin: { contents: `import React from "react"; import {createRoot} from "react-dom/client"; import {DesktopCartActions} from "./apps/workshop/CartActions";
+      import {saveSession} from "./apps/workshop/save-workspace"; import "./apps/workshop/arc.css";
+      const samples=[{seed:"12008",rarity:4,level:200,playthrough:3,effects:[],enemyKeys:[],enemySlotKeys:[],enemies:[],terrainKeys:[],rules:[],capacity:3,backend:{referenceId:"ref-1"}}];
+      void saveSession.select(window.reference).then(()=>createRoot(document.getElementById("root")).render(
+        <div className="shell"><DesktopCartActions samples={samples} mode={window.writeMode} query={{recommended:200,transfers:0}} /></div>));`,
+      resolveDir: process.cwd(), loader: "tsx" },
+    bundle: true, write: false, outdir: out, platform: "browser", format: "iife", jsx: "transform", jsxFactory: "localizedElement",
+    tsconfigRaw: { compilerOptions: { jsx: "react", jsxFactory: "localizedElement" } }, inject: ["apps/workshop/presentation-jsx.ts"],
+    external: ["game-reference.png"], loader: { ".woff2": "dataurl" }, define: { "process.env.NODE_ENV": '"production"' },
+  });
+  const file = suffix => bundle.outputFiles.find(f => f.path.endsWith(suffix)).text;
+  const body = '<!doctype html><html><head><meta charset="UTF-8"><style>' + file(".css") + '</style></head><body><div id="root"></div><script>' +
+    file(".js").replaceAll("</script", "<\\/script") + "</script></body></html>";
+  const cases = [["save", "committed", 1], ["save", "warning", 0], ["save", "not_committed", 0], ["live", "complete", 1], ["live", "uncertain", 0]];
+  await Promise.all(cases.map(async ([mode, outcome, expected]) => {
+    const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+    page.setDefaultTimeout(8000);
+    page.on("pageerror", e => report.errors.push(e.message));
+    await page.route("**/*", route => route.fulfill({ contentType: "text/html", body }));
+    await page.addInitScript(({ mode, outcome }) => {
+      localStorage.setItem("nioh3-support-prompts", JSON.stringify({ kind: "asking", uses: 9, days: ["a", "b", "c"], shownAt: null }));
+      const digest = "a".repeat(64), batchId = "11111111-1111-4111-8111-111111111111", childId = "22222222-2222-4222-8222-222222222222";
+      const save_id = "b".repeat(64), plan_id = "d".repeat(32);
+      window.writeMode = mode;
+      window.reference = { save_id, account_id: "123", path: "D:/synthetic/SAVEDATA.BIN", save_slot: 0 };
+      const batch = state => ({ live_batch: { batch_id: batchId, plan_digest: digest, state, count: 1,
+        verified_count: state === "complete" ? 1 : 0, child_operation_ids: state === "prepared" ? [] : [childId] } });
+      window.nioh = { handshake: async () => ({ context: { game_file_version: "3.1.1.0" }, capabilities: {} }), currentSearch: async () => ({ job: null, submitted: null }),
+        resolveRecommendedLevel: async () => ({ status: "exact", selected_internal_level: 200, canonical_internal_levels: [200] }) };
+      window.review = { log: async () => {}, openLink: async () => {}, liveBatchHistory: async () => ({ claims: [], more: false }),
+        prepareCart: async () => mode === "live" ? batch("prepared") : { plan_id, save_id, kind: "install_many", source_sha256: digest, expires_in_seconds: 600, preview: {} } };
+      window.operations = { current: async () => ({ job: null, busy: false }), execute: async ({ method }) => {
+        switch (method) {
+          case "save.discover": return { saves: [window.reference] };
+          case "save.inventory": return { save_id, account_id: "123", snapshot_id: "c".repeat(32), source_sha256: digest, empty_slots: 400, entries: [] };
+          case "save.operations": return { operations: [] };
+          case "save.discard": return { discarded: true };
+          case "save.commit": return { operation_id: plan_id, save_id, details: {}, warning: outcome === "warning" ? "RECOVERY_RECORD_WARNING" : null,
+            commit_status: outcome === "warning" ? "committed_with_warning" : outcome };
+          case "runtime.live_batch_execute": return batch(outcome);
+          default: throw new Error("UNEXPECTED_METHOD " + method);
+        }
+      } };
+    }, { mode, outcome });
+    await page.goto("http://workshop.test/");
+    await page.getByRole("button", { name: "核对添加", exact: true }).click();
+    const confirm = page.locator(".prepared-cart");
+    await confirm.waitFor();
+    const title = confirm.locator('input[type="checkbox"]');
+    if (await title.count()) await title.check();
+    await confirm.locator("button").first().click();
+    await confirm.waitFor({ state: "detached" });
+    await page.locator(mode === "live" ? ".batch-summary" : ".notice").first().waitFor();
+    await page.waitForTimeout(200);
+    check(`Scroll ${mode} ${outcome}: tip line ${expected ? "follows" : "stays away"}`,
+      await page.locator('[data-support-prompt="use"]').count() === expected);
+    await shot(page, `scroll-${mode}-${outcome}`);
+    await page.close();
+  }));
+}
+
 async function quietCases() {
   const noUpdate = await open({ phase: "current" });
   await noUpdate.waitForTimeout(500);
@@ -111,7 +178,7 @@ async function quietCases() {
 }
 
 try {
-  await Promise.all([quietCases(), ...["zh-CN", "en-US", "ja-JP"].map(updatePrompt)]);
+  await Promise.all([quietCases(), scrollWrites(), ...["zh-CN", "en-US", "ja-JP"].map(updatePrompt)]);
   assert.deepEqual(report.errors, []);
   report.pass = true;
 } catch (error) {

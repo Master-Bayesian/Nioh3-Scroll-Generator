@@ -1522,18 +1522,22 @@ html .live-equipment-add .live-equipment-items small{color:var(--a-text2);font-w
 
 /* Ways to tip, shared by Settings and the two optional prompts. */
 .support-way{display:grid;justify-items:center;gap:8px}
-.support-way h3{margin:0;font-size:.8125rem;font-weight:600}
+.support-hint{margin:0;color:var(--a-text2);text-align:center;text-wrap:balance}
 .support-code-pair{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
 .settings-support .support-code-pair{flex-direction:column}
-.support-prompt{display:grid;gap:12px;margin-top:8px;padding-top:8px;border-top:1px solid var(--a-line);font-size:.8125rem}
-.support-prompt-line{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px}
-html .support-prompt .support-prompt-line button[type=button]{min-height:28px;margin:0;padding:2px 4px;border:0;background:transparent;box-shadow:none;font-size:inherit;font-weight:400;color:var(--a-text2);text-align:start}
-html .support-prompt .support-prompt-line button[type=button].support-prompt-open{color:var(--a-text);text-decoration:underline;text-decoration-color:var(--a-accent);text-underline-offset:3px}
-.support-prompt-ways{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:center;gap:14px 28px}
+.support-prompt{margin-top:14px;padding:8px 8px 8px 12px;border-radius:14px;background:color-mix(in srgb,var(--a-accent) 7%,var(--a-card));font-size:.8125rem}
+.support-prompt-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.support-prompt-line svg{flex:none;width:22px;height:22px}
+.support-prompt-line p{flex:1 1 15em;margin:0;color:var(--a-text);line-height:1.45}
+html .support-prompt .support-prompt-line button[type=button]{width:auto;min-height:30px;margin:0;padding:4px 14px;border:0;border-radius:999px;background:transparent;box-shadow:none;font-size:.8125rem;font-weight:600;white-space:nowrap}
+html .support-prompt .support-prompt-line button[type=button].support-prompt-open{background:var(--a-card);color:var(--a-accent);border:1px solid color-mix(in srgb,var(--a-accent) 35%,var(--a-card))}
+html .support-prompt .support-prompt-line button[type=button].support-prompt-stop{padding-inline:8px;color:var(--a-text2);font-weight:400}
+html .support-prompt .support-prompt-line button[type=button].support-prompt-stop:hover{background:var(--a-fill);color:var(--a-text)}
+.support-prompt-ways{display:flex;flex-direction:column;align-items:center;padding:14px 4px 8px;gap:12px}
 .support-prompt-ways figure{margin:0;overflow:hidden;border:1px solid var(--a-line);border-radius:var(--a-radius);background:white;text-align:center}
 .support-prompt-ways figcaption{display:flex;align-items:center;justify-content:center;gap:6px;padding:5px;font-weight:600;background:color-mix(in srgb,currentColor 8%,white)}
 .support-prompt-ways img{display:block;width:164px;height:auto}
 html .support-way.support-kofi button[type=button]{width:auto;min-height:32px;margin:0;padding:5px 14px;border:1px solid var(--a-line);border-radius:999px;background:var(--a-card);color:var(--a-text);font-size:.8125rem;font-weight:600;text-align:center}
 html .support-way.support-kofi button[type=button]:hover{background:var(--a-fill)}
 /* A short window keeps both codes in view without scrolling; the button and the note follow them. */
-@media (max-height:740px){.settings-support>p:not(:last-of-type){display:none}.settings-support>.support-kofi{order:1}.settings-support>p:last-of-type{order:2}.settings-support .support-way{gap:4px}.settings-support .support-code-pair{gap:6px}}
+@media (max-height:740px){.settings-support>h2+p{display:none}.settings-support>.support-kofi{order:1}.settings-support>p:last-of-type{order:2}.settings-support .support-way{gap:4px}.settings-support .support-code-pair{gap:6px}}
