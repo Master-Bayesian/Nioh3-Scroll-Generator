@@ -17005,8 +17005,8 @@
       "設定を閉じる"
     ],
     "请作者喝杯茶": [
-      "Buy the author a tea",
-      "作者にお茶をおごる"
+      "Buy the authors a tea",
+      "開発を応援する"
     ],
     "感谢你支持工作室的开发与维护。": [
       "Thanks for supporting development and maintenance.",
@@ -17034,7 +17034,7 @@
     ],
     "工具免费，觉得好用可以请作者喝杯茶。": [
       "This tool is free. Enjoying it? Buy the authors a tea.",
-      "無料ツールです。気に入ったらお茶をおごってください。"
+      "無料ツールです。よろしければ開発を応援してください。"
     ],
     "不再询问": [
       "Don't ask again",
@@ -17050,7 +17050,7 @@
     ],
     "请喝茶": [
       "Buy a tea",
-      "お茶をおごる"
+      "応援する"
     ],
     "能用微信或支付宝就直接扫码，不方便的话可以试试 Ko-fi。": [
       "Use Ko-fi, or scan a code if you have WeChat Pay or Alipay.",
