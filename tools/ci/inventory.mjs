@@ -50,7 +50,7 @@ const nonNormalScripts = {
   'apps/workshop/verify-sidebar-alignment.mjs':'Retained manual UI audit outside the baseline normal profile.',
   'apps/tauri/verify-combat-series.mjs':'Imported by verify-studio-combat.mjs; not a standalone CI entry point.',
   ...Object.fromEntries(['combat','read','record','water-switch','water'].map(name=>[`apps/tauri/verify-studio-${name}.mjs`,'Packaged optimizer acceptance requires a local PC 3.1.1.0 installation and private save copies.'])),
-  ...Object.fromEntries(['worker-identity','v083-missing-features','v081-native','update','search-continuation','rust-backend','running-game-discovery','packaged-frontend','onefile','onefile-update','onefile-standalone','onefile-rollback','host-package','game-install-selection','equipment-browser','enemy-states','enemy-preview','compatibility-choice','character-plan-footer','add-layout'].map(name=>[`apps/tauri/verify-${name}.mjs`,'Packaged release or explicitly scoped native/manual acceptance; not removed from its existing profile.'])),
+  ...Object.fromEntries(['nexus-edition','worker-identity','v083-missing-features','v081-native','update','search-continuation','rust-backend','running-game-discovery','packaged-frontend','onefile','onefile-update','onefile-standalone','onefile-rollback','host-package','game-install-selection','equipment-browser','enemy-states','enemy-preview','compatibility-choice','character-plan-footer','add-layout'].map(name=>[`apps/tauri/verify-${name}.mjs`,'Packaged release or explicitly scoped native/manual acceptance; not removed from its existing profile.'])),
 };
 
 export function inventory(root, files = trackedFiles(root)) {

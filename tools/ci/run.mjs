@@ -100,6 +100,8 @@ export function executeTask(root, task, out, context) {
           command('git', ['diff', '--exit-code', '--', 'packages/contracts', 'apps/workshop/ui-locales.json']);
           break;
         case 'build': {
+          // The Nexus build refuses leftover outbound addresses; the full build then replaces it.
+          environment.NIOH3_EDITION = 'nexus'; node(['apps/tauri/build.mjs']); delete environment.NIOH3_EDITION;
           node(['apps/tauri/build.mjs']);
           // This one immutable bundle is reused by all full/shadow UI shards.
           node(['tools/ci/prepare-bundle.mjs', '--out', resolve(out, 'bundle')]);
@@ -134,6 +136,8 @@ export function executeTask(root, task, out, context) {
       if (task.manifest.startsWith('apps/tauri/')) mkdirSync(resolve(root, 'apps/tauri/dist'), {recursive: true});
       cargo(['fetch', '--locked', '--manifest-path', task.manifest]);
       cargo(['clippy', '--locked', '--offline', '--all-targets', '--manifest-path', task.manifest, ...task.lintFeatures, '--', '-D', 'warnings']);
+      // The Nexus edition compiles the host without its online half.
+      if (task.manifest.startsWith('apps/tauri/')) cargo(['clippy', '--locked', '--offline', '--bins', '--no-default-features', '--manifest-path', task.manifest, '--', '-D', 'warnings']);
       cargo(['fmt', '--check', '--manifest-path', task.manifest]);
       if (task.manifest.includes('nioh3-worker/')) cargo(['run', '--locked', '--offline', '--features', 'workshop-export', '--manifest-path', task.manifest, '--example', 'export_workshop', '--', '--check']);
       break;

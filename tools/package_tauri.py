@@ -42,12 +42,49 @@ LICENSED_CRATES = (
 )
 
 
-def rust_dependency_packages(root: Path, manifests) -> dict:
+HOST_CRATE = LICENSED_CRATES[0]
+LAUNCHER_CRATE = LICENSED_CRATES[1]
+
+# Addresses the Nexus edition must not carry: updates, statistics, downloads, chat and tips.
+NEXUS_FORBIDDEN = (
+    b'github.com', b'masterbayesian.com', b'qm.qq.com', b'ko-fi.com', b'reshade.me', b'ntqq-open',
+)
+FULL_README = (
+    'This directory is the verified internal runtime and signed updater payload.\n'
+    'Players launch the outer Nioh3Studio-{version}-win-x64.exe directly; no installation or manual extraction is needed.\n'
+    'The shared Microsoft Edge WebView2 Runtime is required.\n'
+    'No Python, Node, Electron or Cheat Engine installation is required.\n'
+    'Keep this internal runtime intact.\n'
+)
+NEXUS_README = (
+    'Nexus Mods edition. Extract the whole folder, then run Nioh3Studio.exe.\n'
+    'This edition never goes online: no automatic updates and no statistics.\n'
+    'New versions are published on the Nexus Mods page.\n'
+    'The shared Microsoft Edge WebView2 Runtime is required. Windows 11 already includes it.\n'
+    'Keep every file in this folder; the program checks them when it starts.\n'
+    'Source code (GPL-3.0): Master-Bayesian/Nioh3-Scroll-Generator on GitHub.\n'
+)
+
+
+def nexus_addresses(output: Path) -> list:
+    """Every forbidden address left in a program file of the package."""
+
+    return [
+        f'{path.relative_to(output).as_posix()}: {text.decode()}'
+        for path in sorted(output.rglob('*'))
+        if path.suffix.lower() in ('.exe', '.dll')
+        for text in NEXUS_FORBIDDEN
+        if text in path.read_bytes()
+    ]
+
+
+def rust_dependency_packages(root: Path, manifests, offline_host: bool = False) -> dict:
     """Every third-party package the given manifests lock in for this target."""
 
     packages = {}
     for crate in manifests:
-        metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--manifest-path', str(root / crate), '--format-version', '1', '--locked', '--filter-platform', 'x86_64-pc-windows-msvc'], text=True, encoding='utf-8'))
+        metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--manifest-path', str(root / crate), '--format-version', '1', '--locked', '--filter-platform', 'x86_64-pc-windows-msvc',
+            *(['--no-default-features'] if offline_host and crate == HOST_CRATE else [])], text=True, encoding='utf-8'))
         used = {node['id'] for node in metadata['resolve']['nodes']}
         for package in metadata['packages']:
             if package['id'] in used and package['source'] is not None:
@@ -132,7 +169,7 @@ def worker_environment(workers: Path) -> dict:
     return recorded
 
 
-def assemble_layout(root: Path, output: Path, workers: Path) -> dict:
+def assemble_layout(root: Path, output: Path, workers: Path, launcher: bool = True) -> dict:
     """Copy the runtime into the portable layout."""
 
     output.mkdir(parents=True)
@@ -140,11 +177,12 @@ def assemble_layout(root: Path, output: Path, workers: Path) -> dict:
         cargo_target_dir(root, 'apps/tauri/src-tauri') / 'nioh3-studio.exe',
         output / 'Nioh3Studio.exe',
     )
-    (output / 'launcher').mkdir()
-    shutil.copy2(
-        cargo_target_dir(root, 'apps/launcher') / 'Nioh3Launcher.exe',
-        output / 'launcher/Nioh3Launcher.exe',
-    )
+    if launcher:
+        (output / 'launcher').mkdir()
+        shutil.copy2(
+            cargo_target_dir(root, 'apps/launcher') / 'Nioh3Launcher.exe',
+            output / 'launcher/Nioh3Launcher.exe',
+        )
     (output / 'worker').mkdir()
     for name in ('nioh3-search-worker.exe', 'nioh3-protected-worker.exe'):
         shutil.copy2(workers / name, output / 'worker' / name)
@@ -166,14 +204,18 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('workers', type=Path)
     parser.add_argument('--root', type=Path, help='override the repository root (tests)')
+    parser.add_argument('--edition', choices=('full', 'nexus'), default='full')
     args = parser.parse_args()
+    nexus = args.edition == 'nexus'
     root = (args.root or Path(__file__).resolve().parents[1]).resolve()
     output = args.output.resolve()
     if output.exists():
         raise FileExistsError('Choose a new output directory')
     version = json.loads((root / 'package.json').read_text(encoding='utf-8'))['version']
     worker_manifest = worker_environment(args.workers)
-    layout = assemble_layout(root, output, args.workers)
+    layout = assemble_layout(root, output, args.workers, launcher=not nexus)
+    if nexus and (found := nexus_addresses(output)):
+        raise ValueError('The Nexus edition still contains: ' + ', '.join(found))
     native = verify_runtime_native_dependencies(output)
     (output / 'native-dependencies.json').write_text(json.dumps(native, indent=2) + '\n', encoding='utf-8')
     javascript, pending = [], list(json.loads((root / 'package.json').read_text(encoding='utf-8'))['dependencies']) + ['@tauri-apps/api']
@@ -199,7 +241,9 @@ def main():
     dependencies = collect_rust_licenses(
         root,
         output,
-        rust_dependency_packages(root, LICENSED_CRATES),
+        rust_dependency_packages(
+            root, [crate for crate in LICENSED_CRATES if not (nexus and crate == LAUNCHER_CRATE)], nexus
+        ),
     )
     manifest = {
         'javascript': javascript,
@@ -210,7 +254,10 @@ def main():
     (output / 'dependency-manifest.json').write_text(
         json.dumps(manifest, indent=2) + '\n', encoding='utf-8'
     )
-    (output / 'README.txt').write_text('Nioh 3 Studio ' + version + '\n\nThis directory is the verified internal runtime and signed updater payload.\nPlayers launch the outer Nioh3Studio-' + version + '-win-x64.exe directly; no installation or manual extraction is needed.\nThe shared Microsoft Edge WebView2 Runtime is required.\nNo Python, Node, Electron or Cheat Engine installation is required.\nKeep this internal runtime intact.\n', encoding='utf-8')
+    (output / 'README.txt').write_text(
+        f'Nioh 3 Studio {version}\n\n' + (NEXUS_README if nexus else FULL_README).format(version=version),
+        encoding='utf-8',
+    )
     files = []
     for path in sorted(output.rglob('*')):
         if path.is_file():

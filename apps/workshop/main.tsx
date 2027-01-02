@@ -21,6 +21,7 @@ import { StarIcon } from "./StarIcon";
 import { SectionHelp } from "./SectionHelp";
 import { BrandMark } from "./BrandMark";
 import { SettingsSupport } from "./SettingsSupport";
+import { nexusEdition } from "./edition";
 import { BetaStartupNotice, shouldShowStartupBetaNotice } from "./BetaStartupNotice";
 import React, {
   createContext,
@@ -1002,7 +1003,7 @@ function App() {
     );
   }
   const [ruleDrafts, setRuleDrafts] = useState<Record<string, string>>({});
-  const qqUrl =
+  const qqUrl = nexusEdition ? "" :
     "https://qm.qq.com/cgi-bin/qm/qr?k=0qS7eJtELBBcN8_ne4B7qG-c63Ze6pIo&jump_from=webapi&authKey=OMNXRYe8Ns3exbv9xiDr6HOQca3C/F+f5dVguJS7d2NFCf5URf308buzPfPXaf2G";
   const [toast, setToast] = useState("");
   function openBackupFolder() {
@@ -1799,7 +1800,7 @@ function App() {
             aria-label="词条预测" title="词条预测" disabled={playerBusy}>
             <span>词条预测</span>
           </button>}
-          {desktop && typeof window.review.visualAddon === "function" && (
+          {!nexusEdition && desktop && typeof window.review.visualAddon === "function" && (
             <button className={page === "visual" ? "active" : ""} disabled={playerBusy || !!pc30001Problem}
               onClick={() => setPage("visual")} aria-label="护眼模式"><span>护眼模式</span></button>
           )}
@@ -1826,7 +1827,7 @@ function App() {
             <b>独脚踏鞴工作室</b>
             <small className="brand-metadata">
               <span className="credits" title={localize("作者：MasterBayesian · Saber_Li")}>作者：MasterBayesian · Saber_Li</span>
-              {appVersion && <span className="app-version" title={"v" + appVersion}>v{appVersion}</span>}
+              {appVersion && <span className="app-version" title={"v" + appVersion}>v{appVersion}{nexusEdition && " · Nexus Mods"}</span>}
             </small>
           </div>
         </div>
@@ -1874,24 +1875,26 @@ function App() {
               <circle cx="12" cy="12" r="3" />
             </svg>
           </button>
-          <button
-            onClick={() => {
-              void joinGroup();
-              if (desktop) void window.review.openLink("qq");
-              else window.open(qqUrl, "_blank", "noopener");
-            }}
-          >
-            加入QQ群
-          </button>
-          <button
-            className="github-link"
-            onClick={() => {
-              if (desktop) void window.review.openLink("github");
-              else window.open(data.github, "_blank", "noopener");
-            }}
-          >
-            GitHub
-          </button>
+          {!nexusEdition && <>
+            <button
+              onClick={() => {
+                void joinGroup();
+                if (desktop) void window.review.openLink("qq");
+                else window.open(qqUrl, "_blank", "noopener");
+              }}
+            >
+              加入QQ群
+            </button>
+            <button
+              className="github-link"
+              onClick={() => {
+                if (desktop) void window.review.openLink("github");
+                else window.open(data.github, "_blank", "noopener");
+              }}
+            >
+              GitHub
+            </button>
+          </>}
         </div>
         {desktop && (
           <div className="title-controls">
@@ -3231,20 +3234,23 @@ function App() {
                   <h3>完全免费</h3>
                   <p>本工具免费提供，作者没有授权任何人收费售卖。如果你是付费买到的，请申请退款并举报卖家。</p>
                   <h3>只从官方渠道下载</h3>
-                  <p>官方渠道只有 GitHub 发布页和作者的 QQ 群。其他地方转发的文件可能被改动过：如果杀毒软件对这类文件报毒，请直接删除，再从官方渠道重新下载。</p>
+                  {nexusEdition ? <p>这是 Nexus Mods 版，只在 Nexus Mods 的本工具页面发布。其他地方转发的文件可能被改动过：如果杀毒软件对这类文件报毒，请直接删除，再从本工具页面重新下载。</p> : <><p>官方渠道只有 GitHub 发布页和作者的 QQ 群。其他地方转发的文件可能被改动过：如果杀毒软件对这类文件报毒，请直接删除，再从官方渠道重新下载。</p>
                   <p>
                     <button className="about-link" onClick={() => { if (desktop) void window.review.openLink("updates"); else window.open(data.github + "/releases/latest", "_blank", "noopener"); }}>打开 GitHub 发布页</button>
-                  </p>
+                  </p></>}
                   <h3>它会读写什么</h3>
                   <ul>
                     <li>仁王3 的存档文件夹：修改存档前会自动备份，可以在“存档管理”里恢复。</li>
                     <li>游戏进程内存：只在你使用“游戏内实时修改”或实时添加时读写。</li>
                     <li>本工具自己的数据目录：设置、收藏、备份和日志。</li>
                   </ul>
-                  <p>联网仅用于检查和下载更新（连接 GitHub），以及默认开启的每日匿名活跃统计（仅发送随机匿名哈希、软件版本、更新通道、界面语言和游戏版本，可在设置中随时关闭），不会上传 Steam ID、IP、存档或个人信息。“反馈问题”生成的文件保存在你自己的电脑上，由你决定是否发送。</p>
+                  {nexusEdition ? <p>这个版本不联网：没有自动更新，也不收集统计。新版本请到 Nexus Mods 的本工具页面下载。“反馈问题”生成的文件保存在你自己的电脑上，由你决定是否发送。</p> : <p>联网仅用于检查和下载更新（连接 GitHub），以及默认开启的每日匿名活跃统计（仅发送随机匿名哈希、软件版本、更新通道、界面语言和游戏版本，可在设置中随时关闭），不会上传 Steam ID、IP、存档或个人信息。“反馈问题”生成的文件保存在你自己的电脑上，由你决定是否发送。</p>}
                   <h3>关于报毒</h3>
-                  <p>修改游戏存档和内存的工具，常被杀毒软件按“行为可疑”拦截，被拦截不一定代表文件有害。官方下载的文件可以在 GitHub 发布页核对 SHA-256；如果仍不放心，可以把文件提交到 VirusTotal 等多引擎扫描网站自行检查。</p>
-                  <p className="about-source">源码公开在 GitHub 上，欢迎查看。</p>
+                  {nexusEdition ? <p>修改游戏存档和内存的工具，常被杀毒软件按“行为可疑”拦截，被拦截不一定代表文件有害。Nexus Mods 的文件页会显示这个文件的扫描结果。</p> : <p>修改游戏存档和内存的工具，常被杀毒软件按“行为可疑”拦截，被拦截不一定代表文件有害。官方下载的文件可以在 GitHub 发布页核对 SHA-256；如果仍不放心，可以把文件提交到 VirusTotal 等多引擎扫描网站自行检查。</p>}
+                  {nexusEdition ? <>
+                    <h3>源码与完整版</h3>
+                    <p className="about-source">源码公开在 GitHub 的 Master-Bayesian/Nioh3-Scroll-Generator。完整版也在那里，多了自动更新和护眼模式。</p>
+                  </> : <p className="about-source">源码公开在 GitHub 上，欢迎查看。</p>}
                 </div>
               </>
             ) : popup === "settings" ? (
@@ -3350,7 +3356,7 @@ function App() {
                     <Notice text={resetError} />
                   </div>
                 )}
-                <button
+                {!nexusEdition && <button
                   className="menu-item" data-action="open-update-check"
                   onClick={() => {
                     if (desktop) {
@@ -3365,7 +3371,7 @@ function App() {
                   }}
                 >
                   <span>检查更新</span>
-                </button>
+                </button>}
                 <button className="menu-item" data-action="open-about" onClick={() => shellMenu.inspect("about")}>
                   <span>关于与安全</span>
                   <i aria-hidden="true">›</i>
@@ -3395,7 +3401,7 @@ function App() {
                 ))}
               </>
             )}
-            {popup === "settings" && <SettingsSupport onClose={shellMenu.dismiss} />}
+            {popup === "settings" && !nexusEdition && <SettingsSupport onClose={shellMenu.dismiss} />}
           </section>
         </>
       )}

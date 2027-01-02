@@ -1,3 +1,4 @@
+import { nexusEdition } from "./edition";
 import { isCommitWarning } from "./operation-feedback";
 import React, { useEffect, useState } from "react";
 import { desktop } from "./desktop-bridge";
@@ -171,14 +172,16 @@ export function Notice({
 export function FeedbackSaved({ onDismiss }: { onDismiss?: () => void }) {
   return (
     <div className="notice-hint">
-      <p>反馈文件已保存，所在文件夹已经打开。把这个文件和出问题前的操作步骤一起发到 QQ 群或 GitHub 即可。</p>
+      <p>{nexusEdition
+        ? "反馈文件已保存，所在文件夹已经打开。请到 Nexus Mods 的本工具页面说明出问题前的操作步骤，并附上这个文件。"
+        : "反馈文件已保存，所在文件夹已经打开。把这个文件和出问题前的操作步骤一起发到 QQ 群或 GitHub 即可。"}</p>
       <div className="notice-links">
-        <button type="button" onClick={() => void window.review.openLink("qq")}>
+        {!nexusEdition && <button type="button" onClick={() => void window.review.openLink("qq")}>
           加入QQ群
-        </button>
-        <button type="button" onClick={() => void window.review.openLink("github")}>
+        </button>}
+        {!nexusEdition && <button type="button" onClick={() => void window.review.openLink("github")}>
           GitHub
-        </button>
+        </button>}
         {onDismiss && (
           <button type="button" onClick={onDismiss}>
             知道了

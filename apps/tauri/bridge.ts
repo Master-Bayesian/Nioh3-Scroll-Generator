@@ -1,3 +1,4 @@
+import { nexusEdition } from '../workshop/edition';
 import { invoke } from '@tauri-apps/api/core';
 import { createDiagnosticInvoker } from '../desktop/src/invoke-with-diagnostics';
 const call = createDiagnosticInvoker((channel, value = null) => invoke('desktop_request', { channel, value })) as (channel: string, value?: unknown) => Promise<any>;
@@ -22,9 +23,9 @@ window.review = {
   setCloseReview: p => call('review:window', p),
   liveBatchHistory: page => call('review:live-batch-history', page),
   retain: p => call('review:retain', p), release: p => call('review:release', p), preview: p => call('review:preview', p), prepareCart: p => call('review:prepare-cart', p),
-  openBackupFolder: () => call('review:backup-folder'), openLink: p => call('review:link', p), copyText: p => call('review:copy', p),
+  openBackupFolder: () => call('review:backup-folder'), openLink: p => nexusEdition ? Promise.reject(new Error('NEXUS_EDITION_OFFLINE')) : call('review:link', p), copyText: p => call('review:copy', p),
   exportLoadout: p => call('review:export-loadout', p), revealExportedLoadout: () => call('review:reveal-exported-loadout'),
-  telemetry: {
+  telemetry: nexusEdition ? undefined : {
     status: () => call('telemetry:status'),
     setEnabled: enabled => call('telemetry:set-enabled', { enabled }),
     ping: p => call('telemetry:ping', p),

@@ -1,7 +1,9 @@
 param(
     # Runs the standard-library packaging scripts in tools/.
     [Parameter(Mandatory)][string]$Python,
-    [Parameter(Mandatory)][string]$Output
+    [Parameter(Mandatory)][string]$Output,
+    # nexus: the Nexus Mods edition, built without any networking code.
+    [ValidateSet('full','nexus')][string]$Edition='full'
 )
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
@@ -30,12 +32,15 @@ if($LASTEXITCODE -ne 0 -or $resolvedPaths.Count -lt 2){
 $buildTempRoot=$resolvedPaths[0].Trim()
 $env:CARGO_TARGET_DIR=$resolvedPaths[1].Trim()
 $env:PYTHONUTF8='1'
+$env:NIOH3_EDITION=if($Edition -eq 'nexus'){'nexus'}else{''}
+$hostFeatures=if($Edition -eq 'nexus'){@('--no-default-features')}else{@()}
 # Only each final Windows EXE selects static CRT; cached dependencies remain reusable.
 # The package PE-import gate verifies actual bytes, including transitive native links.
 Checked 'npm.cmd' @('run','typecheck')
 Checked 'node.exe' @('apps/tauri/build.mjs')
-Checked 'cargo.exe' @('rustc','--release','--locked','--manifest-path','apps/launcher/Cargo.toml','--bin','Nioh3Launcher','--','-C','target-feature=+crt-static')
-Checked 'cargo.exe' @('rustc','--release','--locked','--manifest-path','apps/tauri/src-tauri/Cargo.toml','--bin','nioh3-studio','--','-C','target-feature=+crt-static')
+# The Nexus edition is a plain folder: no one-file launcher.
+if($Edition -eq 'full'){ Checked 'cargo.exe' @('rustc','--release','--locked','--manifest-path','apps/launcher/Cargo.toml','--bin','Nioh3Launcher','--','-C','target-feature=+crt-static') }
+Checked 'cargo.exe' (@('rustc','--release','--locked','--manifest-path','apps/tauri/src-tauri/Cargo.toml')+$hostFeatures+@('--bin','nioh3-studio','--','-C','target-feature=+crt-static'))
 # Staging lives under the resolved build root, never inside the checkout. A
 # failed build keeps its own staging directory for diagnosis; a successful one
 # removes exactly that directory and nothing else.
@@ -47,7 +52,7 @@ try {
     Checked 'cargo.exe' @('rustc','--release','--locked','--manifest-path','crates/nioh3-worker/Cargo.toml','--bin','nioh3-readonly-worker','--','-C','target-feature=+crt-static')
     Checked 'cargo.exe' @('rustc','--release','--locked','--manifest-path','crates/nioh3-protected/Cargo.toml','--bin','nioh3-protected-worker','--','-C','target-feature=+crt-static')
     Checked $Python @('tools/stage_rust_workers.py','--binaries',$env:CARGO_TARGET_DIR,'--workers',$workers)
-    Checked $Python @('tools/package_tauri.py',$Output,$workers)
+    Checked $Python @('tools/package_tauri.py',$Output,$workers,'--edition',$Edition)
     $succeeded=$true
 } finally {
     if(-not $succeeded) {

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import { nexusEdition } from "./edition";
 import { useUiLocale } from "./presentation";
 import { useDialogBackdropDismiss } from "./use-dialog-backdrop-dismiss";
 
@@ -92,7 +93,7 @@ export function BetaStartupNotice({
         </section>
         <section className="beta-startup-item is-feedback">
           <h3>欢迎反馈 Bug 与建议</h3>
-          <p>如遇到报错或异常，可导出反馈文件并附带操作步骤，通过 GitHub Issues 或作者 QQ 群提交反馈。</p>
+          {!nexusEdition && <p>如遇到报错或异常，可导出反馈文件并附带操作步骤，通过 GitHub Issues 或作者 QQ 群提交反馈。</p>}
         </section>
       </div>
       <footer>
@@ -107,20 +108,20 @@ export function BetaStartupNotice({
           >
             打开存档管理
           </button>
-          <button
+          {!nexusEdition && <button
             type="button"
             data-action="beta-notice-github"
             onClick={onOpenGithub}
           >
             GitHub
-          </button>
-          <button
+          </button>}
+          {!nexusEdition && <button
             type="button"
             data-action="beta-notice-qq"
             onClick={onJoinGroup}
           >
             加入QQ群
-          </button>
+          </button>}
         </div>
         <button
           ref={confirmRef}

@@ -157,6 +157,7 @@ pub fn verify(root: &Path) -> Result<Manifest, String> {
     }
     Ok(value)
 }
+#[cfg(feature = "online")]
 fn no_links(root: &Path) -> Result<Vec<String>, String> {
     fn linked(path: &Path) -> Result<bool, String> {
         let m = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
@@ -201,6 +202,7 @@ fn no_links(root: &Path) -> Result<Vec<String>, String> {
     walk(root, root, &mut files)?;
     Ok(files)
 }
+#[cfg(feature = "online")]
 pub fn remove_child(parent: &Path, child: &Path, product_only: bool) -> Result<(), String> {
     if !child.exists() {
         return Ok(());
@@ -225,6 +227,7 @@ pub fn remove_child(parent: &Path, child: &Path, product_only: bool) -> Result<(
     }
     std::fs::remove_dir_all(child).map_err(|e| e.to_string())
 }
+#[cfg(feature = "online")]
 pub fn extract(archive: &Path, target: &Path) -> Result<(), String> {
     if target.exists() {
         return Err("UPDATE_STAGE_EXISTS".into());

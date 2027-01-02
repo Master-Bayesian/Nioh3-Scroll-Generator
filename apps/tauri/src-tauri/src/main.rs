@@ -4,15 +4,19 @@ mod broker;
 mod close_review;
 mod game_install;
 mod game_version;
+#[cfg(feature = "online")]
 mod onefile;
 mod package;
 mod pc30001;
 mod state_roots;
 mod storage;
+#[cfg(feature = "online")]
 mod telemetry;
-#[cfg(test)]
+#[cfg(all(test, feature = "online"))]
 mod tests;
+#[cfg(feature = "online")]
 mod update;
+#[cfg(feature = "online")]
 mod visual_addon;
 mod worker;
 use broker::Broker;
@@ -26,8 +30,20 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+#[cfg(feature = "online")]
 const QQ_INVITE_URL: &str = "https://qm.qq.com/cgi-bin/qm/qr?k=0qS7eJtELBBcN8_ne4B7qG-c63Ze6pIo&jump_from=webapi&authKey=OMNXRYe8Ns3exbv9xiDr6HOQca3C/F+f5dVguJS7d2NFCf5URf308buzPfPXaf2G";
+#[cfg(feature = "online")]
 const QQ_PROFILE_URL: &str = "tencent://ntqq-open?subCmd=profile&action=openMiniBuddyProfile&actionParams=%7B%22uin%22%3A%221106302479%22%2C%22sourceType%22%3A%22QrCodeShareBuddyLink%22%7D";
+/// Named in logs and feedback files, so a report shows which download it came from.
+const EDITION: &str = if cfg!(feature = "online") {
+    "full"
+} else {
+    "nexus"
+};
+/// WebView2 makes requests of its own. The first switch repeats the defaults that
+/// setting any argument replaces; the last one stops every name lookup.
+#[cfg(not(feature = "online"))]
+const OFFLINE_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-pings --host-resolver-rules=\"MAP * ~NOTFOUND , EXCLUDE *.localhost , EXCLUDE localhost\"";
 const MAX_LOADOUT_EXPORT_BYTES: usize = 1_048_576;
 const DEFAULT_LOADOUT_EXPORT_FILENAME: &str = "nioh3-loadout-v1.json";
 const LOADOUT_EXPORT_SCHEMA: &str = "nioh3-loadout/v1";
@@ -143,6 +159,7 @@ pub(crate) fn resolved_exported_loadout_path(
         .ok_or_else(|| "EXPORTED_LOADOUT_NOT_FOUND".to_owned())
 }
 
+#[cfg(feature = "online")]
 fn qq_protocol_from_html(html: &str) -> Option<String> {
     let encoded = html.split_once("var qsig = \"")?.1.split_once("\";")?.0;
     let protocol = encoded.replace("\\/", "/").replace("\\u0026", "&");
@@ -167,6 +184,7 @@ fn qq_protocol_from_html(html: &str) -> Option<String> {
     (subcommand && valid_parameter).then(|| format!("{protocol}&jump_from=webapi"))
 }
 
+#[cfg(feature = "online")]
 async fn qq_protocol() -> Option<String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(4))
@@ -183,7 +201,9 @@ async fn qq_protocol() -> Option<String> {
 struct State {
     pc30001: Option<Arc<pc30001::Binding>>,
     broker: Arc<Broker>,
+    #[cfg(feature = "online")]
     updater: Arc<update::Updater>,
+    #[cfg(feature = "online")]
     telemetry: Arc<telemetry::Telemetry>,
     last_exported_loadout: std::sync::Mutex<Option<std::path::PathBuf>>,
     packaged: bool,
@@ -192,29 +212,35 @@ struct State {
     close_review: close_review::CloseReview,
 }
 impl State {
+    async fn negotiate_workers(&self) -> Result<(), String> {
+        self.broker.dispatch("core:handshake", Value::Null).await?;
+        if self.pc30001.is_some() {
+            self.broker
+                .negotiate("save", tokio::time::Instant::now() + worker::REQUEST_LIMIT)
+                .await?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "online")]
     async fn acknowledge_startup(&self) -> Result<(), String> {
         let broker = &self.broker;
         self.updater
-            .acknowledge(
-                async {
-                    broker.dispatch("core:handshake", Value::Null).await?;
-                    if self.pc30001.is_some() {
-                        broker
-                            .negotiate("save", tokio::time::Instant::now() + worker::REQUEST_LIMIT)
-                            .await?;
-                    }
-                    Ok(())
-                },
-                || {
-                    self.updater.cleanup(&broker.root).inspect_err(|error| {
-                        storage::log(&broker.data, "update-cleanup-deferred", error);
-                    })
-                },
-            )
+            .acknowledge(self.negotiate_workers(), || {
+                self.updater.cleanup(&broker.root).inspect_err(|error| {
+                    storage::log(&broker.data, "update-cleanup-deferred", error);
+                })
+            })
             .await
+    }
+
+    #[cfg(not(feature = "online"))]
+    async fn acknowledge_startup(&self) -> Result<(), String> {
+        self.negotiate_workers().await
     }
 }
 
+#[cfg(feature = "online")]
 /// The window was already closing, so no page can translate this message.
 fn install_refused(failure: &update::Failure) -> String {
     format!(
@@ -452,6 +478,7 @@ async fn desktop_request(
             storage::log(&broker.data, "client", text);
             Ok(Value::Null)
         }
+        #[cfg(feature = "online")]
         "review:link" => {
             let url = match value.as_str() {
                 Some("github") => "https://github.com/Master-Bayesian/Nioh3-Scroll-Generator",
@@ -549,6 +576,7 @@ async fn desktop_request(
             }
             Ok(result)
         }
+        #[cfg(feature = "online")]
         "review:visual-addon" => {
             let started = std::time::Instant::now();
             let action = value["action"]
@@ -617,7 +645,7 @@ async fn desktop_request(
                 .map(|v| v["locale"].clone())
                 .filter(|value| matches!(value.as_str(), Some("zh-CN" | "en-US" | "ja-JP")))
                 .unwrap_or(json!("zh-CN"));
-            let report = json!({"schema":"nioh3-v2-diagnostics/v1","version":env!("CARGO_PKG_VERSION"),
+            let report = json!({"schema":"nioh3-v2-diagnostics/v1","version":env!("CARGO_PKG_VERSION"),"edition":EDITION,
                 "packaged":state.packaged,"locale":locale,"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,
                 "runtimeVersions":{"tauri":"2.11.5"},"packageVerification":verification,
                 "workers":broker.diagnostics().await,"firstSessionFailure":storage::first_failure(&broker.data),
@@ -671,10 +699,12 @@ async fn desktop_request(
                 Ok(report)
             }
         }
+        #[cfg(feature = "online")]
         "telemetry:status" => {
             let status = state.telemetry.status().await;
             serde_json::to_value(status).map_err(|e| e.to_string())
         }
+        #[cfg(feature = "online")]
         "telemetry:set-enabled" => {
             let enabled = value
                 .as_bool()
@@ -683,6 +713,7 @@ async fn desktop_request(
             let status = state.telemetry.set_enabled(enabled).await?;
             serde_json::to_value(status).map_err(|e| e.to_string())
         }
+        #[cfg(feature = "online")]
         "telemetry:ping" => {
             let channel = value["channel"].as_str().unwrap_or("stable").to_owned();
             let locale = value["locale"].as_str().unwrap_or("zh-CN").to_owned();
@@ -693,6 +724,7 @@ async fn desktop_request(
             let queued = state.telemetry.spawn_ping(channel, locale, game_version);
             Ok(json!({ "queued": queued }))
         }
+        #[cfg(feature = "online")]
         "review:update" => {
             let request: update::Request =
                 serde_json::from_value(value).map_err(|_| "INVALID_UPDATE_ACTION")?;
@@ -796,6 +828,7 @@ fn main() {
             let profile_root = roots.profile;
             let data = roots.data;
             storage::log(&data, "startup", env!("CARGO_PKG_VERSION"));
+            storage::log(&data, "edition", EDITION);
             worker::initialize_game_install(&profile_root);
             let pc30001 = pc30001::Binding::for_install(&profile_root);
             // Record the resolved worker graph at startup. A packaged acceptance
@@ -813,6 +846,7 @@ fn main() {
             if std::env::var_os("NIOH3_ONEFILE_EXE").is_some() {
                 storage::log(&data, "onefile-runtime", "status=ok");
             }
+            #[cfg(feature = "online")]
             let updater = update::Updater::new(
                 profile_root.join("updates"), roots.mode, packaged, || {
                     let older = legacy_settings.as_deref()?;
@@ -820,12 +854,15 @@ fn main() {
                     (profile_root == default).then_some(older)
                 },
             );
+            #[cfg(feature = "online")]
             let telemetry = telemetry::Telemetry::new(profile_root.clone());
             let webview_data = profile_root.join("webview");
             app.manage(State {
                 pc30001,
                 broker: Arc::new(Broker::new(root.clone(), profile_root, data, packaged)),
+                #[cfg(feature = "online")]
                 updater,
+                #[cfg(feature = "online")]
                 telemetry,
                 last_exported_loadout: std::sync::Mutex::new(None),
                 packaged,
@@ -837,8 +874,14 @@ fn main() {
                 tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
                     .data_directory(webview_data)
                     .on_navigation(trusted);
+            let mut browser_args = Vec::new();
+            #[cfg(not(feature = "online"))]
+            browser_args.push(OFFLINE_BROWSER_ARGS.to_string());
             if let Some(port) = test_debug_port() {
-                window = window.additional_browser_args(&format!("--remote-debugging-port={port}"));
+                browser_args.push(format!("--remote-debugging-port={port}"));
+            }
+            if !browser_args.is_empty() {
+                window = window.additional_browser_args(&browser_args.join(" "));
             }
             window.build()?;
             Ok(())
@@ -871,9 +914,14 @@ fn main() {
                     }
                     let deadline = tokio::time::Instant::now() + CLOSE_GRACE;
                     let shutdown = || async {
-                        let (workers, visual) =
-                            tokio::join!(state.broker.shutdown(), visual_addon::shutdown());
-                        workers && visual
+                        #[cfg(feature = "online")]
+                        {
+                            let (workers, visual) =
+                                tokio::join!(state.broker.shutdown(), visual_addon::shutdown());
+                            workers && visual
+                        }
+                        #[cfg(not(feature = "online"))]
+                        state.broker.shutdown().await
                     };
                     let mut clean = tokio::time::timeout_at(deadline, shutdown())
                         .await
@@ -899,6 +947,7 @@ fn main() {
                             );
                         }
                     }
+                    #[cfg(feature = "online")]
                     match state.updater.finish_close(clean).await {
                         update::CloseOutcome::Exit => {}
                         update::CloseOutcome::Resume => {
