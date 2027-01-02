@@ -17,6 +17,8 @@ import {ADD_CATALOG,ADD_COUNTS,CategoryRail,EVERYTHING,matchesPick,nameLabel} fr
 import {data} from "./model";
 import {fillTemplateSlots,plainGameText} from "./game-text";
 import {Notice} from "./Notice";
+import { UseSupportPrompt } from "./SupportPrompt";
+import { recordSupportUse } from "./support-prompts";
 import {errorText, previousEquipmentClaim, publicError, stripErrorPrefix} from "./public-errors";
 import {scrollEffectRarity} from "./scroll-effect-labels";
 import {runtimeObserver, saveSession} from "./save-workspace";
@@ -268,6 +270,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
       const addition: Addition = reply.equipment_add;
       observeEquipmentAddResult(addition);
       setResult(addition);setConfirmed(false);
+      if(action==="execute"&&addition.state==="verified")recordSupportUse(id);
       if(addition.error && !addition.enhanced_skill_unverified)setNotice(addition.error, "main");
       // A repeated read that changes nothing must still answer the click.
       else if((action==="status"||action==="recover")&&reply.equipment_add.state==="uncertain")setNotice("仍无法确认结果。请回到游戏菜单后再点“恢复核对”；如果游戏已重启或一直无法确认，请看背包里有没有这件装备，再点“放下此记录”。", "recovery");
@@ -442,6 +445,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
           </>}
           {result.state==="uncertain"&&<p>结果尚未确认。请读取状态或恢复核对，程序不会再次执行添加。</p>}
           {result.state==="verified"&&settledOperation&&<Notice subject="equipment" tone="success" text={verifiedEquipmentText(result.new_item_mark)}/>}
+          {result.state==="verified"&&settledOperation&&!message&&<UseSupportPrompt result={result.operation_id}/>}
           {result.enhanced_skill_unverified && <p>{localize("装备已加入背包，但没能确认强化武技。请在游戏中核对栏位")} {result.slot_index == null ? "—" : result.slot_index + 1}。</p>}
           {result.state==="dispatched_unverified"&&!result.enhanced_skill_unverified&&<p>
             {result.new_item_mark==="unconfirmed"

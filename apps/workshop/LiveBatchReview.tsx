@@ -17,6 +17,7 @@ import {
 } from "./live-batch-receipt";
 import { currentLocale, localize } from "./presentation";
 import { Notice } from "./Notice";
+import { UseSupportPrompt } from "./SupportPrompt";
 import "./live-batch-review.css";
 
 type Claim = { batch_id: string; claimed_at: number };
@@ -88,6 +89,7 @@ function ReceiptSummary({
           : <p>请先在游戏背包中核对待确认的绘卷，不要重复添加。</p>
       )}
       {batch.state === "complete" && <p>绘卷已加入游戏背包。请在游戏里正常存档。</p>}
+      {batch.state === "complete" && !unresolved && <UseSupportPrompt result={batch.batch_id} />}
       {batch.state === "cancelled" && <p>上次计划尚未执行，已取消，可以重新核对添加。</p>}
       <details>
         <summary>逐张查看添加结果</summary>

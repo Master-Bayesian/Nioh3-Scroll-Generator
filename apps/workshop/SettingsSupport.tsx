@@ -1,4 +1,59 @@
+import React, { useState } from "react";
+import { desktop } from "./desktop-bridge";
+import { useUiLocale } from "./presentation";
 import { alipayQr, wechatQr } from "./support-codes";
+
+const kofi = "https://ko-fi.com/masterbayesian";
+
+function KofiLink() {
+  const [failed, setFailed] = useState(false);
+  function open() {
+    setFailed(false);
+    if (desktop) void window.review.openLink("kofi").catch(() => setFailed(true));
+    else window.open(kofi, "_blank", "noopener");
+  }
+  return (
+    <div className="support-way support-kofi">
+      <h3><span>赞赏</span> <bdi>MasterBayesian</bdi></h3>
+      <button type="button" onClick={open}>打开 Ko-fi 页面</button>
+      {failed && <p role="alert"><span>网页没有打开。请在浏览器里访问：</span> <bdi>{kofi}</bdi></p>}
+    </div>
+  );
+}
+
+/** Each way to tip names who receives it. The local way comes first. */
+export function SupportWays() {
+  const codes = (
+    <div className="support-way support-codes" key="codes">
+      <h3><span>赞赏</span> <bdi>Saber_Li</bdi></h3>
+      <div className="support-code-pair">
+        <figure className="support-wechat">
+          <figcaption>
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#14b86a" d="M11 3C5.5 3 1 6.5 1 11c0 2.5 1.5 4.6 4 6l-1 3 3.6-1.9 2 .5C7 12.7 12.7 7 20 8c-1-3-5-5-9-5"/>
+              <path fill="#14b86a" d="M17 9c3.8 0 7 2.6 7 5.8 0 1.9-1 3.4-2.8 4.6l.6 2.4-2.8-1.5c-4.4 1.1-9-1.7-9-5.5C10 11.6 13.2 9 17 9"/>
+              <g fill="white"><circle cx="7" cy="9" r="1.1"/><circle cx="13.5" cy="8.4" r="1.1"/><circle cx="14.5" cy="13.5" r=".9"/><circle cx="19" cy="13.5" r=".9"/></g>
+            </svg>
+            微信支付
+          </figcaption>
+          <img src={wechatQr} width="164" height="164" alt="微信收款二维码" draggable={false} />
+        </figure>
+        <figure className="support-alipay">
+          <figcaption>
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="1" y="1" width="22" height="22" rx="5" fill="#1677ff"/>
+              <path d="M11 4v5M5.7 7h12.7M6.8 10h9c-1.7 6.8-5.7 9.4-8.7 9.4-4.7 0-4.8-6.7 1.1-6.3 4.7.2 9.8 3.9 14.8 4.9" stroke="white" strokeWidth="1.7"/>
+            </svg>
+            支付宝
+          </figcaption>
+          <img src={alipayQr} width="164" height="164" alt="支付宝收款二维码" draggable={false} />
+        </figure>
+      </div>
+    </div>
+  );
+  const link = <KofiLink key="kofi" />;
+  return <>{useUiLocale() === "zh-CN" ? [codes, link] : [link, codes]}</>;
+}
 
 export function SettingsSupport({ onClose }: { onClose: () => void }) {
   return (
@@ -14,27 +69,7 @@ export function SettingsSupport({ onClose }: { onClose: () => void }) {
         请作者喝杯茶
       </h2>
       <p>感谢你支持工作室的开发与维护。</p>
-      <figure className="support-wechat">
-        <figcaption>
-          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-            <path fill="#14b86a" d="M11 3C5.5 3 1 6.5 1 11c0 2.5 1.5 4.6 4 6l-1 3 3.6-1.9 2 .5C7 12.7 12.7 7 20 8c-1-3-5-5-9-5"/>
-            <path fill="#14b86a" d="M17 9c3.8 0 7 2.6 7 5.8 0 1.9-1 3.4-2.8 4.6l.6 2.4-2.8-1.5c-4.4 1.1-9-1.7-9-5.5C10 11.6 13.2 9 17 9"/>
-            <g fill="white"><circle cx="7" cy="9" r="1.1"/><circle cx="13.5" cy="8.4" r="1.1"/><circle cx="14.5" cy="13.5" r=".9"/><circle cx="19" cy="13.5" r=".9"/></g>
-          </svg>
-          微信支付
-        </figcaption>
-        <img src={wechatQr} width="164" height="164" alt="微信收款二维码" draggable={false} />
-      </figure>
-      <figure className="support-alipay">
-        <figcaption>
-          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="1" y="1" width="22" height="22" rx="5" fill="#1677ff"/>
-            <path d="M11 4v5M5.7 7h12.7M6.8 10h9c-1.7 6.8-5.7 9.4-8.7 9.4-4.7 0-4.8-6.7 1.1-6.3 4.7.2 9.8 3.9 14.8 4.9" stroke="white" strokeWidth="1.7"/>
-          </svg>
-          支付宝
-        </figcaption>
-        <img src={alipayQr} width="164" height="164" alt="支付宝收款二维码" draggable={false} />
-      </figure>
+      <SupportWays />
       <p>所有功能免费，赞赏完全自愿。</p>
       <svg className="support-landscape" preserveAspectRatio="none" viewBox="0 0 300 110" aria-hidden="true">
         <defs>

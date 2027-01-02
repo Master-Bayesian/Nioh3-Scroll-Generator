@@ -42,6 +42,8 @@ import effectSources from "./effect-sources.json";
 import { copyText, desktop } from "./desktop-bridge";
 import { fillTemplateSlots, plainGameText } from "./game-text";
 import { Notice } from "./Notice";
+import { UseSupportPrompt } from "./SupportPrompt";
+import { recordSupportUse } from "./support-prompts";
 import { scrollEffectRarity } from "./scroll-effect-labels";
 import { GraceSeeker } from "./GraceSeeker";
 import type { GraceCharacterEquipment } from "../../packages/contracts/grace-seeker";
@@ -2753,13 +2755,13 @@ export function CharacterEditor({ showIds = false, optimizerRequest = 0, onOpenS
       if (committed && added.length) setQueue([]);
       // Reading the save again clears the message, so it is set afterwards.
       if (!saveSession!.getSnapshot().uncertainOperationId) await load("save", false, plan.fields ?? {});
-      setMessage(
-        !committed
+      const outcome = !committed
           ? failure
           : warning || (added.length
             ? "已写入存档：新增 " + added.length + " 件装备，原存档已自动备份。进游戏读取这个存档即可看到（带“新”标记）；游戏如果一直开着，要回到标题界面重新读取。"
-            : "已写入存档，并已自动备份原存档。"),
-      );
+            : "已写入存档，并已自动备份原存档。");
+      if (committed && !warning) recordSupportUse(outcome);
+      setMessage(outcome);
     });
   }
 
@@ -4231,6 +4233,7 @@ export function CharacterEditor({ showIds = false, optimizerRequest = 0, onOpenS
       {!(mode === "save" && save?.error && message && stripErrorPrefix(save.error) === stripErrorPrefix(message)) && (
         <Notice text={message} subject="equipment" />
       )}
+      {!save?.error && <UseSupportPrompt result={message} />}
       {section === "loadout" ? (
         <LoadoutPanel key={JSON.stringify([mode,saveId,loadoutEpoch,resourceEpoch])} mode={mode} save={save} effects={effectNames}
           optimizerRequested={optimizerVisit.phase === "waiting"} onOptimizerOpened={clearOptimizerRequest} onUseSave={() => switchMode("save")} />

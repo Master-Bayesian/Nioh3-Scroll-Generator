@@ -30,6 +30,8 @@ import { LockMark, StarIcon } from "./StarIcon";
 import { pinnedFirst, togglePinned, usePinned } from "./pinned";
 import { SavePicker } from "./CartActions";
 import { errorText } from "./public-errors";
+import { UseSupportPrompt } from "./SupportPrompt";
+import { recordSupportUse } from "./support-prompts";
 import { RarityMark } from "./ItemCard";
 import type { ProtectedParams } from "../desktop/src/protected-client";
 import rawCatalog from "./editor-values.json";
@@ -316,6 +318,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     {feedback.previousStopped && <Notice tone="warning" className="editor-replacement"
       text="上一次临时修改已停止。新修改尚未确认，请检查生效状态。" />}
     <Notice text={message} className="editor-notice" />
+    {!failedReadback && <UseSupportPrompt result={message} />}
   </>;
   const [prepared, setReview] = useState<ScrollReview | null>(null);
   const [pending, setPending] = useState<Sample | null>(null);
@@ -1082,6 +1085,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
       }
       const receipt = await saveSession!.commit(review.planId);
       setReview(null);
+      if (receipt.commit_status === "committed") recordSupportUse("修改已写入存档。");
       // A warning never means "not written": do not invite a second write.
       setMessage(
         receipt.commit_status === "committed_with_warning"

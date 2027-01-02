@@ -462,6 +462,7 @@ async fn desktop_request(
                 Some("renodx") => "https://github.com/clshortfuse/renodx",
                 Some("lilium") => "https://github.com/EndlesslyFlowering/ReShade_HDR_shaders",
                 Some("ruaavictor") => "https://github.com/RUAAVICTOR",
+                Some("kofi") => "https://ko-fi.com/masterbayesian",
                 Some("qq") => {
                     if let Some(protocol) = qq_protocol().await {
                         if app.opener().open_url(protocol, None::<&str>).is_ok() {

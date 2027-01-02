@@ -63,7 +63,7 @@ export interface ReviewApi {
  prepareCart(params:{mode:'save'|'live';save_id:string;snapshot_id:string;references:string[];recommended_level:number;transfer_count:number}):Promise<ProtectedResult>;
  liveBatchHistory?(page:number):Promise<{claims:{batch_id:string;claimed_at:number}[];more:boolean}>;
  openBackupFolder():Promise<void>;
- openLink(name:'github'|'qq'|'updates'|'reshade'|'renodx'|'lilium'|'ruaavictor'):Promise<void>;
+ openLink(name:'github'|'qq'|'updates'|'reshade'|'renodx'|'lilium'|'ruaavictor'|'kofi'):Promise<void>;
  copyText(text:string):Promise<void>;
  exportLoadout?(params:{content:string;filename?:string}):Promise<{saved:boolean;path?:string}>;
  revealExportedLoadout?():Promise<{revealed:boolean}>;

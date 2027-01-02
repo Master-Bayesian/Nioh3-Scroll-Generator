@@ -9,6 +9,8 @@ import { errorText, isStaleSnapshotError } from "./public-errors";
 import { PreparedLiveBatchOwner } from "./prepared-live-batch";
 import { decodeMarker, readMarker, retainBatch, retireMarker } from "./live-batch-receipt";
 import { useBatchReview } from "./LiveBatchReview";
+import { UseSupportPrompt } from "./SupportPrompt";
+import { recordSupportUse } from "./support-prompts";
 import React, { useState, useSyncExternalStore, useEffect, useRef } from "react";
 import {
   saveSession,
@@ -504,6 +506,7 @@ export function DesktopCartActions({
         setPlan(null);
         setMessage(saveInstallMessage(receipt));
         if (receipt.commit_status.startsWith("committed")) {
+          if (receipt.commit_status === "committed") recordSupportUse(saveInstallMessage(receipt));
           onAdded?.(samples.map(collectionKey));
           try { await saveSession!.refresh(); }
           catch { setRefreshFailed(true); }
@@ -523,6 +526,7 @@ export function DesktopCartActions({
           }),
         );
         if (!result || !("live_batch" in result)) throw Error("添加回执不匹配。");
+        if (result.live_batch.state === "complete") recordSupportUse(result.live_batch.batch_id);
         await review.accept(result.live_batch, marker);
       }
     } catch (error) {
@@ -628,6 +632,7 @@ export function DesktopCartActions({
         </div>
       )}
       <Notice text={message} />
+      {!refreshFailed && <UseSupportPrompt result={message} />}
       {refreshFailed && <p role="alert">写入已完成，重新读取失败。请重新读取存档，不要重复写入。</p>}
     </section>
   );

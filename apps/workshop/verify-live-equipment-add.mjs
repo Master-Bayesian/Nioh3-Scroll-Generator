@@ -457,7 +457,9 @@ try{
   await enhanced.close();
   for(const mark of ['present','absent','unconfirmed']){
     const receiptPage=await browser.newPage();
-    await receiptPage.addInitScript(locale=>{localStorage.clear();localStorage.setItem('nioh3-ui-locale',locale);},locale);
+    // One confirmed addition short of the optional tip line.
+    await receiptPage.addInitScript(locale=>{localStorage.clear();localStorage.setItem('nioh3-ui-locale',locale);
+      localStorage.setItem('nioh3-support-prompts',JSON.stringify({kind:'asking',uses:9,days:['a','b','c'],shownAt:null}));},locale);
     await receiptPage.goto('http://127.0.0.1:'+server.address().port+'/?pc3');
     const heading=await receiptPage.locator('.live-equipment-heading > p').first().innerText();
     check(locale+' closes inventory before insertion',heading.includes(({'zh-CN':'关闭「持有物品」','en-US':'close Inventory','ja-JP':'「所持品」と「装備」を閉じて'})[locale]));
@@ -474,6 +476,9 @@ try{
     const terminal=mark==='unconfirmed'?'dispatched_unverified':'verified';
     const panel=receiptPage.locator('.live-equipment-state-panel[data-state='+terminal+']');
     await panel.waitFor();
+    const tip=receiptPage.locator('[data-support-prompt=use]');
+    if(mark==='absent')await tip.waitFor();
+    check(locale+' '+mark+' tip line follows only a confirmed addition',await tip.count()===(mark==='absent'?1:0));
     const message=await panel.innerText();
     check(locale+' '+mark+' no stale failure after inserted receipt',
       await receiptPage.locator('.live-equipment-status-card [role=alert]').count()===0);
@@ -493,6 +498,11 @@ try{
     await receiptPage.waitForFunction(()=>!document.querySelector('[data-action=status-equipment]').disabled);
     check(locale+' '+mark+' rereads without duplication', (await panel.innerText())===message &&
       await receiptPage.evaluate(()=>window.__added===1&&window.__calls.filter(c=>c.method==='runtime.equipment_add_execute').length===1));
+    if(mark==='absent'){
+      await tip.locator('.support-prompt-stop').click();
+      check(locale+' one click stops the tip line',await tip.count()===0&&
+        await receiptPage.evaluate(()=>localStorage.getItem('nioh3-support-prompts'))==='{"kind":"opted_out"}');
+    }
     await receiptPage.close();
   }
  }

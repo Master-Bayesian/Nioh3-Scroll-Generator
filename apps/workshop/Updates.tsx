@@ -1,4 +1,5 @@
 import { Notice } from "./Notice";
+import { UpdateSupportPrompt } from "./SupportPrompt";
 import { parseBackendError } from "../desktop/src/invoke-with-diagnostics";
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { UpdateAction, UpdateChannel, UpdateState } from "../desktop/src/update-state";
@@ -208,6 +209,7 @@ export function Updates({ onClose, beforeApply }: {
       {state.phase === "ready" && state.startup === "development" && (
         <p>源码启动版请使用发行包测试安装更新。</p>
       )}
+      {!failure && ["available", "downloading", "ready"].includes(state.phase) && <UpdateSupportPrompt />}
       <Notice text={failure?.text ?? ""} technical={failure?.technical} tone="error" />
     </section>
   );
