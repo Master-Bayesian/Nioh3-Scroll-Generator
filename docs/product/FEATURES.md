@@ -1,6 +1,6 @@
 # Product feature catalog
 
-## [v0.8.39](releases/v0.8.39.md) (candidate)
+## [v0.8.39](releases/v0.8.39.md) (published stable)
 
 - **Preview removal keeps the player's place.** The next card takes the place of a removed one, and a viewed card stays in front when other cards are removed. Removed cards stay out while the same search keeps updating. Removing the last card is not reported as a search without results.
 - **Optional tips.** Settings always shows the WeChat Pay and Alipay codes and a Ko-fi button. One line appears when an update is offered, and one under a confirmed success after 10 uses on 3 different days, at most every 30 days. One opt-out silences both lines. They never appear beside errors, warnings or uncertain results. Nothing is gated and nothing about tips is sent anywhere.
