@@ -9,6 +9,7 @@ import { installedTitle, pc30001, pc30001Problem } from "../tauri/pc30001-data";
 import { useUiLocale, setUiLocale, currentLocale, localizeFormat, localize, localizeTerrainGroup } from "./presentation";
 import { ScrollCard } from "./ScrollCard";
 import { ResultDeck } from "./ResultDeck";
+import { previewKey, removePreviews } from "./preview-removal";
 import {
   decideUpdatePrompt,
   useDialogBackdropDismiss,
@@ -720,6 +721,8 @@ function App() {
   const [nativeConfirmed, setNativeConfirmed] = useState(false);
   useEffect(() => setNativeConfirmed(false), [q.ng]);
   const observedJob = useRef("");
+  // Every update of a running search lists all its cards again; removed ones stay out.
+  const removedPreviews = useRef(new Set<string>());
   const sorting = useRef("primary");
   const searchVisible = useRef(true);
   const resumeResults = useRef<(() => void) | null>(null);
@@ -750,12 +753,12 @@ function App() {
         (state.submitted ? formQuery(state.submitted) : initialQuery());
       if (observedJob.current !== job.job_id) {
         observedJob.current = job.job_id;
+        removedPreviews.current.clear();
         setSubmitted(submittedForm);
         setIndex(0);
         if (!pendingQuery.current) { owner.current={kind:"restored"};setOfferFollow(false);setQ(submittedForm); }
       }
       setResumeAvailable(!!job.resume_token);
-      setResultOrigin("search");
       setStatus(searchStatusText(job));
       if (!searchVisible.current) { resumeResults.current = update; return; }
       const next = job.candidates
@@ -768,12 +771,14 @@ function App() {
             submittedForm.enemyVariant,
           ),
         )
+        .filter((s) => !removedPreviews.current.has(previewKey(s)))
         .sort(
           (a, b) => score(b, sorting.current) - score(a, sorting.current),
         );
       setResults(next);
+      setResultOrigin(next.length || !job.candidates.length ? "search" : "none");
       const viewed = next.findIndex(
-        (s) => s.seed + ":" + s.rarity === viewedSeed.current,
+        (s) => previewKey(s) === viewedSeed.current,
       );
       if (viewed >= 0) setIndex(viewed);
     };
@@ -882,6 +887,15 @@ function App() {
     resultDetail.current?.scrollTo({ top: 0 });
   }, [index, results.length]);
 
+  function removeResults(samples: Sample[]) {
+    const removed = new Set(samples.map(previewKey));
+    removed.forEach((key) => removedPreviews.current.add(key));
+    const next = removePreviews(results, index, removed);
+    setResults(next.results);
+    setIndex(next.index);
+    // Cards the player removed are not a search without results.
+    if (!next.results.length) setResultOrigin("none");
+  }
   function stepResult(delta: number) {
     setIndex((i) => Math.max(0, Math.min(results.length - 1, i + delta)));
   }
@@ -1127,7 +1141,7 @@ function App() {
   // Results arrive while a search runs and are re-sorted each time; the scroll
   // being viewed keeps its place instead of being swapped out underneath.
   const viewedSeed = useRef<string | null>(null);
-  viewedSeed.current = selected ? selected.seed + ":" + selected.rarity : null;
+  viewedSeed.current = selected ? previewKey(selected) : null;
   const patchEffect = (i: number, p: Partial<SelectedEffect>) =>
     change(
       "effects",
@@ -1368,6 +1382,7 @@ function App() {
     setResultOrigin(knownSeed ? "known_id" : "native_search");
     setSubmitted(structuredClone(q));
     const found: Sample[] = [];
+    removedPreviews.current.clear();
     setResults([]);
     setIndex(0);
     try {
@@ -1378,7 +1393,7 @@ function App() {
         (sample) => {
           found.push(sample);
           setResults(
-            [...found].sort(
+            found.filter((s) => !removedPreviews.current.has(previewKey(s))).sort(
               (a, b) => score(b, sorting.current) - score(a, sorting.current),
             ),
           );
@@ -3075,19 +3090,12 @@ function App() {
                 <div className="result-footer">
                 <div className="result-tools">
                   <button
-                    onClick={() => {
-                      setResults(results.filter((_, i) => i !== index));
-                      setIndex(0);
-                    }}
+                    onClick={() => removeResults([selected])}
                   >
                     移除预览
                   </button>
                   <button
-                    onClick={() => {
-                      setResults([]);
-                      setIndex(0);
-                      setResultOrigin("none");
-                    }}
+                    onClick={() => removeResults(results)}
                   >
                     清空预览
                   </button>
@@ -3511,10 +3519,7 @@ function App() {
             <button
               disabled={!previewPicked.length}
               onClick={() => {
-                setResults(
-                  results.filter((s) => !previewPicked.includes(s.seed)),
-                );
-                setIndex(0);
+                removeResults(results.filter((s) => previewPicked.includes(s.seed)));
                 dialog.current?.close();
               }}
             >

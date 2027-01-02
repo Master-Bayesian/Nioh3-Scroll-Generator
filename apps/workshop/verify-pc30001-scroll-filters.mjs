@@ -112,7 +112,7 @@ const server = createServer((request, response) => {
 await new Promise(ready => server.listen(0, '127.0.0.1', ready));
 const origin = 'http://127.0.0.1:' + server.address().port;
 
-function mockDesktop({ current, oldFavorite, progress, locale, installed, capability, restore, terrains, theme, pickerEntries, onlyPickerEffects }) {
+function mockDesktop({ current, oldFavorite, progress, locale, installed, capability, restore, terrains, theme, pickerEntries, onlyPickerEffects, batch }) {
   localStorage.setItem('nioh3-ui-locale', locale);
   localStorage.setItem('nioh3-theme', theme);
   const log = (method, params) => state.requests.push({ method, params: structuredClone(params) });
@@ -155,7 +155,8 @@ function mockDesktop({ current, oldFavorite, progress, locale, installed, capabi
   const snapshot = (params, status) => ({
     job_id: String(++serial), sequence: 1, state: status, context_digest: digest, cursor: 4,
     stop_reason: status === 'completed' ? 'result_limit' : null, error: null, start_cursor: 0, elapsed_ms: 12,
-    candidates: status === 'running' ? [] : [candidate(params.query)], resume_token: null,
+    candidates: batch ? Array.from({ length: batch }, (_, i) => candidate(params.query, 101 + i)) :
+      status === 'running' ? [] : [candidate(params.query)], resume_token: null,
   });
   let serial = 0;
   let submitted = restore;
@@ -218,7 +219,8 @@ function mockDesktop({ current, oldFavorite, progress, locale, installed, capabi
     snapshot: async () => job,
     cancelSearch: async jobId => {
       log('job.cancel', { job_id: jobId });
-      job = { ...job, sequence: 2, state: 'cancelled', stop_reason: 'cancelled', resume_token: 'fixture-resume' };
+      job = { ...job, sequence: 2, state: 'cancelled', stop_reason: 'cancelled', resume_token: 'fixture-resume',
+        ...(batch ? { candidates: [...job.candidates, candidate(submitted.query, 101 + batch)] } : {}) };
       return job;
     },
     resolveRecommendedLevel: async () => ({ canonical_internal_levels: [200] }),
@@ -906,6 +908,47 @@ try {
     await page.waitForFunction(()=>document.querySelector('input[aria-label="绘卷等级"]')?.value==="190");
     check("explicit reset follows",await journey.inputValue(),"4");
     await close(page,"follow-selected-save");
+  }
+  {
+    // Removing a preview keeps the player's place, also while the search still adds cards.
+    const page = await open('zh-CN', viewports[0], { batch: 6 });
+    const button = name => page.getByRole('button', { name, exact: true });
+    const at = async () => [await page.locator('.result-detail article.scroll footer strong').innerText(),
+      await page.getByRole('spinbutton', { name: '跳转到第几张' }).inputValue(),
+      (await page.locator('.result-pane > header h2 small').innerText())];
+    await page.evaluate(() => { window.scrollFilters.manualCancel = true; });
+    await button('⌕ 开始搜索').click();
+    await page.locator('.result-detail article.scroll').waitFor();
+    await page.getByRole('spinbutton', { name: '跳转到第几张' }).fill('4');
+    const [viewed] = await at();
+    await button('下一张绘卷').click();
+    const [following] = await at();
+    await button('上一张绘卷').click();
+    await button('移除预览').click();
+    checkPayload('removing a preview shows the next card in its place', await at(), [following, '4', '5 张']);
+    await screenshot(page, 'preview-removed');
+    // Two polls of the running search list the removed card again.
+    await page.waitForTimeout(400);
+    checkPayload('a running search does not bring a removed card back', await at(), [following, '4', '5 张']);
+    await page.getByRole('spinbutton', { name: '跳转到第几张' }).fill('5');
+    await button('移除预览').click();
+    checkPayload('removing the last card shows the new last one', await at(), [following, '4', '4 张']);
+    await button('多选移除').click();
+    await page.locator('.preview-management input').nth(0).check();
+    await page.locator('.preview-management input').nth(1).check();
+    await page.locator('.preview-management > button').click();
+    checkPayload('removing other cards keeps the viewed one', await at(), [following, '2', '2 张']);
+    await button('停止搜索').click();
+    await page.waitForFunction(() => document.querySelector('.result-pane > header h2 small')?.textContent === '3 张');
+    checkPayload('a card found later still arrives', await at(), [following, '2', '3 张']);
+    check('the removed card stays out', viewed !== following && !(await page.locator('.result-deck').innerText()).includes(viewed));
+    await button('清空预览').click();
+    check('clearing leaves no card', await page.locator('.result-deck').count(), 0);
+    check('clearing is not reported as a search without results', await page.locator('.no-results').count(), 0);
+    await button('⌕ 开始搜索').click();
+    await page.waitForFunction(() => document.querySelector('.result-pane > header h2 small')?.textContent === '6 张');
+    check('a new search lists every card again', (await at())[1], '1');
+    await close(page, 'preview-removal');
   }
   check('browser runtime errors', report.failures.length, 0);
   report.pass = true;
