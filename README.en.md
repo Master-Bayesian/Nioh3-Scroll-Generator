@@ -21,6 +21,14 @@ WebView2 Runtime, normally already present on Windows.
 
 **Names in three languages:** the [glossary](docs/glossary/README.md) lists martial arts, items, yokai, effects and more in Chinese, English and Japanese.
 
+## 0.8.38 highlights
+
+[Release details](docs/product/releases/v0.8.38.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.38/Nioh3Studio-0.8.38-win-x64.exe)
+
+- **The equipment optimizer (Beta) is now in the top bar.** Select Equipment optimizer and choose a save. Pick a weapon and a move, and it finds the highest-damage build from the gear you own. It only advises and never edits your save. It needs game version 3.1.1.0.
+- **Title progress no longer stays stuck on “Check previous change”.** If you kept fighting right after a change, Studio could mistake it for a mismatch and never unlock. If you are stuck now, update and select Check previous change once.
+- **Clear steps when a result really cannot be confirmed.** Studio tells you to check the result in the game, quit it and load your save again.
+
 ## 0.8.37 highlights
 
 [Release details](docs/product/releases/v0.8.37.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.37/Nioh3Studio-0.8.37-win-x64.exe)

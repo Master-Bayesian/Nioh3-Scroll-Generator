@@ -17,6 +17,14 @@
 
 **名词对照：** 武技、道具、妖怪、词条等的[中英日对照表](docs/glossary/README.md)。
 
+## 0.8.38 更新内容
+
+[查看版本说明](docs/product/releases/v0.8.38.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.38/Nioh3Studio-0.8.38-win-x64.exe)
+
+- **装备优化器（Beta）现在就在顶部菜单。** 点顶部的“装备优化器”，选好存档就会打开。选好武器和招式，它会从你已有的装备里挑出伤害最高的搭配，并列出该换哪几件。它只给建议，不会改存档。需要游戏版本 3.1.1.0。
+- **修好了称号进度改完后一直卡在“核对上次修改”。** 改完后继续战斗时，工具可能误以为结果对不上，之后怎么核对都解不开。已经卡住的，更新后点一次“核对上次修改”就能解锁。
+- **真的无法确认结果时，会写清怎么解锁。** 工具会提示先看游戏里的实际结果，再退出游戏、重新读档。
+
 ## 0.8.37 更新内容
 
 [查看版本说明](docs/product/releases/v0.8.37.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.37/Nioh3Studio-0.8.37-win-x64.exe)

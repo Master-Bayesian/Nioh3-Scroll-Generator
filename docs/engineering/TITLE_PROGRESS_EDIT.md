@@ -44,8 +44,8 @@ verified in every case.
 | Retained UUID | Empty status or transport failure | Keep the UUID through remount. Only explicit recovery may request a no-write proof. |
 | Recovering | Exclusive job slot, owner retired, admission locked and no receipt at that UUID | Durably seal the UUID as not_admitted / not_applied. Refuse late submissions and clear only matching local retention. |
 | Prepared | Cancellation wins the final atomic decision after the stopped review | No attempt. Reject once released. |
-| Attempted | Cancellation arrives after admission | Preserve completion, marker and ownership. Require reconciliation with exact readback. |
-| Pending | Compare readback and ownership cleanup | A verified receipt permits refresh. Uncertain dispatch, timeout, cleanup or mismatch keeps recovery visible. |
+| Attempted | Cancellation arrives after admission | Preserve completion, marker and ownership. Recovery settles from the stopped result. |
+| Pending | Use the stopped result after ownership cleanup | A verified receipt permits refresh. Uncertain dispatch, timeout, cleanup or mismatch keeps recovery visible. |
 | Recovery | Status or recover by original ID | No replay. Block competing writes across player, prestige, jade and title namespaces until reconciled. |
 | Any | Unknown state, owner change or failed guard | Refuse or retain pending ownership. Never infer success from a missing reply. |
 
@@ -58,6 +58,14 @@ an early cancellation followed by an attempt. Late cancellation is recorded
 separately and cannot erase an acknowledged return. ExactSettlement still
 requires release, the original acknowledgement and the full expected image.
 A partial execution remains uncertain.
+
+The stopped result is the authority. Every thread is frozen when the dispatch
+returns, and `returned` is stored only if that read equals the full expected
+image. `blocked` and `stale` markers end ahead of the first game write. Both
+stay true while play continues, so neither settlement nor recovery compares the
+whole image again. Ordinary kills change it forever. `DriftNeverLocks` states
+this rule. `mixed` and unacknowledged attempts stay pending until the recorded
+game process exits.
 
 ## Bounds and policy
 

@@ -1,14 +1,11 @@
 # Product feature catalog
 
-## Unreleased
+## [v0.8.38](releases/v0.8.38.md) (candidate)
 
 - **Equipment optimizer in the top bar.** One click on **Equipment optimizer (Beta)** opens it from any page. It waits for the chosen save and then opens by itself. Under Loadouts the entry is always visible. When it cannot open, the reason and the next step appear beside it, and live mode offers a button that switches to the save file.
 
-Lead the next release notes with this item:
-
-> - **装备优化器（Beta）现在就在顶部菜单。** 更新后点顶部的“装备优化器”，选好存档就会打开。选好武器和招式，它会从你已有的装备里挑出伤害最高的搭配，并列出该换哪几件。它只给建议，不会改存档。需要游戏版本 3.1.1.0。
->
-> - **The equipment optimizer (Beta) is now in the top bar.** Select Equipment optimizer and choose a save. Pick a weapon and a move, and it finds the highest-damage build from the gear you own. It only advises and never edits your save. It needs game version 3.1.1.0.
+- **Title progress settles on the stopped result.** The game is frozen when an edit returns, and that read decides the outcome. Later gameplay changes unrelated counters and no longer holds the edit. Records left pending by older versions settle on the next check. See the [contract](../engineering/TITLE_PROGRESS_EDIT.md).
+- **Support log.** A finished title edit that stays unsettled records its error code.
 
 ## [v0.8.37](releases/v0.8.37.md) (published stable)
 

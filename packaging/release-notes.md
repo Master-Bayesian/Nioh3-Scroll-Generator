@@ -1,9 +1,9 @@
-# Nioh 3 Studio v0.8.37
+# Nioh 3 Studio v0.8.38
 
-Download **Nioh3Studio-0.8.37-win-x64.exe** for Windows x64. Back up your save before editing.
+Download **Nioh3Studio-0.8.38-win-x64.exe** for Windows x64. Back up your save before editing.
 
-- **The affix picker remembers your recent choices.** When you edit equipment or scrolls, or look for gear by affix, up to eight recent affixes come first. You can clear them at any time.
-- **Acrobatics and Rising Frost Moon are off the skill book list.** Both are in the game data, but we found no source and no player who has them. If you have one, please tell us.
-- **Clearer weight limits in the equipment optimizer.** They now name the agility grade. The old 30% and 70% figures were not accurate.
+- **The equipment optimizer (Beta) is now in the top bar.** Select Equipment optimizer and choose a save. Pick a weapon and a move, and it finds the highest-damage build from the gear you own. It only advises and never edits your save. It needs game version 3.1.1.0.
+- **Title progress no longer stays stuck on “Check previous change”.** If you kept fighting right after a change, Studio could mistake it for a mismatch and never unlock. If you are stuck now, update and select Check previous change once.
+- **Clear steps when a result really cannot be confirmed.** Studio tells you to check the result in the game, quit it and load your save again.
 
 Some antivirus software may flag the launcher because it is not code signed. Download only from this page and compare the file with the published SHA-256.
