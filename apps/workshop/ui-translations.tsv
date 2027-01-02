@@ -1122,13 +1122,9 @@ Windows 拒绝把备份移入回收站，备份没有被删除。	Windows refuse
 按现在的设置没有匹配：第	No match with these settings: playthrough	この設定に一致する結果はありません：
 周目、稀有度	, rarity	周目、レアリティ
 时，没有任何种子能让这件装备同时带有所选的词条。可以减少词条，或换稀有度、周目后再查找。	, no seed gives this equipment all the chosen effects. Choose fewer effects, or another rarity or playthrough, and search again.	では、選んだ効果をすべて同時に持たせるシードはありません。効果を減らすか、レアリティや周回を変えて検索し直してください。
-个种子中，有	seeds, 	個のシードのうち
 个（	 (	個（
-）同时带有所选词条。	) carry all the chosen effects.	）が選んだ効果をすべて持ちます。
-按现在的设置，这件装备有	With these settings, this item has	この設定では、この装備には
-种种子结果。	seed outcomes.	通りのシード結果があります。
-下面按随机词条的数值高低和星级列出前	Below are the top	以下にランダム効果の値と星を考慮したスコア順で上位
-个，点选一个后加入清单。	by random-effect rolls and star score; pick one and add it to the list.	件を表示します。一つ選んでリストに入れてください。
+全部 {seeds} 个种子中，有 {matches} 个（{share}）同时带有所选词条。下面按随机词条的数值高低和星级列出前 {shown} 个，点选一个后加入清单。	{matches} of all {seeds} seeds ({share}) carry every effect you chose. The top {shown} by effect rolls and stars are listed below. Pick one and add it to the list.	全 {seeds} シードのうち {matches} 個（{share}）が、選んだ効果をすべて持ちます。効果の値と星の高い順に上位 {shown} 件を表示します。一つ選んでリストに入れてください。
+按现在的设置，这件装备有 {matches} 种种子结果。下面按随机词条的数值高低和星级列出前 {shown} 个，点选一个后加入清单。	With these settings, this item has {matches} seed outcomes. The top {shown} by effect rolls and stars are listed below. Pick one and add it to the list.	この設定では、この装備に {matches} 通りのシード結果があります。効果の値と星の高い順に上位 {shown} 件を表示します。一つ選んでリストに入れてください。
 想要的词条（可不选，最多 7 个）	Effects you want (optional, up to 7)	欲しい効果（任意、最大 7 個）
 点这里添加想要的词条	Click here to add an effect you want	ここを押して欲しい効果を追加
 查找	Search	検索

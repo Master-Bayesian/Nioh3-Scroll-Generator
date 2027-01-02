@@ -554,8 +554,8 @@ html .character-page .seed-outcomes button{display:flex;flex-wrap:wrap;align-ite
 html .character-page .seed-outcomes button.chosen{border-color:var(--a-accent);box-shadow:0 0 0 1px var(--a-accent);background:var(--a-accent-soft)}
 html .character-page .seed-effect{display:inline-flex;align-items:baseline;gap:4px;padding:2px 8px;border-radius:7px;background:var(--a-fill);font-size:0.7813rem;white-space:nowrap}
 html .character-page .seed-effect small{color:var(--a-mute);font-size:0.7188rem;font-variant-numeric:tabular-nums}
-html .character-page .seed-effect.wanted{background:var(--a-pri);color:var(--a-prifg);font-weight:500}
-html .character-page .seed-effect.wanted small{color:inherit;opacity:.75}
+/* The rarity ink keeps its colour on every affix, so a match is marked by a ring and weight, never by a fill behind that ink. */
+html .character-page .seed-effect.wanted{color:var(--a-text);box-shadow:inset 0 0 0 1.5px var(--a-accent);font-weight:650}
 html .character-page .seed-id{margin-left:auto;font-size:0.6875rem;color:var(--a-mute)}
 /* The top bar keeps every control on one line at the minimum window width. */
 html .topbar .toplinks button{white-space:nowrap}

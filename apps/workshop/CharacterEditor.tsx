@@ -3444,10 +3444,11 @@ export function CharacterEditor({ showIds = false, optimizerRequest = 0, onOpenS
       ? "按现在的设置，这件装备在稀有度 " + seedResult.rarity + " 时无法生成有效装备：全部 " + seedResult.seeds + " 个种子得到的都是空装备。请换一个稀有度。"
       : seedResult.matches === 0
         ? "按现在的设置没有匹配：第 " + seedResult.difficulty + " 周目、稀有度 " + seedResult.rarity + " 时，没有任何种子能让这件装备同时带有所选的词条。可以减少词条，或换稀有度、周目后再查找。"
-        : (wanted.length
-          ? "全部 " + seedResult.seeds + " 个种子中，有 " + seedResult.matches + " 个（" + percent(seedResult.matches / seedResult.seeds) + "）同时带有所选词条。"
-          : "按现在的设置，这件装备有 " + seedResult.matches + " 种种子结果。") +
-          "下面按随机词条的数值高低和星级列出前 " + seedResult.outcomes.length + " 个，点选一个后加入清单。";
+        : wanted.length
+          ? localizeFormat("全部 {seeds} 个种子中，有 {matches} 个（{share}）同时带有所选词条。下面按随机词条的数值高低和星级列出前 {shown} 个，点选一个后加入清单。",
+              { seeds: seedResult.seeds, matches: seedResult.matches, share: percent(seedResult.matches / seedResult.seeds), shown: seedResult.outcomes.length })
+          : localizeFormat("按现在的设置，这件装备有 {matches} 种种子结果。下面按随机词条的数值高低和星级列出前 {shown} 个，点选一个后加入清单。",
+              { matches: seedResult.matches, shown: seedResult.outcomes.length });
   const handleQuickTier = (nextRarity: 5, nextDropMask: DropMask) => {
     setDropMask(nextDropMask);
     if (!draft) return;

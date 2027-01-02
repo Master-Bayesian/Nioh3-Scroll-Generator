@@ -203,6 +203,28 @@ async function selectOutcome(page, index = 1) {
   await panel(page).locator('[role="option"]').nth(index).click();
   return panel(page).locator('[aria-selected="true"]').getAttribute("data-candidate-digest");
 }
+/** Text contrast of the affixes a search matched, in every rarity ink, against the fill each one is drawn on. */
+async function matchedContrast(page) {
+  return panel(page).locator(".seed-effect.wanted").evaluateAll(chips => {
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    const luminance = colors => {
+      ctx.fillStyle = "white"; ctx.fillRect(0, 0, 1, 1);
+      for (const color of colors) { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); }
+      const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].map(c => c / 255)
+        .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    return chips.flatMap(chip => [null, "0", "1", "2", "3", "4", "5"].map(tier => {
+      const own = chip.getAttribute("data-affix-tier");
+      if (tier !== null) chip.setAttribute("data-affix-tier", tier);
+      const fills = [];
+      for (let node = chip; node; node = node.parentElement) fills.unshift(getComputedStyle(node).backgroundColor);
+      const back = luminance(fills), ink = luminance([...fills, getComputedStyle(chip).color]);
+      if (own === null) chip.removeAttribute("data-affix-tier"); else chip.setAttribute("data-affix-tier", own);
+      return (Math.max(back, ink) + 0.05) / (Math.min(back, ink) + 0.05);
+    }));
+  });
+}
 async function queueSnapshot(page) {
   return editor(page).locator(".character-queue li[data-equipment-request]").evaluateAll(rows => rows.map(row => ({
     request: JSON.parse(row.dataset.equipmentRequest),
@@ -309,6 +331,8 @@ async function runLocale(page, locale) {
   await pickWanted(page, 8489);
   await search(page);
   await selectOutcome(page);
+  const contrast = await matchedContrast(page);
+  check(`${locale}: matched affixes stay readable`, contrast.length > 0 && Math.min(...contrast) >= 4.5, contrast);
   check(`${locale}: effect-only search succeeds before a skill is chosen`, await skill(page).inputValue() === "0" &&
     await panel(page).locator('[data-action="queue-equipment-seed"]').isDisabled());
   const searchesBeforeSkill = await page.evaluate(() => window.__hell.searches.length);
