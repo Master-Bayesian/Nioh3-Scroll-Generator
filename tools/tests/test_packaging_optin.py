@@ -121,8 +121,8 @@ class PackagingOptInTests(unittest.TestCase):
         self.packager.assemble_layout(self.root, self.output, self.workers, launcher=False)
         self.assertFalse((self.output / "launcher").exists())
         self.assertEqual(self.packager.nexus_addresses(self.output), [])
-        (self.output / "Nioh3Studio.exe").write_bytes(b"x https://github.com/owner/project x")
-        self.assertEqual(self.packager.nexus_addresses(self.output), ["Nioh3Studio.exe: github.com"])
+        (self.output / "Nioh3Studio.exe").write_bytes(b"https://github.com/tauri-apps/muda https://api.github.com/repos")
+        self.assertEqual(self.packager.nexus_addresses(self.output), ["Nioh3Studio.exe: api.github.com"])
 
     def test_rust_opt_in_ships_both_workers_and_the_resolved_runtime_assets(self) -> None:
         result = self.assemble()

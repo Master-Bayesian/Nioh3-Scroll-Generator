@@ -46,8 +46,9 @@ HOST_CRATE = LICENSED_CRATES[0]
 LAUNCHER_CRATE = LICENSED_CRATES[1]
 
 # Addresses the Nexus edition must not carry: updates, statistics, downloads, chat and tips.
+# Tauri libraries name their own GitHub issue pages in error text, so a bare host is no evidence.
 NEXUS_FORBIDDEN = (
-    b'github.com', b'masterbayesian.com', b'qm.qq.com', b'ko-fi.com', b'reshade.me', b'ntqq-open',
+    b'github.com/Master-Bayesian', b'api.github.com', b'masterbayesian.com', b'qm.qq.com', b'ko-fi.com', b'reshade.me', b'ntqq-open',
 )
 FULL_README = (
     'This directory is the verified internal runtime and signed updater payload.\n'
