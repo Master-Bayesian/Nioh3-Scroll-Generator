@@ -494,7 +494,10 @@ export function createDiagnosticInvoker(rawInvoke: Invoke, diagnosticTimeoutMs =
     if (jobStates.get(job.job_id) === state) return;
     jobStates.set(job.job_id, state);
     if (jobStates.size > 64) jobStates.delete(jobStates.keys().next().value!);
-    void write(clientLine(`[operation-job] channel=${channel}`, { kind: method, state, sequence: counter(job.sequence) }));
+    // A finished job can still carry an unsettled title edit. Name why.
+    const edit = object(object(job.result)?.title_progress_edit);
+    void write(clientLine(`[operation-job] channel=${channel}`, { kind: method, state, sequence: counter(job.sequence),
+      ...(edit ? { code: known(diagnosticCodes, edit.error) } : {}) }));
   };
 
   const report = (channel: string, failure: Fields, modules?: string[], deduplicate = true) => {

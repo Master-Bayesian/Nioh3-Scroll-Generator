@@ -6,10 +6,11 @@ EXTENDS Naturals, FiniteSets
   Lose -> pending receipt on job loss. Quiesce/Release -> Flight::release and retire.
   Resolve/Expire -> execute and reconcile; recovery never constructs a Flight.
   NoDuplicate/WriteAuthorized check the one-shot latch and guard. NoBypass checks
-  player admission. CleanShutdown checks physical ownership independently of the
-  durable fence. ExactSettlement requires full sibling and budget image evidence.
+  player admission. Drift is ordinary gameplay changing unrelated counters after
+  the stop. DriftNeverLocks checks StopProof: a proven result always settles.
+  CleanShutdown checks physical ownership independently of the durable fence. ExactSettlement requires full sibling and budget image evidence.
 *)
-CONSTANTS RequireGuard, RequireFence, RequireOnce, RequireClean, RequireCancel, RequireSeal, RequireInsertProof
+CONSTANTS RequireGuard, RequireFence, RequireOnce, RequireClean, RequireCancel, RequireSeal, RequireInsertProof, RequireStopProof
 Ids == {1,2}
 Pending == {"prepared","attempted","uncertain"}
 VARIABLES rec, active, owner, stopped, safe, crossedFence
@@ -18,7 +19,8 @@ Empty == [s |-> "none", confirmed |-> FALSE, fresh |-> FALSE,
           guard |-> FALSE, intent |-> FALSE, redirects |-> 0,
           writes |-> 0, image |-> "before", ack |-> FALSE,
           cancel |-> "none", result |-> "none",
-          absent |-> FALSE, insertProof |-> FALSE, insertedNode |-> FALSE]
+          absent |-> FALSE, insertProof |-> FALSE, insertedNode |-> FALSE,
+          drift |-> FALSE]
 Init == /\ rec = [i \in Ids |-> Empty]
         /\ active = 0 /\ owner = 0 /\ stopped = FALSE /\ safe = TRUE /\ crossedFence = FALSE
 Blocked == \E j \in Ids : rec[j].s \in Pending
@@ -77,9 +79,14 @@ Release(i) ==
   /\ (active = 0 \/ rec[i].ack \/ rec[i].redirects = 0)
   /\ owner' = 0 /\ stopped' = FALSE /\ safe' = TRUE
   /\ UNCHANGED <<rec,active,crossedFence>>
+Drift(i) ==
+  /\ rec[i].s \in Pending /\ ~stopped /\ ~rec[i].drift
+  /\ rec' = [rec EXCEPT ![i].drift = TRUE]
+  /\ UNCHANGED <<active,owner,stopped,safe,crossedFence>>
+StopProven(i) == (rec[i].ack \/ rec[i].redirects = 0) /\ (RequireStopProof \/ ~rec[i].drift)
 Resolve(i) ==
   /\ rec[i].s \in Pending /\ owner = 0 /\ active \in {0,i}
-  /\ (rec[i].ack \/ rec[i].redirects = 0)
+  /\ StopProven(i)
   /\ rec[i].image \in {"before","full"}
   /\ LET ok == rec[i].image = "full"
          terminal == IF active = 0 THEN "recovered"
@@ -99,7 +106,7 @@ Next == DirtyShutdown \/ \E i \in Ids :
   \/ \E c,f,ab \in BOOLEAN : Prepare(i,c,f,ab)
   \/ Cancel(i) \/ Seal(i) \/ Attempt(i) \/ (\E g \in BOOLEAN : \E ip \in (IF rec[i].absent THEN BOOLEAN ELSE {TRUE}) : Redirect(i,g,ip))
   \/ Write(i) \/ Evaluate(i) \/ Ack(i) \/ Lose(i)
-  \/ Quiesce(i) \/ Release(i) \/ Resolve(i) \/ Expire(i)
+  \/ Drift(i) \/ Quiesce(i) \/ Release(i) \/ Resolve(i) \/ Expire(i)
 Spec == Init /\ [][Next]_v
 CancellationWins == \A i \in Ids : rec[i].cancel = "early" => ~rec[i].intent
 SealedBeforeAdmission == \A i \in Ids : rec[i].s = "not_admitted" => ~rec[i].confirmed
@@ -109,6 +116,9 @@ WriteAuthorized == \A i \in Ids : rec[i].writes > 0 =>
 InsertProofRequired == \A i \in Ids : (rec[i].absent /\ rec[i].writes > 0) => rec[i].insertProof
 NoBypass == ~crossedFence
 CleanShutdown == safe => (owner = 0 /\ ~stopped)
+DriftNeverLocks == \A i \in Ids :
+  (rec[i].s \in Pending /\ owner = 0 /\ active = 0 /\ rec[i].ack
+    /\ rec[i].image \in {"before","full"}) => ENABLED Resolve(i)
 ExactSettlement == \A i \in Ids :
   /\ (rec[i].result = "applied" => (rec[i].ack /\ rec[i].image = "full"))
   /\ (rec[i].result = "not_applied" => rec[i].image = "before")

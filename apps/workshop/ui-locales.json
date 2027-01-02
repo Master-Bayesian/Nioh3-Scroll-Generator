@@ -11116,17 +11116,17 @@
       "A game operation is still running. Check again later.",
       "ゲームの処理中です。しばらくしてから確認してください。"
     ],
-    "实际进度或奖励与预览不符，请核对上次修改。": [
-      "Progress or rewards differ from the preview. Check the previous change.",
-      "進捗または報酬がプレビューと異なります。前回の変更を確認してください。"
+    "无法确认这次修改是否完整生效。请先在游戏里查看称号和恩惠点数，再完全退出游戏、重新读档，然后点“核对上次修改”。": [
+      "Studio cannot confirm that this change was fully applied. Check the titles and prestige points in the game, quit the game completely, load your save again, then select “Check previous change”.",
+      "この変更が完全に反映されたか確認できません。ゲーム内で称号と恩恵ポイントを確認し、ゲームを完全に終了してセーブデータを読み込み直してから、「前回の変更を確認」を押してください。"
     ],
     "无法保存或读取修改记录，请检查存储空间并核对上次修改。": [
       "Cannot save or read the record. Check storage and the previous change.",
       "変更記録を保存または読み込めません。空き容量と前回の変更を確認してください。"
     ],
-    "无法确认游戏是否执行了修改，请勿重复写入。": [
-      "The game may have applied the change. Do not submit again.",
-      "ゲームへの反映を確認できません。再度書き込まないでください。"
+    "无法确认游戏是否执行了修改。请先在游戏里查看称号和恩惠点数，再完全退出游戏、重新读档，然后点“核对上次修改”。": [
+      "Studio cannot confirm whether the game made this change. Check the titles and prestige points in the game, quit the game completely, load your save again, then select “Check previous change”.",
+      "ゲームがこの変更を実行したか確認できません。ゲーム内で称号と恩恵ポイントを確認し、ゲームを完全に終了してセーブデータを読み込み直してから、「前回の変更を確認」を押してください。"
     ],
     "称号进度修改已取消，请核对游戏内进度。": [
       "Change cancelled. Check progress in the game.",

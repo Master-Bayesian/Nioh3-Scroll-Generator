@@ -5,5 +5,6 @@
   {"name":"replay-same-operation","overrides":{"RequireOnce":false},"expected":"Invariant NoDuplicate is violated"},
   {"name":"ignore-uncertainty","overrides":{"RequireFence":false},"expected":"Invariant NoBypass is violated"},
   {"name":"unsafe-shutdown","overrides":{"RequireClean":false},"expected":"Invariant CleanShutdown is violated"},
-  {"name":"skip-insert-proof","overrides":{"RequireInsertProof":false},"expected":"Invariant InsertProofRequired is violated"}
+  {"name":"skip-insert-proof","overrides":{"RequireInsertProof":false},"expected":"Invariant InsertProofRequired is violated"},
+  {"name":"reread-after-drift","overrides":{"RequireStopProof":false},"expected":"Invariant DriftNeverLocks is violated"}
 ]

@@ -103,6 +103,21 @@ test("operation traces retain method and job state without raw candidate data", 
   assert.match(messages[2], /accepted/);
 });
 
+test("a finished title edit that stays unsettled records its cause", async () => {
+  const logged: string[] = [];
+  const edit = { state: "uncertain", error: "TITLE_PROGRESS_READBACK_MISMATCH", owner_binding: "private-owner" };
+  const invoke = createDiagnosticInvoker(async (channel, value) => {
+    if (channel === "review:log") logged.push(String(value));
+    return channel === "operations:snapshot"
+      ? { job_id: "j", kind: "runtime.title_progress_edit", state: "completed", sequence: 1, result: { title_progress_edit: edit } }
+      : null;
+  });
+  await invoke("operations:snapshot", { job_id: "j" });
+  const line = logged.find((text) => text.includes("[operation-job]"));
+  assert.match(line ?? "", /"state":"completed".*"code":"TITLE_PROGRESS_READBACK_MISMATCH"/);
+  assert.doesNotMatch(logged.join("\n"), /private-owner/);
+});
+
 test("nested business failures trigger capture even in a completed worker job", async () => {
   for (const result of [
     { commit_status: "unknown", operation_id: "save-1", warning: "SAVE_COMMIT_UNCERTAIN" },

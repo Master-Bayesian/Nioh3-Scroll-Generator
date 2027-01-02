@@ -85,9 +85,9 @@ export const titleMutationMessages: Record<TitleCode,string> = {
   TITLE_PROGRESS_MODE_BLOCKED: "当前游戏状态不允许修改，未写入。",
   TITLE_PROGRESS_IDLE_TIMEOUT: "等待游戏空闲超时，请核对上次修改。",
   TITLE_PROGRESS_OWNER_PENDING: "游戏操作尚未结束，请稍后核对。",
-  TITLE_PROGRESS_READBACK_MISMATCH: "实际进度或奖励与预览不符，请核对上次修改。",
+  TITLE_PROGRESS_READBACK_MISMATCH: "无法确认这次修改是否完整生效。请先在游戏里查看称号和恩惠点数，再完全退出游戏、重新读档，然后点“核对上次修改”。",
   TITLE_PROGRESS_RECEIPT_IO: "无法保存或读取修改记录，请检查存储空间并核对上次修改。",
-  TITLE_PROGRESS_DISPATCH_UNCERTAIN: "无法确认游戏是否执行了修改，请勿重复写入。",
+  TITLE_PROGRESS_DISPATCH_UNCERTAIN: "无法确认游戏是否执行了修改。请先在游戏里查看称号和恩惠点数，再完全退出游戏、重新读档，然后点“核对上次修改”。",
   TITLE_PROGRESS_CANCELLED: "称号进度修改已取消，请核对游戏内进度。",
 };
 

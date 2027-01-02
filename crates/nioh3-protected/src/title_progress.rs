@@ -501,6 +501,34 @@ fn prepare(
     save(root, &mut v)?;
     Ok(v)
 }
+/// What the stopped dispatch already proved. Every thread was frozen, so this
+/// stays true while the player keeps playing and unrelated counters move on.
+/// A later read of the whole image must never overrule it.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum StopProof {
+    /// `returned` is stored only after the stopped read equalled `expected`.
+    Applied,
+    /// The nonce-bound marker ended at a guard ahead of the first game write.
+    NotApplied,
+}
+#[cfg(any(windows, test))]
+impl StopProof {
+    fn of(v: &Value) -> Option<Self> {
+        match v["ack"].as_str() {
+            Some("returned") => Some(Self::Applied),
+            Some("blocked" | "stale") => Some(Self::NotApplied),
+            _ => None,
+        }
+    }
+    /// The reviewed image this operation is settled against.
+    fn image(self, v: &Value) -> Value {
+        match self {
+            Self::Applied => v["expected"].clone(),
+            Self::NotApplied => v["before"].clone(),
+        }
+    }
+}
 #[cfg(any(windows, test))]
 fn reconcile(
     root: &Path,
@@ -525,16 +553,19 @@ fn reconcile(
         v["released"] = json!(true);
         Phase::Expired.apply(&mut v, None);
     } else if v["released"] == true {
-        v["observed"] = json!(observe(&v)?);
-        if v["observed"] == v["expected"] && v["ack"] == "returned" {
-            Phase::Applied.apply(&mut v, None)
-        } else if v["observed"] == v["before"]
-            && (v["attempt"].is_null()
-                || (hash(&v["world_binding"])
-                    && matches!(v["ack"].as_str(), Some("blocked" | "stale"))))
-        {
-            Phase::NotApplied.apply(&mut v, None)
+        // The attempt is durable before the redirect, so its absence after
+        // release also proves that no game code ran for this operation.
+        let proof =
+            StopProof::of(&v).or_else(|| v["attempt"].is_null().then_some(StopProof::NotApplied));
+        if let Some(proof) = proof {
+            v["observed"] = proof.image(&v);
+            match proof {
+                StopProof::Applied => Phase::Applied,
+                StopProof::NotApplied => Phase::NotApplied,
+            }
+            .apply(&mut v, None);
         } else {
+            v["observed"] = json!(observe(&v)?);
             Phase::Uncertain.apply(&mut v, Some("TITLE_PROGRESS_READBACK_MISMATCH"))
         }
     } else {
@@ -848,12 +879,9 @@ mod live {
     ) {
         let c = report.completion;
         let code = match c {
-            Completion::Returned
-            | Completion::Mixed
-            | Completion::BlockedUnobserved
-            | Completion::StaleUnobserved => "TITLE_PROGRESS_READBACK_MISMATCH",
-            Completion::Blocked => "TITLE_PROGRESS_MODE_BLOCKED",
-            Completion::Stale => "TITLE_PROGRESS_STALE",
+            Completion::Returned | Completion::Mixed => "TITLE_PROGRESS_READBACK_MISMATCH",
+            Completion::Blocked | Completion::BlockedUnobserved => "TITLE_PROGRESS_MODE_BLOCKED",
+            Completion::Stale | Completion::StaleUnobserved => "TITLE_PROGRESS_STALE",
             Completion::Cancelled => "TITLE_PROGRESS_CANCELLED",
             Completion::IdleTimeout => "TITLE_PROGRESS_IDLE_TIMEOUT",
             Completion::Unknown => "TITLE_PROGRESS_DISPATCH_UNCERTAIN",
@@ -872,29 +900,23 @@ mod live {
         if !ownership_released {
             v["cleanup_error"] = json!("TITLE_PROGRESS_OWNER_PENDING");
             Phase::Uncertain.apply(v, Some("TITLE_PROGRESS_OWNER_PENDING"));
-        } else if matches!(
-            c,
-            Completion::BlockedUnobserved | Completion::StaleUnobserved
-        ) {
-            v["observed"] = Value::Null;
-            Phase::Uncertain.apply(v, Some(code));
         } else {
-            v["observed"] = json!(observe_fn(v).ok());
+            let proof = StopProof::of(v);
+            v["observed"] = match proof {
+                Some(proof) => proof.image(v),
+                None => json!(observe_fn(v).ok()),
+            };
             if report.cancelled && report.attempted {
                 Phase::Uncertain.apply(v, Some("TITLE_PROGRESS_CANCELLED"))
-            } else if !report.attempted && v["attempt"].is_null()
-                || report.acknowledged
-                    && v["observed"] == v["before"]
-                    && matches!(c, Completion::Blocked | Completion::Stale)
-            {
-                Phase::Rejected.apply(v, Some(code))
-            } else if v["observed"] == v["expected"]
-                && c == Completion::Returned
-                && report.acknowledged
-            {
-                Phase::Verified.apply(v, None)
             } else {
-                Phase::Uncertain.apply(v, Some(code))
+                match proof {
+                    Some(StopProof::Applied) => Phase::Verified.apply(v, None),
+                    Some(StopProof::NotApplied) => Phase::Rejected.apply(v, Some(code)),
+                    None if !report.attempted && v["attempt"].is_null() => {
+                        Phase::Rejected.apply(v, Some(code))
+                    }
+                    None => Phase::Uncertain.apply(v, Some(code)),
+                }
             }
         }
     }
@@ -1140,9 +1162,98 @@ mod tests {
         assert!(receipts::assert_no_pending(&root).is_ok());
         std::fs::remove_dir_all(root).unwrap();
     }
+    // A player keeps playing after the stop. Unrelated counters then differ
+    // from both reviewed images forever, which must not hold a proven result.
     #[cfg(windows)]
     #[test]
-    fn title_progress_unobserved_stop_needs_bound_before_image_and_mixed_stays_pending() {
+    fn title_progress_stopped_result_survives_later_gameplay() {
+        use nioh3_runtime::mutation::title_dispatch::{Completion, Report};
+        for (completion, status, settled, recovered, outcome) in [
+            (Completion::Returned, 3, "verified", "recovered", "applied"),
+            (
+                Completion::Blocked,
+                1,
+                "rejected",
+                "recovered",
+                "not_applied",
+            ),
+            (
+                Completion::BlockedUnobserved,
+                1,
+                "rejected",
+                "recovered",
+                "not_applied",
+            ),
+            (Completion::Stale, 2, "rejected", "recovered", "not_applied"),
+            (
+                Completion::StaleUnobserved,
+                2,
+                "rejected",
+                "recovered",
+                "not_applied",
+            ),
+        ] {
+            for release_late in [false, true] {
+                let name = format!("drift-{completion:?}-{release_late}");
+                let (root, p, mut v) = fixture(&name);
+                v["attempt"] = json!({"tid":1,"instance":2,"stack":3,"allocation":4,"nonce":5});
+                Phase::Attempted.apply(&mut v, None);
+                let mut marker = [0u8; 32];
+                marker[0] = 1;
+                marker[4] = status;
+                marker[12] = u8::from(status == 3);
+                marker[16] = u8::from(status != 1);
+                marker[24] = 5;
+                let report = Report {
+                    cancelled: false,
+                    completion,
+                    released: !release_late,
+                    acknowledged: true,
+                    attempted: true,
+                    marker: Some(marker),
+                    thread_accounting: Default::default(),
+                    diagnostics: Default::default(),
+                };
+                let drifted = |_: &Value| Ok("1".repeat(64));
+                live::settle_report(&mut v, &report, drifted);
+                if release_late {
+                    assert_eq!(v["state"], "uncertain", "{name}");
+                    v["released"] = json!(true);
+                }
+                save(&root, &mut v).unwrap();
+                let result = reconcile(&root, &p, |_, _| Ok(false), drifted).unwrap();
+                let result = &result["title_progress_edit"];
+                let state = if release_late { recovered } else { settled };
+                assert_eq!(result["state"], state, "{name}");
+                assert_eq!(result["outcome"], outcome, "{name}");
+                receipts::assert_no_pending(&root).unwrap();
+                std::fs::remove_dir_all(root).unwrap();
+            }
+        }
+    }
+    // A receipt left by 0.8.37 or earlier after the same drift.
+    #[test]
+    fn title_progress_recovers_receipt_stuck_on_drifted_readback() {
+        let (root, p, mut v) = fixture("stuck");
+        v["released"] = json!(true);
+        v["attempt"] = json!({"tid":1,"instance":2,"stack":3,"allocation":4,"nonce":5});
+        v["ack"] = json!("returned");
+        let mut marker = [0u8; 32];
+        for (offset, value) in [(0, 1), (4, 3), (12, 1), (16, 1), (24, 5)] {
+            marker[offset] = value;
+        }
+        v["marker"] = json!(marker);
+        v["observed"] = json!("1".repeat(64));
+        Phase::Uncertain.apply(&mut v, Some("TITLE_PROGRESS_READBACK_MISMATCH"));
+        save(&root, &mut v).unwrap();
+        let result = reconcile(&root, &p, |_, _| Ok(false), |_| Ok("2".repeat(64))).unwrap();
+        assert_eq!(result["title_progress_edit"]["outcome"], "applied");
+        receipts::assert_no_pending(&root).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(windows)]
+    #[test]
+    fn title_progress_unobserved_stop_settles_after_release_and_mixed_stays_pending() {
         use nioh3_runtime::mutation::title_dispatch::{Completion, Report};
         for (case, completion, status, ack) in [
             ("blocked", Completion::BlockedUnobserved, 1, "blocked"),
@@ -1182,7 +1293,6 @@ mod tests {
             report.released = true;
             live::settle_report(&mut v, &report, |_| Err(stale()));
             assert_eq!(v["ack"], ack);
-            assert!(v["observed"].is_null());
             save(&root, &mut v).unwrap();
             let saved = lookup(&root, &p).unwrap().unwrap();
             assert!(public(&saved)["title_progress_edit"].get("ack").is_none());
@@ -1192,6 +1302,16 @@ mod tests {
                 bad["checksum"] = json!(checksum(&bad));
                 assert!(validate(&file, &bad).is_err());
             }
+            if ack != "mixed" {
+                // The marker proves no game write, whatever a later read shows.
+                assert_eq!(v["phase"], "rejected");
+                assert_eq!(v["outcome"], "not_applied");
+                assert_eq!(v["observed"], v["before"]);
+                receipts::assert_no_pending(&root).unwrap();
+                std::fs::remove_dir_all(root).unwrap();
+                continue;
+            }
+            assert!(v["observed"].is_null());
             for key in ["process_id", "process_birth", "owner_binding"] {
                 let mut changed = p.clone();
                 changed[key] = Value::Null;
@@ -1212,14 +1332,8 @@ mod tests {
             assert_eq!(mismatch["title_progress_edit"]["state"], "uncertain");
             assert!(receipts::assert_no_pending(&root).is_err());
             let result = retry(Some(&world), &"e".repeat(64)).unwrap();
-            if ack == "mixed" {
-                assert_eq!(result["title_progress_edit"]["state"], "uncertain");
-                assert!(receipts::assert_no_pending(&root).is_err());
-            } else {
-                assert_eq!(result["title_progress_edit"]["state"], "recovered");
-                assert_eq!(result["title_progress_edit"]["outcome"], "not_applied");
-                receipts::assert_no_pending(&root).unwrap();
-            }
+            assert_eq!(result["title_progress_edit"]["state"], "uncertain");
+            assert!(receipts::assert_no_pending(&root).is_err());
             assert_eq!(super::status(&root, &p).unwrap(), result);
             std::fs::remove_dir_all(root).unwrap();
         }
@@ -1658,7 +1772,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn absent_defeat_insertion_receipt_rechecks_world_geometry_and_ack_on_recovery() {
+    fn absent_defeat_insertion_receipt_binds_geometry_and_settles_on_stopped_ack() {
         use nioh3_runtime::mutation::title_dispatch::{Completion, Report};
         for version in ["3.0.2.0", "3.1.1.0"] {
             for recover in [false, true] {
@@ -1730,31 +1844,23 @@ mod tests {
                 let report = Report {
                     cancelled: false,
                     completion: Completion::Returned,
-                    released: true,
+                    released: !recover,
                     acknowledged: true,
                     attempted: true,
                     marker: Some(marker),
                     thread_accounting: Default::default(),
                     diagnostics: Default::default(),
                 };
-                live::settle_report(&mut v, &report, |r| {
-                    if recover {
-                        Err(stale())
-                    } else {
-                        observe(r)
-                    }
-                });
+                live::settle_report(&mut v, &report, |_| unreachable!());
+                if recover {
+                    // Ownership retired later, after the player left the world.
+                    v["released"] = json!(true);
+                }
                 save(&root, &mut v).unwrap();
                 if recover {
                     assert!(receipts::assert_no_pending(&root).is_err());
-                    assert!(reconcile(
-                        &root,
-                        &p,
-                        |_, _| Ok(false),
-                        |record| bound_observation(record, &p, true, Some(&before), &after)
-                    )
-                    .is_err());
-                    let result = reconcile(&root, &p, |_, _| Ok(false), observe).unwrap();
+                    let result =
+                        reconcile(&root, &p, |_, _| Ok(false), |_| unreachable!()).unwrap();
                     assert_eq!(result["title_progress_edit"]["state"], "recovered");
                 } else {
                     assert_eq!(v["phase"], "verified");
