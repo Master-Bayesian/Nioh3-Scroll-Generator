@@ -1452,6 +1452,8 @@ html .side-popup .support-close {
   html .side-popup.settings-menu { grid-template-columns: minmax(0, 1fr); }
   .settings-support { border-inline-start: 0; border-top: 1px solid var(--a-line); }
 }
+/* Without the tip panel (Nexus Mods edition) the menu keeps one column. */
+html .side-popup.settings-menu:not(:has(> :nth-child(2))) { width: max(300px, 19rem); grid-template-columns: minmax(0, 1fr); }
 html .side-popup.settings-menu .menu-item { white-space: normal; }
 html .side-popup.settings-menu .menu-item > span { min-width: 0; }
 html .side-popup:focus { outline: none; }

@@ -80,6 +80,7 @@ try {
     await page.locator('[data-action="open-about"]').waitFor();
     report.shown.settings = (await controls()).filter(text => online.test(text));
     await shot('settings');
+    report.settingsWidth = (await page.locator('.settings-menu').boundingBox()).width;
     await page.locator('[data-action="open-about"]').click();
     await page.getByText('这个版本不联网').waitFor();
     await page.getByText('源码与完整版').scrollIntoViewIfNeeded();
@@ -97,7 +98,7 @@ try {
   report.logged = /\[edition\] nexus/.test(log);
   report.pass = expectOnline
     ? report.network.connections.length > 0
-    : report.network.connections.length === 0 && report.logged && Object.values(report.shown).every(list => list.length === 0) &&
+    : report.settingsWidth < 400 && report.network.connections.length === 0 && report.logged && Object.values(report.shown).every(list => list.length === 0) &&
       Object.values(report.refused).every(text => text !== 'ACCEPTED');
   await writeFile(join(out, 'nexus-edition.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify(report, null, 2));

@@ -792,6 +792,7 @@ pub(crate) fn budget(category: &str, body: &str) -> String {
 fn project(timestamp: &str, category: &str, message: &str) -> Option<String> {
     let body = match category {
         "startup" if message == env!("CARGO_PKG_VERSION") => message.to_owned(),
+        "edition" if matches!(message, "full" | "nexus") => message.to_owned(),
         "data-root-warning" | "update-cleanup-deferred" => "status=deferred".into(),
         "support-reset" | "onefile-runtime" => "status=ok".into(),
         "shutdown" => "status=pending".into(),
