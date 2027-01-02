@@ -1,6 +1,6 @@
 # Product feature catalog
 
-## [v0.8.38](releases/v0.8.38.md) (candidate)
+## [v0.8.38](releases/v0.8.38.md) (published stable)
 
 - **Equipment optimizer in the top bar.** One click on **Equipment optimizer (Beta)** opens it from any page. It waits for the chosen save and then opens by itself. Under Loadouts the entry is always visible. When it cannot open, the reason and the next step appear beside it, and live mode offers a button that switches to the save file.
 

@@ -1,6 +1,33 @@
-# Current release checkpoint — 2027-01-01
+# Current release checkpoint — 2027-01-02
 
-[0.8.37](../product/releases/v0.8.37.md) is the **published** stable release, superseding [0.8.36](../product/releases/v0.8.36.md). Keep the published tag fixed.
+[0.8.38](../product/releases/v0.8.38.md) is the **published** stable release, superseding [0.8.37](../product/releases/v0.8.37.md). Keep the published tag fixed.
+
+## Published release evidence (`v0.8.38`)
+
+- [GitHub Release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/tag/v0.8.38) · [Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.38/Nioh3Studio-0.8.38-win-x64.exe) · [Stable feed](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest/download/tauri-update.json)
+- Published at `2027-01-02T05:34:40Z` with release ID `507280071`. The annotated tag `v0.8.38` and clean package manifest identify `9301a7565eb2f6f63c1189b385d684d8a25421b9`.
+- [Signed build 53252695784](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/53252695784) passed the `extended` profile.
+- [Full Tests 53251645056](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/53251645056) and [53252696973](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/53252696973) passed on the same source.
+- The read-only plan passed 39 checks, and the public downloads were verified again. The published 0.8.37 EXE then downloaded, installed and restarted into 0.8.38 from the public feed. That copy settled a pending title record that 0.8.37 could not.
+
+| Asset | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `Nioh3Studio-0.8.38-win-x64.exe.sha256` | `98` | `dd54671a9cba1755c5a620ab3c1bffc4727ea53a2167b9ac084b543842ab8188` |
+| `Nioh3Studio-0.8.38-win-x64.exe` | `17961998` | `089347975df68e62bdf6d8488c07f88b4d122f1b582944a3a96aa93773790b00` |
+| `Nioh3Studio-0.8.38-win-x64.sha256` | `98` | `3ef02c3f91cf268a012ef1d5ff590bf3d457133825bd9b2f12d1ad859edbdbd8` |
+| `Nioh3Studio-0.8.38-win-x64.zip` | `17316822` | `639eb17a9c143daefa91cd595c762389e98c3d4b6d976c10e7922f20f1dac4ce` |
+| `tauri-update.json` | `1471` | `f8ca0de08901a00a79cad22341f7060ddec2d1b940c580986a5f713054509366` |
+| `test-inventory.json` | `2938` | `e00016b22319d2650005206b2751f5b2a45e6e82bd9485d00e49f22c810b7d76` |
+
+## Acceptance boundaries (`v0.8.38`)
+
+- The title progress repair is verified with recorded results and tests, not with a new live edit during combat.
+- The equipment optimizer stays in Beta. Its predicted damage has not been compared with hits in game version 3.1.1.0.
+- The launcher has no code-signing certificate.
+
+## Historical release checkpoint (`v0.8.37`)
+
+[0.8.37](../product/releases/v0.8.37.md) preceded v0.8.38.
 
 ## Published release evidence (`v0.8.37`)
 
