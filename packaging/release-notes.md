@@ -1,9 +1,9 @@
-# Nioh 3 Studio v0.8.38
+# Nioh 3 Studio v0.8.39
 
-Download **Nioh3Studio-0.8.38-win-x64.exe** for Windows x64. Back up your save before editing.
+Download **Nioh3Studio-0.8.39-win-x64.exe** for Windows x64. Back up your save before editing.
 
-- **The equipment optimizer (Beta) is now in the top bar.** Select Equipment optimizer and choose a save. Pick a weapon and a move, and it finds the highest-damage build from the gear you own. It only advises and never edits your save. It needs game version 3.1.1.0.
-- **Title progress no longer stays stuck on “Check previous change”.** If you kept fighting right after a change, Studio could mistake it for a mismatch and never unlock. If you are stuck now, update and select Check previous change once.
-- **Clear steps when a result really cannot be confirmed.** Studio tells you to check the result in the game, quit it and load your save again.
+- **Removing a scroll preview now shows the next one.** It used to jump back to the first card. When you remove several, the card you are viewing stays in front if you keep it.
+- **Removed previews stay removed.** They used to come back while a search was still running.
+- **Settings has an optional way to tip the authors.** Every feature stays free. Select “Don’t ask again” once and the tip line never comes back.
 
 Some antivirus software may flag the launcher because it is not code signed. Download only from this page and compare the file with the published SHA-256.

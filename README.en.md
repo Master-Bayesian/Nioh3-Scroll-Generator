@@ -21,6 +21,14 @@ WebView2 Runtime, normally already present on Windows.
 
 **Names in three languages:** the [glossary](docs/glossary/README.md) lists martial arts, items, yokai, effects and more in Chinese, English and Japanese.
 
+## 0.8.39 highlights
+
+[Release details](docs/product/releases/v0.8.39.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.39/Nioh3Studio-0.8.39-win-x64.exe)
+
+- **Removing a scroll preview now shows the next one.** It used to jump back to the first card. When you remove several, the card you are viewing stays in front if you keep it.
+- **Removed previews stay removed.** They used to come back while a search was still running.
+- **Settings has an optional way to tip the authors.** Every feature stays free. Select “Don’t ask again” once and the tip line never comes back.
+
 ## 0.8.38 highlights
 
 [Release details](docs/product/releases/v0.8.38.md) · [Download the Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.38/Nioh3Studio-0.8.38-win-x64.exe)

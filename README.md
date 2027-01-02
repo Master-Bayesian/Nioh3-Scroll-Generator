@@ -17,6 +17,14 @@
 
 **名词对照：** 武技、道具、妖怪、词条等的[中英日对照表](docs/glossary/README.md)。
 
+## 0.8.39 更新内容
+
+[查看版本说明](docs/product/releases/v0.8.39.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.39/Nioh3Studio-0.8.39-win-x64.exe)
+
+- **移除绘卷预览后，直接显示下一张。** 以前会跳回第一张，要手动翻回来。多选移除时，正在看的那张没被移除就会继续显示。
+- **移除的预览不再自己冒回来。** 以前在搜索进行中移除或清空，卡片很快又会出现。
+- **设置里多了赞赏入口。** 觉得工具好用，可以请作者喝杯茶。所有功能照旧免费，点一次“不再询问”，提示就不会再出现。
+
 ## 0.8.38 更新内容
 
 [查看版本说明](docs/product/releases/v0.8.38.md) · [下载 Windows 单文件版](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.38/Nioh3Studio-0.8.38-win-x64.exe)
