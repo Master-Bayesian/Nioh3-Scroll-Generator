@@ -1,6 +1,33 @@
 # Current release checkpoint — 2027-01-02
 
-[0.8.38](../product/releases/v0.8.38.md) is the **published** stable release, superseding [0.8.37](../product/releases/v0.8.37.md). Keep the published tag fixed.
+[0.8.39](../product/releases/v0.8.39.md) is the **published** stable release, superseding [0.8.38](../product/releases/v0.8.38.md). Keep the published tag fixed.
+
+## Published release evidence (`v0.8.39`)
+
+- [GitHub Release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/tag/v0.8.39) · [Windows EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.39/Nioh3Studio-0.8.39-win-x64.exe) · [Stable feed](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest/download/tauri-update.json)
+- Published at `2027-01-02T17:17:59Z` with release ID `507868231`. The annotated tag `v0.8.39` and clean package manifest identify `8487eee64ac2f4facb1c66eb51c3cb3a2e554bd1`.
+- [Signed build 53328031056](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/53328031056) passed the `extended` profile.
+- [Full Tests 53324578074](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/53324578074) and [53328030375](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/53328030375) passed on the same source.
+- The read-only plan passed 39 checks, and the public downloads were verified again. The published 0.8.38 EXE then downloaded, installed and restarted into 0.8.39 from the public feed.
+
+| Asset | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `Nioh3Studio-0.8.39-win-x64.exe.sha256` | `98` | `0c63afc5ead7279806d9d21311771a524ef397da4c961d9574e38a314e9b10dd` |
+| `Nioh3Studio-0.8.39-win-x64.exe` | `17967156` | `5fb6ac8383e623c00605e4b60500bf9b2e519adcfedb5952c16283afa81e14cf` |
+| `Nioh3Studio-0.8.39-win-x64.sha256` | `98` | `46d7c7f933aba91e98ef038701cfed617eb4f8df08c9c6843c6c04c2fc3da9be` |
+| `Nioh3Studio-0.8.39-win-x64.zip` | `17321980` | `d0f640f68ff7cf0fd13f86b6dee8e8fa8db452f1af9a4f26608967ba13d731c8` |
+| `tauri-update.json` | `1240` | `df920cf969a490fafa2339773a19806f76e07340bf88ef51ecdf3194780670c6` |
+| `test-inventory.json` | `2938` | `0b58d4569e55de67bc4422b471bda44c4f50e8c44a4235a84c2de4f0d32f608a` |
+
+## Acceptance boundaries (`v0.8.39`)
+
+- Preview removal and the tip lines are verified in browser checks. The title progress repair from 0.8.38 has still not been tried with a live edit during combat.
+- The equipment optimizer stays in Beta. Its predicted damage has not been compared with hits in game version 3.1.1.0.
+- The launcher has no code-signing certificate.
+
+## Historical release checkpoint (`v0.8.38`)
+
+[0.8.38](../product/releases/v0.8.38.md) preceded v0.8.39.
 
 ## Published release evidence (`v0.8.38`)
 
