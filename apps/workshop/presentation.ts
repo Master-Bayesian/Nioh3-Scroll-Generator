@@ -30,6 +30,8 @@ export function loadoutDate(seconds: string) {
 }
 
 export const currentLocale = () => locale;
+/** Separator between names listed in one line: English does not use the ideographic comma. */
+export const listSeparator = () => locale === "en-US" ? ", " : "、";
 export function localizeFormat(
   message: string,
   values: Record<string, string | number>,

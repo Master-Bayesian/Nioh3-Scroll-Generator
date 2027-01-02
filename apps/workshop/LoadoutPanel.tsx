@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { LoadoutIndex, LoadoutDetail, LoadoutV1, Selection, RecordV1 } from "../../packages/contracts/loadout";
 import type { SaveSessionState, ViewSnapshot } from "../desktop/src/save-session";
 import { runtimeObserver, saveObserver, saveSession } from "./save-workspace";
-import { currentLocale, localizeFormat, loadoutDate, localize, useUiLocale } from "./presentation";
+import { currentLocale, listSeparator, localizeFormat, loadoutDate, localize, useUiLocale } from "./presentation";
 import { loadoutError } from "./public-errors";
 import { LegacyFormatNotice, ReadFeedback, readStatus, type ReadStatus } from "./ReadFeedback";
 import { itemCatalog, nameLabel } from "./equipment-facets";
@@ -1255,7 +1255,7 @@ export function LoadoutPanel({ mode, save, effects, optimizerRequested, onOptimi
             ) : pinnedEntries.length > 0 ? (
               <ul className="lo-kw-list">
                 {pinnedEntries.map(ef => {
-                  const tip = ef.sources.map(s => `${s.itemName}${s.value ? ` (${s.value})` : ""}`).join("、");
+                  const tip = ef.sources.map(s => `${s.itemName}${s.value ? ` (${s.value})` : ""}`).join(listSeparator());
                   return (
                     <li className="lo-kw-row" key={ef.effectId} title={tip}>
                       <div className="lo-kw-name-wrap">

@@ -83,7 +83,7 @@ import {
   type RowConflictState,
   type TierRuleSnapshot,
 } from "./equipment-conflict-diagnostics";
-import { localize, localizeFormat, localizeName, useUiLocale } from "./presentation";
+import { localize, listSeparator, localizeFormat, localizeName, useUiLocale } from "./presentation";
 import {
   PC3_EDIT_RANGE_ERROR, PC3_LEVEL_CAP, PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE,
   PC3_RANGE_LABELS, PC3_RARITY_CAP, pc3LegalChangesFit, pc3LegalRange, pc3PlusCap,
@@ -699,7 +699,7 @@ export function CharacterEditor({ showIds = false, optimizerRequest = 0, onOpenS
       const label = (effect.star ? "✦ " : "") + effectText(effect.effect_id);
       return (
         <React.Fragment key={idx}>
-          {idx > 0 && <span className="affix-sep" aria-hidden="true" title="、">、</span>}
+          {idx > 0 && <span className="affix-sep" aria-hidden="true" title={listSeparator()}>{listSeparator()}</span>}
           <span
             className="affix-rarity-ink"
             data-affix-tier={tier ? String(tier.tier) : undefined}
@@ -3256,7 +3256,7 @@ export function CharacterEditor({ showIds = false, optimizerRequest = 0, onOpenS
           {filtered.map(entry => <InventoryRow key={entry.slot_index} entry={entry} selected={entry.slot_index === selected}
             dirty={entry.slot_index === selected && equipmentDirty} staged={!!staged(entry.slot_index)} locale={locale} showIds={showIds} render={() => {
             const facets = facetsOf(entry.item_id, entry.type_class);
-            const effects = entry.effects.filter(effect => effect.effect_id !== EMPTY_EFFECT).map(effect => effectText(effect.effect_id)).join("、");
+            const effects = entry.effects.filter(effect => effect.effect_id !== EMPTY_EFFECT).map(effect => effectText(effect.effect_id)).join(listSeparator());
             return (
               <tr key={entry.slot_index} data-row={"equipment-" + entry.slot_index}
                 className={entry.slot_index === selected ? "selected" : ""} onClick={() => rowActions.current?.select(entry)}>
@@ -3372,7 +3372,7 @@ export function CharacterEditor({ showIds = false, optimizerRequest = 0, onOpenS
               <tr key={favorite.key} className={newItem && favoriteKey(newItem) === favorite.key ? "selected" : ""} onClick={() => chooseFavorite(favorite)}>
                 <td className="character-item-cell">
                   <span className="character-item-name">{itemLabel(favorite.item_id)}{favorite.hell ? <span className="character-hell">地狱</span> : null}</span>
-                  <span className="character-item-effects" title={favorite.effects.filter(effect => effect.effect_id !== EMPTY_EFFECT).map(effect => effectText(effect.effect_id)).join("、")}>{renderColoredEffectList(favorite.effects)}</span>
+                  <span className="character-item-effects" title={favorite.effects.filter(effect => effect.effect_id !== EMPTY_EFFECT).map(effect => effectText(effect.effect_id)).join(listSeparator())}>{renderColoredEffectList(favorite.effects)}</span>
                 </td>
                 <td className="character-num">{favorite.level}{favorite.plus ? <small> +{favorite.plus}</small> : null}</td>
                 <td className={"character-num item-tone rarity-" + favorite.rarity}><RarityMark rarity={favorite.rarity} /></td>

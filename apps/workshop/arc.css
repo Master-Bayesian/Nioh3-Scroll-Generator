@@ -494,6 +494,7 @@ html .editor-page .scroll-effects td:first-child,html .editor-page .scroll-raw-f
 html .editor-page .scroll-effects tr.is-changed td:first-child{color:var(--a-text);font-weight:600}
 html .editor-page .scroll-effects .effect-picker>input{height:32px;background:var(--a-fill)}
 html .editor-page .scroll-effects td>small{display:block;margin-top:2px;font-size:0.6875rem;white-space:nowrap}
+html .editor-page .scroll-effects td:first-child>small{white-space:normal}
 html .editor-page .scroll-value{display:flex;gap:4px;min-width:0}
 html .editor-page .scroll-value input{flex:1 1 0;min-width:0;width:0;height:32px;padding:0 8px}
 html .editor-page .scroll-value select{flex:0 0 62px;width:62px;height:32px;padding:0 4px;font-size:0.75rem}

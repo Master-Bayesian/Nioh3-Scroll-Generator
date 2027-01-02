@@ -8,7 +8,7 @@ import {DropMode, type DropMask} from "./DropMode";
 import {canEditEnhancedSkill, enhancedBonusShortTag, pc3SkillText,
   type EnhancedRulesFields, type EnhancedSkillBonusKind, type EnhancedSkillEntry, type EnhancedSkillFields} from "./enhanced-skill";
 import {WeaponSkillRow, deriveWeaponSkillDraft, transitionWeaponMode} from "./WeaponSkillRow";
-import {localize, localizeFormat} from "./presentation";
+import {localize, listSeparator, localizeFormat} from "./presentation";
 import { PC3_LEVEL_CAP, PC3_RANGE_LABELS, PC3_RARITY_CAP, pc3PlusCap, setBonusPlusStatus,
   type Pc3EquipmentRulesFields, type Pc3SetBonusPlusField } from "./pc3-equipment-edit";
 import React, {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
@@ -429,7 +429,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
           {preview&&<div className="live-equipment-preview"><h3>游戏生成的装备</h3><ItemCard title={itemName(preview.item_id)} rarity={preview.rarity} facts={[["等级",preview.level],["+值",preview.plus]]}><section>{showPreviewSetPlus && preview.set_bonus_plus !== undefined &&
             <p>{setBonusPlusStatus(preview.set_bonus_plus)}</p>}{pc30001 && previewSkill > 0 && <p><span>强化武技</span> {pc3SkillText(previewSkill)} {previewBonus && enhancedBonusShortTag(previewBonus)}</p>}<h3>词条</h3><ul>{preview.effects.filter(effect=>effect.effect_id!==0xffffffff).map((effect,index)=>{const tier=scrollEffectRarity(effect.effect_id);return <li className="effect-line" key={index}><span className="affix-rarity-ink" data-affix-tier={tier?String(tier.tier):undefined}>{tier&&<span className="scroll-effect-rarity" data-color={tier.color} aria-hidden="true"/>}{effect.star?"✦ ":""}{effectName(effect.effect_id)}</span><b>{effect.value}</b></li>;})}</ul></section></ItemCard></div>}
           {result.state==="prepared"&&<>
-            {wantedReview.kind==="known"&&wantedReview.groups.length>0&&<p className="equipment-notes"><span>本次要求的词条</span>：{wantedReview.groups.map(ids=>wantedLabel(ids,reviewRows,preview?.effects)).join("、")}</p>}
+            {wantedReview.kind==="known"&&wantedReview.groups.length>0&&<p className="equipment-notes"><span>本次要求的词条</span>：{wantedReview.groups.map(ids=>wantedLabel(ids,reviewRows,preview?.effects)).join(listSeparator())}</p>}
             {wantedReview.kind==="invalid"&&<Notice subject="equipment" text="无法核对已保存的词条条件。请取消本次添加，然后重新准备。"/>}
             {wantedReview.kind==="known"&&wantedReview.expected&&!previewMatches&&<Notice subject="equipment" text="实时预览与已选装备不一致或缺少核对信息，请取消后重新搜索。"/>}
             {wantedReview.kind==="known"&&!wantedReview.expected&&!previewMatches&&<Notice subject="equipment" text="游戏预览未包含全部所选词条，不能确认添加。请取消本次添加，核对目标存档与当前角色及进度后重新查找。"/>}

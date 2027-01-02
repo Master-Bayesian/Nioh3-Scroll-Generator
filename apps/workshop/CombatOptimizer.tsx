@@ -24,7 +24,7 @@ import { saveObserver } from "./save-workspace";
 import { bonusSets, rewardGroups, slotLabels } from "./loadout-model";
 import { itemCatalog } from "./equipment-facets";
 import { plainGameText } from "./game-text";
-import { localize, localizeFormat, localizeName, useUiLocale } from "./presentation";
+import { localize, listSeparator, localizeFormat, localizeName, useUiLocale } from "./presentation";
 import { ReadFeedback, readStatus } from "./ReadFeedback";
 import { WaterOptimizer } from "./WaterOptimizer";
 import {
@@ -1032,7 +1032,7 @@ function TierTable({
       </summary>
       <div className="co-detail">
         <small>
-          {piece.positions.map(slotName).join("、")}
+          {piece.positions.map(slotName).join(listSeparator())}
           {piece.plus > 0 ? " · " + localizeFormat("加强版 {n} 件", { n: piece.plus }) : ""}
         </small>
         {order.map((x, i) => (
@@ -1083,7 +1083,7 @@ function Sets({
           <>
             <b>{localize("套装少凑 1 件也能生效")}</b>
             <small>
-              {sources.length ? sources.join("、") : localize("已激活")}
+              {sources.length ? sources.join(listSeparator()) : localize("已激活")}
               {sources.length > 1 ? localize("（仅生效一次）") : ""}
             </small>
             <span className="co-impact">
