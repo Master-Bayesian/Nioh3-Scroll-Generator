@@ -74,6 +74,7 @@ for(const [id,name] of [[100,'中段武技精力伤害'],[101,'残心精力恢�
   StarIcon: "export const StarIcon=()=>null,LockMark=()=>null;",
   model: "export const toRecordTransferCount=()=>1,data={editorIdentities:{}};",
   Notice: "export const Notice=({text})=>text;",
+  SupportPrompt: "export const UseSupportPrompt=()=>null;",
   "public-errors": "export const isStaleSnapshotError=()=>false,errorText=String;",
 };
 const ctx = await build({
